@@ -312,6 +312,7 @@ export const makeBotWith =
             runId,
             trigger: pendingTrigger,
             replyTo: first.source ?? policy.replyTo,
+            outsideTools: policy.outsideTools,
           });
           const calls: Array<ToolCallRecord> = [];
           let tools: ReadonlyArray<BotTool> = [];
@@ -473,6 +474,7 @@ export const makeBotWith =
               runId: `${runId}:after`,
               trigger,
               replyTo: first.source ?? policy.replyTo,
+              outsideTools: policy.outsideTools,
             });
             const afterCtx: RunContext = { ...ctx, ...after.reads, trigger, draft: after.draft };
             for (const capability of capabilities) {

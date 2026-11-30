@@ -58,7 +58,11 @@ type Outcome = typeof Outcome.Type;
 
 const decodeRequest = Schema.decodeUnknownOption(Schema.fromJsonString(Request));
 const decodeAnswer = Schema.decodeUnknownOption(
-  Schema.Struct({ id: Schema.String, decision: Schema.Literals(["approve", "deny"]) }),
+  Schema.Struct({
+    id: Schema.String,
+    decision: Schema.Literals(["approve", "deny"]),
+    note: Schema.optional(Schema.String),
+  }),
 );
 const decodeId = Schema.decodeUnknownOption(Schema.Struct({ id: Schema.String }));
 
@@ -84,13 +88,21 @@ const readRequest = (ctx: RunContext, id: string): Effect.Effect<Request | undef
 const writeRequest = (ctx: RunContext, id: string, request: Request) =>
   ctx.draft.putDoc(APPROVALS_NAMESPACE, id, JSON.stringify(request));
 
-/** The owner's answer to a request. A second answer to the same request is a duplicate delivery. */
-export const answerApproval = (id: string, decision: ApprovalDecision): Inbound => ({
+/**
+ * The owner's answer to a request, with whatever they said along with it. A second answer to the
+ * same request is a duplicate delivery.
+ */
+export const answerApproval = (id: string, decision: ApprovalDecision, note?: string): Inbound => ({
   id: `${APPROVAL}:${id}`,
   kind: APPROVAL,
   provenance: "owner",
-  payload: { id, decision },
+  payload: { id, decision, ...(note === undefined ? {} : { note }) },
 });
+
+const ownerSaid = (note: string | undefined): string => {
+  const words = note?.trim() ?? "";
+  return words === "" ? "" : ` Your owner said: "${words}"`;
+};
 
 interface Verdict {
   /** Whether the brain has something to react to. */
@@ -123,6 +135,7 @@ const answer = (event: BotEvent, ctx: RunContext): Effect.Effect<Verdict, StoreE
     const payload = decodeAnswer(event.payload);
     if (Option.isNone(payload)) return ignored("a malformed answer was ignored");
     const { id, decision } = payload.value;
+    const said = ownerSaid(payload.value.note);
     const request = yield* readRequest(ctx, id);
     if (request === undefined) return ignored(`there is no request ${id}`);
     if (request.status !== "pending") return ignored(`request ${id} was already ${request.status}`);
@@ -135,12 +148,12 @@ const answer = (event: BotEvent, ctx: RunContext): Effect.Effect<Verdict, StoreE
     if (decision === "deny") {
       yield* writeRequest(ctx, id, { ...request, status: "denied" });
       return acted(
-        `Your owner declined request ${id}: ${what}. It was not run. Do not try it again unless they ask.`,
+        `Your owner declined request ${id}: ${what}. It was not run. Do not try it again unless they ask.${said}`,
       );
     }
     const outcome = yield* runOriginal(request, ctx);
     yield* writeRequest(ctx, id, { ...request, status: "approved", outcome });
-    return acted(`Your owner approved request ${id}: ${what}. ${ran(outcome)}`);
+    return acted(`Your owner approved request ${id}: ${what}. ${ran(outcome)}${said}`);
   });
 
 /** The line the brain reads when an unrevoked request went ahead; nothing when it must not. */
@@ -232,7 +245,7 @@ export const approval = (config: Partial<ApprovalConfig> = {}): Capability => {
         status: WAITING_FOR_OWNER,
         id,
         message:
-          "Your owner has been asked; it will not happen unless they approve. Do not repeat the request to them or announce it; end your turn. Their answer arrives as a new event.",
+          "Your owner has been asked. Nothing has changed and nothing happens unless they approve: do not say it is done, and do not repeat the request to them. End your turn; their answer arrives as a new event.",
       };
     });
 
@@ -269,7 +282,7 @@ export const approval = (config: Partial<ApprovalConfig> = {}): Capability => {
       return {
         status: PROCEEDS_UNLESS_REVOKED,
         id,
-        message: `Your owner has been told; it will happen at ${when} unless they say no. Do not repeat it to them or announce it. The outcome arrives as a new event.`,
+        message: `Your owner has been told exactly what will happen and when. Until then nothing has changed: do not say it is done. You may say it takes effect at ${when} unless they object. The outcome arrives as a new event.`,
       };
     });
 

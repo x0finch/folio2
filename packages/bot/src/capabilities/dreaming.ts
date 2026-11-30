@@ -10,9 +10,11 @@ import {
   encodeNoteBody,
   type MemoryConfig,
   NOTES_NAMESPACE,
+  type Note,
   type NoteBody,
   nextNoteBody,
   noteProblem,
+  OUTSIDE_NOTE_LABEL,
   readNotes,
 } from "./memory";
 
@@ -31,6 +33,7 @@ export const DEFAULT_DREAM_DELAY_MS = 6 * 60 * 60 * 1_000;
 export const DEFAULT_DREAM_MAX_TOKENS = 20_000;
 export const DEFAULT_MAX_LOSS = 0.25;
 export const DEFAULT_DREAM_TIME_ZONE = "UTC";
+export const DEFAULT_DREAM_IDLE_MS = 2 * 60 * 60 * 1_000;
 
 /** Room for the run list in a dream's picture; past it the oldest runs are left out whole. */
 export const DREAM_RUNS_MAX_CHARS = 24_000;
@@ -50,6 +53,11 @@ export interface DreamingConfig {
   readonly memory: MemoryConfig;
   /** IANA zone the run times shown to the brain are written in. */
   readonly timeZone: string;
+  /**
+   * The quiet a dream needs on both sides: no other run that reached the brain started within
+   * it, and no other event is due within it. Otherwise the dream moves to `nextAt`.
+   */
+  readonly idleMs: number;
 }
 
 export const DEFAULT_DREAMING_CONFIG: DreamingConfig = {
@@ -59,6 +67,7 @@ export const DEFAULT_DREAMING_CONFIG: DreamingConfig = {
   maxLoss: DEFAULT_MAX_LOSS,
   memory: DEFAULT_MEMORY_CONFIG,
   timeZone: DEFAULT_DREAM_TIME_ZONE,
+  idleMs: DEFAULT_DREAM_IDLE_MS,
 };
 
 const ProvenanceSchema = Schema.Literals(["owner", "self", "outside"]);
@@ -143,8 +152,9 @@ const runsSinceCursor = (
     return { fresh: at < 0 ? runs : runs.slice(0, at), newest: runs.at(0)?.id };
   });
 
+/** The system's own records, so `self` whatever started the run. */
 const putState = (ctx: RunContext, key: string, value: unknown) =>
-  Effect.asVoid(ctx.draft.putDoc(DREAMING_NAMESPACE, key, JSON.stringify(value)));
+  Effect.asVoid(ctx.draft.putDoc(DREAMING_NAMESPACE, key, JSON.stringify(value), "self"));
 
 const putOutcome = (ctx: RunContext, outcome: DreamOutcome) =>
   putState(ctx, DREAM_LAST_KEY, outcome);
@@ -186,7 +196,7 @@ const planPass = (
 
   for (const operation of plan.operations) {
     const { name } = operation;
-    if (outside.has(name)) return `an operation targets "${name}", a note from outside data`;
+    if (outside.has(name)) return `an operation targets "${name}", a note ${OUTSIDE_NOTE_LABEL}`;
     if (operation.op === "delete") {
       after.delete(name);
       writes.delete(name);
@@ -258,6 +268,43 @@ const runList = (newestFirst: ReadonlyArray<RunRecord>, local: LocalTime): strin
   return lines.join("\n");
 };
 
+const LOCKED_NOTES_HEAD = `Notes you cannot change here, by name and description only, because they were ${OUTSIDE_NOTE_LABEL}. An operation on one of them refuses the whole pass, so do not rewrite, delete or recreate them under another name:`;
+
+const notesBody = (notes: ReadonlyArray<Note>): string => {
+  const open = notes.filter((note) => note.provenance !== "outside");
+  const locked = notes.filter((note) => note.provenance === "outside");
+  const parts = [
+    ...open.map(
+      (note) =>
+        `## ${note.name}${note.pinned ? " (pinned)" : ""} — ${note.description}\n${note.text}`,
+    ),
+    ...(locked.length === 0
+      ? []
+      : [
+          [LOCKED_NOTES_HEAD, ...locked.map((note) => `- ${note.name} — ${note.description}`)].join(
+            "\n",
+          ),
+        ]),
+  ];
+  return parts.length === 0 ? "No notes yet." : parts.join("\n\n");
+};
+
+/** A dream has no tools: it cannot look or warn, so it must not take a turn while the bot is busy. */
+const isIdle = (
+  events: ReadonlyArray<BotEvent>,
+  ctx: RunContext,
+  idleMs: number,
+): Effect.Effect<boolean, StoreError> =>
+  Effect.gen(function* () {
+    const handling = new Set(events.map((event) => event.id));
+    const soon = yield* ctx.events({ status: "pending", dueBefore: ctx.now + idleMs });
+    if (soon.some((event) => !handling.has(event.id))) return false;
+    const last = (yield* ctx.runs(RUN_SCAN_LIMIT)).find(
+      (run) => run.kind !== DREAM && run.status !== "skipped",
+    );
+    return last === undefined || ctx.now - last.startedAt >= idleMs;
+  });
+
 const dream = (
   events: ReadonlyArray<BotEvent>,
   ctx: RunContext,
@@ -265,36 +312,28 @@ const dream = (
   local: LocalTime,
 ): Effect.Effect<Handling, StoreError> =>
   Effect.gen(function* () {
-    // An outside-started run taints what it writes, so such a dream could only add notes no
-    // later dream is allowed to touch.
+    // An outside-started run labels the notes it writes, so such a dream could only add notes
+    // no later dream is allowed to touch.
     if (events.some((event) => event.provenance === "outside"))
       return { _tag: "Skip", summary: "ignored a dream requested from outside" };
     const { fresh, newest } = yield* runsSinceCursor(ctx);
     const material = fresh.filter(isMaterial);
     if (material.length === 0) return { _tag: "Skip", summary: "dream: nothing new to tidy" };
+    if (!(yield* isIdle(events, ctx, config.idleMs))) {
+      ctx.draft.insertEvent({ kind: DREAM, dueAt: config.nextAt(ctx.now), provenance: "self" });
+      return { _tag: "Skip", summary: "dream: postponed, the bot is not idle" };
+    }
 
-    const notes = (yield* readNotes(ctx)).filter((note) => note.provenance !== "outside");
     const sections: ReadonlyArray<Section> = [
       { title: DREAM_NOW_TITLE, body: local.format(ctx.now) },
       { title: DREAM_RUNS_TITLE, body: runList(material, local) },
-      {
-        title: DREAM_NOTES_TITLE,
-        body:
-          notes.length === 0
-            ? "No notes yet."
-            : notes
-                .map(
-                  (note) =>
-                    `## ${note.name}${note.pinned ? " (pinned)" : ""} — ${note.description}\n${note.text}`,
-                )
-                .join("\n\n"),
-      },
+      { title: DREAM_NOTES_TITLE, body: notesBody(yield* readNotes(ctx)) },
     ];
     return {
       _tag: "Run",
       instruction: instruction(config.maxLoss),
       sections,
-      // The ordinary picture carries labelled outside data; a dream must not see any.
+      // The ordinary picture quotes notes and summaries written while handling outside data.
       picture: "own",
       tools: "none",
       silent: true,

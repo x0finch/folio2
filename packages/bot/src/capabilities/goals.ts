@@ -8,6 +8,9 @@ export const GOALS_KEY = "current";
 export const GOALS_SET = "goals-set";
 export const PROPOSE_GOALS = "propose_goals";
 
+/** Says whose they are, not how they came about: a change nobody objected to was never confirmed. */
+export const GOALS_SECTION_TITLE = "What your owner wants from you";
+
 export const DEFAULT_GOALS_MAX_CHARS = 4_000;
 
 export interface GoalsConfig {
@@ -48,9 +51,7 @@ export const goals = (config: Partial<GoalsConfig> = {}): Capability => {
     recall: (ctx) =>
       Effect.map(ctx.doc(GOALS_NAMESPACE, GOALS_KEY), (doc) => {
         const text = doc?.body.trim() ?? "";
-        return text === ""
-          ? [{ title: "Your goals", body: NO_GOALS }]
-          : [{ title: "Your goals, confirmed by your owner", body: text }];
+        return [{ title: GOALS_SECTION_TITLE, body: text === "" ? NO_GOALS : text }];
       }),
     tools: (tools, ctx) => [
       ...tools,

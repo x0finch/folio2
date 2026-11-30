@@ -24,7 +24,8 @@ export interface Policy {
   readonly timelineTokens: number;
   /**
    * Which tools a run started by outside data is offered: `open` gives every tool that did not
-   * set `outside: false`, `closed` only those that set `outside: true`.
+   * set `outside: false`, `closed` only those that set `outside: true`. Closed, an event such a
+   * run inserts is `outside` too, so the restriction follows the chain of wake-ups.
    */
   readonly outsideTools: "open" | "closed";
 }

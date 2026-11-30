@@ -144,7 +144,7 @@ describe("it lives within a daily budget the system enforces", () => {
           tokens_spent_today: 300,
           daily_token_budget: 1_000,
           hard_token_limit: 1_500,
-          average_run_tokens: 300,
+          usual_run_tokens: 300,
           runs_left_at_that_cost: 2,
           over_budget_interval: "2 h",
           resets_at: "Fri 2 Jan 1970, 00:00 (Asia/Tokyo)",
@@ -172,12 +172,12 @@ describe("it lives within a daily budget the system enforces", () => {
         yield* bot.receive({ id: "m2", provenance: "owner", text: "and now?" });
         yield* bot.drain;
         expect(budgetSection(rig)).toBe(
-          `Spent 800 of 10,000 tokens today. Your last 2 runs cost up to 500 tokens each. At that cost you can afford about 18 more runs before the budget resets at ${TOKYO_RESET}. ${PACING}`,
+          `Spent 800 of 10,000 tokens today. Your last 2 runs cost about 400 tokens each. At that cost you can afford about 23 more runs before the budget resets at ${TOKYO_RESET}. ${PACING}`,
         );
       }),
     ));
 
-  it("averages only its latest runs that reached the brain", () =>
+  it("takes its usual cost only from its latest runs that reached the brain", () =>
     run(
       Effect.gen(function* () {
         const quiet: Capability = {
@@ -197,25 +197,51 @@ describe("it lives within a daily budget the system enforces", () => {
         yield* bot.receive({ id: "last", provenance: "owner", text: "and now?" });
         yield* bot.drain;
         expect(budgetSection(rig)).toContain("Spent 10,000 of 100,000 tokens today.");
-        expect(budgetSection(rig)).toContain("Your last 5 runs cost up to 200 tokens each.");
+        expect(budgetSection(rig)).toContain("Your last 5 runs cost about 200 tokens each.");
         expect(budgetSection(rig)).toContain("about 450 more runs");
       }),
     ));
 
-  it("counts what it can still afford at its latest cost when its runs are getting dearer", () =>
+  it("is not thrown by one heavy run among its recent ones: it neither slows down nor miscounts", () =>
     run(
       Effect.gen(function* () {
-        const rig = makeRig([budget({ dailyTokens: 100_000 })]);
+        const rig = makeRig([budget({ dailyTokens: 10_000 })]);
         const bot = yield* rig.boot();
-        rig.brain.script(say("", "", spend(2_000)));
+        rig.brain.script(say("", "", spend(200)));
         yield* bot.drain;
-        rig.brain.script(say("", "", spend(8_000)));
-        yield* bot.receive({ id: "m1", provenance: "owner", text: "hi" });
+        for (const [id, tokens] of [
+          ["m1", 200],
+          ["m2", 200],
+          ["m3", 200],
+          ["m4", 5_000],
+        ] as const) {
+          rig.brain.script(say("", "", spend(tokens)));
+          yield* bot.receive({ id, provenance: "owner", text: "hi" });
+          yield* bot.drain;
+        }
+        yield* bot.receive(wake("w1", 10 * MINUTE));
+        yield* TestClock.adjust(10 * MINUTE);
         yield* bot.drain;
-        yield* bot.receive({ id: "m2", provenance: "owner", text: "and now?" });
+        expect(rig.brain.inputs.at(-1)?.trigger.kind).toBe(WAKE);
+        expect(budgetSection(rig)).toContain("Spent 5,800 of 10,000 tokens today.");
+        expect(budgetSection(rig)).toContain("Your last 5 runs cost about 200 tokens each.");
+        expect(budgetSection(rig)).toContain("about 21 more runs");
+      }),
+    ));
+
+  it("keeps its own count as its own, whatever started the run", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig([budget({ dailyTokens: 1_000 })]);
+        const bot = yield* rig.boot();
         yield* bot.drain;
-        expect(budgetSection(rig)).toContain("Spent 10,000 of 100,000 tokens today.");
-        expect(budgetSection(rig)).toContain("about 11 more runs");
+        rig.brain.script(say("", "", spend(300)));
+        yield* bot.receive({ id: "hook", provenance: "outside", text: "price alert" });
+        yield* bot.drain;
+        expect(yield* rig.store.doc(OWNER, "budget", "1970-01-01")).toMatchObject({
+          body: JSON.stringify({ tokens: 300 }),
+          provenance: "self",
+        });
       }),
     ));
 

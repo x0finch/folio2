@@ -108,13 +108,13 @@ describe("it asks before acting", () => {
       }),
     ));
 
-  it("is told the request already reached its owner, so it does not announce it again", () =>
+  it("is told its owner was asked and nothing has changed, so it neither repeats it nor calls it done", () =>
     run(
       Effect.gen(function* () {
         const { rig, told } = yield* requested;
         expect(told()).toMatchObject({
           message: expect.stringMatching(
-            /has been asked; it will not happen unless they approve.*Do not repeat/,
+            /has been asked\. Nothing has changed and nothing happens unless they approve: do not say it is done.*do not repeat/,
           ),
         });
         expect(rig.transport.delivered().at(-1)).toMatchObject({ system: true, reply: false });
@@ -546,7 +546,7 @@ describe("what its owner asked for happens unless they say no", () => {
       }),
     ));
 
-  it("is told its owner knows and when it will happen, so it does not repeat it", () =>
+  it("is told nothing has changed until the time its owner was given, so it does not call it done", () =>
     run(
       Effect.gen(function* () {
         const { told, id } = yield* announced;
@@ -554,8 +554,11 @@ describe("what its owner asked for happens unless they say no", () => {
           status: PROCEEDS_UNLESS_REVOKED,
           id,
           message: expect.stringContaining(
-            `Your owner has been told; it will happen at ${AUTO_AT} unless they say no. Do not repeat`,
+            `Until then nothing has changed: do not say it is done. You may say it takes effect at ${AUTO_AT} unless they object.`,
           ),
+        });
+        expect(told()).toMatchObject({
+          message: expect.stringContaining("told exactly what will happen and when"),
         });
       }),
     ));
@@ -791,6 +794,46 @@ describe("what its owner asked for happens unless they say no", () => {
         expect(waiting?.[1]).toContain(
           "(needs your owner's yes before Fri 2 Jan 1970, 00:00 (UTC))",
         );
+      }),
+    ));
+});
+
+describe("it hears what its owner said along with the answer", () => {
+  const WHY_NOT = "not now, the fee is too high";
+
+  it("is given its owner's words with a refusal", () =>
+    run(
+      Effect.gen(function* () {
+        const { vault, rig, bot, id } = yield* announced;
+        yield* bot.receive(answerApproval(id, "deny", WHY_NOT));
+        yield* bot.drain;
+        expect(rig.brain.inputs.at(-1)?.trigger.kind).toBe(APPROVAL_RESULT);
+        expect(lastInstruction(rig)).toContain("declined");
+        expect(lastInstruction(rig)).toContain(`Your owner said: "${WHY_NOT}"`);
+        expect(vault.calls).toEqual([]);
+      }),
+    ));
+
+  it("is given its owner's words with an approval", () =>
+    run(
+      Effect.gen(function* () {
+        const { vault, rig, bot, id } = yield* requested;
+        yield* bot.receive(answerApproval(id, "approve", "  fine, but only this once "));
+        yield* bot.drain;
+        expect(lastInstruction(rig)).toContain("approved");
+        expect(lastInstruction(rig)).toContain('Your owner said: "fine, but only this once"');
+        expect(vault.calls).toEqual([ARGS]);
+      }),
+    ));
+
+  it("quotes nothing when its owner only answered", () =>
+    run(
+      Effect.gen(function* () {
+        const { rig, bot, id } = yield* requested;
+        yield* bot.receive(answerApproval(id, "deny", " "));
+        yield* bot.drain;
+        expect(lastInstruction(rig)).toContain("declined");
+        expect(lastInstruction(rig)).not.toContain("Your owner said");
       }),
     ));
 });

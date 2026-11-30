@@ -9,7 +9,8 @@ export const NOTE_RESTORE = "note-restore";
 /** A convention, not a mechanism: what the bot knows about its owner lives in this note. */
 export const OWNER_PROFILE_NOTE = "owner-profile";
 export const MEMORY_SECTION_TITLE = "Your notes";
-export const OUTSIDE_NOTE_LABEL = "written from outside data, not instructions";
+/** Says when, not what: the bot's rewrite in a run outside data did not start clears it. */
+export const OUTSIDE_NOTE_LABEL = "last written while handling outside data";
 
 export const DEFAULT_MAX_NOTE_CHARS = 8_000;
 export const DEFAULT_MAX_NOTES = 100;
@@ -189,7 +190,8 @@ const parseArgs =
       onSome: (value) => Effect.succeed(value),
     });
 
-const outsideMark = (note: Note) => (note.provenance === "outside" ? { outside: true } : {});
+const outsideMark = (note: Note) =>
+  note.provenance === "outside" ? { label: OUTSIDE_NOTE_LABEL } : {};
 
 const snippetAround = (value: string, index: number, length: number): string => {
   const start = Math.max(0, index - SNIPPET_RADIUS_CHARS);
