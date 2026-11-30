@@ -22,6 +22,7 @@ import {
   MAIN_THREAD,
   type Policy,
   STATE_KEY,
+  TIMELINE_SCAN_RUNS,
 } from "./constants";
 import { makeDraft, storeContext } from "./draft";
 import {
@@ -38,6 +39,7 @@ import {
   type Trigger,
 } from "./ports";
 import { byPriority } from "./query";
+import { readTimeline, type TimelineEntry, timelineSection } from "./timeline";
 import {
   type BotDoc,
   type BotEvent,
@@ -108,6 +110,8 @@ export interface Bot {
   readonly cancel: (eventId: string) => Effect.Effect<boolean, StoreError>;
   /** Forgets: cancels what is pending and deletes every document. The log stays. */
   readonly reset: Effect.Effect<void, StoreError>;
+  /** The bot's life, newest first: the letters, what it made of them, what it said. */
+  readonly timeline: (limit: number) => Effect.Effect<ReadonlyArray<TimelineEntry>, StoreError>;
   readonly exportAll: Effect.Effect<BotExport, StoreError>;
   readonly remove: Effect.Effect<void, StoreError>;
   readonly signals: Stream.Stream<BotSignal>;
@@ -372,7 +376,9 @@ export const makeBotWith =
               }),
             );
 
+          const recent = yield* readTimeline(store, owner, TIMELINE_SCAN_RUNS);
           const picture = [
+            timelineSection(recent, policy.timelineTokens, now),
             ...(yield* Effect.forEach(
               capabilities,
               (capability) => capability.recall?.({ ...ctx, trigger }) ?? Effect.succeed([]),
@@ -478,7 +484,7 @@ export const makeBotWith =
           const sent = draft.changes().filter((change) => change._tag === "MessagePut").length;
           const run = record(
             "ok",
-            result.summary ?? systemSummary(first.kind, calls, sent),
+            result.summary.trim() === "" ? systemSummary(first.kind, calls, sent) : result.summary,
             result,
             undefined,
           );
@@ -703,6 +709,7 @@ export const makeBotWith =
         pending: store.events(owner, { status: "pending" }),
         cancel,
         reset,
+        timeline: (limit) => readTimeline(store, owner, limit),
         exportAll: Effect.all({
           events: store.events(owner),
           messages: store.messages(owner),

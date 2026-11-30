@@ -13,12 +13,13 @@ export interface ScriptedBrain {
   readonly inputs: ReadonlyArray<BrainInput>;
 }
 
-export const SILENT: BrainResult = { usage: ZERO_USAGE };
+/** A run that says nothing and leaves the summary to the kernel. */
+export const SILENT: BrainResult = { usage: ZERO_USAGE, summary: "" };
 
 export const say =
-  (text: string, usage = ZERO_USAGE): Script =>
+  (text: string, summary = "", usage = ZERO_USAGE): Script =>
   () =>
-    Effect.succeed({ text, usage });
+    Effect.succeed({ text, usage, summary });
 
 /** Calls one tool by name and returns what it returned; a tool the run was not given fails. */
 export const callTool = (input: BrainInput, name: string, args: unknown = {}) => {

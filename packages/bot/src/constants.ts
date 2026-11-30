@@ -20,6 +20,8 @@ export interface Policy {
   readonly maxSendAttempts: number;
   readonly sendRetryBaseMs: number;
   readonly replyTo: string;
+  /** How much of the recent timeline every run starts with. */
+  readonly timelineTokens: number;
 }
 
 export const DEFAULT_POLICY: Policy = {
@@ -29,7 +31,11 @@ export const DEFAULT_POLICY: Policy = {
   maxSendAttempts: 3,
   sendRetryBaseMs: 30_000,
   replyTo: CONVERSATION,
+  timelineTokens: 1_500,
 };
+
+/** How far back the timeline is read before it is cut to its token budget. */
+export const TIMELINE_SCAN_RUNS = 60;
 
 export const DEFAULT_LIMITS: Limits = {
   maxModelCalls: 12,

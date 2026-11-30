@@ -91,8 +91,11 @@ export interface BrainInput {
 export interface BrainResult {
   readonly text?: string | undefined;
   readonly usage: Usage;
-  /** The run's journal line in the brain's own words; the kernel writes one if absent. */
-  readonly summary?: string | undefined;
+  /**
+   * What the bot leaves for its later self before it sleeps: what it looked at, what it made of
+   * it, what it told its owner. Required, because the next run knows this one only through it.
+   */
+  readonly summary: string;
 }
 
 /** The model and tool loop. The only place a model library is allowed to live. */

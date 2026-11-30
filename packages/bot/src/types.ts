@@ -62,7 +62,7 @@ export interface ToolCallRecord {
 
 export type RunStatus = "ok" | "skipped" | "failed" | "stopped";
 
-/** The audit record of one run, silent ones included. `summary` is its journal line. */
+/** The audit record of one run, silent ones included. `summary` is what later runs read. */
 export interface RunRecord {
   readonly id: string;
   readonly owner: string;
