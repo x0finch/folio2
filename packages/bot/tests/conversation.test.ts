@@ -270,8 +270,7 @@ describe("it speaks unprompted only on purpose", () => {
           {
             id: expect.any(String),
             to: "conversation",
-            message:
-              "Your owner has not seen this yet. It will be delivered when this run ends; your owner's quiet hours may hold it until morning.",
+            message: "Your owner has not seen this yet. It will be delivered when this run ends.",
           },
           {
             id: expect.any(String),
@@ -281,6 +280,22 @@ describe("it speaks unprompted only on purpose", () => {
           },
         ]);
         expect(rig.transport.delivered().map((message) => message.urgent)).toEqual([false, true]);
+      }),
+    ));
+
+  it("sees which of its own messages have not reached its owner yet", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig([conversation()]);
+        const bot = yield* rig.boot();
+        rig.transport.respond("retryable");
+        rig.brain.script((input) =>
+          Effect.as(callTool(input, NOTIFY, { text: "held up" }), SILENT),
+        );
+        yield* bot.drain;
+        yield* bot.receive({ id: "m1", provenance: "owner", text: "hi" });
+        yield* bot.step;
+        expect(tail(rig)).toContain("you: held up (not delivered yet)");
       }),
     ));
 

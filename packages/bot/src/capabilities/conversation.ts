@@ -48,8 +48,7 @@ interface Utterance {
   readonly handled: boolean;
 }
 
-const QUEUED =
-  "It will be delivered when this run ends; your owner's quiet hours may hold it until morning.";
+const QUEUED = "It will be delivered when this run ends.";
 const QUEUED_URGENT = "It will be delivered when this run ends, at any hour.";
 
 /**
@@ -83,7 +82,11 @@ const exchange = (
                 who: message.system === true ? "system" : "you",
                 at: message.createdAt,
                 thread: message.thread,
-                text: message.text,
+                // Held messages stay visible as unsent, so silence is not read as being ignored.
+                text:
+                  message.status === "pending"
+                    ? `${message.text} (not delivered yet)`
+                    : message.text,
                 handled: true,
               },
             ]

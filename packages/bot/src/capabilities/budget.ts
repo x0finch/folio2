@@ -53,6 +53,8 @@ interface Reading {
   /** Mean cost of the recent runs; undefined before any run reached the brain. */
   readonly average: number | undefined;
   readonly sampled: number;
+  /** What the next run is assumed to cost: the dearer of the average and the latest run. */
+  readonly estimate: number | undefined;
   readonly lastRunAt: number | undefined;
   readonly state: BudgetState;
   /** Runs the average affords before the next limit: the daily budget, or the hard one past it. */
@@ -92,9 +94,15 @@ export const budget = (config: Partial<BudgetConfig> = {}): Capability => {
         recent.length === 0
           ? undefined
           : recent.reduce((sum, run) => sum + totalTokens(run.usage), 0) / recent.length;
+      // Runs get dearer as the picture grows, so the average alone promises more looks than there are.
+      const latest = recent.at(0);
+      const estimate =
+        average === undefined || latest === undefined
+          ? undefined
+          : Math.max(average, totalTokens(latest.usage));
       // A run's cost is unknown until it ends, so the next one is charged in advance at the
-      // average. Not on an untouched day: an average above the hard limit would stop the bot for good.
-      const projected = spent === 0 ? 0 : spent + (average ?? 0);
+      // estimate. Not on an untouched day: one above the hard limit would stop the bot for good.
+      const projected = spent === 0 ? 0 : spent + (estimate ?? 0);
       const state: BudgetState =
         projected < dailyTokens
           ? "within budget"
@@ -106,24 +114,25 @@ export const budget = (config: Partial<BudgetConfig> = {}): Capability => {
         spent,
         average,
         sampled: recent.length,
+        estimate,
         lastRunAt: recent.at(0)?.startedAt,
         state,
         runsLeft:
-          average === undefined || average === 0
+          estimate === undefined || estimate === 0
             ? undefined
-            : Math.max(0, Math.floor((limit - spent) / average)),
+            : Math.max(0, Math.floor((limit - spent) / estimate)),
         resetAt: ctx.now + local.msUntilNextMidnight(ctx.now),
       };
     });
 
   const describe = (reading: Reading): string => {
-    const { spent, average, sampled, state, runsLeft } = reading;
+    const { spent, estimate, sampled, state, runsLeft } = reading;
     const reset = local.format(reading.resetAt);
     const cost =
-      average === undefined
+      estimate === undefined
         ? []
         : [
-            `Your last ${sampled === 1 ? "run" : `${sampled} runs`} cost ${count(average)} tokens${sampled === 1 ? "" : " on average"}.`,
+            `Your last ${sampled === 1 ? "run" : `${sampled} runs`} cost ${sampled === 1 ? "" : "up to "}${count(estimate)} tokens${sampled === 1 ? "" : " each"}.`,
           ];
     const afford = runsLeft === undefined ? "" : `, about ${runs(runsLeft)} at that cost`;
     if (state === "within budget")

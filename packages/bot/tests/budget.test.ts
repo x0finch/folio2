@@ -172,7 +172,7 @@ describe("it lives within a daily budget the system enforces", () => {
         yield* bot.receive({ id: "m2", provenance: "owner", text: "and now?" });
         yield* bot.drain;
         expect(budgetSection(rig)).toBe(
-          `Spent 800 of 10,000 tokens today. Your last 2 runs cost 400 tokens on average. At that cost you can afford about 23 more runs before the budget resets at ${TOKYO_RESET}. ${PACING}`,
+          `Spent 800 of 10,000 tokens today. Your last 2 runs cost up to 500 tokens each. At that cost you can afford about 18 more runs before the budget resets at ${TOKYO_RESET}. ${PACING}`,
         );
       }),
     ));
@@ -197,8 +197,25 @@ describe("it lives within a daily budget the system enforces", () => {
         yield* bot.receive({ id: "last", provenance: "owner", text: "and now?" });
         yield* bot.drain;
         expect(budgetSection(rig)).toContain("Spent 10,000 of 100,000 tokens today.");
-        expect(budgetSection(rig)).toContain("Your last 5 runs cost 200 tokens on average.");
+        expect(budgetSection(rig)).toContain("Your last 5 runs cost up to 200 tokens each.");
         expect(budgetSection(rig)).toContain("about 450 more runs");
+      }),
+    ));
+
+  it("counts what it can still afford at its latest cost when its runs are getting dearer", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig([budget({ dailyTokens: 100_000 })]);
+        const bot = yield* rig.boot();
+        rig.brain.script(say("", "", spend(2_000)));
+        yield* bot.drain;
+        rig.brain.script(say("", "", spend(8_000)));
+        yield* bot.receive({ id: "m1", provenance: "owner", text: "hi" });
+        yield* bot.drain;
+        yield* bot.receive({ id: "m2", provenance: "owner", text: "and now?" });
+        yield* bot.drain;
+        expect(budgetSection(rig)).toContain("Spent 10,000 of 100,000 tokens today.");
+        expect(budgetSection(rig)).toContain("about 11 more runs");
       }),
     ));
 
