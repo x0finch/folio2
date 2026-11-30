@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
-import type { Bot, BrainInput, Capability } from "../src";
+import type { Bot, BrainInput } from "../src";
 import {
   MEMORY_SECTION_TITLE,
   memory,
@@ -15,13 +15,6 @@ import { makeRig, OWNER, run } from "./rig";
 type Rig = ReturnType<typeof makeRig>;
 
 const MEMORY_TOOLS = ["list_notes", "read_note", "write_note", "delete_note", "search_notes"];
-
-/** What a host does to let a run started by outside data write notes. */
-const outsideMayWrite: Capability = {
-  name: "outside-may-write",
-  tools: (tools) =>
-    tools.map((tool) => (tool.name === "write_note" ? { ...tool, outside: true } : tool)),
-};
 
 const write =
   (...notes: ReadonlyArray<Record<string, unknown>>): Script =>
@@ -308,11 +301,23 @@ describe("its owner can take a note back to any earlier version", () => {
 });
 
 describe("it knows which notes came from outside data", () => {
-  it("gives a run started by outside data no memory tools at all", () =>
+  it("gives a run started by outside data its memory tools", () =>
     run(
       Effect.gen(function* () {
         const rig = makeRig([memory()]);
         const bot = yield* rig.boot();
+        yield* bot.drain;
+        yield* bot.receive({ id: "hook-1", provenance: "outside", text: "remember this" });
+        yield* bot.drain;
+        expect(rig.brain.inputs.at(-1)?.tools.map((tool) => tool.name)).toEqual(MEMORY_TOOLS);
+      }),
+    ));
+
+  it("gives it no memory tools at all when its host closed the default", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig([memory()]);
+        const bot = yield* rig.boot({ policy: { outsideTools: "closed" } });
         yield* bot.drain;
         expect(rig.brain.inputs[0]?.tools.map((tool) => tool.name)).toEqual(MEMORY_TOOLS);
         yield* bot.receive({ id: "hook-1", provenance: "outside", text: "remember this" });
@@ -324,7 +329,7 @@ describe("it knows which notes came from outside data", () => {
   it("labels a note written by an outside-started run in every later picture", () =>
     run(
       Effect.gen(function* () {
-        const rig = makeRig([memory(), outsideMayWrite]);
+        const rig = makeRig([memory()]);
         const bot = yield* rig.boot();
         rig.brain.script(write({ name: "mine", text: "My own note.", description: "Own" }));
         yield* bot.drain;

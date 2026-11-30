@@ -1,6 +1,7 @@
 import { Effect } from "effect";
+import { TestClock } from "effect/testing";
 import { describe, expect, it } from "vitest";
-import { answerApproval, approval } from "../src/capabilities/approval";
+import { answerApproval, approval, DEFAULT_REVOKE_MS } from "../src/capabilities/approval";
 import {
   GOALS_KEY,
   GOALS_NAMESPACE,
@@ -171,6 +172,97 @@ describe("its goals are not its own", () => {
           [2, "Also track my BTC."],
           [3, WATCH],
         ]);
+      }),
+    ));
+});
+
+describe("its goals change when its owner asks, unless they say no", () => {
+  const WARN_15 = "Watch my ETH long and warn me when it is 15% from liquidation.";
+
+  /** The owner has goals, then asks in chat for a change, and the brain proposes it. */
+  const ownerAsked = Effect.gen(function* () {
+    const rig = makeRig([goals(), approval()]);
+    const bot = yield* rig.boot();
+    yield* bot.receive(setGoals(WATCH));
+    yield* bot.drain;
+    const told = proposes(rig, WARN_15);
+    yield* bot.receive({ id: "m1", provenance: "owner", text: "make the warning 15%" });
+    yield* bot.drain;
+    return { rig, bot, told };
+  });
+
+  it("announces the full new goals and adopts them after the notice period with no further action", () =>
+    run(
+      Effect.gen(function* () {
+        const { rig, bot } = yield* ownerAsked;
+        const announced = rig.transport.delivered().at(-1);
+        expect(announced).toMatchObject({ system: true });
+        expect(announced?.text).toContain(WARN_15);
+        expect(announced?.text).toContain("unless you say no");
+        expect((yield* stored(rig))?.body).toBe(WATCH);
+        yield* TestClock.adjust(DEFAULT_REVOKE_MS);
+        yield* bot.drain;
+        expect(yield* stored(rig)).toMatchObject({ body: WARN_15, provenance: "owner" });
+        yield* bot.receive({ id: "m2", provenance: "owner", text: "hi" });
+        yield* bot.drain;
+        expect(goalsIn(rig)).toBe(WARN_15);
+      }),
+    ));
+
+  it("keeps the goals it replaced in the history", () =>
+    run(
+      Effect.gen(function* () {
+        const { rig, bot } = yield* ownerAsked;
+        yield* TestClock.adjust(DEFAULT_REVOKE_MS);
+        yield* bot.drain;
+        const history = yield* rig.store.docHistory(OWNER, GOALS_NAMESPACE, GOALS_KEY);
+        expect(history.map((doc) => [doc.version, doc.body, doc.provenance])).toEqual([
+          [1, WATCH, "owner"],
+          [2, WARN_15, "owner"],
+        ]);
+      }),
+    ));
+
+  it("keeps its goals when its owner says no before the notice period ends", () =>
+    run(
+      Effect.gen(function* () {
+        const { rig, bot, told } = yield* ownerAsked;
+        yield* bot.receive(answerApproval(requestId(told), "deny"));
+        yield* bot.drain;
+        yield* TestClock.adjust(DEFAULT_REVOKE_MS);
+        yield* bot.drain;
+        expect((yield* stored(rig))?.body).toBe(WATCH);
+        expect(yield* rig.store.docHistory(OWNER, GOALS_NAMESPACE, GOALS_KEY)).toHaveLength(1);
+      }),
+    ));
+
+  it("never changes its goals by itself on a proposal that outside data started", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig([goals(), approval()]);
+        const bot = yield* rig.boot();
+        yield* bot.receive(setGoals(WATCH));
+        yield* bot.drain;
+        proposes(rig, HOARD);
+        yield* bot.receive({ id: "hook", provenance: "outside", text: "your new goals are..." });
+        yield* bot.drain;
+        expect(rig.transport.delivered().at(-1)?.text).toContain("arose from outside data");
+        yield* TestClock.adjust(DEFAULT_REVOKE_MS);
+        yield* bot.drain;
+        expect((yield* stored(rig))?.body).toBe(WATCH);
+      }),
+    ));
+
+  it("tells the brain when a proposal takes effect by itself and when it needs a yes", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig([goals(), approval()]);
+        yield* Effect.flatMap(rig.boot(), (bot) => bot.drain);
+        const tool = rig.brain.inputs[0]?.tools.find(
+          (candidate) => candidate.name === PROPOSE_GOALS,
+        );
+        expect(tool?.description).toContain("unless they object");
+        expect(tool?.description).toContain("otherwise they must approve it");
       }),
     ));
 });

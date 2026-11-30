@@ -58,10 +58,16 @@ export interface BotTool {
   readonly description: string;
   /** JSON Schema of the arguments. */
   readonly parameters: unknown;
-  /** Whether a run started by outside data may use it. Closed unless stated. */
+  /**
+   * Whether a run started by outside data may use it. Open unless the tool closes itself with
+   * `false`; under `Policy.outsideTools: "closed"` only `true` opens it.
+   */
   readonly outside?: boolean | undefined;
-  /** Dropped from a run unless a capability wraps it into a request to the owner. */
-  readonly needsApproval?: boolean | undefined;
+  /**
+   * Dropped from a run unless a capability wraps it into a request to the owner. `unless-revoked`
+   * lets that capability proceed without an answer when the owner asked for the action themself.
+   */
+  readonly needsApproval?: boolean | "unless-revoked" | undefined;
   readonly execute: (args: unknown) => Effect.Effect<unknown, ToolError | StoreError>;
 }
 

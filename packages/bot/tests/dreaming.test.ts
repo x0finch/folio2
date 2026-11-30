@@ -31,12 +31,6 @@ const ETH_B = "The ETH long was opened at 3000 USD.";
 const ETH_MERGED = "The ETH long was opened at 3000 USD; the owner wants an alert under 2800.";
 const LUNCH = "Lunch on Friday.";
 
-const outsideMayWrite: Capability = {
-  name: "outside-may-write",
-  tools: (tools) =>
-    tools.map((tool) => (tool.name === "write_note" ? { ...tool, outside: true } : tool)),
-};
-
 /** A capability with a namespace of its own, which a dream has no business in. */
 const goals: Capability = {
   name: "goals",
@@ -274,7 +268,7 @@ describe("it reads what happened since it last tidied", () => {
 
 describe("it does not feed on outside data", () => {
   const withOutsideData = Effect.gen(function* () {
-    const rig = makeRig([memory(), outsideMayWrite, dreaming(TEST_CONFIG)]);
+    const rig = makeRig([memory(), dreaming(TEST_CONFIG)]);
     const bot = yield* rig.boot();
     rig.brain.script(
       write("I noted the ETH long.", { name: "eth", text: ETH_B }),

@@ -22,6 +22,11 @@ export interface Policy {
   readonly replyTo: string;
   /** How much of the recent timeline every run starts with. */
   readonly timelineTokens: number;
+  /**
+   * Which tools a run started by outside data is offered: `open` gives every tool that did not
+   * set `outside: false`, `closed` only those that set `outside: true`.
+   */
+  readonly outsideTools: "open" | "closed";
 }
 
 export const DEFAULT_POLICY: Policy = {
@@ -32,6 +37,7 @@ export const DEFAULT_POLICY: Policy = {
   sendRetryBaseMs: 30_000,
   replyTo: CONVERSATION,
   timelineTokens: 1_500,
+  outsideTools: "open",
 };
 
 /** How far back the timeline is read before it is cut to its token budget. */

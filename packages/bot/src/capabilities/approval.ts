@@ -2,28 +2,35 @@ import { Effect, Option, Schema } from "effect";
 import type { Inbound } from "../bot";
 import type { Capability, Handling, RunContext } from "../capability";
 import { type BotTool, type StoreError, ToolError } from "../ports";
-import type { BotEvent, Section } from "../types";
+import { type BotEvent, MESSAGE, type Section } from "../types";
 import { makeLocalTime } from "./local-time";
 
 export const APPROVALS_NAMESPACE = "approvals";
 export const APPROVAL = "approval";
 export const APPROVAL_EXPIRED = "approval-expired";
 export const APPROVAL_RESULT = "approval-result";
+export const APPROVAL_AUTO = "approval-auto";
 export const WAITING_FOR_OWNER = "waiting for the owner";
+export const WAITING_SECTION_TITLE = "Waiting on your owner";
+export const PROCEEDS_UNLESS_REVOKED = "proceeds unless the owner says no";
 
 const HOUR_MS = 3_600_000;
 export const DEFAULT_APPROVAL_EXPIRY_MS = 24 * HOUR_MS;
+export const DEFAULT_REVOKE_MS = HOUR_MS;
 export const DEFAULT_APPROVAL_TIME_ZONE = "UTC";
 
 export interface ApprovalConfig {
   /** How long the owner has to answer before a request is closed unanswered. */
   readonly expiryMs: number;
-  /** IANA zone the expiry time is written in, for the owner and the brain alike. */
+  /** How long the owner has to say no before something they asked for themself goes ahead. */
+  readonly revokeMs: number;
+  /** IANA zone the deadlines are written in, for the owner and the brain alike. */
   readonly timeZone: string;
 }
 
 export const DEFAULT_APPROVAL_CONFIG: ApprovalConfig = {
   expiryMs: DEFAULT_APPROVAL_EXPIRY_MS,
+  revokeMs: DEFAULT_REVOKE_MS,
   timeZone: DEFAULT_APPROVAL_TIME_ZONE,
 };
 
@@ -34,19 +41,26 @@ const Outcome = Schema.Struct({ ok: Schema.Boolean, detail: Schema.String });
 const Request = Schema.Struct({
   tool: Schema.String,
   args: Schema.optional(Schema.Unknown),
-  status: Schema.Literals(["pending", "approved", "denied", "expired"]),
+  /** `ask` (or absent) runs only on the owner's yes; `auto` runs at `autoAt` unless they say no. */
+  mode: Schema.optional(Schema.Literals(["ask", "auto"])),
+  /** `proceeded` is an `auto` request that ran because nobody revoked it. */
+  status: Schema.Literals(["pending", "approved", "denied", "expired", "proceeded"]),
   requestedAt: Schema.Number,
-  expiresAt: Schema.Number,
+  expiresAt: Schema.optional(Schema.Number),
+  autoAt: Schema.optional(Schema.Number),
+  /** The run that made the request was started by outside data. */
+  outside: Schema.optional(Schema.Boolean),
   thread: Schema.String,
   outcome: Schema.optional(Outcome),
 });
 type Request = typeof Request.Type;
+type Outcome = typeof Outcome.Type;
 
 const decodeRequest = Schema.decodeUnknownOption(Schema.fromJsonString(Request));
 const decodeAnswer = Schema.decodeUnknownOption(
   Schema.Struct({ id: Schema.String, decision: Schema.Literals(["approve", "deny"]) }),
 );
-const decodeExpiry = Schema.decodeUnknownOption(Schema.Struct({ id: Schema.String }));
+const decodeId = Schema.decodeUnknownOption(Schema.Struct({ id: Schema.String }));
 
 const toJson = Option.liftThrowable((value: unknown): string | undefined => JSON.stringify(value));
 const render = (value: unknown): string => Option.getOrUndefined(toJson(value)) ?? String(value);
@@ -85,6 +99,21 @@ interface Verdict {
 const ignored = (line: string): Verdict => ({ acted: false, line });
 const acted = (line: string): Verdict => ({ acted: true, line });
 
+const runOriginal = (request: Request, ctx: RunContext): Effect.Effect<Outcome, StoreError> => {
+  const tool = ctx.allTools().find((candidate) => candidate.name === request.tool);
+  if (tool === undefined || !isGuarded(tool))
+    return Effect.succeed({ ok: false, detail: "the tool is no longer available" });
+  return tool[ORIGINAL].execute(request.args).pipe(
+    Effect.map((value) => ({ ok: true, detail: render(value) })),
+    Effect.catchTag("bot/ToolError", (error) =>
+      Effect.succeed({ ok: false, detail: error.reason }),
+    ),
+  );
+};
+
+const ran = (outcome: Outcome): string =>
+  outcome.ok ? `It ran and returned: ${outcome.detail}` : `It ran and failed: ${outcome.detail}`;
+
 const answer = (event: BotEvent, ctx: RunContext): Effect.Effect<Verdict, StoreError> =>
   Effect.gen(function* () {
     if (event.provenance !== "owner")
@@ -96,7 +125,7 @@ const answer = (event: BotEvent, ctx: RunContext): Effect.Effect<Verdict, StoreE
     if (request === undefined) return ignored(`there is no request ${id}`);
     if (request.status !== "pending") return ignored(`request ${id} was already ${request.status}`);
     // The owner's answer outranks the bot's own expiry event, so it can arrive first after the deadline.
-    if (ctx.now >= request.expiresAt) {
+    if (request.expiresAt !== undefined && ctx.now >= request.expiresAt) {
       yield* writeRequest(ctx, id, { ...request, status: "expired" });
       return ignored(`request ${id} had expired`);
     }
@@ -107,22 +136,25 @@ const answer = (event: BotEvent, ctx: RunContext): Effect.Effect<Verdict, StoreE
         `Your owner declined request ${id}: ${what}. It was not run. Do not try it again unless they ask.`,
       );
     }
-    const tool = ctx.allTools().find((candidate) => candidate.name === request.tool);
-    const outcome =
-      tool === undefined || !isGuarded(tool)
-        ? { ok: false, detail: "the tool is no longer available" }
-        : yield* tool[ORIGINAL].execute(request.args).pipe(
-            Effect.map((value) => ({ ok: true, detail: render(value) })),
-            Effect.catchTag("bot/ToolError", (error) =>
-              Effect.succeed({ ok: false, detail: error.reason }),
-            ),
-          );
+    const outcome = yield* runOriginal(request, ctx);
     yield* writeRequest(ctx, id, { ...request, status: "approved", outcome });
-    return acted(
-      outcome.ok
-        ? `Your owner approved request ${id}: ${what}. It ran and returned: ${outcome.detail}`
-        : `Your owner approved request ${id}: ${what}. It ran and failed: ${outcome.detail}`,
-    );
+    return acted(`Your owner approved request ${id}: ${what}. ${ran(outcome)}`);
+  });
+
+/** The line the brain reads when an unrevoked request went ahead; nothing when it must not. */
+const proceed = (event: BotEvent, ctx: RunContext): Effect.Effect<string | undefined, StoreError> =>
+  Effect.gen(function* () {
+    // Only the bot's own timer may let a request through; a forged one from outside must not.
+    if (event.provenance !== "self") return undefined;
+    const payload = decodeId(event.payload);
+    if (Option.isNone(payload)) return undefined;
+    const { id } = payload.value;
+    const request = yield* readRequest(ctx, id);
+    if (request?.status !== "pending" || request.mode !== "auto") return undefined;
+    if (request.autoAt === undefined || ctx.now < request.autoAt) return undefined;
+    const outcome = yield* runOriginal(request, ctx);
+    yield* writeRequest(ctx, id, { ...request, status: "proceeded", outcome });
+    return `Your owner was told about request ${id} and did not say no, so it went ahead: ${describe(request)}. ${ran(outcome)}`;
   });
 
 /** The line the brain reads when a request ran out unanswered; nothing when it was answered. */
@@ -130,11 +162,11 @@ const expire = (event: BotEvent, ctx: RunContext): Effect.Effect<string | undefi
   Effect.gen(function* () {
     // Only the bot's own timer may close a request; a forged one from outside must not.
     if (event.provenance !== "self") return undefined;
-    const payload = decodeExpiry(event.payload);
+    const payload = decodeId(event.payload);
     if (Option.isNone(payload)) return undefined;
     const { id } = payload.value;
     const request = yield* readRequest(ctx, id);
-    if (request?.status !== "pending") return undefined;
+    if (request?.status !== "pending" || request.mode === "auto") return undefined;
     yield* writeRequest(ctx, id, { ...request, status: "expired" });
     return `Request ${id} expired without an answer from your owner: ${describe(request)}. It was not run. Your owner has not been told; decide whether it is worth telling them or asking again.`;
   });
@@ -142,58 +174,130 @@ const expire = (event: BotEvent, ctx: RunContext): Effect.Effect<string | undefi
 /**
  * It asks before acting. A tool marked `needsApproval` becomes a request to the owner; the run
  * ends there, and the owner's answer (`answerApproval`) is a new event that runs the tool.
+ * A tool marked `unless-revoked`, requested while answering the owner's own message, is announced
+ * instead and runs after `revokeMs` unless the owner denies it first.
  *
  * List it after every capability whose tools it guards: it only sees the tools gathered before it.
  */
 export const approval = (config: Partial<ApprovalConfig> = {}): Capability => {
-  const { expiryMs, timeZone } = { ...DEFAULT_APPROVAL_CONFIG, ...config };
+  const { expiryMs, revokeMs, timeZone } = { ...DEFAULT_APPROVAL_CONFIG, ...config };
   const local = makeLocalTime(timeZone);
+
+  const waitingFor = (request: Request): string => {
+    const origin = request.outside === true ? "; the request arose from outside data" : "";
+    if (request.mode === "auto" && request.autoAt !== undefined)
+      return `will happen at ${local.format(request.autoAt)} unless your owner says no${origin}`;
+    const deadline =
+      request.expiresAt === undefined ? "" : ` before ${local.format(request.expiresAt)}`;
+    return `needs your owner's yes${deadline}${origin}`;
+  };
+
+  const ask = (ctx: RunContext, id: string, tool: BotTool, args: unknown) =>
+    Effect.gen(function* () {
+      const outside = ctx.trigger.provenance === "outside";
+      const expiresAt = ctx.now + expiryMs;
+      const request: Request = {
+        tool: tool.name,
+        args,
+        mode: "ask",
+        status: "pending",
+        requestedAt: ctx.now,
+        expiresAt,
+        ...(outside ? { outside } : {}),
+        thread: ctx.trigger.thread,
+      };
+      yield* writeRequest(ctx, id, request);
+      ctx.draft.send({
+        text: [
+          `I need your approval to run ${describe(request)}.`,
+          ...(outside
+            ? ["This request arose from outside data, not from anything you asked me."]
+            : []),
+          `Request id: ${id}`,
+          `It will not run unless you approve before ${local.format(expiresAt)}.`,
+        ].join("\n"),
+        system: true,
+      });
+      ctx.draft.insertEvent({
+        id: `${id}:expiry`,
+        kind: APPROVAL_EXPIRED,
+        dueAt: expiresAt,
+        thread: request.thread,
+        provenance: "self",
+        payload: { id },
+      });
+      return {
+        status: WAITING_FOR_OWNER,
+        id,
+        message:
+          "Your owner has been asked; it will not happen unless they approve. Do not repeat the request to them or announce it; end your turn. Their answer arrives as a new event.",
+      };
+    });
+
+  const announce = (ctx: RunContext, id: string, tool: BotTool, args: unknown) =>
+    Effect.gen(function* () {
+      const autoAt = ctx.now + revokeMs;
+      const request: Request = {
+        tool: tool.name,
+        args,
+        mode: "auto",
+        status: "pending",
+        requestedAt: ctx.now,
+        autoAt,
+        thread: ctx.trigger.thread,
+      };
+      const when = local.format(autoAt);
+      yield* writeRequest(ctx, id, request);
+      ctx.draft.send({
+        text: [
+          `As you asked, I will run ${describe(request)}.`,
+          `It will happen at ${when} unless you say no.`,
+          `Request id: ${id}`,
+        ].join("\n"),
+        system: true,
+      });
+      ctx.draft.insertEvent({
+        id: `${id}:auto`,
+        kind: APPROVAL_AUTO,
+        dueAt: autoAt,
+        thread: request.thread,
+        provenance: "self",
+        payload: { id },
+      });
+      return {
+        status: PROCEEDS_UNLESS_REVOKED,
+        id,
+        message: `Your owner has been told; it will happen at ${when} unless they say no. Do not repeat it to them or announce it. The outcome arrives as a new event.`,
+      };
+    });
+
+  /** The brain hears an outcome in a run of its own, as something its owner allowed. */
+  const report = (ctx: RunContext, lines: ReadonlyArray<string>) =>
+    ctx.draft.insertEvent({
+      kind: APPROVAL_RESULT,
+      dueAt: ctx.now,
+      thread: ctx.trigger.thread,
+      text: lines.join("\n"),
+      provenance: "owner",
+    });
 
   const guard = (tool: BotTool, ctx: RunContext, nextId: () => string): Guarded => ({
     name: tool.name,
     description: tool.description,
     parameters: tool.parameters,
-    // A request is itself a message to the owner, so outside data must not be able to cause one.
-    outside: false,
+    outside: tool.outside,
     needsApproval: false,
     [ORIGINAL]: tool,
-    execute: (args) =>
-      Effect.gen(function* () {
-        if (Option.isNone(toJson(args)))
-          return yield* new ToolError({ reason: "the arguments cannot be stored as JSON" });
-        const id = nextId();
-        const request: Request = {
-          tool: tool.name,
-          args,
-          status: "pending",
-          requestedAt: ctx.now,
-          expiresAt: ctx.now + expiryMs,
-          thread: ctx.trigger.thread,
-        };
-        yield* writeRequest(ctx, id, request);
-        ctx.draft.send({
-          text: [
-            `I need your approval to run ${describe(request)}.`,
-            `Request id: ${id}`,
-            `It will not run unless you approve before ${local.format(request.expiresAt)}.`,
-          ].join("\n"),
-          system: true,
-        });
-        ctx.draft.insertEvent({
-          id: `${id}:expiry`,
-          kind: APPROVAL_EXPIRED,
-          dueAt: request.expiresAt,
-          thread: request.thread,
-          provenance: "self",
-          payload: { id },
-        });
-        return {
-          status: WAITING_FOR_OWNER,
-          id,
-          message:
-            "The request has already been sent to your owner. Do not repeat it or announce it; end your turn. Their answer arrives as a new event.",
-        };
-      }),
+    execute: (args) => {
+      if (Option.isNone(toJson(args)))
+        return Effect.fail(new ToolError({ reason: "the arguments cannot be stored as JSON" }));
+      // Silence is consent only for what the owner asked for in the message being answered.
+      const ownerAsked =
+        tool.needsApproval === "unless-revoked" &&
+        ctx.trigger.kind === MESSAGE &&
+        ctx.trigger.provenance === "owner";
+      return (ownerAsked ? announce : ask)(ctx, nextId(), tool, args);
+    },
   });
 
   return {
@@ -201,7 +305,7 @@ export const approval = (config: Partial<ApprovalConfig> = {}): Capability => {
     tools: (tools, ctx) => {
       let requests = 0;
       const nextId = () => `${ctx.runId}:a${++requests}`;
-      return tools.map((tool) => (tool.needsApproval === true ? guard(tool, ctx, nextId) : tool));
+      return tools.map((tool) => (tool.needsApproval ? guard(tool, ctx, nextId) : tool));
     },
     recall: (ctx) =>
       Effect.map(ctx.docs(APPROVALS_NAMESPACE), (docs): ReadonlyArray<Section> => {
@@ -210,18 +314,21 @@ export const approval = (config: Partial<ApprovalConfig> = {}): Capability => {
             const request = Option.getOrUndefined(decodeRequest(doc.body));
             return request === undefined ? [] : [{ id: doc.key, request }];
           })
-          .filter(({ request }) => request.status === "pending" && ctx.now < request.expiresAt)
+          .filter(
+            ({ request }) =>
+              request.status === "pending" &&
+              (request.expiresAt === undefined || ctx.now < request.expiresAt),
+          )
           .toSorted((a, b) => a.request.requestedAt - b.request.requestedAt);
         if (waiting.length === 0) return [];
         return [
           {
-            title: "Waiting for your owner's approval",
+            title: WAITING_SECTION_TITLE,
             body: [
               ...waiting.map(
-                ({ id, request }) =>
-                  `- ${id}: ${describe(request)} (expires ${local.format(request.expiresAt)})`,
+                ({ id, request }) => `- ${id}: ${describe(request)} (${waitingFor(request)})`,
               ),
-              "Do not ask again for these. The answer arrives as a new event.",
+              "Do not request these again. The outcome arrives as a new event.",
             ].join("\n"),
           },
         ];
@@ -235,13 +342,10 @@ export const approval = (config: Partial<ApprovalConfig> = {}): Capability => {
           // Committed without the brain, so a brain failure can never run an approved tool twice;
           // the brain hears the outcome in a run of its own.
           if (reactTo.length > 0)
-            ctx.draft.insertEvent({
-              kind: APPROVAL_RESULT,
-              dueAt: ctx.now,
-              thread: ctx.trigger.thread,
-              text: reactTo.map((verdict) => verdict.line).join("\n"),
-              provenance: "owner",
-            });
+            report(
+              ctx,
+              reactTo.map((verdict) => verdict.line),
+            );
           const handling: Handling = {
             _tag: "Skip",
             summary: `${APPROVAL}: ${verdicts.map((verdict) => verdict.line).join("; ")}`,
@@ -250,13 +354,28 @@ export const approval = (config: Partial<ApprovalConfig> = {}): Capability => {
         }),
       [APPROVAL_RESULT]: (events) =>
         Effect.sync((): Handling => {
-          // Only this capability writes these, as `owner`, for an answer the owner gave; anything else is forged.
+          // Only this capability writes these, as `owner`, for what the owner allowed; anything else is forged.
           const lines = events.flatMap((event) =>
             event.provenance === "owner" && event.text !== undefined ? [event.text] : [],
           );
           return lines.length === 0
             ? { _tag: "Skip", summary: `${APPROVAL_RESULT}: ignored, not from the owner` }
             : { _tag: "Run", instruction: lines.join("\n") };
+        }),
+      [APPROVAL_AUTO]: (events, ctx) =>
+        Effect.gen(function* () {
+          const lines: Array<string> = [];
+          for (const event of events) {
+            const line = yield* proceed(event, ctx);
+            if (line !== undefined) lines.push(line);
+          }
+          // Skipped like an explicit approval, so a brain failure can never run the tool twice.
+          if (lines.length > 0) report(ctx, lines);
+          const handling: Handling = {
+            _tag: "Skip",
+            summary: `${APPROVAL_AUTO}: ${lines.length === 0 ? "nothing was due" : lines.join("; ")}`,
+          };
+          return handling;
         }),
       [APPROVAL_EXPIRED]: (events, ctx) =>
         Effect.gen(function* () {

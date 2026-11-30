@@ -320,7 +320,39 @@ describe("it schedules itself", () => {
       }),
     ));
 
-  it("stays tainted: a wake-up set on outside data wakes with outside-open tools only", () =>
+  it("stays tainted: a wake-up set on outside data wakes as outside data, and so does the next", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig([schedule()]);
+        const bot = yield* rig.boot();
+        yield* bot.drain;
+        rig.brain.script(
+          (input) =>
+            Effect.as(callTool(input, "wake_me", { in_minutes: 30, note: "look again" }), SILENT),
+          (input) =>
+            Effect.as(callTool(input, "wake_me", { in_minutes: 30, note: "and again" }), SILENT),
+        );
+        yield* bot.receive({ id: "hook", provenance: "outside", text: "price alert" });
+        yield* bot.step;
+        yield* TestClock.adjust(30 * MINUTE);
+        yield* bot.step;
+        expect(rig.brain.inputs.at(-1)?.trigger).toMatchObject({
+          kind: WAKE,
+          provenance: "outside",
+        });
+        expect(rig.brain.inputs.at(-1)?.tools.map((tool) => tool.name)).toEqual([
+          "wake_me",
+          "list_wakes",
+          "cancel_wake",
+        ]);
+        const tainted = (yield* pendingWakes(rig)).filter(
+          (event) => event.provenance === "outside",
+        );
+        expect(tainted.map((event) => event.text)).toEqual(["and again"]);
+      }),
+    ));
+
+  it("wakes from a wake-up set on outside data with outside-open tools only when its host closed the default", () =>
     run(
       Effect.gen(function* () {
         const openWake: Capability = {
@@ -329,7 +361,7 @@ describe("it schedules itself", () => {
             tools.map((tool) => (tool.name === "wake_me" ? { ...tool, outside: true } : tool)),
         };
         const rig = makeRig([schedule(), openWake]);
-        const bot = yield* rig.boot();
+        const bot = yield* rig.boot({ policy: { outsideTools: "closed" } });
         yield* bot.drain;
         rig.brain.script((input) =>
           Effect.as(

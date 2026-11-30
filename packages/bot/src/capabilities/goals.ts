@@ -35,8 +35,9 @@ export const setGoals = (text: string, id: string = crypto.randomUUID()): Inboun
 
 /**
  * Its goals are not its own: it reads them in every picture and can only propose a change.
- * `propose_goals` needs approval, so list the approval capability after this one to let the
- * owner confirm proposals; without it the brain has no way to change its goals at all.
+ * `propose_goals` needs approval, so list the approval capability after this one: a proposal the
+ * owner asked for takes effect unless they revoke it, any other needs their yes. Without it the
+ * brain has no way to change its goals at all.
  */
 export const goals = (config: Partial<GoalsConfig> = {}): Capability => {
   const { maxChars } = { ...DEFAULT_GOALS_CONFIG, ...config };
@@ -56,7 +57,7 @@ export const goals = (config: Partial<GoalsConfig> = {}): Capability => {
       {
         name: PROPOSE_GOALS,
         description:
-          "Propose new goals for yourself. The text replaces the current goals, and only once your owner confirms it.",
+          "Use it when your owner asks to change what they want from you. The text replaces the current goals in full. If they asked in the message you are answering, it takes effect after the notice period unless they object; otherwise they must approve it.",
         parameters: {
           type: "object",
           properties: {
@@ -65,7 +66,7 @@ export const goals = (config: Partial<GoalsConfig> = {}): Capability => {
           required: ["text"],
           additionalProperties: false,
         },
-        needsApproval: true,
+        needsApproval: "unless-revoked",
         execute: (args) =>
           Effect.gen(function* () {
             const proposal = decodeProposal(args);
@@ -74,7 +75,7 @@ export const goals = (config: Partial<GoalsConfig> = {}): Capability => {
             const text = proposal.value.text.trim();
             if (text === "") return yield* new ToolError({ reason: "goals cannot be empty" });
             if (text.length > maxChars) return yield* new ToolError({ reason: tooLong });
-            // Needing approval, this only ever runs on the owner's yes: the goals are theirs.
+            // Guarded, this only runs on the owner's yes or on their own unrevoked ask: the goals are theirs.
             yield* ctx.draft.putDoc(GOALS_NAMESPACE, GOALS_KEY, text, "owner");
             return { status: "goals updated" };
           }),

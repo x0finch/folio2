@@ -379,9 +379,11 @@ export const makeBotWith =
             instruction: handling.instruction + lateNote(lateByMs),
           };
           const emit = (part: BrainPart) => signal({ _tag: "Part", runId, part });
+          const offeredToOutside = (tool: BotTool): boolean =>
+            policy.outsideTools === "closed" ? tool.outside === true : tool.outside !== false;
           const usable = (handling.tools === "none" ? [] : tools)
-            .filter((tool) => tool.needsApproval !== true)
-            .filter((tool) => first.provenance !== "outside" || tool.outside === true)
+            .filter((tool) => !tool.needsApproval)
+            .filter((tool) => first.provenance !== "outside" || offeredToOutside(tool))
             .map(
               (tool): BotTool => ({
                 ...tool,
