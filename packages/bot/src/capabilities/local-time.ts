@@ -18,6 +18,8 @@ export interface LocalMoment {
 export interface LocalTime {
   readonly timeZone: string;
   readonly at: (epochMs: number) => LocalMoment;
+  /** One spelling for every time the brain or the owner reads: `Wed 2 Dec 2026, 02:00 (Asia/Shanghai)`. */
+  readonly format: (epochMs: number) => string;
   readonly dateKey: (epochMs: number) => string;
   readonly minutesOfDay: (epochMs: number) => number;
   /** Always positive. Off by the shift on a day the zone changes its clocks. */
@@ -53,11 +55,23 @@ export const makeLocalTime = (timeZone: string): LocalTime => {
     weekday: "long",
   });
 
-  const parts = (epochMs: number) => {
+  const readable = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    weekday: "short",
+  });
+
+  const partsOf = (formatter: Intl.DateTimeFormat, epochMs: number) => {
     const found: Partial<Record<Intl.DateTimeFormatPartTypes, string>> = {};
-    for (const part of format.formatToParts(new Date(epochMs))) found[part.type] = part.value;
+    for (const part of formatter.formatToParts(new Date(epochMs))) found[part.type] = part.value;
     return found;
   };
+  const parts = (epochMs: number) => partsOf(format, epochMs);
 
   const at = (epochMs: number): LocalMoment => {
     const { year, month, day, hour, minute, weekday } = parts(epochMs);
@@ -80,6 +94,10 @@ export const makeLocalTime = (timeZone: string): LocalTime => {
   return {
     timeZone,
     at,
+    format: (epochMs) => {
+      const { weekday, day, month, year, hour, minute } = partsOf(readable, epochMs);
+      return `${weekday} ${day} ${month} ${year}, ${hour}:${minute} (${timeZone})`;
+    },
     dateKey: (epochMs) => at(epochMs).date,
     minutesOfDay: (epochMs) => at(epochMs).minutesOfDay,
     msUntilNextMidnight: (epochMs) => MS_PER_DAY - msSinceMidnight(epochMs),

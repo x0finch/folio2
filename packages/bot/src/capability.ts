@@ -41,12 +41,16 @@ export interface NewMessage {
   readonly to?: string | undefined;
   readonly thread?: string | undefined;
   readonly reply?: boolean | undefined;
+  readonly system?: boolean | undefined;
+  readonly urgent?: boolean | undefined;
+  readonly provenance?: Provenance | undefined;
 }
 
 /**
  * A run's pending writes. Reads see them, so a tool can read back what an earlier tool wrote,
  * but nothing reaches the store until the run succeeds: a failed run leaves no trace to repeat.
- * Whatever is written here inherits the provenance of the event that started the run.
+ * Whatever is written here is the bot's own (`self`) unless the run was started by outside data,
+ * which taints everything it writes; only a write the owner made directly names `owner`.
  */
 export interface Draft {
   readonly changes: () => ReadonlyArray<Change>;
@@ -55,6 +59,7 @@ export interface Draft {
     namespace: string,
     key: string,
     body: string,
+    provenance?: Provenance,
   ) => Effect.Effect<BotDoc, StoreError>;
   readonly deleteDoc: (namespace: string, key: string) => void;
   readonly insertEvent: (event: NewEvent) => BotEvent;

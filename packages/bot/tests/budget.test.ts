@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 import { describe, expect, it } from "vitest";
-import { type Usage, WAKE } from "../src";
+import { type Capability, type Usage, WAKE } from "../src";
 import { budget } from "../src/capabilities/budget";
 import { callTool, SILENT, say } from "../src/testing";
 import { HOUR, makeRig, OWNER, run } from "./rig";
@@ -136,12 +136,40 @@ describe("it lives within a daily budget the system enforces", () => {
         const bot = yield* rig.boot();
         rig.brain.script(say("", "", spend(300)));
         yield* bot.drain;
+        expect(rig.brain.inputs.at(-1)?.picture).toContainEqual({
+          title: "Your token budget",
+          body: "Spent 0 of 1000 tokens today; it resets at midnight UTC.",
+        });
         yield* bot.receive({ id: "m1", provenance: "owner", text: "hi" });
         yield* bot.drain;
         expect(rig.brain.inputs.at(-1)?.picture).toContainEqual({
           title: "Your token budget",
-          body: "Spent 300 of 1000 tokens today; it resets at midnight UTC.",
+          body: "Spent 300 of 1000 tokens today; it resets at midnight UTC. Your last run cost 300 tokens.",
         });
+      }),
+    ));
+
+  it("knows what its last run cost, looking past runs that never reached the brain", () =>
+    run(
+      Effect.gen(function* () {
+        const quiet: Capability = {
+          name: "quiet",
+          handle: { noop: () => Effect.succeed({ _tag: "Skip" }) },
+        };
+        const rig = makeRig([budget({ dailyTokens: 100_000 }), quiet]);
+        const bot = yield* rig.boot();
+        rig.brain.script(say("", "", spend(300)), say("", "", spend(6_200)));
+        yield* bot.drain;
+        yield* bot.receive({ id: "m1", provenance: "owner", text: "hi" });
+        yield* bot.drain;
+        yield* bot.receive({ id: "n1", kind: "noop", provenance: "self" });
+        yield* bot.receive({ id: "m2", provenance: "owner", text: "and now?" });
+        yield* bot.drain;
+        const body = rig.brain.inputs
+          .at(-1)
+          ?.picture.find((section) => section.title === "Your token budget")?.body;
+        expect(body).toContain("Spent 6500 of 100000 tokens today");
+        expect(body).toContain("Your last run cost 6,200 tokens.");
       }),
     ));
 

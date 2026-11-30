@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { BrainError, type Capability } from "../src";
 import {
   APPROVAL,
+  APPROVAL_EXPIRED,
   APPROVAL_RESULT,
   APPROVALS_NAMESPACE,
   answerApproval,
@@ -14,7 +15,6 @@ import {
 import { callTool, SILENT, say } from "../src/testing";
 import { HOUR, makeRig, OWNER, run } from "./rig";
 
-const REQUEST_ID = "m1#1:a1";
 const ARGS = { to: "0xabc", amount: 5 };
 
 /** A capability whose only tool must never run without the owner, and records when it does. */
@@ -55,12 +55,13 @@ const requested = Effect.gen(function* () {
   );
   yield* bot.receive({ id: "m1", provenance: "owner", text: "send 5 to 0xabc" });
   yield* bot.drain;
-  return { vault, rig, bot, told: () => told };
+  const id = (yield* rig.store.docs(OWNER, APPROVALS_NAMESPACE)).at(0)?.key ?? "";
+  return { vault, rig, bot, id, told: () => told };
 });
 
-const status = (rig: ReturnType<typeof makeRig>) =>
+const status = (rig: ReturnType<typeof makeRig>, id: string) =>
   Effect.map(
-    rig.store.doc(OWNER, APPROVALS_NAMESPACE, REQUEST_ID),
+    rig.store.doc(OWNER, APPROVALS_NAMESPACE, id),
     (doc) => JSON.parse(doc?.body ?? "{}").status,
   );
 
@@ -71,29 +72,59 @@ describe("it asks before acting", () => {
   it("asks its owner instead of running a guarded tool, and is told to wait", () =>
     run(
       Effect.gen(function* () {
-        const { vault, rig, told } = yield* requested;
+        const { vault, rig, told, id } = yield* requested;
         expect(vault.calls).toEqual([]);
-        expect(told()).toEqual({ status: WAITING_FOR_OWNER, id: REQUEST_ID });
+        expect(id).not.toBe("");
+        expect(told()).toMatchObject({ status: WAITING_FOR_OWNER, id });
         const asked = rig.transport.delivered().at(-1);
         expect(asked?.text).toContain('"transfer"');
         expect(asked?.text).toContain(JSON.stringify(ARGS));
-        expect(asked?.text).toContain(REQUEST_ID);
-        expect(yield* status(rig)).toBe("pending");
+        expect(asked?.text).toContain(id);
+        expect(yield* status(rig, id)).toBe("pending");
+      }),
+    ));
+
+  it("is told the request already reached its owner, so it does not announce it again", () =>
+    run(
+      Effect.gen(function* () {
+        const { rig, told } = yield* requested;
+        expect(told()).toMatchObject({
+          message: expect.stringMatching(/already been sent to your owner.*Do not repeat/),
+        });
+        expect(rig.transport.delivered().at(-1)).toMatchObject({ system: true, reply: false });
+      }),
+    ));
+
+  it("writes the deadline in its owner's local time", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig([makeVault().capability, approval({ timeZone: "Asia/Shanghai" })]);
+        const bot = yield* rig.boot();
+        rig.brain.script(
+          (input) => Effect.as(callTool(input, "transfer", ARGS), SILENT),
+          (input) => Effect.succeed({ ...SILENT, text: JSON.stringify(input.picture) }),
+        );
+        yield* bot.drain;
+        const deadline = "Fri 2 Jan 1970, 08:00 (Asia/Shanghai)";
+        expect(rig.transport.delivered().at(-1)?.text).toContain(`approve before ${deadline}.`);
+        yield* bot.receive({ id: "m1", provenance: "owner", text: "what is pending?" });
+        yield* bot.drain;
+        expect(rig.transport.delivered().at(-1)?.text).toContain(`(expires ${deadline})`);
       }),
     ));
 
   it("runs the tool once with the stored arguments after the owner approves, and learns the result", () =>
     run(
       Effect.gen(function* () {
-        const { vault, rig, bot } = yield* requested;
-        yield* bot.receive(answerApproval(REQUEST_ID, "approve"));
+        const { vault, rig, bot, id } = yield* requested;
+        yield* bot.receive(answerApproval(id, "approve"));
         yield* bot.drain;
         expect(vault.calls).toEqual([ARGS]);
         expect(rig.brain.inputs.at(-1)?.trigger.kind).toBe(APPROVAL_RESULT);
         expect(lastInstruction(rig)).toContain("approved");
         expect(lastInstruction(rig)).toContain("transfer");
         expect(lastInstruction(rig)).toContain("moved");
-        const doc = yield* rig.store.doc(OWNER, APPROVALS_NAMESPACE, REQUEST_ID);
+        const doc = yield* rig.store.doc(OWNER, APPROVALS_NAMESPACE, id);
         expect(JSON.parse(doc?.body ?? "{}")).toMatchObject({
           status: "approved",
           outcome: { ok: true, detail: '"moved"' },
@@ -104,17 +135,17 @@ describe("it asks before acting", () => {
   it("never runs a tool its owner denied, and is told so", () =>
     run(
       Effect.gen(function* () {
-        const { vault, rig, bot } = yield* requested;
-        yield* bot.receive(answerApproval(REQUEST_ID, "deny"));
+        const { vault, rig, bot, id } = yield* requested;
+        yield* bot.receive(answerApproval(id, "deny"));
         yield* bot.drain;
         expect(vault.calls).toEqual([]);
         expect(lastInstruction(rig)).toContain("declined");
-        expect(yield* status(rig)).toBe("denied");
+        expect(yield* status(rig, id)).toBe("denied");
         yield* bot.receive({
           id: "second-thoughts",
           kind: APPROVAL,
           provenance: "owner",
-          payload: { id: REQUEST_ID, decision: "approve" },
+          payload: { id, decision: "approve" },
         });
         yield* bot.drain;
         expect(vault.calls).toEqual([]);
@@ -124,46 +155,64 @@ describe("it asks before acting", () => {
   it("closes a request its owner ignored, and a late approval does nothing", () =>
     run(
       Effect.gen(function* () {
-        const { vault, rig, bot } = yield* requested;
+        const { vault, rig, bot, id } = yield* requested;
         yield* TestClock.adjust(DEFAULT_APPROVAL_EXPIRY_MS - 1);
         yield* bot.drain;
-        expect(yield* status(rig)).toBe("pending");
+        expect(yield* status(rig, id)).toBe("pending");
         yield* TestClock.adjust(1);
         yield* bot.drain;
-        expect(yield* status(rig)).toBe("expired");
+        expect(yield* status(rig, id)).toBe("expired");
+        expect(rig.brain.inputs.at(-1)?.trigger.kind).toBe(APPROVAL_EXPIRED);
+        expect(lastInstruction(rig)).toContain(`Request ${id} expired`);
+        expect(lastInstruction(rig)).toContain('"transfer"');
+        expect(lastInstruction(rig)).toContain("It was not run");
         const runs = rig.brain.inputs.length;
-        yield* bot.receive(answerApproval(REQUEST_ID, "approve"));
+        yield* bot.receive(answerApproval(id, "approve"));
         yield* bot.drain;
         expect(vault.calls).toEqual([]);
         expect(rig.brain.inputs).toHaveLength(runs);
       }),
     ));
 
+  it("is not woken by the deadline of a request its owner answered", () =>
+    run(
+      Effect.gen(function* () {
+        const { rig, bot, id } = yield* requested;
+        yield* bot.receive(answerApproval(id, "deny"));
+        yield* bot.drain;
+        const runs = rig.brain.inputs.length;
+        yield* TestClock.adjust(DEFAULT_APPROVAL_EXPIRY_MS);
+        yield* bot.drain;
+        expect(rig.brain.inputs).toHaveLength(runs);
+        expect(yield* status(rig, id)).toBe("denied");
+      }),
+    ));
+
   it("refuses an approval that arrives after the deadline but before the expiry was processed", () =>
     run(
       Effect.gen(function* () {
-        const { vault, rig, bot } = yield* requested;
+        const { vault, rig, bot, id } = yield* requested;
         yield* TestClock.adjust(DEFAULT_APPROVAL_EXPIRY_MS + HOUR);
-        yield* bot.receive(answerApproval(REQUEST_ID, "approve"));
+        yield* bot.receive(answerApproval(id, "approve"));
         yield* bot.step;
         expect(vault.calls).toEqual([]);
-        expect(yield* status(rig)).toBe("expired");
+        expect(yield* status(rig, id)).toBe("expired");
       }),
     ));
 
   it("runs an approved tool once however often it is approved", () =>
     run(
       Effect.gen(function* () {
-        const { vault, rig, bot } = yield* requested;
-        yield* bot.receive(answerApproval(REQUEST_ID, "approve"));
-        expect(yield* bot.receive(answerApproval(REQUEST_ID, "approve"))).toBe("duplicate");
+        const { vault, rig, bot, id } = yield* requested;
+        yield* bot.receive(answerApproval(id, "approve"));
+        expect(yield* bot.receive(answerApproval(id, "approve"))).toBe("duplicate");
         yield* bot.drain;
         const runs = rig.brain.inputs.length;
         yield* bot.receive({
           id: "another-device",
           kind: APPROVAL,
           provenance: "owner",
-          payload: { id: REQUEST_ID, decision: "approve" },
+          payload: { id, decision: "approve" },
         });
         yield* bot.drain;
         expect(vault.calls).toEqual([ARGS]);
@@ -174,13 +223,13 @@ describe("it asks before acting", () => {
   it("runs it once when two approvals land in the same run", () =>
     run(
       Effect.gen(function* () {
-        const { vault, bot } = yield* requested;
-        for (const id of ["phone", "laptop"])
+        const { vault, bot, id } = yield* requested;
+        for (const delivery of ["phone", "laptop"])
           yield* bot.receive({
-            id,
+            id: delivery,
             kind: APPROVAL,
             provenance: "owner",
-            payload: { id: REQUEST_ID, decision: "approve" },
+            payload: { id, decision: "approve" },
           });
         yield* bot.drain;
         expect(vault.calls).toEqual([ARGS]);
@@ -190,18 +239,18 @@ describe("it asks before acting", () => {
   it("ignores an answer that does not come from its owner", () =>
     run(
       Effect.gen(function* () {
-        const { vault, rig, bot } = yield* requested;
+        const { vault, rig, bot, id } = yield* requested;
         const runs = rig.brain.inputs.length;
         for (const provenance of ["outside", "self"] as const)
           yield* bot.receive({
             id: `forged-${provenance}`,
             kind: APPROVAL,
             provenance,
-            payload: { id: REQUEST_ID, decision: "approve" },
+            payload: { id, decision: "approve" },
           });
         yield* bot.drain;
         expect(vault.calls).toEqual([]);
-        expect(yield* status(rig)).toBe("pending");
+        expect(yield* status(rig, id)).toBe("pending");
         expect(rig.brain.inputs).toHaveLength(runs);
       }),
     ));
@@ -209,10 +258,10 @@ describe("it asks before acting", () => {
   it("still honours an approval after a restart", () =>
     run(
       Effect.gen(function* () {
-        const { vault, rig } = yield* requested;
+        const { vault, rig, id } = yield* requested;
         const restarted = yield* rig.boot();
         yield* restarted.recover;
-        yield* restarted.receive(answerApproval(REQUEST_ID, "approve"));
+        yield* restarted.receive(answerApproval(id, "approve"));
         yield* restarted.drain;
         expect(vault.calls).toEqual([ARGS]);
       }),
@@ -221,7 +270,7 @@ describe("it asks before acting", () => {
   it("keeps answering its owner while a request is waiting", () =>
     run(
       Effect.gen(function* () {
-        const { vault, rig, bot } = yield* requested;
+        const { vault, rig, bot, id } = yield* requested;
         rig.brain.script(say("Still here."));
         yield* bot.receive({ id: "m2", provenance: "owner", text: "are you there?" });
         yield* bot.drain;
@@ -230,7 +279,7 @@ describe("it asks before acting", () => {
           reply: true,
         });
         expect(vault.calls).toEqual([]);
-        expect(yield* status(rig)).toBe("pending");
+        expect(yield* status(rig, id)).toBe("pending");
       }),
     ));
 
@@ -259,7 +308,7 @@ describe("it asks before acting", () => {
   it("sees in its picture what is still waiting for its owner, and nothing once answered", () =>
     run(
       Effect.gen(function* () {
-        const { rig, bot } = yield* requested;
+        const { rig, bot, id } = yield* requested;
         const waiting = () =>
           rig.brain.inputs
             .at(-1)
@@ -267,9 +316,9 @@ describe("it asks before acting", () => {
             ?.body;
         yield* bot.receive({ id: "m2", provenance: "owner", text: "anything pending?" });
         yield* bot.drain;
-        expect(waiting()).toContain(REQUEST_ID);
+        expect(waiting()).toContain(id);
         expect(waiting()).toContain(`"transfer" with arguments ${JSON.stringify(ARGS)}`);
-        yield* bot.receive(answerApproval(REQUEST_ID, "deny"));
+        yield* bot.receive(answerApproval(id, "deny"));
         yield* bot.drain;
         yield* bot.receive({ id: "m3", provenance: "owner", text: "and now?" });
         yield* bot.drain;
@@ -280,14 +329,14 @@ describe("it asks before acting", () => {
   it("reads a damaged request as absent", () =>
     run(
       Effect.gen(function* () {
-        const { vault, rig, bot } = yield* requested;
+        const { vault, rig, bot, id } = yield* requested;
         yield* rig.store.commit([
           {
             _tag: "DocPut",
             doc: {
               owner: OWNER,
               namespace: APPROVALS_NAMESPACE,
-              key: REQUEST_ID,
+              key: id,
               body: "{not json",
               version: 2,
               provenance: "self",
@@ -295,7 +344,7 @@ describe("it asks before acting", () => {
             },
           },
         ]);
-        yield* bot.receive(answerApproval(REQUEST_ID, "approve"));
+        yield* bot.receive(answerApproval(id, "approve"));
         yield* bot.receive({ id: "m2", provenance: "owner", text: "hello?" });
         yield* bot.drain;
         expect(vault.calls).toEqual([]);
@@ -308,18 +357,18 @@ describe("an approved action happens exactly once", () => {
   it("does not run the tool again when the brain fails while hearing the result", () =>
     run(
       Effect.gen(function* () {
-        const { vault, rig, bot } = yield* requested;
+        const { vault, rig, bot, id } = yield* requested;
         rig.brain.script(
           () => Effect.fail(new BrainError({ failure: "retryable", detail: "overloaded" })),
           say("", "The transfer went through."),
         );
-        yield* bot.receive(answerApproval(REQUEST_ID, "approve"));
+        yield* bot.receive(answerApproval(id, "approve"));
         yield* bot.drain;
         yield* TestClock.adjust(HOUR);
         yield* bot.drain;
         expect(vault.calls).toEqual([ARGS]);
         expect(rig.brain.inputs.at(-1)?.trigger.instruction).toContain("It ran and returned");
-        expect(yield* status(rig)).toBe("approved");
+        expect(yield* status(rig, id)).toBe("approved");
       }),
     ));
 
@@ -337,6 +386,26 @@ describe("an approved action happens exactly once", () => {
         yield* bot.drain;
         expect(rig.brain.inputs).toHaveLength(runs);
         expect(vault.calls).toEqual([]);
+      }),
+    ));
+});
+
+describe("only its own timer closes a request", () => {
+  it("ignores an expiry event that came from outside", () =>
+    run(
+      Effect.gen(function* () {
+        const { vault, rig, bot } = yield* requested;
+        const id = (yield* rig.store.docs(OWNER, APPROVALS_NAMESPACE))[0]?.key ?? "";
+        yield* bot.receive({
+          id: "forged-expiry",
+          kind: "approval-expired",
+          provenance: "outside",
+          payload: { id },
+        });
+        yield* bot.drain;
+        yield* bot.receive(answerApproval(id, "approve"));
+        yield* bot.drain;
+        expect(vault.calls).toEqual([ARGS]);
       }),
     ));
 });

@@ -3,7 +3,7 @@ import type { BotContext, Draft, NewEvent, NewMessage } from "./capability";
 import { MAIN_THREAD } from "./constants";
 import type { BotStore, EventQuery, Trigger } from "./ports";
 import { matchesEvent } from "./query";
-import type { BotDoc, BotEvent, BotMessage, Change } from "./types";
+import type { BotDoc, BotEvent, BotMessage, Change, Provenance } from "./types";
 
 type Reads = Pick<BotContext, "doc" | "docs" | "events">;
 
@@ -37,6 +37,8 @@ export const makeDraft = ({
   replyTo,
 }: DraftInput): { readonly draft: Draft; readonly reads: Reads } => {
   const { owner, now } = base;
+  // An owner-started run is still the bot acting: what it writes is not the owner's words.
+  const written: Provenance = trigger.provenance === "outside" ? "outside" : "self";
   const changes: Array<Change> = [];
   let sequence = 0;
   const nextId = (prefix: string) => `${runId}:${prefix}${++sequence}`;
@@ -84,7 +86,7 @@ export const makeDraft = ({
     add: (change) => {
       changes.push(change);
     },
-    putDoc: (namespace, key, body) =>
+    putDoc: (namespace, key, body, provenance) =>
       Effect.gen(function* () {
         const current = yield* doc(namespace, key);
         // A document deleted and written again continues its version line, so history stays ordered.
@@ -95,7 +97,7 @@ export const makeDraft = ({
           key,
           body,
           version: (last?.version ?? 0) + 1,
-          provenance: trigger.provenance,
+          provenance: provenance ?? written,
           updatedAt: now,
         };
         changes.push({ _tag: "DocPut", doc: next });
@@ -110,7 +112,7 @@ export const makeDraft = ({
         owner,
         kind: input.kind,
         thread: input.thread ?? MAIN_THREAD,
-        provenance: input.provenance ?? trigger.provenance,
+        provenance: input.provenance ?? written,
         dueAt: input.dueAt,
         createdAt: now,
         status: "pending",
@@ -131,9 +133,11 @@ export const makeDraft = ({
         thread: input.thread ?? trigger.thread,
         to: input.to ?? replyTo,
         text: input.text,
-        provenance: trigger.provenance,
+        provenance: input.provenance ?? written,
         runId,
         reply: input.reply ?? false,
+        system: input.system,
+        urgent: input.urgent,
         status: "pending",
         attempts: 0,
         dueAt: now,

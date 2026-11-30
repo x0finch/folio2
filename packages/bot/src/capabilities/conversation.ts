@@ -3,39 +3,53 @@ import type { BotContext, Capability } from "../capability";
 import { type StoreError, ToolError } from "../ports";
 import { relativeTime } from "../timeline";
 import { MESSAGE, type Section } from "../types";
+import { makeLocalTime } from "./local-time";
 
 export const NOTIFY = "notify";
 export const SEARCH_CONVERSATION = "search_conversation";
 
 export const DEFAULT_TAIL_CHARS = 4_000;
 export const DEFAULT_MAX_RESULTS = 10;
+export const DEFAULT_CONVERSATION_TIME_ZONE = "UTC";
 
 export interface ConversationConfig {
   /** How much of the current thread every run starts with. */
   readonly tailChars: number;
   /** How many matches one search returns. */
   readonly maxResults: number;
+  /** IANA zone the times shown to the brain are written in. */
+  readonly timeZone: string;
 }
 
 export const DEFAULT_CONVERSATION_CONFIG: ConversationConfig = {
   tailChars: DEFAULT_TAIL_CHARS,
   maxResults: DEFAULT_MAX_RESULTS,
+  timeZone: DEFAULT_CONVERSATION_TIME_ZONE,
 };
 
 const SNIPPET_CHARS = 200;
 
-const NotifyArgs = Schema.Struct({ text: Schema.String, to: Schema.optional(Schema.String) });
+const NotifyArgs = Schema.Struct({
+  text: Schema.String,
+  to: Schema.optional(Schema.String),
+  urgent: Schema.optional(Schema.Boolean),
+});
 const SearchArgs = Schema.Struct({ query: Schema.String });
 const decodeNotify = Schema.decodeUnknownOption(NotifyArgs);
 const decodeSearch = Schema.decodeUnknownOption(SearchArgs);
 
 interface Utterance {
-  readonly id: string;
   readonly who: "owner" | "you";
   readonly at: number;
   readonly thread: string;
   readonly text: string;
+  /** False for an owner letter no run has finished with yet. */
+  readonly handled: boolean;
 }
+
+const QUEUED =
+  "It will be delivered when this run ends, or at the end of quiet hours if it is night.";
+const QUEUED_URGENT = "It will be delivered when this run ends, even during quiet hours.";
 
 /**
  * What was actually said, oldest first. Only the owner's letters are quoted: outside data must
@@ -51,11 +65,11 @@ const exchange = (
         event.provenance === "owner" && event.status !== "cancelled" && event.text
           ? [
               {
-                id: event.id,
                 who: "owner",
                 at: event.createdAt,
                 thread: event.thread,
                 text: event.text,
+                handled: event.status === "done",
               },
             ]
           : [],
@@ -65,11 +79,11 @@ const exchange = (
         message.status === "sent" || message.status === "pending"
           ? [
               {
-                id: message.id,
                 who: "you",
                 at: message.createdAt,
                 thread: message.thread,
                 text: message.text,
+                handled: true,
               },
             ]
           : [],
@@ -91,15 +105,17 @@ const snippet = (text: string, at: number): string => {
  * kernel's timeline holds the bot's summaries; this holds the text itself.
  */
 export const conversation = (config: Partial<ConversationConfig> = {}): Capability => {
-  const { tailChars, maxResults } = { ...DEFAULT_CONVERSATION_CONFIG, ...config };
+  const { tailChars, maxResults, timeZone } = { ...DEFAULT_CONVERSATION_CONFIG, ...config };
+  const local = makeLocalTime(timeZone);
 
   return {
     name: "conversation",
     recall: (ctx) =>
       Effect.gen(function* () {
-        const answering = new Set(ctx.trigger.events.map((event) => event.id));
+        // A letter still waiting gets a run of its own; shown here it would be answered twice.
+        // That also leaves out the letters this run is answering: the trigger carries those.
         const said = (yield* exchange(ctx, ctx.trigger.thread)).filter(
-          (utterance) => !(utterance.who === "owner" && answering.has(utterance.id)),
+          (utterance) => utterance.handled,
         );
         const lines: Array<string> = [];
         let room = tailChars;
@@ -120,7 +136,7 @@ export const conversation = (config: Partial<ConversationConfig> = {}): Capabili
       {
         name: NOTIFY,
         description:
-          "Send your owner a message they did not ask for. Use it only when something is worth interrupting them.",
+          "Send your owner a message they did not ask for. Use it only when something is worth interrupting them. It is delivered when this run ends; at night it waits for the morning unless it is urgent.",
         parameters: {
           type: "object",
           properties: {
@@ -128,6 +144,11 @@ export const conversation = (config: Partial<ConversationConfig> = {}): Capabili
             to: {
               type: "string",
               description: "Destination; omit to use the usual one.",
+            },
+            urgent: {
+              type: "boolean",
+              description:
+                "Only for something your owner must act on before morning: it is delivered at once and wakes them.",
             },
           },
           required: ["text"],
@@ -137,11 +158,26 @@ export const conversation = (config: Partial<ConversationConfig> = {}): Capabili
           Effect.gen(function* () {
             const input = decodeNotify(args);
             if (Option.isNone(input))
-              return yield* new ToolError({ reason: "expected { text: string, to?: string }" });
+              return yield* new ToolError({
+                reason: "expected { text: string, to?: string, urgent?: boolean }",
+              });
             const text = input.value.text.trim();
             if (text === "") return yield* new ToolError({ reason: "text cannot be empty" });
-            const message = ctx.draft.send({ text, to: input.value.to });
-            return { status: "queued", id: message.id, to: message.to };
+            const repeated = ctx.draft
+              .changes()
+              .some((change) => change._tag === "MessagePut" && change.message.text === text);
+            if (repeated)
+              return yield* new ToolError({
+                reason:
+                  "this run has already queued a message with exactly this text; it will be delivered once, do not send it again",
+              });
+            const urgent = input.value.urgent === true;
+            const message = ctx.draft.send({ text, to: input.value.to, urgent });
+            return {
+              id: message.id,
+              to: message.to,
+              message: `Your owner has not seen this yet. ${urgent ? QUEUED_URGENT : QUEUED}`,
+            };
           }),
       },
       {
@@ -172,7 +208,7 @@ export const conversation = (config: Partial<ConversationConfig> = {}): Capabili
                   ? [
                       {
                         who: utterance.who,
-                        when: new Date(utterance.at).toISOString(),
+                        when: local.format(utterance.at),
                         thread: utterance.thread,
                         snippet: snippet(utterance.text, text.indexOf(first)),
                       },

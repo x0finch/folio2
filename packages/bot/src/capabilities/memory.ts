@@ -146,34 +146,6 @@ export const capsProblem = (
   return undefined;
 };
 
-/**
- * Writes a note document under a provenance chosen by the caller instead of the run's. Only for
- * putting back an earlier body, which must keep the label it had: an owner's restore of a note
- * that came from outside data does not make that data the owner's words.
- */
-export const putNoteDoc = (
-  ctx: RunContext,
-  name: string,
-  body: string,
-  provenance: Provenance,
-): Effect.Effect<void, StoreError> =>
-  Effect.gen(function* () {
-    const current = yield* ctx.doc(NOTES_NAMESPACE, name);
-    const last = current ?? (yield* ctx.docHistory(NOTES_NAMESPACE, name)).at(-1);
-    ctx.draft.add({
-      _tag: "DocPut",
-      doc: {
-        owner: ctx.owner,
-        namespace: NOTES_NAMESPACE,
-        key: name,
-        body,
-        version: (last?.version ?? 0) + 1,
-        provenance,
-        updatedAt: ctx.now,
-      },
-    });
-  });
-
 const RestorePayload = Schema.Struct({ name: Schema.String, version: Schema.Number });
 const decodeRestorePayload = Schema.decodeUnknownOption(RestorePayload);
 
@@ -406,7 +378,9 @@ const restoreOne = (event: BotEvent, ctx: RunContext): Effect.Effect<string, Sto
     );
     if (kept === undefined || parseNoteBody(kept.body) === undefined)
       return `note "${name}" has no readable version ${version}`;
-    yield* putNoteDoc(ctx, name, kept.body, kept.provenance);
+    // An earlier body keeps the label it had: restoring a note that came from outside data does
+    // not make that data the owner's words.
+    yield* ctx.draft.putDoc(NOTES_NAMESPACE, name, kept.body, kept.provenance);
     return `restored note "${name}" to version ${version}`;
   });
 

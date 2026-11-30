@@ -3,6 +3,7 @@ import type { Inbound } from "../bot";
 import type { Capability, Handling, RunContext } from "../capability";
 import { type BotTool, type StoreError, ToolError } from "../ports";
 import type { BotEvent, Section } from "../types";
+import { makeLocalTime } from "./local-time";
 
 export const APPROVALS_NAMESPACE = "approvals";
 export const APPROVAL = "approval";
@@ -12,13 +13,19 @@ export const WAITING_FOR_OWNER = "waiting for the owner";
 
 const HOUR_MS = 3_600_000;
 export const DEFAULT_APPROVAL_EXPIRY_MS = 24 * HOUR_MS;
+export const DEFAULT_APPROVAL_TIME_ZONE = "UTC";
 
 export interface ApprovalConfig {
   /** How long the owner has to answer before a request is closed unanswered. */
   readonly expiryMs: number;
+  /** IANA zone the expiry time is written in, for the owner and the brain alike. */
+  readonly timeZone: string;
 }
 
-export const DEFAULT_APPROVAL_CONFIG: ApprovalConfig = { expiryMs: DEFAULT_APPROVAL_EXPIRY_MS };
+export const DEFAULT_APPROVAL_CONFIG: ApprovalConfig = {
+  expiryMs: DEFAULT_APPROVAL_EXPIRY_MS,
+  timeZone: DEFAULT_APPROVAL_TIME_ZONE,
+};
 
 export type ApprovalDecision = "approve" | "deny";
 
@@ -118,13 +125,18 @@ const answer = (event: BotEvent, ctx: RunContext): Effect.Effect<Verdict, StoreE
     );
   });
 
-const expire = (event: BotEvent, ctx: RunContext): Effect.Effect<void, StoreError> =>
+/** The line the brain reads when a request ran out unanswered; nothing when it was answered. */
+const expire = (event: BotEvent, ctx: RunContext): Effect.Effect<string | undefined, StoreError> =>
   Effect.gen(function* () {
+    // Only the bot's own timer may close a request; a forged one from outside must not.
+    if (event.provenance !== "self") return undefined;
     const payload = decodeExpiry(event.payload);
-    if (Option.isNone(payload)) return;
-    const request = yield* readRequest(ctx, payload.value.id);
-    if (request?.status !== "pending") return;
-    yield* writeRequest(ctx, payload.value.id, { ...request, status: "expired" });
+    if (Option.isNone(payload)) return undefined;
+    const { id } = payload.value;
+    const request = yield* readRequest(ctx, id);
+    if (request?.status !== "pending") return undefined;
+    yield* writeRequest(ctx, id, { ...request, status: "expired" });
+    return `Request ${id} expired without an answer from your owner: ${describe(request)}. It was not run. Your owner has not been told; decide whether it is worth telling them or asking again.`;
   });
 
 /**
@@ -134,7 +146,8 @@ const expire = (event: BotEvent, ctx: RunContext): Effect.Effect<void, StoreErro
  * List it after every capability whose tools it guards: it only sees the tools gathered before it.
  */
 export const approval = (config: Partial<ApprovalConfig> = {}): Capability => {
-  const { expiryMs } = { ...DEFAULT_APPROVAL_CONFIG, ...config };
+  const { expiryMs, timeZone } = { ...DEFAULT_APPROVAL_CONFIG, ...config };
+  const local = makeLocalTime(timeZone);
 
   const guard = (tool: BotTool, ctx: RunContext, nextId: () => string): Guarded => ({
     name: tool.name,
@@ -162,8 +175,9 @@ export const approval = (config: Partial<ApprovalConfig> = {}): Capability => {
           text: [
             `I need your approval to run ${describe(request)}.`,
             `Request id: ${id}`,
-            `It will not run unless you approve before ${new Date(request.expiresAt).toISOString()}.`,
+            `It will not run unless you approve before ${local.format(request.expiresAt)}.`,
           ].join("\n"),
+          system: true,
         });
         ctx.draft.insertEvent({
           id: `${id}:expiry`,
@@ -173,7 +187,12 @@ export const approval = (config: Partial<ApprovalConfig> = {}): Capability => {
           provenance: "self",
           payload: { id },
         });
-        return { status: WAITING_FOR_OWNER, id };
+        return {
+          status: WAITING_FOR_OWNER,
+          id,
+          message:
+            "The request has already been sent to your owner. Do not repeat it or announce it; end your turn. Their answer arrives as a new event.",
+        };
       }),
   });
 
@@ -200,7 +219,7 @@ export const approval = (config: Partial<ApprovalConfig> = {}): Capability => {
             body: [
               ...waiting.map(
                 ({ id, request }) =>
-                  `- ${id}: ${describe(request)} (expires ${new Date(request.expiresAt).toISOString()})`,
+                  `- ${id}: ${describe(request)} (expires ${local.format(request.expiresAt)})`,
               ),
               "Do not ask again for these. The answer arrives as a new event.",
             ].join("\n"),
@@ -221,6 +240,7 @@ export const approval = (config: Partial<ApprovalConfig> = {}): Capability => {
               dueAt: ctx.now,
               thread: ctx.trigger.thread,
               text: reactTo.map((verdict) => verdict.line).join("\n"),
+              provenance: "owner",
             });
           const handling: Handling = {
             _tag: "Skip",
@@ -230,7 +250,7 @@ export const approval = (config: Partial<ApprovalConfig> = {}): Capability => {
         }),
       [APPROVAL_RESULT]: (events) =>
         Effect.sync((): Handling => {
-          // Only this capability writes these, in an owner-started run; anything else is forged.
+          // Only this capability writes these, as `owner`, for an answer the owner gave; anything else is forged.
           const lines = events.flatMap((event) =>
             event.provenance === "owner" && event.text !== undefined ? [event.text] : [],
           );
@@ -240,8 +260,13 @@ export const approval = (config: Partial<ApprovalConfig> = {}): Capability => {
         }),
       [APPROVAL_EXPIRED]: (events, ctx) =>
         Effect.gen(function* () {
-          for (const event of events) yield* expire(event, ctx);
-          const handling: Handling = { _tag: "Skip" };
+          const lines: Array<string> = [];
+          for (const event of events) {
+            const line = yield* expire(event, ctx);
+            if (line !== undefined) lines.push(line);
+          }
+          const handling: Handling =
+            lines.length === 0 ? { _tag: "Skip" } : { _tag: "Run", instruction: lines.join("\n") };
           return handling;
         }),
     },

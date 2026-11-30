@@ -148,7 +148,7 @@ const defaultInstruction = (
 ): string => {
   const texts = events.flatMap((event) => (event.text === undefined ? [] : [event.text]));
   if (kind === FIRST_RUN)
-    return "This is your first run. Introduce yourself to your owner and ask what they want from you.";
+    return "This is your first run. Introduce yourself to your owner. If no goals are confirmed yet, ask what your owner wants from you.";
   if (kind === WAKE)
     return ["You woke yourself up. Your notes to self:", ...texts.map((text) => `- ${text}`)].join(
       "\n",
@@ -162,6 +162,23 @@ const defaultInstruction = (
     ].join("\n");
   return `An event of kind "${kind}" is due.`;
 };
+
+const FNV_PRIME = 0x01000193;
+const RUN_ID_SEEDS = [0x811c9dc5, 0x9747b28c] as const;
+
+const fnv1a = (text: string, seed: number): number => {
+  let hash = seed;
+  for (let index = 0; index < text.length; index++)
+    hash = Math.imul(hash ^ text.charCodeAt(index), FNV_PRIME);
+  return hash >>> 0;
+};
+
+/**
+ * Hashed, not embedded: an event written by a run carries that run's id, so embedding the event
+ * id would make every wake-up in a chain longer than the one before.
+ */
+const runIdOf = (event: BotEvent): string =>
+  `${RUN_ID_SEEDS.map((seed) => fnv1a(event.id, seed).toString(36)).join("")}#${event.attempts}`;
 
 const lateNote = (lateByMs: number): string =>
   lateByMs < LATE_NOTICE_MS ? "" : `\nYou are ${Math.round(lateByMs / 60_000)} minutes late.`;
@@ -272,7 +289,7 @@ export const makeBotWith =
 
       const runBatch = (events: ReadonlyArray<BotEvent>, first: BotEvent, now: number) =>
         Effect.gen(function* () {
-          const runId = `${first.id}#${first.attempts}`;
+          const runId = runIdOf(first);
           const lateByMs = Math.max(0, now - Math.min(...events.map((event) => event.dueAt)));
           const base = storeContext(store, owner, now);
           const handler = capabilities.find((capability) => capability.handle?.[first.kind])
@@ -631,7 +648,7 @@ export const makeBotWith =
             changes.push(
               ...settle([event], { status: "dead", reason: "interrupted by restarts" }),
               notice(
-                `${event.id}#${event.attempts}`,
+                runIdOf(event),
                 event.thread,
                 "I was interrupted several times on the same task, so I dropped it.",
                 now,

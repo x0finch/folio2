@@ -3,6 +3,7 @@ import type { Inbound } from "../bot";
 import type { Capability, Handling, RunContext } from "../capability";
 import type { BrainResult, StoreError } from "../ports";
 import type { BotEvent, Provenance, RunRecord, Section } from "../types";
+import { type LocalTime, makeLocalTime } from "./local-time";
 import {
   capsProblem,
   DEFAULT_MEMORY_CONFIG,
@@ -12,7 +13,6 @@ import {
   type NoteBody,
   nextNoteBody,
   noteProblem,
-  putNoteDoc,
   readNotes,
 } from "./memory";
 
@@ -29,6 +29,10 @@ export const DEFAULT_MIN_NEW_RUNS = 10;
 export const DEFAULT_DREAM_DELAY_MS = 6 * 60 * 60 * 1_000;
 export const DEFAULT_DREAM_MAX_TOKENS = 20_000;
 export const DEFAULT_MAX_LOSS = 0.25;
+export const DEFAULT_DREAM_TIME_ZONE = "UTC";
+
+/** Room for the run list in a dream's picture; past it the oldest runs are left out whole. */
+export const DREAM_RUNS_MAX_CHARS = 24_000;
 
 /** How far back runs are read to find the cursor; older material is left to the notes. */
 const RUN_SCAN_LIMIT = 200;
@@ -43,6 +47,8 @@ export interface DreamingConfig {
   readonly maxLoss: number;
   /** The same caps the memory capability enforces on its tools. */
   readonly memory: MemoryConfig;
+  /** IANA zone the run times shown to the brain are written in. */
+  readonly timeZone: string;
 }
 
 export const DEFAULT_DREAMING_CONFIG: DreamingConfig = {
@@ -51,6 +57,7 @@ export const DEFAULT_DREAMING_CONFIG: DreamingConfig = {
   maxTokens: DEFAULT_DREAM_MAX_TOKENS,
   maxLoss: DEFAULT_MAX_LOSS,
   memory: DEFAULT_MEMORY_CONFIG,
+  timeZone: DEFAULT_DREAM_TIME_ZONE,
 };
 
 const ProvenanceSchema = Schema.Literals(["owner", "self", "outside"]);
@@ -94,7 +101,7 @@ Below are the runs since you last did this and your notes in full. Consolidate:
 - drop what is stale or was proven wrong;
 - promote what keeps recurring in the runs into a note, so it outlives the timeline.
 Keep everything that is still true and useful: a pass that removes too much is refused as a whole.
-Answer with JSON only, no prose and no code fence:
+Your final answer text is where the JSON goes, and it holds nothing else: no prose before or after, no code fence, no tool call.
 {"operations":[{"op":"write","name":"...","text":"...","description":"...","pinned":false},{"op":"delete","name":"..."}]}
 A write replaces the whole note; "description" and "pinned" are optional. An empty list is a fine answer.`;
 
@@ -230,17 +237,31 @@ const applyPass = (
     });
   });
 
-const runLine = (run: RunRecord): string =>
-  `- [${new Date(run.startedAt).toISOString()}] ${run.kind} from ${run.provenance}: ${run.summary}`;
+const runLine = (run: RunRecord, local: LocalTime): string =>
+  `- [${local.format(run.startedAt)}] ${run.kind} from ${run.provenance}: ${run.summary}`;
+
+/** Oldest first. Takes runs newest first and keeps whole lines; the newest is kept whatever its size. */
+const runList = (newestFirst: ReadonlyArray<RunRecord>, local: LocalTime): string => {
+  const lines: Array<string> = [];
+  let room = DREAM_RUNS_MAX_CHARS;
+  for (const run of newestFirst) {
+    const line = runLine(run, local);
+    if (lines.length > 0 && line.length > room) break;
+    room -= line.length;
+    lines.unshift(line);
+  }
+  return lines.join("\n");
+};
 
 const dream = (
   events: ReadonlyArray<BotEvent>,
   ctx: RunContext,
   config: DreamingConfig,
+  local: LocalTime,
 ): Effect.Effect<Handling, StoreError> =>
   Effect.gen(function* () {
-    // A dream writes notes under its event's provenance, so an outside one could only add
-    // notes no later dream is allowed to touch.
+    // An outside-started run taints what it writes, so such a dream could only add notes no
+    // later dream is allowed to touch.
     if (events.some((event) => event.provenance === "outside"))
       return { _tag: "Skip", summary: "ignored a dream requested from outside" };
     const { fresh, newest } = yield* runsSinceCursor(ctx);
@@ -249,7 +270,7 @@ const dream = (
 
     const notes = (yield* readNotes(ctx)).filter((note) => note.provenance !== "outside");
     const sections: ReadonlyArray<Section> = [
-      { title: DREAM_RUNS_TITLE, body: material.toReversed().map(runLine).join("\n") },
+      { title: DREAM_RUNS_TITLE, body: runList(material, local) },
       {
         title: DREAM_NOTES_TITLE,
         body:
@@ -296,7 +317,7 @@ const undo = (
     for (const note of snapshot.notes) {
       const now = current.get(note.name);
       if (now?.body === note.body && now.provenance === note.provenance) continue;
-      yield* putNoteDoc(ctx, note.name, note.body, note.provenance);
+      yield* ctx.draft.putDoc(NOTES_NAMESPACE, note.name, note.body, note.provenance);
     }
     yield* putOutcome(ctx, { status: "restored", at: ctx.now });
     return { _tag: "Skip", summary: "put every note back to how it was before the last dream" };
@@ -325,11 +346,12 @@ const schedule = (
  */
 export const dreaming = (config?: Partial<DreamingConfig>): Capability => {
   const resolved: DreamingConfig = { ...DEFAULT_DREAMING_CONFIG, ...config };
+  const local = makeLocalTime(resolved.timeZone);
   return {
     name: "dreaming",
     afterRun: (run, ctx) => schedule(run, ctx, resolved),
     handle: {
-      [DREAM]: (events, ctx) => dream(events, ctx, resolved),
+      [DREAM]: (events, ctx) => dream(events, ctx, resolved, local),
       [DREAM_RESTORE]: undo,
     },
   };

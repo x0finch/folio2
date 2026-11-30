@@ -55,6 +55,41 @@ describe("it exists between runs", () => {
       }),
     ));
 
+  it("introduces itself on its first run, and asks for goals only if none are confirmed", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig();
+        yield* Effect.flatMap(rig.boot(), (bot) => bot.drain);
+        const instruction = rig.brain.inputs.at(0)?.trigger.instruction ?? "";
+        expect(instruction).toContain("Introduce yourself to your owner.");
+        expect(instruction).toContain("If no goals are confirmed yet, ask what your owner wants");
+      }),
+    ));
+
+  it("keeps its run ids short however long the chain of wake-ups it sets for itself", () =>
+    run(
+      Effect.gen(function* () {
+        const chain: Capability = {
+          name: "chain",
+          afterRun: (_run, ctx) =>
+            Effect.sync(() => {
+              ctx.draft.insertEvent({ kind: WAKE, dueAt: ctx.now + MINUTE, text: "again" });
+            }),
+        };
+        const rig = makeRig([chain]);
+        const bot = yield* rig.boot();
+        const links = 30;
+        for (let link = 0; link < links; link++) {
+          yield* bot.drain;
+          yield* TestClock.adjust(MINUTE);
+        }
+        const ids = (yield* rig.store.runs(OWNER, links)).map((entry) => entry.id);
+        expect(ids).toHaveLength(links);
+        expect(new Set(ids).size).toBe(links);
+        for (const id of ids) expect(id).toMatch(/^[0-9a-z]{2,14}#1$/);
+      }),
+    ));
+
   it("acts when a wake-up comes due, with no inbound message", () =>
     run(
       Effect.gen(function* () {
@@ -464,6 +499,31 @@ describe("it knows who is speaking", () => {
           provenance: "outside",
         });
         expect(rig.transport.attempts).toHaveLength(0);
+      }),
+    ));
+
+  it("marks what it wrote and said while answering its owner as its own, not its owner's", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig([probe]);
+        const bot = yield* rig.boot();
+        yield* bot.drain;
+        rig.brain.script((input) =>
+          Effect.gen(function* () {
+            yield* callTool(input, "remember", "my own conclusion");
+            yield* callTool(input, "say_to_owner", "by the way");
+            return { ...SILENT, text: "Done." };
+          }),
+        );
+        yield* bot.receive({ id: "m1", provenance: "owner", text: "think about it" });
+        yield* bot.drain;
+        expect(yield* rig.store.doc(OWNER, "probe", "value")).toMatchObject({
+          provenance: "self",
+        });
+        expect(rig.transport.delivered().map((message) => message.provenance)).toEqual([
+          "self",
+          "self",
+        ]);
       }),
     ));
 

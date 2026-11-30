@@ -22,6 +22,9 @@ const goalsIn = (rig: ReturnType<typeof makeRig>, index = -1) =>
 const stored = (rig: ReturnType<typeof makeRig>) =>
   rig.store.doc(OWNER, GOALS_NAMESPACE, GOALS_KEY);
 
+const requestId = (told: ReadonlyArray<unknown>): string =>
+  (told.at(0) as { readonly id: string }).id;
+
 const proposes = (rig: ReturnType<typeof makeRig>, text: string) => {
   const told: Array<unknown> = [];
   rig.brain.script((input) =>
@@ -126,10 +129,10 @@ describe("its goals are not its own", () => {
         yield* bot.receive(setGoals(WATCH));
         const told = proposes(rig, HOARD);
         yield* bot.drain;
-        expect(told).toMatchObject([{ id: "first-run#1:a1" }]);
-        expect((yield* stored(rig))?.body).toBe(WATCH);
+        expect(told).toMatchObject([{ id: expect.any(String) }]);
+        expect(yield* stored(rig)).toMatchObject({ body: WATCH, provenance: "owner" });
 
-        yield* bot.receive(answerApproval("first-run#1:a1", "approve"));
+        yield* bot.receive(answerApproval(requestId(told), "approve"));
         yield* bot.drain;
         expect(yield* stored(rig)).toMatchObject({ body: HOARD, provenance: "owner" });
         yield* bot.receive({ id: "m1", provenance: "owner", text: "hi" });
@@ -144,9 +147,9 @@ describe("its goals are not its own", () => {
         const rig = makeRig([goals(), approval()]);
         const bot = yield* rig.boot();
         yield* bot.receive(setGoals(WATCH));
-        proposes(rig, HOARD);
+        const told = proposes(rig, HOARD);
         yield* bot.drain;
-        yield* bot.receive(answerApproval("first-run#1:a1", "deny"));
+        yield* bot.receive(answerApproval(requestId(told), "deny"));
         yield* bot.drain;
         expect((yield* stored(rig))?.body).toBe(WATCH);
       }),

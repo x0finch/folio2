@@ -1,4 +1,7 @@
-/** Who caused something: the owner, the bot itself, or anything from outside (webhooks, pages). */
+/**
+ * Who caused something: `owner` only for what the owner did directly, `outside` for anything
+ * tainted by outside data (webhooks, pages), `self` for the bot's own doing.
+ */
 export type Provenance = "owner" | "self" | "outside";
 
 /** Kinds the kernel itself knows. Capabilities add their own through `handle`. */
@@ -42,8 +45,10 @@ export interface BotMessage {
   readonly runId: string;
   /** A reply answers an owner message; anything else is the bot speaking unprompted. */
   readonly reply: boolean;
-  /** Written by the kernel, not the brain: a failure notice or a refusal. Never held back as chatter. */
+  /** Written by the system, not the brain: a failure notice, a refusal, a request. Never held back as chatter. */
   readonly system?: boolean | undefined;
+  /** The owner must act on it before morning, so it is delivered even while they sleep. */
+  readonly urgent?: boolean | undefined;
   readonly status: MessageStatus;
   readonly attempts: number;
   readonly dueAt: number;

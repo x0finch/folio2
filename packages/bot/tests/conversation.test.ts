@@ -43,6 +43,34 @@ describe("it knows what was actually said", () => {
       }),
     ));
 
+  it("does not see a letter that is still waiting for its own run", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig([conversation()]);
+        const bot = yield* rig.boot();
+        yield* bot.drain;
+        yield* bot.receive({ id: "m1", provenance: "owner", text: "hi" });
+        yield* bot.drain;
+        yield* bot.receive({
+          id: "m2",
+          provenance: "owner",
+          text: "sell half my ETH",
+          dueAt: 10 * MINUTE,
+        });
+        yield* bot.receive({ id: "w1", kind: "wake", provenance: "self", text: "look around" });
+        yield* bot.drain;
+        expect(rig.brain.inputs.at(-1)?.trigger.kind).toBe("wake");
+        expect(tail(rig)).toBe("[just now] owner: hi");
+        yield* TestClock.adjust(10 * MINUTE);
+        yield* bot.drain;
+        expect(rig.brain.inputs.at(-1)?.trigger.instruction).toContain("sell half my ETH");
+        expect(tail(rig)).toBe("[10 min ago] owner: hi");
+        yield* bot.receive({ id: "w2", kind: "wake", provenance: "self", text: "look again" });
+        yield* bot.drain;
+        expect(tail(rig)).toContain("[10 min ago] owner: sell half my ETH");
+      }),
+    ));
+
   it("does not let one thread bleed into another", () =>
     run(
       Effect.gen(function* () {
@@ -108,7 +136,7 @@ describe("it knows what was actually said", () => {
   it("finds something said long ago that is no longer in the tail", () =>
     run(
       Effect.gen(function* () {
-        const rig = makeRig([conversation({ tailChars: 40 })]);
+        const rig = makeRig([conversation({ tailChars: 40, timeZone: "Asia/Shanghai" })]);
         const bot = yield* rig.boot();
         yield* bot.drain;
         rig.brain.script(say("I will remember the blue notebook."));
@@ -130,13 +158,13 @@ describe("it knows what was actually said", () => {
           [
             {
               who: "you",
-              when: new Date(0).toISOString(),
+              when: "Thu 1 Jan 1970, 08:00 (Asia/Shanghai)",
               thread: "old",
               snippet: "I will remember the blue notebook.",
             },
             {
               who: "owner",
-              when: new Date(0).toISOString(),
+              when: "Thu 1 Jan 1970, 08:00 (Asia/Shanghai)",
               thread: "old",
               snippet: "My recovery notes are in the Blue Notebook.",
             },
@@ -185,6 +213,60 @@ describe("it speaks unprompted only on purpose", () => {
         expect(rig.transport.delivered()).toMatchObject([
           { text: "ETH is 5% from liquidation", to: "conversation", reply: false },
           { text: "see the chart", to: "email", reply: false },
+        ]);
+      }),
+    ));
+
+  it("is told when a notification will arrive, so silence is not read as being ignored", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig([conversation()]);
+        const told: Array<unknown> = [];
+        rig.brain.script((input) =>
+          Effect.gen(function* () {
+            told.push(
+              yield* callTool(input, NOTIFY, { text: "funding flipped" }),
+              yield* callTool(input, NOTIFY, { text: "liquidation is near", urgent: true }),
+            );
+            return SILENT;
+          }),
+        );
+        yield* Effect.flatMap(rig.boot(), (bot) => bot.drain);
+        expect(told).toEqual([
+          {
+            id: expect.any(String),
+            to: "conversation",
+            message: expect.stringMatching(
+              /not seen this yet.*delivered when this run ends, or at the end of quiet hours/,
+            ),
+          },
+          {
+            id: expect.any(String),
+            to: "conversation",
+            message: expect.stringMatching(/delivered when this run ends, even during quiet hours/),
+          },
+        ]);
+        expect(rig.transport.delivered().map((message) => message.urgent)).toEqual([false, true]);
+      }),
+    ));
+
+  it("refuses to say the same thing twice in one run", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig([conversation()]);
+        const told: Array<unknown> = [];
+        rig.brain.script((input) =>
+          Effect.gen(function* () {
+            for (const text of ["ETH is down 8%", " ETH is down 8% ", "ETH is down 9%"])
+              told.push(yield* callTool(input, NOTIFY, { text }));
+            return SILENT;
+          }),
+        );
+        yield* Effect.flatMap(rig.boot(), (bot) => bot.drain);
+        expect(told[1]).toEqual({ failed: expect.stringContaining("already queued") });
+        expect(rig.transport.delivered().map((message) => message.text)).toEqual([
+          "ETH is down 8%",
+          "ETH is down 9%",
         ]);
       }),
     ));

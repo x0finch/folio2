@@ -23,6 +23,9 @@ export const DEFAULT_BUDGET_CONFIG: BudgetConfig = {
 
 const MINUTES_PER_HOUR = 60;
 
+/** How far back to look for the last run that reached the brain; skipped ones cost nothing. */
+const LAST_RUN_SCAN = 5;
+
 const decodeSpent = Schema.decodeUnknownOption(
   Schema.fromJsonString(Schema.Struct({ tokens: Schema.Finite })),
 );
@@ -68,12 +71,20 @@ export const budget = (config: Partial<BudgetConfig> = {}): Capability => {
   return {
     name: "budget",
     recall: (ctx) =>
-      Effect.map(spentToday(ctx), (spent) => [
-        {
-          title: "Your token budget",
-          body: `Spent ${spent} of ${dailyTokens} tokens today; it resets at midnight ${timeZone}.`,
-        },
-      ]),
+      Effect.gen(function* () {
+        const spent = yield* spentToday(ctx);
+        const last = (yield* ctx.runs(LAST_RUN_SCAN)).find((run) => run.status !== "skipped");
+        const lastCost =
+          last === undefined
+            ? ""
+            : ` Your last run cost ${totalTokens(last.usage).toLocaleString("en-US")} tokens.`;
+        return [
+          {
+            title: "Your token budget",
+            body: `Spent ${spent} of ${dailyTokens} tokens today; it resets at midnight ${timeZone}.${lastCost}`,
+          },
+        ];
+      }),
     tools: (tools, ctx) => [
       ...tools,
       {

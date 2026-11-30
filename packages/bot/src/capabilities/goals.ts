@@ -74,7 +74,8 @@ export const goals = (config: Partial<GoalsConfig> = {}): Capability => {
             const text = proposal.value.text.trim();
             if (text === "") return yield* new ToolError({ reason: "goals cannot be empty" });
             if (text.length > maxChars) return yield* new ToolError({ reason: tooLong });
-            yield* ctx.draft.putDoc(GOALS_NAMESPACE, GOALS_KEY, text);
+            // Needing approval, this only ever runs on the owner's yes: the goals are theirs.
+            yield* ctx.draft.putDoc(GOALS_NAMESPACE, GOALS_KEY, text, "owner");
             return { status: "goals updated" };
           }),
       },
@@ -95,7 +96,7 @@ export const goals = (config: Partial<GoalsConfig> = {}): Capability => {
             ctx.draft.deleteDoc(GOALS_NAMESPACE, GOALS_KEY);
             return skip(`${GOALS_SET}: the owner cleared the goals`);
           }
-          yield* ctx.draft.putDoc(GOALS_NAMESPACE, GOALS_KEY, text);
+          yield* ctx.draft.putDoc(GOALS_NAMESPACE, GOALS_KEY, text, "owner");
           return skip(`${GOALS_SET}: the owner set the goals`);
         }),
     },

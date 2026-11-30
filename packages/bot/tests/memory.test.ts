@@ -61,6 +61,20 @@ describe("it remembers", () => {
       }),
     ));
 
+  it("keeps a note as its own writing, even when it wrote it while answering its owner", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig([memory()]);
+        const bot = yield* rig.boot();
+        yield* bot.drain;
+        rig.brain.script(write({ name: "owner-likes", text: "My owner prefers short answers." }));
+        yield* ask(bot, "m1");
+        expect(yield* rig.store.doc(OWNER, NOTES_NAMESPACE, "owner-likes")).toMatchObject({
+          provenance: "self",
+        });
+      }),
+    ));
+
   it("sees pinned notes in full and the others only by name and description", () =>
     run(
       Effect.gen(function* () {

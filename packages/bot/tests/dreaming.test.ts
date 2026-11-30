@@ -7,6 +7,7 @@ import {
   DREAM_CURSOR_KEY,
   DREAM_LAST_KEY,
   DREAM_NOTES_TITLE,
+  DREAM_RUNS_MAX_CHARS,
   DREAM_RUNS_TITLE,
   DREAMING_NAMESPACE,
   type DreamingConfig,
@@ -177,7 +178,9 @@ describe("it tidies its memory", () => {
         const input = dreamInputs(rig)[0];
         expect(input?.tools).toEqual([]);
         expect(input?.limits.maxTokens).toBe(20_000);
-        expect(input?.trigger.instruction).toContain("JSON only");
+        expect(input?.trigger.instruction).toContain(
+          "Your final answer text is where the JSON goes, and it holds nothing else",
+        );
         expect(rig.transport.attempts).toHaveLength(0);
         expect(yield* rig.store.messages(OWNER)).toEqual([]);
       }),
@@ -203,6 +206,68 @@ describe("it tidies its memory", () => {
         expect(runs).toContain("Fresh three.");
         expect(runs).not.toContain("DREAM-SUMMARY");
         expect(runs).not.toContain("My owner asked about the ETH long.");
+      }),
+    ));
+});
+
+describe("it reads what happened since it last tidied", () => {
+  it("leaves out whole runs, oldest first, when they do not all fit", () =>
+    run(
+      Effect.gen(function* () {
+        const long = (label: string) => `${label} ${"x".repeat(DREAM_RUNS_MAX_CHARS / 2)}`;
+        const rig = makeRig([memory(), dreaming(TEST_CONFIG)]);
+        const bot = yield* rig.boot();
+        rig.brain.script(
+          say("", long("OLDEST")),
+          say("", long("MIDDLE")),
+          say("", "NEWEST and short."),
+          plan([]),
+        );
+        yield* bot.drain;
+        yield* ask(bot, "m1");
+        yield* ask(bot, "m2");
+        yield* TestClock.adjust(HOUR);
+        yield* bot.drain;
+        const lines = section(dreamInputs(rig)[0], DREAM_RUNS_TITLE).split("\n");
+        expect(lines).toHaveLength(2);
+        expect(lines[0]).toContain(long("MIDDLE"));
+        expect(lines[1]).toMatch(/NEWEST and short\.$/);
+      }),
+    ));
+
+  it("keeps the newest run even when it alone is over the cap", () =>
+    run(
+      Effect.gen(function* () {
+        const huge = `NEWEST ${"x".repeat(DREAM_RUNS_MAX_CHARS)} END`;
+        const rig = makeRig([memory(), dreaming(TEST_CONFIG)]);
+        const bot = yield* rig.boot();
+        rig.brain.script(say("", "First."), say("", "Second."), say("", huge), plan([]));
+        yield* bot.drain;
+        yield* ask(bot, "m1");
+        yield* ask(bot, "m2");
+        yield* TestClock.adjust(HOUR);
+        yield* bot.drain;
+        const runs = section(dreamInputs(rig)[0], DREAM_RUNS_TITLE);
+        expect(runs.split("\n")).toHaveLength(1);
+        expect(runs.endsWith(huge)).toBe(true);
+      }),
+    ));
+
+  it("dates the runs in its owner's zone", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig([
+          memory(),
+          dreaming({ ...TEST_CONFIG, minNewRuns: 1, timeZone: "Asia/Shanghai" }),
+        ]);
+        const bot = yield* rig.boot();
+        rig.brain.script(say("", "I said hello."), plan([]));
+        yield* bot.drain;
+        yield* TestClock.adjust(HOUR);
+        yield* bot.drain;
+        expect(section(dreamInputs(rig)[0], DREAM_RUNS_TITLE)).toBe(
+          "- [Thu 1 Jan 1970, 08:00 (Asia/Shanghai)] first-run from self: I said hello.",
+        );
       }),
     ));
 });
