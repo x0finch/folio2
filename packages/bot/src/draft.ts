@@ -1,0 +1,148 @@
+import { Effect } from "effect";
+import type { BotContext, Draft, NewEvent, NewMessage } from "./capability";
+import { MAIN_THREAD } from "./constants";
+import type { BotStore, EventQuery, Trigger } from "./ports";
+import { matchesEvent } from "./query";
+import type { BotDoc, BotEvent, BotMessage, Change } from "./types";
+
+type Reads = Pick<BotContext, "doc" | "docs" | "events">;
+
+/** Reads of one bot straight from the store. */
+export const storeContext = (
+  store: BotStore["Service"],
+  owner: string,
+  now: number,
+): BotContext => ({
+  owner,
+  now,
+  doc: (namespace, key) => store.doc(owner, namespace, key),
+  docs: (namespace) => store.docs(owner, namespace),
+  docHistory: (namespace, key) => store.docHistory(owner, namespace, key),
+  events: (query) => store.events(owner, query),
+  messages: (query) => store.messages(owner, query),
+  runs: (limit) => store.runs(owner, limit),
+});
+
+interface DraftInput {
+  readonly base: BotContext;
+  readonly runId: string;
+  readonly trigger: Trigger;
+  readonly replyTo: string;
+}
+
+export const makeDraft = ({
+  base,
+  runId,
+  trigger,
+  replyTo,
+}: DraftInput): { readonly draft: Draft; readonly reads: Reads } => {
+  const { owner, now } = base;
+  const changes: Array<Change> = [];
+  let sequence = 0;
+  const nextId = (prefix: string) => `${runId}:${prefix}${++sequence}`;
+
+  const pendingDoc = (namespace: string, key: string): BotDoc | null | undefined => {
+    for (const change of changes.toReversed()) {
+      if (change._tag === "DocPut" && change.doc.namespace === namespace && change.doc.key === key)
+        return change.doc;
+      if (change._tag === "DocDelete" && change.namespace === namespace && change.key === key)
+        return null;
+    }
+    return undefined;
+  };
+
+  const doc: Reads["doc"] = (namespace, key) => {
+    const pending = pendingDoc(namespace, key);
+    if (pending === undefined) return base.doc(namespace, key);
+    return Effect.succeed(pending ?? undefined);
+  };
+
+  const docs: Reads["docs"] = (namespace) =>
+    Effect.map(base.docs(namespace), (stored) => {
+      const byKey = new Map(stored.map((item) => [item.key, item]));
+      for (const change of changes) {
+        if (change._tag === "DocPut" && change.doc.namespace === namespace)
+          byKey.set(change.doc.key, change.doc);
+        if (change._tag === "DocDelete" && change.namespace === namespace) byKey.delete(change.key);
+      }
+      return [...byKey.values()];
+    });
+
+  const events: Reads["events"] = (query?: EventQuery) =>
+    Effect.map(base.events(), (stored) => {
+      const byId = new Map(stored.map((event) => [event.id, event]));
+      for (const change of changes) {
+        if (change._tag === "EventInsert" && !byId.has(change.event.id))
+          byId.set(change.event.id, change.event);
+        if (change._tag === "EventUpdate") byId.set(change.event.id, change.event);
+      }
+      return [...byId.values()].filter((event) => matchesEvent(event, query));
+    });
+
+  const draft: Draft = {
+    changes: () => changes,
+    add: (change) => {
+      changes.push(change);
+    },
+    putDoc: (namespace, key, body) =>
+      Effect.gen(function* () {
+        const current = yield* doc(namespace, key);
+        // A document deleted and written again continues its version line, so history stays ordered.
+        const last = current ?? (yield* base.docHistory(namespace, key)).at(-1);
+        const next: BotDoc = {
+          owner,
+          namespace,
+          key,
+          body,
+          version: (last?.version ?? 0) + 1,
+          provenance: trigger.provenance,
+          updatedAt: now,
+        };
+        changes.push({ _tag: "DocPut", doc: next });
+        return next;
+      }),
+    deleteDoc: (namespace, key) => {
+      changes.push({ _tag: "DocDelete", owner, namespace, key });
+    },
+    insertEvent: (input: NewEvent) => {
+      const event: BotEvent = {
+        id: input.id ?? nextId("e"),
+        owner,
+        kind: input.kind,
+        thread: input.thread ?? MAIN_THREAD,
+        provenance: input.provenance ?? trigger.provenance,
+        dueAt: input.dueAt,
+        createdAt: now,
+        status: "pending",
+        attempts: 0,
+        text: input.text,
+        payload: input.payload,
+      };
+      changes.push({ _tag: "EventInsert", event });
+      return event;
+    },
+    updateEvent: (event) => {
+      changes.push({ _tag: "EventUpdate", event });
+    },
+    send: (input: NewMessage) => {
+      const message: BotMessage = {
+        id: nextId("m"),
+        owner,
+        thread: input.thread ?? trigger.thread,
+        to: input.to ?? replyTo,
+        text: input.text,
+        provenance: trigger.provenance,
+        runId,
+        reply: input.reply ?? false,
+        status: "pending",
+        attempts: 0,
+        dueAt: now,
+        createdAt: now,
+      };
+      changes.push({ _tag: "MessagePut", message });
+      return message;
+    },
+  };
+
+  return { draft, reads: { doc, docs, events } };
+};

@@ -1,0 +1,127 @@
+import type { Effect } from "effect";
+import type { BotTool, BrainResult, EventQuery, MessageQuery, StoreError, Trigger } from "./ports";
+import type {
+  BotDoc,
+  BotEvent,
+  BotMessage,
+  Change,
+  Limits,
+  Provenance,
+  RunRecord,
+  Section,
+} from "./types";
+
+/** What a capability can see of one bot at one moment. */
+export interface BotContext {
+  readonly owner: string;
+  readonly now: number;
+  readonly doc: (namespace: string, key: string) => Effect.Effect<BotDoc | undefined, StoreError>;
+  readonly docs: (namespace: string) => Effect.Effect<ReadonlyArray<BotDoc>, StoreError>;
+  readonly docHistory: (
+    namespace: string,
+    key: string,
+  ) => Effect.Effect<ReadonlyArray<BotDoc>, StoreError>;
+  readonly events: (query?: EventQuery) => Effect.Effect<ReadonlyArray<BotEvent>, StoreError>;
+  readonly messages: (query?: MessageQuery) => Effect.Effect<ReadonlyArray<BotMessage>, StoreError>;
+  readonly runs: (limit: number) => Effect.Effect<ReadonlyArray<RunRecord>, StoreError>;
+}
+
+export interface NewEvent {
+  readonly id?: string | undefined;
+  readonly kind: string;
+  readonly dueAt: number;
+  readonly thread?: string | undefined;
+  readonly text?: string | undefined;
+  readonly payload?: unknown;
+  readonly provenance?: Provenance | undefined;
+}
+
+export interface NewMessage {
+  readonly text: string;
+  readonly to?: string | undefined;
+  readonly thread?: string | undefined;
+  readonly reply?: boolean | undefined;
+}
+
+/**
+ * A run's pending writes. Reads see them, so a tool can read back what an earlier tool wrote,
+ * but nothing reaches the store until the run succeeds: a failed run leaves no trace to repeat.
+ * Whatever is written here inherits the provenance of the event that started the run.
+ */
+export interface Draft {
+  readonly changes: () => ReadonlyArray<Change>;
+  readonly add: (change: Change) => void;
+  readonly putDoc: (
+    namespace: string,
+    key: string,
+    body: string,
+  ) => Effect.Effect<BotDoc, StoreError>;
+  readonly deleteDoc: (namespace: string, key: string) => void;
+  readonly insertEvent: (event: NewEvent) => BotEvent;
+  readonly updateEvent: (event: BotEvent) => void;
+  readonly send: (message: NewMessage) => BotMessage;
+}
+
+export interface RunContext extends BotContext {
+  readonly runId: string;
+  readonly trigger: Trigger;
+  readonly draft: Draft;
+  /** Every tool of this run, before the outside and approval filters. */
+  readonly allTools: () => ReadonlyArray<BotTool>;
+}
+
+export type Admission =
+  | { readonly _tag: "Run" }
+  | { readonly _tag: "Defer"; readonly until: number }
+  | { readonly _tag: "Drop"; readonly reason: string; readonly reply?: string | undefined };
+
+export type SendDecision =
+  | { readonly _tag: "Send" }
+  | { readonly _tag: "Defer"; readonly until: number }
+  | { readonly _tag: "Drop"; readonly reason: string };
+
+export type Handling =
+  | { readonly _tag: "Skip"; readonly summary?: string | undefined }
+  | {
+      readonly _tag: "Run";
+      readonly instruction: string;
+      readonly sections?: ReadonlyArray<Section> | undefined;
+      /** `none` runs the brain with no tools at all. */
+      readonly tools?: "default" | "none" | undefined;
+      readonly limits?: Partial<Limits> | undefined;
+      /** Never deliver the brain's text, whatever the trigger. */
+      readonly silent?: boolean | undefined;
+      readonly onResult?:
+        | ((result: BrainResult, ctx: RunContext) => Effect.Effect<void, StoreError>)
+        | undefined;
+    };
+
+/**
+ * The one way to extend a bot. Built-in and host-written capabilities use the same six hooks,
+ * and hooks run in the order the capabilities are listed.
+ */
+export interface Capability {
+  readonly name: string;
+  /** Sections of the picture every run starts from. */
+  readonly recall?: (ctx: RunContext) => Effect.Effect<ReadonlyArray<Section>, StoreError>;
+  /** Receives the tools gathered so far and returns the new list: add, wrap or remove. */
+  readonly tools?: (tools: ReadonlyArray<BotTool>, ctx: RunContext) => ReadonlyArray<BotTool>;
+  /** Whether a due event runs now. A drop wins over a defer; of two defers the later wins. */
+  readonly admit?: (event: BotEvent, ctx: BotContext) => Effect.Effect<Admission, StoreError>;
+  readonly beforeSend?: (
+    message: BotMessage,
+    ctx: BotContext,
+  ) => Effect.Effect<SendDecision, StoreError>;
+  /** Runs after a successful run, before its commit; add changes through `ctx.draft`. */
+  readonly afterRun?: (run: RunRecord, ctx: RunContext) => Effect.Effect<void, StoreError>;
+  /** Event kinds this capability owns. */
+  readonly handle?: {
+    readonly [kind: string]: (
+      events: ReadonlyArray<BotEvent>,
+      ctx: RunContext,
+    ) => Effect.Effect<Handling, StoreError>;
+  };
+}
+
+export const RUN: Admission = { _tag: "Run" };
+export const SEND: SendDecision = { _tag: "Send" };
