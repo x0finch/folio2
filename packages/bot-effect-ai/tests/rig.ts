@@ -13,35 +13,68 @@ import {
 import { Effect, Layer, Logger, Redacted, Tracer } from "effect";
 import { FetchHttpClient } from "effect/http";
 import {
-  ApiKeySource,
-  ApiKeyUnavailable,
   type EffectAiBrainSettings,
   effectAiBrainLayer,
+  encodeModelRef,
+  ModelSource,
+  type Provider,
+  resolveModel,
 } from "../src";
-import type { FakeAnthropic } from "./fake-anthropic";
+import type { Fake } from "./fakes";
 
 export const OWNER = "owner-1";
-export const OWNER_KEY = "sk-ant-owner-1-secret";
-export const MODEL = "claude-test-model";
 
-/** Owners and their keys; an owner not listed has none. */
-const keySourceLayer = (keys: Readonly<Record<string, string>> = { [OWNER]: OWNER_KEY }) =>
-  Layer.succeed(ApiKeySource, {
-    keyFor: (owner) => {
-      const key = keys[owner];
-      return key === undefined
-        ? Effect.fail(new ApiKeyUnavailable({ reason: "no key on file" }))
-        : Effect.succeed(Redacted.make(key));
+export const KEYS: Record<Provider, string> = {
+  anthropic: "sk-ant-owner-1-secret",
+  openai: "sk-proj-owner-1-secret",
+  openrouter: "sk-or-v1-owner-1-secret",
+};
+
+/** A slash and a colon in the id, as OpenRouter's have, to prove the reference survives them. */
+export const MODELS: Record<Provider, string> = {
+  anthropic: "claude-test-model",
+  openai: "gpt-test-model",
+  openrouter: "vendor/test-model:free",
+};
+
+export const refOf = (provider: Provider): string =>
+  encodeModelRef({ provider, model: MODELS[provider] });
+
+/** What a host would have on file for one owner. */
+export interface Owned {
+  readonly keys: Partial<Record<Provider, string>>;
+  readonly defaultModel?: string;
+}
+
+/** Owners and what they have on file; an owner not listed has nothing. */
+const modelSourceLayer = (owners: Readonly<Record<string, Owned>>) =>
+  Layer.succeed(ModelSource, {
+    resolve: (owner, requested) => {
+      const owned = owners[owner] ?? { keys: {} };
+      const keys = Object.fromEntries(
+        Object.entries(owned.keys).map(([provider, key]) => [provider, Redacted.make(key)]),
+      );
+      return resolveModel({ keys, defaultModel: owned.defaultModel }, requested);
     },
   });
 
+export const settingsFor = (fakes: ReadonlyArray<Pick<Fake, "provider" | "baseUrl">>) => ({
+  baseUrls: Object.fromEntries(fakes.map((fake) => [fake.provider, fake.baseUrl])),
+});
+
+/** The owner has a key for every fake given, and the first one's model as the default. */
+const ownedFor = (fakes: ReadonlyArray<Pick<Fake, "provider">>): Owned => ({
+  keys: Object.fromEntries(fakes.map((fake) => [fake.provider, KEYS[fake.provider]])),
+  ...(fakes[0] === undefined ? {} : { defaultModel: refOf(fakes[0].provider) }),
+});
+
 export const brainLayer = (
-  fake: Pick<FakeAnthropic, "url">,
-  keys?: Readonly<Record<string, string>>,
+  fakes: ReadonlyArray<Pick<Fake, "provider" | "baseUrl">>,
+  owners: Readonly<Record<string, Owned>> = { [OWNER]: ownedFor(fakes) },
   settings?: Partial<EffectAiBrainSettings>,
 ) =>
-  effectAiBrainLayer({ model: MODEL, baseUrl: fake.url, ...settings }).pipe(
-    Layer.provide(keySourceLayer(keys)),
+  effectAiBrainLayer({ ...settingsFor(fakes), ...settings }).pipe(
+    Layer.provide(modelSourceLayer(owners)),
     Layer.provide(FetchHttpClient.layer),
   );
 
@@ -58,6 +91,7 @@ export interface InputOverrides {
   readonly instruction?: string;
   readonly tools?: ReadonlyArray<BotTool>;
   readonly limits?: Partial<Limits>;
+  readonly model?: string;
   readonly emit?: BrainInput["emit"];
 }
 
@@ -75,6 +109,7 @@ export const inputOf = (overrides: InputOverrides = {}): BrainInput => ({
   },
   tools: overrides.tools ?? [],
   limits: { ...DEFAULT_LIMITS, ...overrides.limits },
+  model: overrides.model,
   emit: overrides.emit ?? (() => Effect.void),
 });
 
