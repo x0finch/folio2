@@ -1,0 +1,8 @@
+{
+  // The fake provider is a `node:http` server; kept apart so src does not get node globals.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": ["tests"]
+}

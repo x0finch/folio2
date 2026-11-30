@@ -28,8 +28,8 @@ catalogs:
       specifier: ^1.6.25
       version: 1.6.25
     effect:
-      specifier: ~4.1.5
-      version: 4.1.5
+      specifier: ~4.1.7
+      version: 4.1.7
     jsdom:
       specifier: ^28.1.0
       version: 28.1.0
@@ -166,7 +166,7 @@ importers:
         version: 1.6.25(@cloudflare/workers-types@4.20260626.1)(@prisma/client@5.22.0)(@tanstack/react-start@1.168.26(esbuild@0.28.1)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(rolldown@1.1.3)(vite@8.1.0(@types/node@22.20.0)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.22.4)(yaml@2.9.0)))(better-sqlite3@12.11.1)(drizzle-kit@0.31.10)(drizzle-orm@0.45.2(@cloudflare/workers-types@4.20260626.1)(@prisma/client@5.22.0)(@types/pg@8.20.0)(better-sqlite3@12.11.1)(kysely@0.29.2)(pg@8.22.0))(pg@8.22.0)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)(solid-js@1.9.13)(vitest@4.1.9)
       effect:
         specifier: 'catalog:'
-        version: 4.1.5
+        version: 4.1.7
       idb-keyval:
         specifier: ^6.3.0
         version: 6.3.0
@@ -257,8 +257,30 @@ importers:
     dependencies:
       effect:
         specifier: 'catalog:'
-        version: 4.1.5
+        version: 4.1.7
     devDependencies:
+      typescript:
+        specifier: 'catalog:'
+        version: 7.0.2
+      vitest:
+        specifier: 'catalog:'
+        version: 4.1.9(@types/node@22.20.0)(@vitest/coverage-istanbul@4.1.9)(jsdom@28.1.0(@noble/hashes@2.2.0))(vite@8.1.0(@types/node@22.20.0)(esbuild@0.28.1)(jiti@2.7.0)(tsx@4.22.4)(yaml@2.9.0))
+
+  packages/bot-effect-ai:
+    dependencies:
+      '@effect/ai-anthropic':
+        specifier: 4.1.7
+        version: 4.1.7(effect@4.1.7)
+      '@folio/bot':
+        specifier: workspace:*
+        version: link:../bot
+      effect:
+        specifier: 'catalog:'
+        version: 4.1.7
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 22.20.0
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
@@ -324,7 +346,7 @@ importers:
     devDependencies:
       effect:
         specifier: 'catalog:'
-        version: 4.1.5
+        version: 4.1.7
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
@@ -367,7 +389,7 @@ importers:
         version: 0.31.10
       effect:
         specifier: 'catalog:'
-        version: 4.1.5
+        version: 4.1.7
       typescript:
         specifier: 'catalog:'
         version: 7.0.2
@@ -385,7 +407,7 @@ importers:
         version: link:../ref
       effect:
         specifier: 'catalog:'
-        version: 4.1.5
+        version: 4.1.7
     devDependencies:
       typescript:
         specifier: 'catalog:'
@@ -410,7 +432,7 @@ importers:
         version: link:../../upstreams/basic
       effect:
         specifier: 'catalog:'
-        version: 4.1.5
+        version: 4.1.7
     devDependencies:
       typescript:
         specifier: 'catalog:'
@@ -444,7 +466,7 @@ importers:
         version: link:../upstreams/basic
       effect:
         specifier: 'catalog:'
-        version: 4.1.5
+        version: 4.1.7
     devDependencies:
       '@folio/upstreams':
         specifier: workspace:*
@@ -509,7 +531,7 @@ importers:
         version: link:../../oracle/basic
       effect:
         specifier: 'catalog:'
-        version: 4.1.5
+        version: 4.1.7
     devDependencies:
       typescript:
         specifier: 'catalog:'
@@ -537,7 +559,7 @@ importers:
         version: link:../basic
       effect:
         specifier: 'catalog:'
-        version: 4.1.5
+        version: 4.1.7
     devDependencies:
       typescript:
         specifier: 'catalog:'
@@ -892,6 +914,11 @@ packages:
 
   '@drizzle-team/brocli@0.10.2':
     resolution: {integrity: sha512-z33Il7l5dKjUgGULTqBsQBQwckHh5AbIuxhdsIxDDiZAzBOrZO6q9ogcWC65kU382AfynTfgNumVcNIjuIua6w==}
+
+  '@effect/ai-anthropic@4.1.7':
+    resolution: {integrity: sha512-odUQu7hztoh0vY0towxMI9nX9VroJUQf0nKtHVdXPMFatctr2k4mF2D0kyBhXKh3RoV0fpSDK2bwFUYJjFYVyQ==}
+    peerDependencies:
+      effect: ^4.1.7
 
   '@emnapi/core@1.11.1':
     resolution: {integrity: sha512-RSvbQmHzdKzNsLYa/wHrbc3KN4sYLKAdPZxqiM2HATqv/SBk2/ENSHpvXGaLOMcsAyz0poEGqkmmKYG3OWiJEQ==}
@@ -3264,8 +3291,8 @@ packages:
       sqlite3:
         optional: true
 
-  effect@4.1.5:
-    resolution: {integrity: sha512-xyR20KhQI0vg2gD8ILUSQRTTESEYJ0JKdP+QD8J37xbwPTqXRxFM/l0+vUVD9fuSvoYruoTqyt33C4FZv1s4TQ==}
+  effect@4.1.7:
+    resolution: {integrity: sha512-8QUe2XO3auHF5r7+bfIDWxyXlLA0sso4Sia1QYP+vrYA7qb3sq1u2eJmhyXGmKc8yZ+TY2SNxPozeMdyKmWing==}
 
   electron-to-chromium@1.5.379:
     resolution: {integrity: sha512-v/qV5aV5EUA2pGilzUCq5/eyOloZAqDZBu9UMBIzgPpLlprjSR6zswsWBTv0KpqxLGUAZEwhO95ZCt7srymNVA==}
@@ -4653,6 +4680,10 @@ snapshots:
 
   '@drizzle-team/brocli@0.10.2': {}
 
+  '@effect/ai-anthropic@4.1.7(effect@4.1.7)':
+    dependencies:
+      effect: 4.1.7
+
   '@emnapi/core@1.11.1':
     dependencies:
       '@emnapi/wasi-threads': 1.2.2
@@ -6024,7 +6055,7 @@ snapshots:
       exsolve: 1.1.0
       lightningcss: 1.32.0
       pathe: 2.0.3
-      picomatch: 4.0.4
+      picomatch: 4.0.5
       seroval: 1.5.4
       source-map: 0.7.6
       srvx: 0.11.17
@@ -6482,7 +6513,7 @@ snapshots:
       kysely: 0.29.2
       pg: 8.22.0
 
-  effect@4.1.5: {}
+  effect@4.1.7: {}
 
   electron-to-chromium@1.5.379: {}
 
