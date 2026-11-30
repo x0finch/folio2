@@ -1,419 +1,604 @@
-import { type BrainError, StoreError, ToolError } from "@folio/bot";
+import { type BrainError, type BrainFailure, StoreError, ToolError } from "@folio/bot";
 import { Effect, Fiber, Result } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { PROVIDERS, type Provider } from "../src";
 import { FINISH_TOOL } from "../src/constants";
-import {
-  blocksOf,
-  calls,
-  type FakeAnthropic,
-  fails,
-  finishes,
-  HANG,
-  says,
-  startFakeAnthropic,
-  systemOf,
-  toolResultsOf,
-} from "./fake-anthropic";
+import { calls, type Fake, finishes, HANG, type Reply, type Seen, says, startFake } from "./fakes";
 import {
   brainLayer,
   capture,
   collectParts,
   type InputOverrides,
   inputOf,
-  MODEL,
-  OWNER_KEY,
+  KEYS,
+  MODELS,
+  type Owned,
+  refOf,
   runBrain,
   tool,
 } from "./rig";
 
-let fake: FakeAnthropic;
+type ErrorCase = readonly [
+  status: number,
+  code: string,
+  message: string,
+  kind: BrainFailure,
+  body?: unknown,
+];
 
-beforeEach(async () => {
-  fake = await startFakeAnthropic();
-});
+interface Spec {
+  /** What the second attempt at `finish` looks like on the wire. */
+  readonly demand: (request: Seen | undefined) => void;
+  readonly errors: ReadonlyArray<ErrorCase>;
+  /** How this provider says the model does not exist or is not this key's to use. */
+  readonly unknownModel: ReadonlyArray<ErrorCase>;
+  /** A 200 that is no reply at all, and how the kernel is told. */
+  readonly noReply: readonly [body: unknown, kind: BrainFailure];
+  /** The header the key travels in. */
+  readonly keyHeader: string;
+}
 
-afterEach(async () => {
-  await fake.close();
-});
+const toolNames = (request: Seen | undefined) => request?.tools.map((declared) => declared.name);
 
-const run = (overrides?: InputOverrides) =>
-  Effect.runPromise(runBrain(inputOf(overrides)).pipe(Effect.provide(brainLayer(fake))));
-
-const failure = async (overrides?: InputOverrides): Promise<BrainError> => {
-  const outcome = await Effect.runPromise(
-    runBrain(inputOf(overrides)).pipe(Effect.result, Effect.provide(brainLayer(fake))),
-  );
-  if (Result.isSuccess(outcome)) throw new Error("the run was expected to fail");
-  return outcome.failure;
+const SPECS: Record<Provider, Spec> = {
+  anthropic: {
+    demand: (request) => {
+      expect(request?.toolChoice).toEqual({ type: "auto" });
+      expect(toolNames(request)).toEqual([FINISH_TOOL]);
+    },
+    errors: [
+      [401, "authentication_error", "invalid x-api-key", "budget"],
+      [403, "permission_error", "not allowed", "budget"],
+      [402, "billing_error", "payment required", "budget"],
+      [400, "invalid_request_error", "Your credit balance is too low to access the API.", "budget"],
+      [429, "rate_limit_error", "slow down", "retryable"],
+      [529, "overloaded_error", "overloaded", "retryable"],
+      [500, "api_error", "internal", "retryable"],
+      [408, "timeout_error", "request timed out", "retryable"],
+      [400, "invalid_request_error", "messages: bad shape", "fatal"],
+      [413, "request_too_large", "too large", "fatal"],
+    ],
+    unknownModel: [[404, "not_found_error", "model: claude-test-model", "budget"]],
+    noReply: [{ content: [{ type: "tool_use" }] }, "fatal"],
+    keyHeader: "x-api-key",
+  },
+  openai: {
+    demand: (request) => {
+      expect(request?.toolChoice).toEqual({ type: "function", name: FINISH_TOOL });
+      expect(toolNames(request)).toEqual(["lookup", FINISH_TOOL]);
+    },
+    errors: [
+      [401, "invalid_api_key", "Incorrect API key provided", "budget"],
+      [403, "unsupported_country_region_territory", "not supported", "budget"],
+      [429, "insufficient_quota", "You exceeded your current quota", "budget"],
+      [429, "rate_limit_exceeded", "Rate limit reached", "retryable"],
+      [500, "server_error", "The server had an error", "retryable"],
+      [503, "overloaded", "The engine is currently overloaded", "retryable"],
+      [408, "timeout", "request timed out", "retryable"],
+      [400, "invalid_value", "Invalid value: input", "fatal"],
+      [413, "request_too_large", "too large", "fatal"],
+    ],
+    unknownModel: [
+      [404, "model_not_found", "The model `gpt-test-model` does not exist", "budget"],
+      [403, "model_not_found", "Project does not have access to model", "budget"],
+    ],
+    noReply: [{ id: "resp_1", output: "nothing" }, "fatal"],
+    keyHeader: "authorization",
+  },
+  openrouter: {
+    demand: (request) => {
+      expect(request?.toolChoice).toEqual({ type: "function", function: { name: FINISH_TOOL } });
+      expect(toolNames(request)).toEqual(["lookup", FINISH_TOOL]);
+    },
+    errors: [
+      [401, "", "No auth credentials found", "budget"],
+      [402, "", "Insufficient credits", "budget"],
+      [403, "", "Key limit exceeded", "budget"],
+      [
+        403,
+        "",
+        "Input was flagged",
+        "fatal",
+        {
+          error: {
+            code: 403,
+            message: "Input was flagged",
+            metadata: { reasons: ["violence"], flagged_input: "…", provider_name: "x" },
+          },
+        },
+      ],
+      [429, "", "Rate limit exceeded", "retryable"],
+      [502, "", "The chosen model is down", "retryable"],
+      [503, "", "No provider meets your routing requirements", "retryable"],
+      [408, "", "Your request timed out", "retryable"],
+      [400, "", "messages: bad shape", "fatal"],
+      [413, "", "too large", "fatal"],
+    ],
+    unknownModel: [
+      [404, "", "No endpoints found for vendor/test-model:free.", "budget"],
+      [400, "", "vendor/test-model:free is not a valid model ID", "budget"],
+    ],
+    noReply: [{ error: { code: 502, message: "the upstream died mid-reply" } }, "retryable"],
+    keyHeader: "authorization",
+  },
 };
 
-const lookup = (seen: Array<unknown> = []) =>
-  tool(
-    "lookup",
-    (args) =>
-      Effect.sync(() => {
-        seen.push(args);
-        return { price: 42 };
-      }),
-    { type: "object", properties: { symbol: { type: "string" } }, required: ["symbol"] },
-  );
+describe.each(PROVIDERS)("the brain on %s", (provider) => {
+  const spec = SPECS[provider];
+  const MODEL = MODELS[provider];
+  const OWNER_KEY = KEYS[provider];
+  let fake: Fake;
 
-describe("a run that uses a tool and finishes", () => {
-  it("gives the model the picture, the instruction and the tools, and returns its text and summary", async () => {
-    const seen: Array<unknown> = [];
-    const emitted = collectParts();
-    fake.script(
-      calls("lookup", { symbol: "ETH" }, { input_tokens: 100, output_tokens: 10 }),
-      finishes("ETH is at 42.", "Looked up ETH (42) and told the owner.", {
-        input_tokens: 150,
-        output_tokens: 20,
-        cache_read_input_tokens: 30,
-        cache_creation_input_tokens: 5,
-      }),
-    );
-
-    const result = await run({
-      picture: [
-        { title: "What happened recently", body: "Nothing yet." },
-        { title: "Your goals", body: "Watch ETH." },
-      ],
-      instruction: "Your owner wrote to you:\nHow is ETH?",
-      tools: [lookup(seen)],
-      emit: emitted.emit,
-    });
-
-    expect(result).toEqual({
-      text: "ETH is at 42.",
-      summary: "Looked up ETH (42) and told the owner.",
-      usage: { inputTokens: 100 + 150 + 30 + 5, outputTokens: 10 + 20 },
-    });
-    expect(emitted.parts).toEqual([{ type: "text-delta", delta: "ETH is at 42." }]);
-
-    const [first, second] = fake.requests;
-    expect(fake.requests).toHaveLength(2);
-    expect(first?.body.model).toBe(MODEL);
-    const system = systemOf(first as NonNullable<typeof first>);
-    expect(
-      system.startsWith("## What happened recently\nNothing yet.\n\n## Your goals\nWatch ETH."),
-    ).toBe(true);
-    expect(system).toContain(`\`${FINISH_TOOL}\``);
-    expect(first?.body.messages).toHaveLength(1);
-    expect(first?.body.messages[0]?.role).toBe("user");
-    expect(blocksOf(first?.body.messages[0])).toMatchObject([
-      { type: "text", text: "Your owner wrote to you:\nHow is ETH?" },
-    ]);
-    expect(first?.body.tools?.map((declared) => declared.name)).toEqual(["lookup", FINISH_TOOL]);
-    expect(first?.body.tools?.[0]).toMatchObject({
-      description: "the lookup tool",
-      input_schema: {
-        type: "object",
-        properties: { symbol: { type: "string" } },
-        required: ["symbol"],
-      },
-    });
-
-    expect(seen).toEqual([{ symbol: "ETH" }]);
-    expect(toolResultsOf(second)).toMatchObject([
-      { tool_use_id: "toolu_fake_1_0", is_error: false, content: JSON.stringify({ price: 42 }) },
-    ]);
+  beforeEach(async () => {
+    fake = await startFake(provider);
   });
 
-  it("stays silent when the model finishes with empty text", async () => {
-    const emitted = collectParts();
-    fake.script(finishes("", "Nothing worth saying."));
-    const result = await run({ emit: emitted.emit });
-    expect(result.text).toBeUndefined();
-    expect(result.summary).toBe("Nothing worth saying.");
-    expect(emitted.parts).toEqual([]);
-  });
-
-  it("tells the model what was wrong with a malformed finish and lets it try again", async () => {
-    fake.script(calls(FINISH_TOOL, { text: "hi" }), finishes("hi", "Greeted the owner."));
-    const result = await run();
-    expect(result).toMatchObject({ text: "hi", summary: "Greeted the owner." });
-    expect(toolResultsOf(fake.requests[1])).toMatchObject([{ is_error: true }]);
-  });
-});
-
-describe("a tool that fails", () => {
-  it("is shown to the model as an error and the run goes on", async () => {
-    fake.script(calls("broken", {}), finishes("Could not look.", "The broken tool failed."));
-    const result = await run({
-      tools: [tool("broken", () => Effect.fail(new ToolError({ reason: "the exchange is down" })))],
-    });
-    expect(result.summary).toBe("The broken tool failed.");
-    const [shown] = toolResultsOf(fake.requests[1]);
-    expect(shown).toMatchObject({ is_error: true });
-    expect(JSON.stringify(shown)).toContain("the exchange is down");
-  });
-
-  it("fails the whole run as retryable when the store is what failed", async () => {
-    const later = vi.fn(() => Effect.succeed("never"));
-    fake.script(
-      {
-        content: [
-          { type: "tool_use", name: "save", input: {} },
-          { type: "tool_use", name: "later", input: {} },
-        ],
-        usage: { input_tokens: 70, output_tokens: 7 },
-      },
-      finishes("unreachable", "unreachable"),
-    );
-    const error = await failure({
-      tools: [
-        tool("save", () => Effect.fail(new StoreError({ op: "commit", detail: "D1 is down" }))),
-        tool("later", later),
-      ],
-    });
-    expect(error).toMatchObject({
-      failure: "retryable",
-      usage: { inputTokens: 70, outputTokens: 7 },
-    });
-    expect(error.detail).toContain("commit");
-    expect(later).not.toHaveBeenCalled();
-    expect(fake.requests).toHaveLength(1);
-  });
-});
-
-describe("a model that never calls finish", () => {
-  it("is asked once more, with finish as the only choice", async () => {
-    fake.script(says("ETH is fine."), finishes("ETH is fine.", "Told the owner ETH is fine."));
-    const result = await run();
-    expect(result).toMatchObject({ text: "ETH is fine.", summary: "Told the owner ETH is fine." });
-    const second = fake.requests[1];
-    expect(second?.body.tool_choice).toEqual({ type: "tool", name: FINISH_TOOL });
-    expect(JSON.stringify(blocksOf(second?.body.messages.at(-1)))).toContain(FINISH_TOOL);
-    expect(second?.body.messages.at(-2)).toMatchObject({ role: "assistant" });
-  });
-
-  it("falls back to its plain text and a minimal summary when asking did not help", async () => {
-    const emitted = collectParts();
-    fake.script(says("ETH is fine."), says("I already told you."), finishes("late", "late"));
-    const result = await run({ emit: emitted.emit });
-    expect(result.text).toBe("I already told you.");
-    expect(result.summary).toContain("without writing a summary");
-    expect(result.summary).toContain("I already told you.");
-    expect(result.usage).toEqual({ inputTokens: 200, outputTokens: 20 });
-    expect(emitted.parts).toEqual([{ type: "text-delta", delta: "I already told you." }]);
-    expect(fake.requests).toHaveLength(2);
-  });
-});
-
-describe("the limits of a run", () => {
-  const endless = () => fake.respondWith(() => calls("lookup", { symbol: "ETH" }));
-
-  it("ends at maxModelCalls with what it has and says so in the summary", async () => {
-    endless();
-    const result = await run({ tools: [lookup()], limits: { maxModelCalls: 3 } });
-    expect(fake.requests).toHaveLength(3);
-    expect(result.text).toBeUndefined();
-    expect(result.summary).toContain("model call limit (3)");
-    expect(result.summary).toContain("lookup");
-    expect(result.usage).toEqual({ inputTokens: 300, outputTokens: 30 });
-  });
-
-  it("keeps the model's last words when the limit cuts it off", async () => {
-    fake.script({
-      content: [
-        { type: "text", text: "Let me check ETH first." },
-        { type: "tool_use", name: "lookup", input: { symbol: "ETH" } },
-      ],
-    });
-    const result = await run({ tools: [lookup()], limits: { maxModelCalls: 1 } });
-    expect(result.text).toBe("Let me check ETH first.");
-    expect(result.summary).toContain("Let me check ETH first.");
-  });
-
-  it("ends at maxTokens, counted across the model calls", async () => {
-    endless();
-    const result = await run({ tools: [lookup()], limits: { maxTokens: 250 } });
-    expect(fake.requests).toHaveLength(3);
-    expect(result.summary).toContain("token limit (250)");
-    expect(result.usage).toEqual({ inputTokens: 300, outputTokens: 30 });
-  });
-
-  it("asks for no more output than the token limit has left", async () => {
-    endless();
-    await run({ tools: [lookup()], limits: { maxTokens: 250 } });
-    expect(fake.requests.map((request) => request.body.max_tokens)).toEqual([250, 140, 30]);
-  });
-
-  it("does not make the extra call that demands finish once the limit is reached", async () => {
-    fake.script(says("Done."), finishes("late", "late"));
-    const result = await run({ limits: { maxModelCalls: 1 } });
-    expect(fake.requests).toHaveLength(1);
-    expect(result.text).toBe("Done.");
-    expect(result.summary).toContain("model call limit (1)");
-  });
-
-  it("fails as fatal when the limits allow no model call at all", async () => {
-    const error = await failure({ limits: { maxModelCalls: 0 } });
-    expect(error.failure).toBe("fatal");
-    expect(fake.requests).toHaveLength(0);
-  });
-});
-
-describe("how a provider failure is told to the kernel", () => {
-  const SPENT = { input_tokens: 80, output_tokens: 8 };
-
-  it.each([
-    [401, "authentication_error", "invalid x-api-key", "budget"],
-    [403, "permission_error", "not allowed", "budget"],
-    [402, "billing_error", "payment required", "budget"],
-    [400, "invalid_request_error", "Your credit balance is too low to access the API.", "budget"],
-    [429, "rate_limit_error", "slow down", "retryable"],
-    [529, "overloaded_error", "overloaded", "retryable"],
-    [500, "api_error", "internal", "retryable"],
-    [408, "timeout_error", "request timed out", "retryable"],
-    [400, "invalid_request_error", "messages: bad shape", "fatal"],
-    [413, "request_too_large", "too large", "fatal"],
-  ] as const)("%i %s is %s%s", async (status, errorType, message, kind) => {
-    fake.script(calls("lookup", { symbol: "ETH" }, SPENT), fails(status, errorType, message));
-    const error = await failure({ tools: [lookup()] });
-    expect(error.failure).toBe(kind);
-    expect(error.usage).toEqual({ inputTokens: 80, outputTokens: 8 });
-    expect(error.detail).toContain(`HTTP ${status}`);
-    expect(error.detail).not.toContain(message);
-  });
-
-  it("an unreachable provider is retryable", async () => {
+  afterEach(async () => {
     await fake.close();
-    const error = await failure();
-    expect(error.failure).toBe("retryable");
-    expect(error.usage).toEqual({ inputTokens: 0, outputTokens: 0 });
   });
 
-  it("a reply that is not a message is fatal", async () => {
-    fake.script({ content: [{ type: "tool_use" }] });
-    const error = await failure();
-    expect(error.failure).toBe("fatal");
-  });
+  const run = (overrides?: InputOverrides) =>
+    Effect.runPromise(runBrain(inputOf(overrides)).pipe(Effect.provide(brainLayer([fake]))));
 
-  it("an owner without a key is a budget failure, and no request is made", async () => {
-    const error = await failure({ owner: "owner-without-key" });
-    expect(error).toMatchObject({ failure: "budget", detail: "no API key: no key on file" });
-    expect(fake.requests).toHaveLength(0);
-  });
-});
-
-describe("stopping a run", () => {
-  it("aborts the provider request in flight", async () => {
-    fake.script(HANG);
-    await Effect.runPromise(
-      Effect.gen(function* () {
-        const fiber = yield* Effect.forkChild(runBrain(inputOf()));
-        yield* Effect.promise(() => vi.waitFor(() => expect(fake.requests).toHaveLength(1)));
-        expect(fake.requests[0]?.closedEarly).toBe(false);
-        yield* Fiber.interrupt(fiber);
-        yield* Effect.promise(() =>
-          vi.waitFor(() => expect(fake.requests[0]?.closedEarly).toBe(true)),
-        );
-      }).pipe(Effect.provide(brainLayer(fake))),
-    );
-  });
-});
-
-describe("many owners in one process", () => {
-  it("each run uses its own owner's key, never another's", async () => {
-    const keys = { alice: "sk-ant-alice", bob: "sk-ant-bob" };
-    const ownerOf = (key: unknown) => (key === keys.alice ? "alice" : "bob");
-    fake.respondWith((request) =>
-      request.body.messages.length === 1
-        ? calls("whoami", {})
-        : finishes(`for ${ownerOf(request.headers["x-api-key"])}`, "answered"),
-    );
-    const runs = Array.from({ length: 10 }, (_, index) => {
-      const owner = index % 2 === 0 ? "alice" : "bob";
-      return runBrain(
-        inputOf({
-          owner,
-          instruction: `I am ${owner}`,
-          tools: [tool("whoami", () => Effect.succeed(owner))],
-        }),
-      );
-    });
-    const results = await Effect.runPromise(
-      Effect.all(runs, { concurrency: "unbounded" }).pipe(Effect.provide(brainLayer(fake, keys))),
-    );
-
-    expect(results.map((result) => result.text)).toEqual(
-      Array.from({ length: 10 }, (_, index) => `for ${index % 2 === 0 ? "alice" : "bob"}`),
-    );
-    expect(fake.requests).toHaveLength(20);
-    for (const request of fake.requests) {
-      const owner = ownerOf(request.headers["x-api-key"]);
-      expect(Object.values(keys)).toContain(request.headers["x-api-key"]);
-      expect(JSON.stringify(request.body.messages)).toContain(`I am ${owner}`);
-      for (const result of toolResultsOf(request)) expect(result.content).toBe(owner);
-    }
-  });
-});
-
-describe("red line: what may be recorded", () => {
-  const INSTRUCTION = "Your owner wrote to you:\nmy seed phrase is hunter2";
-  const UPSTREAM_MESSAGE = "invalid x-api-key: sk-ant-own...cret";
-
-  const recorded = async (script: () => void, overrides?: InputOverrides) => {
-    const captured = capture();
-    script();
+  const failure = async (overrides?: InputOverrides): Promise<BrainError> => {
     const outcome = await Effect.runPromise(
-      runBrain(inputOf({ instruction: INSTRUCTION, tools: [lookup()], ...overrides })).pipe(
-        Effect.result,
-        Effect.provide(brainLayer(fake)),
-        Effect.provide(captured.layer),
-      ),
+      runBrain(inputOf(overrides)).pipe(Effect.result, Effect.provide(brainLayer([fake]))),
     );
-    return { captured, outcome, everything: `${captured.dump()} ${JSON.stringify(outcome)}` };
+    if (Result.isSuccess(outcome)) throw new Error("the run was expected to fail");
+    return outcome.failure;
   };
 
-  it("a run that succeeds leaves no key, header or prompt in logs or spans", async () => {
-    const { captured, everything } = await recorded(() =>
-      fake.script(calls("lookup", { symbol: "ETH" }), says("plain"), says("plain again")),
+  const failing = ([status, code, message, , body]: ErrorCase): Reply =>
+    body === undefined ? fake.fails(status, code, message) : { status, body };
+
+  const lookup = (seen: Array<unknown> = []) =>
+    tool(
+      "lookup",
+      (args) =>
+        Effect.sync(() => {
+          seen.push(args);
+          return { price: 42 };
+        }),
+      { type: "object", properties: { symbol: { type: "string" } }, required: ["symbol"] },
     );
-    expect(fake.requests[0]?.headers["x-api-key"]).toBe(OWNER_KEY);
-    expect(captured.logs.length).toBeGreaterThan(0);
-    const names = captured.spans.map((span) => span.name);
-    expect(everything).not.toContain(OWNER_KEY);
-    expect(everything).not.toContain("x-api-key");
-    expect(everything).not.toContain("hunter2");
-    expect(everything).not.toContain(fake.url);
-    const call = captured.spans.find((span) => span.name === "bot.brain.model-call");
-    expect([...(call?.attributes.keys() ?? [])].toSorted()).toEqual([
-      "bot.input_tokens",
-      "bot.model",
-      "bot.model_call",
-      "bot.output_tokens",
-      "bot.run",
-    ]);
-    expect(names.toSorted()).toEqual([
-      "bot.brain.model-call",
-      "bot.brain.model-call",
-      "bot.brain.model-call",
-      "bot.brain.run",
-      "bot.brain.tool",
-    ]);
+
+  describe("a run that uses a tool and finishes", () => {
+    it("gives the model the picture, the instruction and the tools, and returns its text and summary", async () => {
+      const seen: Array<unknown> = [];
+      const emitted = collectParts();
+      fake.script(
+        calls("lookup", { symbol: "ETH" }, { input: 100, output: 10 }),
+        finishes("ETH is at 42.", "Looked up ETH (42) and told the owner.", {
+          input: 185,
+          output: 20,
+          cacheRead: 30,
+          cacheWrite: 5,
+        }),
+      );
+
+      const result = await run({
+        picture: [
+          { title: "What happened recently", body: "Nothing yet." },
+          { title: "Your goals", body: "Watch ETH." },
+        ],
+        instruction: "Your owner wrote to you:\nHow is ETH?",
+        tools: [lookup(seen)],
+        emit: emitted.emit,
+      });
+
+      expect(result).toEqual({
+        text: "ETH is at 42.",
+        summary: "Looked up ETH (42) and told the owner.",
+        usage: { inputTokens: 100 + 185, outputTokens: 10 + 20 },
+        model: refOf(provider),
+      });
+      expect(emitted.parts).toEqual([{ type: "text-delta", delta: "ETH is at 42." }]);
+
+      const [first, second] = fake.requests;
+      expect(fake.requests).toHaveLength(2);
+      expect(first?.key).toBe(OWNER_KEY);
+      expect(first?.model).toBe(MODEL);
+      expect(
+        first?.system.startsWith(
+          "## What happened recently\nNothing yet.\n\n## Your goals\nWatch ETH.",
+        ),
+      ).toBe(true);
+      expect(first?.system).toContain(`\`${FINISH_TOOL}\``);
+      expect(first?.instruction).toBe("Your owner wrote to you:\nHow is ETH?");
+      expect(toolNames(first)).toEqual(["lookup", FINISH_TOOL]);
+      expect(first?.tools[0]).toMatchObject({
+        description: "the lookup tool",
+        schema: {
+          type: "object",
+          properties: { symbol: { type: "string" } },
+          required: ["symbol"],
+        },
+      });
+
+      expect(seen).toEqual([{ symbol: "ETH" }]);
+      expect(second?.toolResults).toMatchObject([
+        { id: "call_fake_1_0", content: JSON.stringify({ price: 42 }) },
+      ]);
+    });
+
+    it("stays silent when the model finishes with empty text", async () => {
+      const emitted = collectParts();
+      fake.script(finishes("", "Nothing worth saying."));
+      const result = await run({ emit: emitted.emit });
+      expect(result.text).toBeUndefined();
+      expect(result.summary).toBe("Nothing worth saying.");
+      expect(result.model).toBe(refOf(provider));
+      expect(emitted.parts).toEqual([]);
+    });
+
+    it("tells the model what was wrong with a malformed finish and lets it try again", async () => {
+      fake.script(calls(FINISH_TOOL, { text: "hi" }), finishes("hi", "Greeted the owner."));
+      const result = await run();
+      expect(result).toMatchObject({ text: "hi", summary: "Greeted the owner." });
+      expect(fake.requests[1]?.toolResults[0]?.content).toContain(`${FINISH_TOOL} needs text`);
+    });
   });
 
-  it.each([
-    ["rejected", () => fake.script(fails(401, "authentication_error", UPSTREAM_MESSAGE))],
-    ["refused", () => fake.script(fails(400, "invalid_request_error", UPSTREAM_MESSAGE))],
-    ["overloaded", () => fake.script(fails(529, "overloaded_error", UPSTREAM_MESSAGE))],
-  ] as const)("a %s run leaves no key, header, prompt or upstream body anywhere", async (_, script) => {
-    const { captured, outcome, everything } = await recorded(script);
-    expect(Result.isFailure(outcome)).toBe(true);
-    expect(captured.spans.length).toBeGreaterThan(0);
-    expect(everything).not.toContain(OWNER_KEY);
-    expect(everything).not.toContain("x-api-key");
-    expect(everything).not.toContain("hunter2");
-    expect(everything).not.toContain(UPSTREAM_MESSAGE);
-    expect(everything).not.toContain(fake.url);
+  describe("a tool that fails", () => {
+    it("is shown to the model as an error and the run goes on", async () => {
+      fake.script(calls("broken", {}), finishes("Could not look.", "The broken tool failed."));
+      const result = await run({
+        tools: [
+          tool("broken", () => Effect.fail(new ToolError({ reason: "the exchange is down" }))),
+        ],
+      });
+      expect(result.summary).toBe("The broken tool failed.");
+      const [shown] = fake.requests[1]?.toolResults ?? [];
+      expect(shown?.content).toContain("the exchange is down");
+      if (provider === "anthropic") expect(shown?.isError).toBe(true);
+    });
+
+    it("fails the whole run as retryable when the store is what failed", async () => {
+      const later = vi.fn(() => Effect.succeed("never"));
+      fake.script(
+        {
+          calls: [
+            { name: "save", input: {} },
+            { name: "later", input: {} },
+          ],
+          usage: { input: 70, output: 7 },
+        },
+        finishes("unreachable", "unreachable"),
+      );
+      const error = await failure({
+        tools: [
+          tool("save", () => Effect.fail(new StoreError({ op: "commit", detail: "D1 is down" }))),
+          tool("later", later),
+        ],
+      });
+      expect(error).toMatchObject({
+        failure: "retryable",
+        usage: { inputTokens: 70, outputTokens: 7 },
+      });
+      expect(error.detail).toContain("commit");
+      expect(later).not.toHaveBeenCalled();
+      expect(fake.requests).toHaveLength(1);
+    });
   });
 
-  it("an unreachable provider leaves no key or prompt anywhere", async () => {
+  describe("a model that never calls finish", () => {
+    it("is asked once more, with finish as the only way to answer", async () => {
+      fake.script(says("ETH is fine."), finishes("ETH is fine.", "Told the owner ETH is fine."));
+      const result = await run({ tools: [lookup()] });
+      expect(result).toMatchObject({
+        text: "ETH is fine.",
+        summary: "Told the owner ETH is fine.",
+      });
+      const [first, second] = fake.requests;
+      expect(toolNames(first)).toEqual(["lookup", FINISH_TOOL]);
+      spec.demand(second);
+      expect(second?.transcript).toContain("You stopped without calling");
+      expect(second?.transcript).toContain("ETH is fine.");
+      expect(second?.turns).toBe((first?.turns ?? 0) + 2);
+    });
+
+    it("falls back to its plain text and a minimal summary when asking did not help", async () => {
+      const emitted = collectParts();
+      fake.script(says("ETH is fine."), says("I already told you."), finishes("late", "late"));
+      const result = await run({ emit: emitted.emit });
+      expect(result.text).toBe("I already told you.");
+      expect(result.summary).toContain("without writing a summary");
+      expect(result.summary).toContain("I already told you.");
+      expect(result.usage).toEqual({ inputTokens: 200, outputTokens: 20 });
+      expect(result.model).toBe(refOf(provider));
+      expect(emitted.parts).toEqual([{ type: "text-delta", delta: "I already told you." }]);
+      expect(fake.requests).toHaveLength(2);
+    });
+  });
+
+  describe("the limits of a run", () => {
+    const endless = () => fake.respondWith(() => calls("lookup", { symbol: "ETH" }));
+
+    it("ends at maxModelCalls with what it has and says so in the summary", async () => {
+      endless();
+      const result = await run({ tools: [lookup()], limits: { maxModelCalls: 3 } });
+      expect(fake.requests).toHaveLength(3);
+      expect(result.text).toBeUndefined();
+      expect(result.summary).toContain("model call limit (3)");
+      expect(result.summary).toContain("lookup");
+      expect(result.usage).toEqual({ inputTokens: 300, outputTokens: 30 });
+    });
+
+    it("keeps the model's last words when the limit cuts it off", async () => {
+      fake.script({
+        text: "Let me check ETH first.",
+        calls: [{ name: "lookup", input: { symbol: "ETH" } }],
+      });
+      const result = await run({ tools: [lookup()], limits: { maxModelCalls: 1 } });
+      expect(result.text).toBe("Let me check ETH first.");
+      expect(result.summary).toContain("Let me check ETH first.");
+    });
+
+    it("ends at maxTokens, counted across the model calls", async () => {
+      endless();
+      const result = await run({ tools: [lookup()], limits: { maxTokens: 250 } });
+      expect(fake.requests).toHaveLength(3);
+      expect(result.summary).toContain("token limit (250)");
+      expect(result.usage).toEqual({ inputTokens: 300, outputTokens: 30 });
+    });
+
+    it("asks for no more output than the token limit has left", async () => {
+      endless();
+      await run({ tools: [lookup()], limits: { maxTokens: 250 } });
+      expect(fake.requests.map((request) => request.maxTokens)).toEqual([250, 140, 30]);
+    });
+
+    it("asks for the configured cap when the token limit leaves more room", async () => {
+      fake.script(finishes("hi", "Greeted the owner."));
+      await Effect.runPromise(
+        runBrain(inputOf()).pipe(
+          Effect.provide(brainLayer([fake], undefined, { maxOutputTokens: 777 })),
+        ),
+      );
+      expect(fake.requests[0]?.maxTokens).toBe(777);
+    });
+
+    it("does not make the extra call that demands finish once the limit is reached", async () => {
+      fake.script(says("Done."), finishes("late", "late"));
+      const result = await run({ limits: { maxModelCalls: 1 } });
+      expect(fake.requests).toHaveLength(1);
+      expect(result.text).toBe("Done.");
+      expect(result.summary).toContain("model call limit (1)");
+    });
+
+    it("fails as fatal when the limits allow no model call at all", async () => {
+      const error = await failure({ limits: { maxModelCalls: 0 } });
+      expect(error.failure).toBe("fatal");
+      expect(fake.requests).toHaveLength(0);
+    });
+  });
+
+  describe("how a provider failure is told to the kernel", () => {
+    const SPENT = { input: 80, output: 8 };
+
+    for (const errorCase of spec.errors) {
+      const [status, code, message, kind] = errorCase;
+      it(`${status} ${code} (${message}) is ${kind}`, async () => {
+        fake.script(calls("lookup", { symbol: "ETH" }, SPENT), failing(errorCase));
+        const error = await failure({ tools: [lookup()] });
+        expect(error.failure).toBe(kind);
+        expect(error.usage).toEqual({ inputTokens: 80, outputTokens: 8 });
+        expect(error.detail).toContain(`HTTP ${status}`);
+        expect(error.detail).not.toContain(message);
+        expect(error.detail).not.toContain(MODEL);
+      });
+    }
+
+    for (const errorCase of spec.unknownModel) {
+      const [status, code, message] = errorCase;
+      it(`${status} ${code} (${message}) pauses the bot and names the model to replace`, async () => {
+        fake.script(calls("lookup", { symbol: "ETH" }, SPENT), failing(errorCase));
+        const error = await failure({ tools: [lookup()] });
+        expect(error.failure).toBe("budget");
+        expect(error.usage).toEqual({ inputTokens: 80, outputTokens: 8 });
+        expect(error.detail).toBe(
+          `the model "${MODEL}" does not exist or this key cannot use it (HTTP ${status}); pick another model`,
+        );
+        expect(error.detail).not.toContain(message);
+      });
+    }
+
+    it("an unreachable provider is retryable", async () => {
+      await fake.close();
+      const error = await failure();
+      expect(error.failure).toBe("retryable");
+      expect(error.usage).toEqual({ inputTokens: 0, outputTokens: 0 });
+    });
+
+    it(`a 200 that is no reply is ${spec.noReply[1]}`, async () => {
+      fake.script({ status: 200, body: spec.noReply[0] });
+      const error = await failure();
+      expect(error.failure).toBe(spec.noReply[1]);
+      expect(error.detail).not.toContain("upstream died");
+    });
+  });
+
+  describe("stopping a run", () => {
+    it("aborts the provider request in flight", async () => {
+      fake.script(HANG);
+      await Effect.runPromise(
+        Effect.gen(function* () {
+          const fiber = yield* Effect.forkChild(runBrain(inputOf()));
+          yield* Effect.promise(() => vi.waitFor(() => expect(fake.requests).toHaveLength(1)));
+          expect(fake.requests[0]?.closedEarly).toBe(false);
+          yield* Fiber.interrupt(fiber);
+          yield* Effect.promise(() =>
+            vi.waitFor(() => expect(fake.requests[0]?.closedEarly).toBe(true)),
+          );
+        }).pipe(Effect.provide(brainLayer([fake]))),
+      );
+    });
+  });
+
+  describe("many owners in one process", () => {
+    it("each run uses its own owner's key, never another's", async () => {
+      const keys = { alice: `${OWNER_KEY}-alice`, bob: `${OWNER_KEY}-bob` };
+      const owned = (key: string): Owned => ({
+        keys: { [provider]: key },
+        defaultModel: refOf(provider),
+      });
+      const ownerOf = (key: unknown) => (key === keys.alice ? "alice" : "bob");
+      fake.respondWith((request) =>
+        request.toolResults.length === 0
+          ? calls("whoami", {})
+          : finishes(`for ${ownerOf(request.key)}`, "answered"),
+      );
+      const runs = Array.from({ length: 10 }, (_, index) => {
+        const owner = index % 2 === 0 ? "alice" : "bob";
+        return runBrain(
+          inputOf({
+            owner,
+            instruction: `I am ${owner}`,
+            tools: [tool("whoami", () => Effect.succeed(owner))],
+          }),
+        );
+      });
+      const results = await Effect.runPromise(
+        Effect.all(runs, { concurrency: "unbounded" }).pipe(
+          Effect.provide(brainLayer([fake], { alice: owned(keys.alice), bob: owned(keys.bob) })),
+        ),
+      );
+
+      expect(results.map((result) => result.text)).toEqual(
+        Array.from({ length: 10 }, (_, index) => `for ${index % 2 === 0 ? "alice" : "bob"}`),
+      );
+      expect(fake.requests).toHaveLength(20);
+      for (const request of fake.requests) {
+        const owner = ownerOf(request.key);
+        expect(Object.values(keys)).toContain(request.key);
+        expect(request.instruction).toBe(`I am ${owner}`);
+        for (const result of request.toolResults) expect(result.content).toContain(owner);
+      }
+    });
+  });
+
+  describe("red line: what may be recorded", () => {
+    const INSTRUCTION = "Your owner wrote to you:\nmy seed phrase is hunter2";
+    const UPSTREAM_MESSAGE = `invalid key: ${OWNER_KEY.slice(0, 10)}...cret`;
+
+    const recorded = async (script: () => void, overrides?: InputOverrides) => {
+      const captured = capture();
+      script();
+      const outcome = await Effect.runPromise(
+        runBrain(inputOf({ instruction: INSTRUCTION, tools: [lookup()], ...overrides })).pipe(
+          Effect.result,
+          Effect.provide(brainLayer([fake])),
+          Effect.provide(captured.layer),
+        ),
+      );
+      const everything = `${captured.dump()} ${JSON.stringify(outcome)}`;
+      return { captured, outcome, everything, lowered: everything.toLowerCase() };
+    };
+
+    const expectNoSecret = (everything: string) => {
+      expect(everything).not.toContain(OWNER_KEY);
+      expect(everything.toLowerCase()).not.toContain(spec.keyHeader);
+      expect(everything).not.toContain("Bearer");
+      expect(everything).not.toContain("hunter2");
+      expect(everything).not.toContain(fake.origin);
+    };
+
+    it("a run that succeeds leaves no key, header or prompt in logs or spans", async () => {
+      const { captured, everything } = await recorded(() =>
+        fake.script(calls("lookup", { symbol: "ETH" }), says("plain"), says("plain again")),
+      );
+      expect(fake.requests[0]?.key).toBe(OWNER_KEY);
+      expect(captured.logs.length).toBeGreaterThan(0);
+      expectNoSecret(everything);
+      const call = captured.spans.find((span) => span.name === "bot.brain.model-call");
+      expect([...(call?.attributes ?? [])].toSorted()).toEqual([
+        ["bot.input_tokens", 100],
+        ["bot.model", MODEL],
+        ["bot.model_call", 1],
+        ["bot.output_tokens", 10],
+        ["bot.provider", provider],
+        ["bot.run", "run-1"],
+      ]);
+      const whole = captured.spans.find((span) => span.name === "bot.brain.run");
+      expect([...(whole?.attributes ?? [])].toSorted()).toEqual([
+        ["bot.model", MODEL],
+        ["bot.provider", provider],
+        ["bot.run", "run-1"],
+      ]);
+      expect(captured.spans.map((span) => span.name).toSorted()).toEqual([
+        "bot.brain.model-call",
+        "bot.brain.model-call",
+        "bot.brain.model-call",
+        "bot.brain.run",
+        "bot.brain.tool",
+      ]);
+    });
+
+    it.each([
+      ["rejected", 401],
+      ["refused", 400],
+      ["missing-model", 404],
+      ["overloaded", 503],
+    ] as const)("a %s run leaves no key, header, prompt or upstream body anywhere", async (_, status) => {
+      const { captured, outcome, everything } = await recorded(() =>
+        fake.script(fake.fails(status, "some_error", UPSTREAM_MESSAGE)),
+      );
+      expect(Result.isFailure(outcome)).toBe(true);
+      expect(captured.spans.length).toBeGreaterThan(0);
+      expectNoSecret(everything);
+      expect(everything).not.toContain(UPSTREAM_MESSAGE);
+    });
+
+    it("an unreachable provider leaves no key or prompt anywhere", async () => {
+      await fake.close();
+      const { everything } = await recorded(() => undefined);
+      expectNoSecret(everything);
+    });
+  });
+});
+
+describe("the output cap on OpenAI", () => {
+  it("never asks for fewer tokens than the Responses API accepts", async () => {
+    const fake = await startFake("openai");
+    fake.respondWith(() => calls("noop", {}));
+    await Effect.runPromise(
+      runBrain(
+        inputOf({
+          tools: [tool("noop", () => Effect.succeed("ok"))],
+          limits: { maxTokens: 225 },
+        }),
+      ).pipe(Effect.provide(brainLayer([fake]))),
+    );
+    expect(fake.requests.map((request) => request.maxTokens)).toEqual([225, 115, 16]);
     await fake.close();
-    const { everything } = await recorded(() => undefined);
-    expect(everything).not.toContain(OWNER_KEY);
-    expect(everything).not.toContain("x-api-key");
-    expect(everything).not.toContain("hunter2");
+  });
+});
+
+describe("a conversation sent to OpenAI", () => {
+  it("is not kept in OpenAI's response store", async () => {
+    const fake = await startFake("openai");
+    fake.script(finishes("hi", "Greeted the owner."));
+    await Effect.runPromise(runBrain(inputOf()).pipe(Effect.provide(brainLayer([fake]))));
+    expect(fake.requests[0]?.path).toBe("/v1/responses");
+    expect(fake.requests[0]?.raw.store).toBe(false);
+    await fake.close();
+  });
+});
+
+describe("Claude served through OpenRouter", () => {
+  it("is offered finish alone, since it refuses a forced tool choice there too", async () => {
+    const fake = await startFake("openrouter");
+    const model = "openrouter:anthropic/claude-sonnet-4.5";
+    fake.script(says("ETH is fine."), finishes("ETH is fine.", "Told the owner."));
+    const result = await Effect.runPromise(
+      runBrain(inputOf({ model, tools: [tool("lookup", () => Effect.succeed(1))] })).pipe(
+        Effect.provide(brainLayer([fake])),
+      ),
+    );
+    expect(result.model).toBe(model);
+    const second = fake.requests[1];
+    expect(second?.model).toBe("anthropic/claude-sonnet-4.5");
+    expect(second?.toolChoice).toBe("auto");
+    expect(toolNames(second)).toEqual([FINISH_TOOL]);
   });
 });

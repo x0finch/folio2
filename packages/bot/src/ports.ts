@@ -93,6 +93,8 @@ export interface BrainInput {
   readonly trigger: Trigger;
   readonly tools: ReadonlyArray<BotTool>;
   readonly limits: Limits;
+  /** What the owner picked for this conversation; absent means the brain's default. */
+  readonly model?: string | undefined;
   readonly emit: (part: BrainPart) => Effect.Effect<void>;
 }
 
@@ -104,6 +106,8 @@ export interface BrainResult {
    * it, what it told its owner. Required, because the next run knows this one only through it.
    */
   readonly summary: string;
+  /** The model that actually answered, which may not be the one asked for. */
+  readonly model?: string | undefined;
 }
 
 /** The model and tool loop. The only place a model library is allowed to live. */

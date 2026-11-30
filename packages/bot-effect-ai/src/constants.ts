@@ -16,3 +16,23 @@ export const FINISH_CONTRACT = [
 ].join("\n");
 
 export const FINISH_DEMAND = `You stopped without calling \`${FINISH_TOOL}\`. Call it now with your final \`text\` and \`summary\`.`;
+
+/** Each provider's own origin, in the form its Effect AI client takes as `apiUrl`. */
+export const DEFAULT_BASE_URLS = {
+  anthropic: "https://api.anthropic.com",
+  openai: "https://api.openai.com/v1",
+  openrouter: "https://openrouter.ai/api/v1",
+} as const;
+
+export const ANTHROPIC_API_VERSION = "2023-06-01";
+
+/** The Responses API rejects a smaller `max_output_tokens`. */
+export const OPENAI_MIN_OUTPUT_TOKENS = 16;
+
+export const MODEL_LIST_TIMEOUT_MS = 20_000;
+
+/** Anthropic's largest page; its whole catalogue fits in one. */
+export const ANTHROPIC_MODELS_PAGE_SIZE = 1000;
+export const ANTHROPIC_MODELS_MAX_PAGES = 5;
+
+export const TOKENS_PER_MILLION = 1_000_000;

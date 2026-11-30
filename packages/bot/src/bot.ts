@@ -74,6 +74,8 @@ export interface Inbound {
   readonly source?: string | undefined;
   readonly payload?: unknown;
   readonly dueAt?: number | undefined;
+  /** The model picked for this conversation; the host remembers the pick, the bot only carries it. */
+  readonly model?: string | undefined;
 }
 
 export type BotSignal =
@@ -184,6 +186,13 @@ const fnv1a = (text: string, seed: number): number => {
  */
 const runIdOf = (event: BotEvent): string =>
   `${RUN_ID_SEEDS.map((seed) => fnv1a(event.id, seed).toString(36)).join("")}#${event.attempts}`;
+
+const newestOf = (events: ReadonlyArray<BotEvent>): BotEvent | undefined =>
+  events.reduce<BotEvent | undefined>(
+    (newest, event) =>
+      newest === undefined || event.createdAt >= newest.createdAt ? event : newest,
+    undefined,
+  );
 
 const lateNote = (lateByMs: number): string =>
   lateByMs < LATE_NOTICE_MS ? "" : `\nYou are ${Math.round(lateByMs / 60_000)} minutes late.`;
@@ -349,6 +358,7 @@ export const makeBotWith =
             toolCalls: calls,
             messageIds: [],
             summary,
+            model: result?.model,
           });
 
           const finish = (run: RunRecord, changes: ReadonlyArray<Change>) =>
@@ -426,8 +436,9 @@ export const makeBotWith =
           const picture = [...recalled, ...(handling.sections ?? [])];
 
           yield* signal({ _tag: "RunStarted", runId, kind: first.kind });
+          const model = newestOf(events)?.model;
           const fiber = yield* Effect.forkChild(
-            brain.run({ owner, runId, picture, trigger, tools: usable, limits, emit }).pipe(
+            brain.run({ owner, runId, picture, trigger, tools: usable, limits, model, emit }).pipe(
               Effect.timeout(Duration.millis(limits.maxMillis)),
               Effect.mapError((error) =>
                 error instanceof BrainError
@@ -697,6 +708,7 @@ export const makeBotWith =
                 text: inbound.text,
                 source: inbound.source,
                 payload: inbound.payload,
+                model: inbound.model,
               },
             },
           ]);

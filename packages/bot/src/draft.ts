@@ -112,6 +112,8 @@ export const makeDraft = ({
       changes.push({ _tag: "DocDelete", owner, namespace, key });
     },
     insertEvent: (input: NewEvent) => {
+      // Built field by field, with no `model`: what a run schedules is the bot's own, and its own
+      // runs use the owner's default, not the pick of the conversation that set them.
       const event: BotEvent = {
         id: input.id ?? nextId("e"),
         owner,

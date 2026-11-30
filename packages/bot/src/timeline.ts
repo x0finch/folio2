@@ -27,6 +27,7 @@ export interface TimelineEntry {
   readonly letters: ReadonlyArray<TimelineLetter>;
   readonly summary: string;
   readonly sent: ReadonlyArray<TimelineMessage>;
+  readonly model?: string | undefined;
 }
 
 /** A rough size without a tokenizer; the brain's own limits are the real guard. */
@@ -62,6 +63,7 @@ export const readTimeline = (
           status,
           system: system === true,
         })),
+      model: run.model,
     }));
   });
 

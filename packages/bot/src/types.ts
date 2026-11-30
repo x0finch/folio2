@@ -30,6 +30,8 @@ export interface BotEvent {
   readonly source?: string | undefined;
   readonly payload?: unknown;
   readonly reason?: string | undefined;
+  /** The model the owner picked for this conversation; opaque here, and absent on the bot's own events. */
+  readonly model?: string | undefined;
 }
 
 export type MessageStatus = "pending" | "sending" | "sent" | "failed" | "unknown" | "dropped";
@@ -85,6 +87,8 @@ export interface RunRecord {
   readonly toolCalls: ReadonlyArray<ToolCallRecord>;
   readonly messageIds: ReadonlyArray<string>;
   readonly summary: string;
+  /** The model that answered, as the brain reported it. */
+  readonly model?: string | undefined;
 }
 
 /** A versioned document in a capability's own namespace. Every earlier version is kept. */

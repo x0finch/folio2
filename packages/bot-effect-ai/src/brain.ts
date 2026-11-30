@@ -1,4 +1,3 @@
-import { AnthropicClient, AnthropicLanguageModel } from "@effect/ai-anthropic";
 import {
   type BotTool,
   Brain,
@@ -13,7 +12,6 @@ import {
 import { Effect, type JsonSchema, Layer, Option, Schema } from "effect";
 import { Prompt, type Response, Tool, Toolkit } from "effect/ai";
 import { HttpClient } from "effect/http";
-import { ApiKeySource } from "./api-key-source";
 import {
   DEFAULT_MAX_OUTPUT_TOKENS,
   FALLBACK_SUMMARY_TEXT_CHARS,
@@ -22,20 +20,24 @@ import {
   FINISH_TOOL,
 } from "./constants";
 import { toBrainError } from "./errors";
+import { encodeModelRef, type ModelRef, type Provider, parseModelRef } from "./model-ref";
+import { ModelSource } from "./model-source";
 import { systemPrompt } from "./prompt";
+import { ADAPTERS } from "./providers";
 
 export interface EffectAiBrainSettings {
-  /** Anthropic model id. */
-  readonly model: string;
-  /** Another origin speaking the Messages API: a gateway, or a fake in tests. */
-  readonly baseUrl?: string | undefined;
   /** Cap on one model reply. */
   readonly maxOutputTokens?: number | undefined;
+  /**
+   * Another origin per provider, in the form its API client takes: a gateway, or a fake in
+   * tests. Anthropic's is a bare origin; OpenAI's and OpenRouter's end in their `/v1`.
+   */
+  readonly baseUrls?: Partial<Record<Provider, string>> | undefined;
 }
 
 interface Deps {
   readonly settings: EffectAiBrainSettings;
-  readonly keys: ApiKeySource["Service"];
+  readonly models: ModelSource["Service"];
   readonly http: HttpClient.HttpClient;
 }
 
@@ -80,28 +82,39 @@ const excerpt = (text: string): string =>
     ? text
     : `${text.slice(0, FALLBACK_SUMMARY_TEXT_CHARS)}…`;
 
+const requestedOf = (input: BrainInput): Effect.Effect<ModelRef | undefined, BrainError> => {
+  if (input.model === undefined) return Effect.succeed(undefined);
+  const parsed = parseModelRef(input.model);
+  // Not the owner's to fix and not worth a retry: the host sent something that names no model.
+  return Option.isNone(parsed)
+    ? Effect.fail(new BrainError({ failure: "fatal", detail: "malformed model reference" }))
+    : Effect.succeed(parsed.value);
+};
+
 const makeRun =
-  ({ settings, keys, http }: Deps) =>
+  ({ settings, models, http }: Deps) =>
   (input: BrainInput): Effect.Effect<BrainResult, BrainError> =>
     Effect.gen(function* () {
       const { limits } = input;
       const maxOutputTokens = settings.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS;
 
-      const apiKey = yield* keys
-        .keyFor(input.owner)
+      const resolved = yield* models
+        .resolve(input.owner, yield* requestedOf(input))
         .pipe(
-          Effect.mapError(
-            (error) => new BrainError({ failure: "budget", detail: `no API key: ${error.reason}` }),
-          ),
+          Effect.mapError((error) => new BrainError({ failure: "budget", detail: error.message })),
         );
-      const client = yield* AnthropicClient.make({ apiKey, apiUrl: settings.baseUrl }).pipe(
-        Effect.provideService(HttpClient.HttpClient, http),
-      );
-      const model = yield* AnthropicLanguageModel.make({
-        model: settings.model,
-        // The bot's tools carry plain JSON Schema, which strict mode's restrictions would reject.
-        config: { strictJsonSchema: false },
-      }).pipe(Effect.provideService(AnthropicClient.AnthropicClient, client));
+      const { provider } = resolved;
+      const answeredBy = encodeModelRef(resolved);
+      const adapter = ADAPTERS[provider];
+      const attributes = { "bot.provider": provider, "bot.model": resolved.model };
+      yield* Effect.annotateCurrentSpan(attributes);
+      const model = yield* adapter
+        .languageModel({
+          model: resolved.model,
+          apiKey: resolved.apiKey,
+          baseUrl: settings.baseUrls?.[provider],
+        })
+        .pipe(Effect.provideService(HttpClient.HttpClient, http));
 
       let usage: Usage = ZERO_USAGE;
       let modelCalls = 0;
@@ -131,36 +144,43 @@ const makeRun =
         });
 
       // Declared last, so the adapter's own `finish` wins over a bot tool of the same name.
-      const toolkit = Toolkit.make(...[...input.tools, FINISH].map(declare));
-      const handlers = yield* toolkit.toHandlers({
-        ...Object.fromEntries(input.tools.map((tool) => [tool.name, handlerOf(tool)])),
-        [FINISH_TOOL]: (args: unknown) =>
-          Effect.gen(function* () {
-            const parsed = decodeFinish(args);
-            if (Option.isNone(parsed)) return yield* Effect.fail(FINISH_REJECTED);
-            finished = parsed.value;
-            return FINISH_ACK;
-          }),
-      });
-      const handled = yield* Effect.provide(toolkit, handlers);
+      const finish = (args: unknown) =>
+        Effect.gen(function* () {
+          const parsed = decodeFinish(args);
+          if (Option.isNone(parsed)) return yield* Effect.fail(FINISH_REJECTED);
+          finished = parsed.value;
+          return FINISH_ACK;
+        });
+      const handle = (tools: ReadonlyArray<BotTool>) =>
+        Effect.gen(function* () {
+          const toolkit = Toolkit.make(...[...tools, FINISH].map(declare));
+          const handlers = yield* toolkit.toHandlers({
+            ...Object.fromEntries(tools.map((tool) => [tool.name, handlerOf(tool)])),
+            [FINISH_TOOL]: finish,
+          });
+          return yield* Effect.provide(toolkit, handlers);
+        });
+      const handled = yield* handle(input.tools);
+      const forcesFinish = adapter.finishDemand(resolved.model) === "forced";
+      const demanding = forcesFinish ? handled : yield* handle([]);
 
       const call = (prompt: Prompt.Prompt, demandFinish: boolean) =>
         model
           .generateText({
             prompt,
-            toolkit: handled,
+            toolkit: demandFinish ? demanding : handled,
             // One at a time: the kernel counts and caps tool calls as they happen.
             concurrency: 1,
-            toolChoice: demandFinish ? { tool: FINISH_TOOL } : "auto",
+            toolChoice: demandFinish && forcesFinish ? { tool: FINISH_TOOL } : "auto",
           })
           .pipe(
-            AnthropicLanguageModel.withConfigOverride({
-              max_tokens: Math.min(maxOutputTokens, limits.maxTokens - totalTokens(usage)),
-            }),
+            adapter.withMaxTokens(Math.min(maxOutputTokens, limits.maxTokens - totalTokens(usage))),
             // The library's spans end with its error, which quotes the upstream body and the
             // request URL, and its HTTP span records every header. Ours is allow-listed instead.
             Effect.withTracerEnabled(false),
-            Effect.mapError((error) => toBrainError(error, usage)),
+            Effect.mapError((error) =>
+              toBrainError(error, usage, adapter.diagnose, resolved.model),
+            ),
             Effect.tap((response) =>
               Effect.annotateCurrentSpan({
                 "bot.input_tokens": response.usage.inputTokens.total ?? 0,
@@ -170,8 +190,8 @@ const makeRun =
             Effect.withSpan("bot.brain.model-call", {
               kind: "client",
               attributes: {
+                ...attributes,
                 "bot.run": input.runId,
-                "bot.model": settings.model,
                 "bot.model_call": modelCalls + 1,
               },
             }),
@@ -179,9 +199,9 @@ const makeRun =
 
       const done = (text: string, summary: string) =>
         Effect.gen(function* () {
-          if (text === "") return { usage, summary };
+          if (text === "") return { usage, summary, model: answeredBy };
           yield* input.emit({ type: "text-delta", delta: text });
-          return { text, usage, summary };
+          return { text, usage, summary, model: answeredBy };
         });
 
       const cutShort = (limit: string) =>
@@ -237,24 +257,21 @@ const makeRun =
         demanded = true;
         prompt = Prompt.concat(prompt, Prompt.make(FINISH_DEMAND));
       }
-    }).pipe(
-      Effect.withSpan("bot.brain.run", {
-        attributes: { "bot.run": input.runId, "bot.model": settings.model },
-      }),
-    );
+    }).pipe(Effect.withSpan("bot.brain.run", { attributes: { "bot.run": input.runId } }));
 
 /**
- * A `Brain` on Effect AI's Anthropic provider. Each run asks `ApiKeySource` for its owner's key
- * and builds its own provider client, so no key outlives the run or is shared between owners.
+ * A `Brain` on Effect AI's Anthropic, OpenAI and OpenRouter providers. Each run asks `ModelSource`
+ * which model and key its owner gets and builds its own provider client, so no key outlives the
+ * run or is shared between owners.
  */
 export const effectAiBrainLayer = (
-  settings: EffectAiBrainSettings,
-): Layer.Layer<Brain, never, ApiKeySource | HttpClient.HttpClient> =>
+  settings: EffectAiBrainSettings = {},
+): Layer.Layer<Brain, never, ModelSource | HttpClient.HttpClient> =>
   Layer.effect(
     Brain,
     Effect.gen(function* () {
-      const keys = yield* ApiKeySource;
+      const models = yield* ModelSource;
       const http = yield* HttpClient.HttpClient;
-      return Brain.of({ run: makeRun({ settings, keys, http }) });
+      return Brain.of({ run: makeRun({ settings, models, http }) });
     }),
   );

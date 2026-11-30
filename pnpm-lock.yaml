@@ -271,6 +271,12 @@ importers:
       '@effect/ai-anthropic':
         specifier: 4.1.7
         version: 4.1.7(effect@4.1.7)
+      '@effect/ai-openai':
+        specifier: 4.1.7
+        version: 4.1.7(effect@4.1.7)
+      '@effect/ai-openrouter':
+        specifier: 4.1.7
+        version: 4.1.7(effect@4.1.7)
       '@folio/bot':
         specifier: workspace:*
         version: link:../bot
@@ -917,6 +923,16 @@ packages:
 
   '@effect/ai-anthropic@4.1.7':
     resolution: {integrity: sha512-odUQu7hztoh0vY0towxMI9nX9VroJUQf0nKtHVdXPMFatctr2k4mF2D0kyBhXKh3RoV0fpSDK2bwFUYJjFYVyQ==}
+    peerDependencies:
+      effect: ^4.1.7
+
+  '@effect/ai-openai@4.1.7':
+    resolution: {integrity: sha512-SJ58q25RMTMSG8hQZ4G/nZ9f/2ap8LONo1H1tPEAusXFcebCXbHF47Zm5lvUY6tFRYWrlAaJTWmt/zJ3L0IwxA==}
+    peerDependencies:
+      effect: ^4.1.7
+
+  '@effect/ai-openrouter@4.1.7':
+    resolution: {integrity: sha512-w8qJV7bO5c3K0NVRPXqtaF2t0p7k7IndNBzuOVFJBTRaS4WuV52J+QvdmXpgqCjQX53DwxRtX6by3pgbYOy3PQ==}
     peerDependencies:
       effect: ^4.1.7
 
@@ -4681,6 +4697,14 @@ snapshots:
   '@drizzle-team/brocli@0.10.2': {}
 
   '@effect/ai-anthropic@4.1.7(effect@4.1.7)':
+    dependencies:
+      effect: 4.1.7
+
+  '@effect/ai-openai@4.1.7(effect@4.1.7)':
+    dependencies:
+      effect: 4.1.7
+
+  '@effect/ai-openrouter@4.1.7(effect@4.1.7)':
     dependencies:
       effect: 4.1.7
 
