@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import type { BotContext, Draft, NewEvent, NewMessage } from "./capability";
-import { MAIN_THREAD } from "./constants";
+import { MAIN_THREAD, type Policy } from "./constants";
 import type { BotStore, EventQuery, Trigger } from "./ports";
 import { matchesEvent } from "./query";
 import type { BotDoc, BotEvent, BotMessage, Change, Provenance } from "./types";
@@ -28,6 +28,7 @@ interface DraftInput {
   readonly runId: string;
   readonly trigger: Trigger;
   readonly replyTo: string;
+  readonly outsideTools: Policy["outsideTools"];
 }
 
 export const makeDraft = ({
@@ -35,10 +36,14 @@ export const makeDraft = ({
   runId,
   trigger,
   replyTo,
+  outsideTools,
 }: DraftInput): { readonly draft: Draft; readonly reads: Reads } => {
   const { owner, now } = base;
   // An owner-started run is still the bot acting: what it writes is not the owner's words.
   const written: Provenance = trigger.provenance === "outside" ? "outside" : "self";
+  // An event carries a restriction, not content: with tools open to outside-started runs there is
+  // none to pass on, and the label would only spread down every chain of wake-ups.
+  const scheduled: Provenance = outsideTools === "closed" ? written : "self";
   const changes: Array<Change> = [];
   let sequence = 0;
   const nextId = (prefix: string) => `${runId}:${prefix}${++sequence}`;
@@ -112,7 +117,7 @@ export const makeDraft = ({
         owner,
         kind: input.kind,
         thread: input.thread ?? MAIN_THREAD,
-        provenance: input.provenance ?? written,
+        provenance: input.provenance ?? scheduled,
         dueAt: input.dueAt,
         createdAt: now,
         status: "pending",

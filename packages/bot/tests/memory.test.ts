@@ -381,3 +381,69 @@ describe("it knows which notes came from outside data", () => {
       }),
     ));
 });
+
+describe("the outside label says when a note was written, and its own rewrite clears it", () => {
+  const LABEL = "last written while handling outside data";
+
+  it("says so in the picture and in what its tools return", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig([memory()]);
+        const bot = yield* rig.boot();
+        yield* bot.drain;
+        rig.brain.script(write({ name: "tip", text: "ETH fell 9%.", description: "A tip" }));
+        yield* bot.receive({ id: "hook-1", provenance: "outside", text: "a web page" });
+        yield* bot.drain;
+        let listed: unknown;
+        let read: unknown;
+        let found: unknown;
+        rig.brain.script((input) =>
+          Effect.gen(function* () {
+            listed = yield* callTool(input, "list_notes");
+            read = yield* callTool(input, "read_note", { name: "tip" });
+            found = yield* callTool(input, "search_notes", { query: "eth" });
+            return SILENT;
+          }),
+        );
+        yield* ask(bot, "m1");
+        expect(lastPicture(rig)).toContain(`- tip — A tip [${LABEL}]`);
+        expect(listed).toMatchObject([{ name: "tip", label: LABEL }]);
+        expect(read).toMatchObject({ name: "tip", label: LABEL });
+        expect(found).toMatchObject([{ name: "tip", label: LABEL }]);
+      }),
+    ));
+
+  it("drops the label once it rewrites the note in a run outside data did not start", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig([memory()]);
+        const bot = yield* rig.boot();
+        yield* bot.drain;
+        rig.brain.script(write({ name: "tip", text: "ETH fell 9%.", description: "A tip" }));
+        yield* bot.receive({ id: "hook-1", provenance: "outside", text: "a web page" });
+        yield* bot.drain;
+        expect(yield* rig.store.doc(OWNER, NOTES_NAMESPACE, "tip")).toMatchObject({
+          provenance: "outside",
+        });
+
+        rig.brain.script(write({ name: "tip", text: "ETH fell 9% on Monday; I checked." }));
+        yield* ask(bot, "m1");
+        expect(lastPicture(rig)).toContain(`[${OUTSIDE_NOTE_LABEL}]`);
+        let listed: unknown;
+        rig.brain.script((input) =>
+          Effect.gen(function* () {
+            listed = yield* callTool(input, "list_notes");
+            return SILENT;
+          }),
+        );
+        yield* ask(bot, "m2");
+        expect(yield* rig.store.doc(OWNER, NOTES_NAMESPACE, "tip")).toMatchObject({
+          provenance: "self",
+        });
+        expect(lastPicture(rig)).toBe(
+          "Other notes, by name and description (read one to see its text):\n- tip — A tip",
+        );
+        expect(listed).toEqual([expect.not.objectContaining({ label: expect.anything() })]);
+      }),
+    ));
+});

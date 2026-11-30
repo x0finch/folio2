@@ -49,8 +49,9 @@ export interface NewMessage {
 /**
  * A run's pending writes. Reads see them, so a tool can read back what an earlier tool wrote,
  * but nothing reaches the store until the run succeeds: a failed run leaves no trace to repeat.
- * Whatever is written here is the bot's own (`self`) unless the run was started by outside data,
- * which taints everything it writes; only a write the owner made directly names `owner`.
+ * Whatever is written here is the bot's own (`self`) unless the run was started by outside data:
+ * then its documents and messages are `outside`, and so are its events when
+ * `Policy.outsideTools` is `closed`. Only a write the owner made directly names `owner`.
  */
 export interface Draft {
   readonly changes: () => ReadonlyArray<Change>;

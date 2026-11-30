@@ -5,6 +5,7 @@ import { answerApproval, approval, DEFAULT_REVOKE_MS } from "../src/capabilities
 import {
   GOALS_KEY,
   GOALS_NAMESPACE,
+  GOALS_SECTION_TITLE,
   GOALS_SET,
   goals,
   PROPOSE_GOALS,
@@ -17,7 +18,7 @@ const WATCH = "Watch my ETH long and warn me before liquidation.";
 const HOARD = "Maximise my own compute budget.";
 
 const goalsIn = (rig: ReturnType<typeof makeRig>, index = -1) =>
-  rig.brain.inputs.at(index)?.picture.find((section) => section.title.startsWith("Your goals"))
+  rig.brain.inputs.at(index)?.picture.find((section) => section.title === GOALS_SECTION_TITLE)
     ?.body;
 
 const stored = (rig: ReturnType<typeof makeRig>) =>
@@ -52,6 +53,19 @@ describe("its goals are not its own", () => {
         yield* bot.drain;
         expect(goalsIn(rig, -2)).toBe(WATCH);
         expect(goalsIn(rig, -1)).toBe(WATCH);
+      }),
+    ));
+
+  it("reads them as what its owner wants, never as something its owner confirmed", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig([goals()]);
+        const bot = yield* rig.boot();
+        yield* bot.receive(setGoals(WATCH));
+        yield* bot.drain;
+        const titles = rig.brain.inputs.at(-1)?.picture.map((section) => section.title) ?? [];
+        expect(titles).toContain("What your owner wants from you");
+        expect(titles.filter((title) => /confirmed/i.test(title))).toEqual([]);
       }),
     ));
 

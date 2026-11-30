@@ -25,7 +25,7 @@ export const DEFAULT_BUDGET_TIME_ZONE = "UTC";
 export const BUDGET_NAMESPACE = "budget";
 export const BUDGET_SECTION_TITLE = "Your token budget";
 
-/** How many of the latest runs that reached the brain make up the average run cost. */
+/** How many of the latest runs that reached the brain the usual run cost is taken from. */
 export const RECENT_RUNS = 5;
 
 /** How far back to look for those runs; skipped ones cost nothing and do not count. */
@@ -46,18 +46,26 @@ const durationText = (ms: number): string => {
 };
 
 const count = (tokens: number): string => Math.round(tokens).toLocaleString("en-US");
+const median = (values: ReadonlyArray<number>): number | undefined => {
+  const sorted = values.toSorted((a, b) => a - b);
+  const upper = sorted[Math.floor(sorted.length / 2)];
+  const lower = sorted[Math.ceil(sorted.length / 2) - 1];
+  return upper === undefined || lower === undefined ? undefined : (lower + upper) / 2;
+};
+
 const runs = (n: number): string => (n === 1 ? "1 more run" : `${n} more runs`);
 
 interface Reading {
   readonly spent: number;
-  /** Mean cost of the recent runs; undefined before any run reached the brain. */
-  readonly average: number | undefined;
   readonly sampled: number;
-  /** What the next run is assumed to cost: the dearer of the average and the latest run. */
+  /**
+   * What the next run is assumed to cost: the median of the recent runs, so one heavy run does
+   * not pass for the usual. Undefined before any run reached the brain.
+   */
   readonly estimate: number | undefined;
   readonly lastRunAt: number | undefined;
   readonly state: BudgetState;
-  /** Runs the average affords before the next limit: the daily budget, or the hard one past it. */
+  /** Runs the estimate affords before the next limit: the daily budget, or the hard one past it. */
   readonly runsLeft: number | undefined;
   readonly resetAt: number;
 }
@@ -90,16 +98,7 @@ export const budget = (config: Partial<BudgetConfig> = {}): Capability => {
       const recent = (yield* ctx.runs(RECENT_RUN_SCAN))
         .filter((run) => run.status !== "skipped")
         .slice(0, RECENT_RUNS);
-      const average =
-        recent.length === 0
-          ? undefined
-          : recent.reduce((sum, run) => sum + totalTokens(run.usage), 0) / recent.length;
-      // Runs get dearer as the picture grows, so the average alone promises more looks than there are.
-      const latest = recent.at(0);
-      const estimate =
-        average === undefined || latest === undefined
-          ? undefined
-          : Math.max(average, totalTokens(latest.usage));
+      const estimate = median(recent.map((run) => totalTokens(run.usage)));
       // A run's cost is unknown until it ends, so the next one is charged in advance at the
       // estimate. Not on an untouched day: one above the hard limit would stop the bot for good.
       const projected = spent === 0 ? 0 : spent + (estimate ?? 0);
@@ -112,7 +111,6 @@ export const budget = (config: Partial<BudgetConfig> = {}): Capability => {
       const limit = state === "within budget" ? dailyTokens : hardTokens;
       return {
         spent,
-        average,
         sampled: recent.length,
         estimate,
         lastRunAt: recent.at(0)?.startedAt,
@@ -132,7 +130,9 @@ export const budget = (config: Partial<BudgetConfig> = {}): Capability => {
       estimate === undefined
         ? []
         : [
-            `Your last ${sampled === 1 ? "run" : `${sampled} runs`} cost ${sampled === 1 ? "" : "up to "}${count(estimate)} tokens${sampled === 1 ? "" : " each"}.`,
+            sampled === 1
+              ? `Your last run cost ${count(estimate)} tokens.`
+              : `Your last ${sampled} runs cost about ${count(estimate)} tokens each.`,
           ];
     const afford = runsLeft === undefined ? "" : `, about ${runs(runsLeft)} at that cost`;
     if (state === "within budget")
@@ -175,7 +175,7 @@ export const budget = (config: Partial<BudgetConfig> = {}): Capability => {
         tokens_spent_today: reading.spent,
         daily_token_budget: dailyTokens,
         hard_token_limit: hardTokens,
-        average_run_tokens: reading.average === undefined ? null : Math.round(reading.average),
+        usual_run_tokens: reading.estimate === undefined ? null : Math.round(reading.estimate),
         runs_left_at_that_cost: reading.runsLeft ?? null,
         over_budget_interval: interval,
         resets_at: local.format(reading.resetAt),
@@ -224,6 +224,8 @@ export const budget = (config: Partial<BudgetConfig> = {}): Capability => {
           BUDGET_NAMESPACE,
           local.dateKey(ctx.now),
           JSON.stringify({ tokens }),
+          // The system's own count, whatever started the run.
+          "self",
         );
       }),
   };
