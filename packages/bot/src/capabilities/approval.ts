@@ -7,6 +7,7 @@ import type { BotEvent, Section } from "../types";
 export const APPROVALS_NAMESPACE = "approvals";
 export const APPROVAL = "approval";
 export const APPROVAL_EXPIRED = "approval-expired";
+export const APPROVAL_RESULT = "approval-result";
 export const WAITING_FOR_OWNER = "waiting for the owner";
 
 const HOUR_MS = 3_600_000;
@@ -212,14 +213,30 @@ export const approval = (config: Partial<ApprovalConfig> = {}): Capability => {
           const verdicts: Array<Verdict> = [];
           for (const event of events) verdicts.push(yield* answer(event, ctx));
           const reactTo = verdicts.filter((verdict) => verdict.acted);
-          const handling: Handling =
-            reactTo.length === 0
-              ? {
-                  _tag: "Skip",
-                  summary: `${APPROVAL}: ${verdicts.map((verdict) => verdict.line).join("; ")}`,
-                }
-              : { _tag: "Run", instruction: reactTo.map((verdict) => verdict.line).join("\n") };
+          // Committed without the brain, so a brain failure can never run an approved tool twice;
+          // the brain hears the outcome in a run of its own.
+          if (reactTo.length > 0)
+            ctx.draft.insertEvent({
+              kind: APPROVAL_RESULT,
+              dueAt: ctx.now,
+              thread: ctx.trigger.thread,
+              text: reactTo.map((verdict) => verdict.line).join("\n"),
+            });
+          const handling: Handling = {
+            _tag: "Skip",
+            summary: `${APPROVAL}: ${verdicts.map((verdict) => verdict.line).join("; ")}`,
+          };
           return handling;
+        }),
+      [APPROVAL_RESULT]: (events) =>
+        Effect.sync((): Handling => {
+          // Only this capability writes these, in an owner-started run; anything else is forged.
+          const lines = events.flatMap((event) =>
+            event.provenance === "owner" && event.text !== undefined ? [event.text] : [],
+          );
+          return lines.length === 0
+            ? { _tag: "Skip", summary: `${APPROVAL_RESULT}: ignored, not from the owner` }
+            : { _tag: "Run", instruction: lines.join("\n") };
         }),
       [APPROVAL_EXPIRED]: (events, ctx) =>
         Effect.gen(function* () {

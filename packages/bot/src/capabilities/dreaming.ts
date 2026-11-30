@@ -149,12 +149,19 @@ interface Planned {
 }
 
 /** The pass as it would land, or the reason it must not. Nothing is written here. */
+/** Models wrap JSON in a code fence however firmly they are told not to. */
+const unfence = (text: string): string =>
+  text
+    .trim()
+    .replace(/^```[a-z]*\s*/i, "")
+    .replace(/\s*```$/, "");
+
 const planPass = (
   text: string | undefined,
   before: ReadonlyArray<NoteBody & { readonly name: string; readonly provenance: Provenance }>,
   config: DreamingConfig,
 ): Planned | string => {
-  const plan = Option.getOrUndefined(decodePlan(text ?? ""));
+  const plan = Option.getOrUndefined(decodePlan(unfence(text ?? "")));
   if (plan === undefined) return "the answer was not the JSON that was asked for";
 
   const outside = new Set(
@@ -260,6 +267,8 @@ const dream = (
       _tag: "Run",
       instruction: INSTRUCTION,
       sections,
+      // The ordinary picture carries labelled outside data; a dream must not see any.
+      picture: "own",
       tools: "none",
       silent: true,
       limits: { maxTokens: config.maxTokens },

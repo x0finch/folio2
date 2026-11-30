@@ -86,6 +86,11 @@ export type Handling =
       readonly _tag: "Run";
       readonly instruction: string;
       readonly sections?: ReadonlyArray<Section> | undefined;
+      /**
+       * `own` starts the run from `sections` alone, without the timeline or any capability's
+       * recall: for a run that must not see what the ordinary picture carries.
+       */
+      readonly picture?: "default" | "own" | undefined;
       /** `none` runs the brain with no tools at all. */
       readonly tools?: "default" | "none" | undefined;
       readonly limits?: Partial<Limits> | undefined;
@@ -112,7 +117,11 @@ export interface Capability {
     message: BotMessage,
     ctx: BotContext,
   ) => Effect.Effect<SendDecision, StoreError>;
-  /** Runs after a successful run, before its commit; add changes through `ctx.draft`. */
+  /**
+   * Runs after every run that reached the brain, failed ones included (`run.status` tells), before
+   * the commit; add changes through `ctx.draft`. After a failure the draft is a fresh one: what
+   * the failed run wrote is gone, what this hook writes is kept.
+   */
   readonly afterRun?: (run: RunRecord, ctx: RunContext) => Effect.Effect<void, StoreError>;
   /** Event kinds this capability owns. */
   readonly handle?: {

@@ -32,6 +32,8 @@ export type BrainFailure = "retryable" | "fatal" | "budget";
 export class BrainError extends Data.TaggedError("bot/BrainError")<{
   readonly failure: BrainFailure;
   readonly detail: string;
+  /** What the failed run had already spent; a budget must count it. */
+  readonly usage?: Usage | undefined;
 }> {
   override get message() {
     return `brain ${this.failure}: ${this.detail}`;

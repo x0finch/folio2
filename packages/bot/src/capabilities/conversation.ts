@@ -1,6 +1,7 @@
 import { Effect, Option, Schema } from "effect";
 import type { BotContext, Capability } from "../capability";
 import { type StoreError, ToolError } from "../ports";
+import { relativeTime } from "../timeline";
 import { MESSAGE, type Section } from "../types";
 
 export const NOTIFY = "notify";
@@ -22,11 +23,6 @@ export const DEFAULT_CONVERSATION_CONFIG: ConversationConfig = {
 };
 
 const SNIPPET_CHARS = 200;
-const MINUTE_MS = 60_000;
-const MINUTES_PER_HOUR = 60;
-const HOURS_PER_DAY = 24;
-/** Below this many hours a relative time stays in hours, so "yesterday evening" is not "1 d ago". */
-const HOURS_SHOWN_AS_HOURS = 48;
 
 const NotifyArgs = Schema.Struct({ text: Schema.String, to: Schema.optional(Schema.String) });
 const SearchArgs = Schema.Struct({ query: Schema.String });
@@ -40,16 +36,6 @@ interface Utterance {
   readonly thread: string;
   readonly text: string;
 }
-
-const ago = (ms: number): string => {
-  const minutes = Math.round(ms / MINUTE_MS);
-  if (minutes < 1) return "just now";
-  if (minutes < MINUTES_PER_HOUR) return `${minutes} min ago`;
-  const hours = Math.round(minutes / MINUTES_PER_HOUR);
-  return hours < HOURS_SHOWN_AS_HOURS
-    ? `${hours} h ago`
-    : `${Math.round(hours / HOURS_PER_DAY)} d ago`;
-};
 
 /**
  * What was actually said, oldest first. Only the owner's letters are quoted: outside data must
@@ -118,7 +104,7 @@ export const conversation = (config: Partial<ConversationConfig> = {}): Capabili
         const lines: Array<string> = [];
         let room = tailChars;
         for (const utterance of said.toReversed()) {
-          const line = `[${ago(ctx.now - utterance.at)}] ${utterance.who}: ${utterance.text}`;
+          const line = `[${relativeTime(ctx.now - utterance.at)}] ${utterance.who}: ${utterance.text}`;
           if (line.length > room) break;
           room -= line.length;
           lines.unshift(line);

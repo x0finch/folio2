@@ -236,17 +236,24 @@ export const makeBotWith =
           return decided;
         });
 
-      const notice = (runId: string, thread: string, text: string, now: number): Change => ({
+      const notice = (
+        runId: string,
+        thread: string,
+        text: string,
+        now: number,
+        answers?: BotEvent,
+      ): Change => ({
         _tag: "MessagePut",
         message: {
           id: `${runId}:notice`,
           owner,
           thread,
-          to: policy.replyTo,
+          to: answers?.source ?? policy.replyTo,
           text,
           provenance: "self",
           runId,
-          reply: false,
+          reply: answers !== undefined,
+          system: true,
           status: "pending",
           attempts: 0,
           dueAt: now,
@@ -376,15 +383,21 @@ export const makeBotWith =
               }),
             );
 
-          const recent = yield* readTimeline(store, owner, TIMELINE_SCAN_RUNS);
-          const picture = [
-            timelineSection(recent, policy.timelineTokens, now),
-            ...(yield* Effect.forEach(
-              capabilities,
-              (capability) => capability.recall?.({ ...ctx, trigger }) ?? Effect.succeed([]),
-            )).flat(),
-            ...(handling.sections ?? []),
-          ];
+          const recalled =
+            handling.picture === "own"
+              ? []
+              : [
+                  timelineSection(
+                    yield* readTimeline(store, owner, TIMELINE_SCAN_RUNS),
+                    policy.timelineTokens,
+                    now,
+                  ),
+                  ...(yield* Effect.forEach(
+                    capabilities,
+                    (capability) => capability.recall?.({ ...ctx, trigger }) ?? Effect.succeed([]),
+                  )).flat(),
+                ];
+          const picture = [...recalled, ...(handling.sections ?? [])];
 
           yield* signal({ _tag: "RunStarted", runId, kind: first.kind });
           const fiber = yield* Effect.forkChild(
@@ -424,16 +437,28 @@ export const makeBotWith =
             const error = exit.value.failure;
             // Backoff counts from the failure, not from the start of a run that may have taken long.
             const failedAt = yield* Clock.currentTimeMillis;
-            const failed = record(
-              "failed",
-              `${first.kind}: ${error.message}`,
-              undefined,
-              error.message,
-            );
+            const failed: RunRecord = {
+              ...record("failed", `${first.kind}: ${error.message}`, undefined, error.message),
+              usage: error.usage ?? ZERO_USAGE,
+            };
+            // The failed run's own writes are dropped; the hooks get a clean draft so a budget
+            // still counts what was spent and a schedule still leaves a wake-up behind.
+            const after = makeDraft({
+              base,
+              runId: `${runId}:after`,
+              trigger,
+              replyTo: first.source ?? policy.replyTo,
+            });
+            const afterCtx: RunContext = { ...ctx, ...after.reads, trigger, draft: after.draft };
+            for (const capability of capabilities) {
+              if (capability.afterRun !== undefined) yield* capability.afterRun(failed, afterCtx);
+            }
+            const aftermath = after.draft.changes();
             if (error.failure === "budget") {
               const wasPaused = (yield* readState).paused;
               yield* writeState({ paused: true, reason: error.detail }, now);
               return yield* finish(failed, [
+                ...aftermath,
                 // Not this event's fault: it keeps its attempt and runs once the owner resumes.
                 ...settle(events, {}).map((change) =>
                   change._tag === "EventUpdate"
@@ -453,13 +478,14 @@ export const makeBotWith =
               ]);
             }
             if (error.failure === "retryable" && first.attempts < policy.maxAttempts)
-              return yield* finish(
-                failed,
-                settle(events, {
+              return yield* finish(failed, [
+                ...aftermath,
+                ...settle(events, {
                   dueAt: failedAt + backoffMs(policy.retryBaseMs, first.attempts),
                 }),
-              );
+              ]);
             return yield* finish(failed, [
+              ...aftermath,
               ...settle(events, { status: "dead", reason: error.message }),
               notice(
                 runId,
@@ -526,7 +552,7 @@ export const makeBotWith =
             });
             if (decision.reply !== undefined)
               changes.push({
-                ...notice(event.id, event.thread, decision.reply, now),
+                ...notice(event.id, event.thread, decision.reply, now, event),
               });
           }
           yield* store.commit([

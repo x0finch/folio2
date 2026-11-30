@@ -42,6 +42,8 @@ export interface BotMessage {
   readonly runId: string;
   /** A reply answers an owner message; anything else is the bot speaking unprompted. */
   readonly reply: boolean;
+  /** Written by the kernel, not the brain: a failure notice or a refusal. Never held back as chatter. */
+  readonly system?: boolean | undefined;
   readonly status: MessageStatus;
   readonly attempts: number;
   readonly dueAt: number;

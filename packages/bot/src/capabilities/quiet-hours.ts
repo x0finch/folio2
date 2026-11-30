@@ -66,12 +66,15 @@ export const quietHours = (config: Partial<QuietHoursConfig> = {}): Capability =
     },
     beforeSend: (message, ctx) =>
       Effect.gen(function* () {
-        if (message.reply) return SEND;
+        if (message.reply || message.system === true) return SEND;
         if (isQuiet(ctx.now)) return { _tag: "Defer", until: quietEnds(ctx.now) };
         const today = local.dateKey(ctx.now);
         const sentToday = (yield* ctx.messages({ status: "sent" })).filter(
           (sent) =>
-            !sent.reply && sent.sentAt !== undefined && local.dateKey(sent.sentAt) === today,
+            !sent.reply &&
+            sent.system !== true &&
+            sent.sentAt !== undefined &&
+            local.dateKey(sent.sentAt) === today,
         );
         if (sentToday.length >= maxProactivePerDay)
           return {

@@ -57,7 +57,7 @@ export const readTimeline = (
     }));
   });
 
-const ago = (ms: number): string => {
+export const relativeTime = (ms: number): string => {
   const minutes = Math.round(ms / 60_000);
   if (minutes < 1) return "just now";
   if (minutes < 60) return `${minutes} min ago`;
@@ -66,7 +66,7 @@ const ago = (ms: number): string => {
 };
 
 const line = (entry: TimelineEntry, now: number): string => {
-  const head = `[${ago(now - entry.at)}] ${entry.kind} from ${entry.provenance}`;
+  const head = `[${relativeTime(now - entry.at)}] ${entry.kind} from ${entry.provenance}`;
   // What came from outside is never quoted back into a later run; only the bot's own account of
   // it is, and that is labelled so it cannot pass for the owner's words.
   const letters =

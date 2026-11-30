@@ -421,3 +421,36 @@ describe("a dream can be undone in one step", () => {
       }),
     ));
 });
+
+describe("a dream sees only what it is given", () => {
+  it("starts from its own sections, without the timeline or any other capability's recall", () =>
+    run(
+      Effect.gen(function* () {
+        const { rig, bot } = yield* readyToDream();
+        yield* dreamWith(rig, bot, MERGE);
+        const titles = dreamInputs(rig)
+          .at(-1)
+          ?.picture.map((candidate) => candidate.title);
+        expect(titles).toHaveLength(2);
+        expect(titles).not.toContain("What happened recently");
+      }),
+    ));
+
+  it("accepts an answer the model wrapped in a code fence", () =>
+    run(
+      Effect.gen(function* () {
+        const { rig, bot } = yield* readyToDream();
+        yield* dreamWith(
+          rig,
+          bot,
+          say(
+            `\`\`\`json\n${JSON.stringify({
+              operations: [{ op: "write", name: "eth-a", text: `${ETH_A} Alert under 2800.` }],
+            })}\n\`\`\``,
+            "I tidied my notes.",
+          ),
+        );
+        expect((yield* noteTexts(rig))["eth-a"]).toBe(`${ETH_A} Alert under 2800.`);
+      }),
+    ));
+});
