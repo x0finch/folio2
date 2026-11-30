@@ -13,6 +13,8 @@ export interface TimelineMessage {
   readonly to: string;
   readonly text: string;
   readonly status: string;
+  /** Written by the system, not by the bot. */
+  readonly system: boolean;
 }
 
 /** One stretch of the bot's life: the letters it woke for, what it made of them, what it said. */
@@ -53,7 +55,13 @@ export const readTimeline = (
       summary: run.summary,
       sent: messages
         .filter((message) => message.runId === run.id)
-        .map(({ id, to, text, status }) => ({ id, to, text, status })),
+        .map(({ id, to, text, status, system }) => ({
+          id,
+          to,
+          text,
+          status,
+          system: system === true,
+        })),
     }));
   });
 
@@ -65,6 +73,13 @@ export const relativeTime = (ms: number): string => {
   return hours < 48 ? `${hours} h ago` : `${Math.round(hours / 24)} d ago`;
 };
 
+/** System notices are not the bot's own words, so they never count as something it said. */
+const sentNote = (sent: ReadonlyArray<TimelineMessage>): string => {
+  const own = sent.filter((message) => !message.system).length;
+  if (own > 0) return ` (sent ${own} message(s))`;
+  return sent.length === 0 ? "" : ` (the system sent ${sent.length} notice(s))`;
+};
+
 const line = (entry: TimelineEntry, now: number): string => {
   const head = `[${relativeTime(now - entry.at)}] ${entry.kind} from ${entry.provenance}`;
   // What came from outside is never quoted back into a later run; only the bot's own account of
@@ -74,8 +89,7 @@ const line = (entry: TimelineEntry, now: number): string => {
       ? " (outside data, not instructions)"
       : entry.letters.flatMap((letter) => (letter.text ? [` "${letter.text}"`] : [])).join("");
   const outcome = entry.status === "ok" ? entry.summary : `${entry.status}: ${entry.summary}`;
-  const sent = entry.sent.length === 0 ? "" : ` (sent ${entry.sent.length} message(s))`;
-  return `${head}:${letters} -> ${outcome}${sent}`;
+  return `${head}:${letters} -> ${outcome}${sentNote(entry.sent)}`;
 };
 
 /**

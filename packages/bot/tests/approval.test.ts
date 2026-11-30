@@ -160,6 +160,48 @@ describe("it asks before acting", () => {
       }),
     ));
 
+  it("tells its owner the result in its own words, or nothing when it has none", () =>
+    run(
+      Effect.gen(function* () {
+        const { rig, bot, id } = yield* requested;
+        const before = rig.transport.delivered().length;
+        rig.brain.script(say("Done: 5 sent to 0xabc."));
+        yield* bot.receive(answerApproval(id, "approve"));
+        yield* bot.drain;
+        expect(lastInstruction(rig)).toMatch(
+          /Your final text is sent to your owner; leave it empty to say nothing\.$/,
+        );
+        expect(rig.transport.delivered().slice(before)).toMatchObject([
+          { text: "Done: 5 sent to 0xabc.", reply: false, to: "conversation" },
+        ]);
+
+        const second = yield* requested;
+        const sent = second.rig.transport.delivered().length;
+        yield* second.bot.receive(answerApproval(second.id, "deny"));
+        yield* second.bot.drain;
+        expect(second.rig.brain.inputs.at(-1)?.trigger.kind).toBe(APPROVAL_RESULT);
+        expect(second.rig.transport.delivered()).toHaveLength(sent);
+      }),
+    ));
+
+  it("can tell its owner that a request ran out unanswered", () =>
+    run(
+      Effect.gen(function* () {
+        const { rig, bot, id } = yield* requested;
+        const before = rig.transport.delivered().length;
+        rig.brain.script(say("Your transfer request expired; ask again if you still want it."));
+        yield* TestClock.adjust(DEFAULT_APPROVAL_EXPIRY_MS);
+        yield* bot.drain;
+        expect(lastInstruction(rig)).toContain(`Request ${id} expired`);
+        expect(lastInstruction(rig)).toMatch(
+          /Your final text is sent to your owner; leave it empty to say nothing\.$/,
+        );
+        expect(rig.transport.delivered().slice(before)).toMatchObject([
+          { text: "Your transfer request expired; ask again if you still want it.", reply: false },
+        ]);
+      }),
+    ));
+
   it("never runs a tool its owner denied, and is told so", () =>
     run(
       Effect.gen(function* () {

@@ -22,6 +22,7 @@ export const DREAMING_NAMESPACE = "dreaming";
 export const DREAM_CURSOR_KEY = "cursor";
 export const DREAM_LAST_KEY = "last";
 export const DREAM_SNAPSHOT_KEY = "snapshot";
+export const DREAM_NOW_TITLE = "Your owner's local time now";
 export const DREAM_RUNS_TITLE = "Runs since you last tidied your notes";
 export const DREAM_NOTES_TITLE = "Your notes as they are now";
 
@@ -95,12 +96,16 @@ export type DreamOutcome =
   | { readonly status: "rejected"; readonly at: number; readonly reason: string }
   | { readonly status: "restored"; readonly at: number };
 
-const INSTRUCTION = `Tidy your long-term notes. Nobody is waiting and nothing you say is delivered.
+const PERCENT = 100;
+
+const instruction = (
+  maxLoss: number,
+): string => `Tidy your long-term notes. Nobody is waiting and nothing you say is delivered.
 Below are the runs since you last did this and your notes in full. Consolidate:
 - merge notes that say the same thing into one;
 - drop what is stale or was proven wrong;
 - promote what keeps recurring in the runs into a note, so it outlives the timeline.
-Keep everything that is still true and useful: a pass that removes too much is refused as a whole.
+Keep everything that is still true and useful: a pass that would leave fewer than ${Math.round((1 - maxLoss) * PERCENT)}% of the characters now in your notes is refused as a whole.
 Your final answer text is where the JSON goes, and it holds nothing else: no prose before or after, no code fence, no tool call.
 {"operations":[{"op":"write","name":"...","text":"...","description":"...","pinned":false},{"op":"delete","name":"..."}]}
 A write replaces the whole note; "description" and "pinned" are optional. An empty list is a fine answer.`;
@@ -204,7 +209,7 @@ const planPass = (
   const charsBefore = totalChars(before);
   const charsAfter = totalChars(after.values());
   if (charsAfter < (1 - config.maxLoss) * charsBefore)
-    return `the pass would shrink the notes from ${charsBefore} to ${charsAfter} characters, more than the ${Math.round(config.maxLoss * 100)}% one pass may lose`;
+    return `the pass would shrink the notes from ${charsBefore} to ${charsAfter} characters, more than the ${Math.round(config.maxLoss * PERCENT)}% one pass may lose`;
 
   return { writes, deletes };
 };
@@ -270,6 +275,7 @@ const dream = (
 
     const notes = (yield* readNotes(ctx)).filter((note) => note.provenance !== "outside");
     const sections: ReadonlyArray<Section> = [
+      { title: DREAM_NOW_TITLE, body: local.format(ctx.now) },
       { title: DREAM_RUNS_TITLE, body: runList(material, local) },
       {
         title: DREAM_NOTES_TITLE,
@@ -286,7 +292,7 @@ const dream = (
     ];
     return {
       _tag: "Run",
-      instruction: INSTRUCTION,
+      instruction: instruction(config.maxLoss),
       sections,
       // The ordinary picture carries labelled outside data; a dream must not see any.
       picture: "own",

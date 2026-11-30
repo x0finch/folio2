@@ -90,6 +90,38 @@ describe("it remembers", () => {
       }),
     ));
 
+  it("is told the owner profile is pinned by default, and leaves it unpinned when asked to", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig([memory()]);
+        const bot = yield* rig.boot();
+        const told: Array<unknown> = [];
+        rig.brain.script((input) =>
+          Effect.gen(function* () {
+            told.push(
+              yield* callTool(input, "write_note", {
+                name: OWNER_PROFILE_NOTE,
+                text: "Prefers short answers.",
+                pinned: false,
+              }),
+            );
+            return SILENT;
+          }),
+        );
+        yield* bot.drain;
+        const tool = rig.brain.inputs[0]?.tools.find(
+          (candidate) => candidate.name === "write_note",
+        );
+        expect(tool?.description).toContain(
+          `"${OWNER_PROFILE_NOTE}"; that note is pinned unless you pass pinned: false`,
+        );
+        expect(told).toMatchObject([{ pinned: false }]);
+        yield* ask(bot, "m1");
+        expect(lastPicture(rig)).toContain(`- ${OWNER_PROFILE_NOTE} — Prefers short answers.`);
+        expect(lastPicture(rig)).not.toContain(`## ${OWNER_PROFILE_NOTE}`);
+      }),
+    ));
+
   it("can read back in the same run what it just wrote", () =>
     run(
       Effect.gen(function* () {

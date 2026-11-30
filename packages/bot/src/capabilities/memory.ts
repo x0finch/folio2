@@ -261,7 +261,7 @@ const memoryTools = (ctx: RunContext, config: MemoryConfig): ReadonlyArray<BotTo
     },
     {
       name: "write_note",
-      description: `Creates a note or replaces its text. Notes are your long-term memory: what should outlive the recent timeline. A pinned note is in front of you in full on every run; the others show only their name and description, so write a description that tells you when to read it. Keep what you know about your owner in "${OWNER_PROFILE_NOTE}".`,
+      description: `Creates a note or replaces its text. Notes are your long-term memory: what should outlive the recent timeline. A pinned note is in front of you in full on every run; the others show only their name and description, so write a description that tells you when to read it. Keep what you know about your owner in "${OWNER_PROFILE_NOTE}"; that note is pinned unless you pass pinned: false.`,
       parameters: {
         type: "object",
         properties: {

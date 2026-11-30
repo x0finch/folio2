@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 import { describe, expect, it } from "vitest";
+import { BrainError } from "../src";
 import { conversation, NOTIFY, SEARCH_CONVERSATION } from "../src/capabilities/conversation";
 import { callTool, SILENT, say } from "../src/testing";
 import { HOUR, MINUTE, makeRig, run } from "./rig";
@@ -40,6 +41,36 @@ describe("it knows what was actually said", () => {
           "[5 min ago] owner: net worth?",
           "[5 min ago] you: You are worth 1234 USD.",
         ]);
+      }),
+    ));
+
+  it("sees what the system told its owner as the system's words, not its own", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig([conversation()]);
+        const bot = yield* rig.boot();
+        yield* bot.drain;
+        rig.brain.script(() =>
+          Effect.fail(new BrainError({ failure: "fatal", detail: "bad output" })),
+        );
+        yield* bot.receive({ id: "m1", provenance: "owner", text: "net worth?" });
+        yield* bot.drain;
+        const found: Array<unknown> = [];
+        rig.brain.script((input) =>
+          Effect.gen(function* () {
+            found.push(yield* callTool(input, SEARCH_CONVERSATION, { query: "dropped" }));
+            return { ...SILENT, text: "Here now." };
+          }),
+        );
+        yield* bot.receive({ id: "m2", provenance: "owner", text: "hello?" });
+        yield* bot.drain;
+        expect(tail(rig)).toBe(
+          "[just now] system: I could not finish a task after several tries, so I dropped it.",
+        );
+        expect(found).toMatchObject([[{ who: "system" }]]);
+        yield* bot.receive({ id: "m3", provenance: "owner", text: "good" });
+        yield* bot.drain;
+        expect(tail(rig)).toContain("you: Here now.");
       }),
     ));
 
@@ -198,8 +229,11 @@ describe("it speaks unprompted only on purpose", () => {
       Effect.gen(function* () {
         const rig = makeRig([conversation()]);
         const bot = yield* rig.boot();
-        rig.brain.script(say("text nobody asked for"));
         yield* bot.drain;
+        rig.brain.script(say("text nobody asked for"));
+        yield* bot.receive({ id: "w0", kind: "wake", provenance: "self", text: "look around" });
+        yield* bot.drain;
+        expect(rig.brain.inputs).toHaveLength(2);
         expect(rig.transport.attempts).toEqual([]);
         rig.brain.script((input) =>
           Effect.gen(function* () {
@@ -236,14 +270,14 @@ describe("it speaks unprompted only on purpose", () => {
           {
             id: expect.any(String),
             to: "conversation",
-            message: expect.stringMatching(
-              /not seen this yet.*delivered when this run ends, or at the end of quiet hours/,
-            ),
+            message:
+              "Your owner has not seen this yet. It will be delivered when this run ends; your owner's quiet hours may hold it until morning.",
           },
           {
             id: expect.any(String),
             to: "conversation",
-            message: expect.stringMatching(/delivered when this run ends, even during quiet hours/),
+            message:
+              "Your owner has not seen this yet. It will be delivered when this run ends, at any hour.",
           },
         ]);
         expect(rig.transport.delivered().map((message) => message.urgent)).toEqual([false, true]);

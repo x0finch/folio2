@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 import { describe, expect, it } from "vitest";
-import { BrainError } from "../src";
+import { BrainError, type Capability } from "../src";
 import { say } from "../src/testing";
 import { HOUR, MINUTE, makeRig, run } from "./rig";
 
@@ -73,6 +73,31 @@ describe("a letter arrives, it wakes, acts, and leaves a summary for its later s
         yield* bot.drain;
         expect(recent(rig)).toContain("failed: first-run: brain fatal: bad output");
         expect(recent(rig)).toContain('"hi" -> message: used no tools; stayed silent');
+      }),
+    ));
+
+  it("does not count what the system said among the messages it sent", () =>
+    run(
+      Effect.gen(function* () {
+        const notices: Capability = {
+          name: "notices",
+          afterRun: (_run, ctx) =>
+            Effect.sync(() => {
+              ctx.draft.send({ text: "a notice from the system", system: true });
+            }),
+        };
+        const rig = makeRig([notices]);
+        const bot = yield* rig.boot();
+        rig.brain.script(say("", "I woke up."), say("1234 USD", "I answered."));
+        yield* bot.drain;
+        yield* bot.receive({ id: "m1", provenance: "owner", text: "net worth?" });
+        yield* bot.drain;
+        yield* bot.receive({ id: "m2", provenance: "owner", text: "thanks" });
+        yield* bot.drain;
+        expect(recent(rig).split("\n")).toEqual([
+          "[just now] first-run from self: -> I woke up. (the system sent 1 notice(s))",
+          '[just now] message from owner: "net worth?" -> I answered. (sent 1 message(s))',
+        ]);
       }),
     ));
 

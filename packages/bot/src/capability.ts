@@ -101,6 +101,11 @@ export type Handling =
       readonly limits?: Partial<Limits> | undefined;
       /** Never deliver the brain's text, whatever the trigger. */
       readonly silent?: boolean | undefined;
+      /**
+       * Send the brain's final text to the owner as an unprompted message even though the trigger
+       * is not an owner message. `silent` wins.
+       */
+      readonly deliver?: boolean | undefined;
       readonly onResult?:
         | ((result: BrainResult, ctx: RunContext) => Effect.Effect<void, StoreError>)
         | undefined;

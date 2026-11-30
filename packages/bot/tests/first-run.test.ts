@@ -4,8 +4,44 @@ import { describe, expect, it } from "vitest";
 import { FIRST_RUN, WAKE } from "../src";
 import { conversation, NOTIFY } from "../src/capabilities/conversation";
 import { schedule } from "../src/capabilities/schedule";
-import { callTool } from "../src/testing";
+import { callTool, say } from "../src/testing";
 import { MINUTE, makeRig, OWNER, run } from "./rig";
+
+describe("its first words reach its owner", () => {
+  it("sends the text of its first run to its owner as one unprompted message", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig([conversation()]);
+        const bot = yield* rig.boot();
+        rig.brain.script(say("Hello, I am your portfolio bot. What do you want from me?"));
+        yield* bot.drain;
+        expect(rig.brain.inputs[0]?.trigger.instruction).toContain(
+          "Your final text is sent to your owner as the introduction.",
+        );
+        expect(rig.transport.delivered()).toMatchObject([
+          {
+            text: "Hello, I am your portfolio bot. What do you want from me?",
+            reply: false,
+            to: "conversation",
+            thread: "main",
+          },
+        ]);
+        expect(rig.transport.delivered()).toHaveLength(1);
+      }),
+    ));
+
+  it("sends nothing when its first run ends without text", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig([conversation()]);
+        const bot = yield* rig.boot();
+        rig.brain.script(say(""));
+        yield* bot.drain;
+        expect(rig.brain.inputs).toHaveLength(1);
+        expect(yield* rig.store.messages(OWNER)).toEqual([]);
+      }),
+    ));
+});
 
 describe("its first run counts like any other", () => {
   it("delivers what it said and wakes when it asked to", () =>

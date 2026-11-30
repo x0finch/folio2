@@ -39,7 +39,8 @@ const decodeNotify = Schema.decodeUnknownOption(NotifyArgs);
 const decodeSearch = Schema.decodeUnknownOption(SearchArgs);
 
 interface Utterance {
-  readonly who: "owner" | "you";
+  /** `system` is a notice the kernel or a capability wrote, not the brain's own words. */
+  readonly who: "owner" | "you" | "system";
   readonly at: number;
   readonly thread: string;
   readonly text: string;
@@ -48,8 +49,8 @@ interface Utterance {
 }
 
 const QUEUED =
-  "It will be delivered when this run ends, or at the end of quiet hours if it is night.";
-const QUEUED_URGENT = "It will be delivered when this run ends, even during quiet hours.";
+  "It will be delivered when this run ends; your owner's quiet hours may hold it until morning.";
+const QUEUED_URGENT = "It will be delivered when this run ends, at any hour.";
 
 /**
  * What was actually said, oldest first. Only the owner's letters are quoted: outside data must
@@ -79,7 +80,7 @@ const exchange = (
         message.status === "sent" || message.status === "pending"
           ? [
               {
-                who: "you",
+                who: message.system === true ? "system" : "you",
                 at: message.createdAt,
                 thread: message.thread,
                 text: message.text,

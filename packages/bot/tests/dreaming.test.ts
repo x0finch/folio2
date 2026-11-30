@@ -7,6 +7,7 @@ import {
   DREAM_CURSOR_KEY,
   DREAM_LAST_KEY,
   DREAM_NOTES_TITLE,
+  DREAM_NOW_TITLE,
   DREAM_RUNS_MAX_CHARS,
   DREAM_RUNS_TITLE,
   DREAMING_NAMESPACE,
@@ -177,6 +178,27 @@ describe("it tidies its memory", () => {
         );
         expect(rig.transport.attempts).toHaveLength(0);
         expect(yield* rig.store.messages(OWNER)).toEqual([]);
+      }),
+    ));
+
+  it("is told how much of its notes a pass must keep, and what time it is for its owner", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig([
+          memory(),
+          dreaming({ ...TEST_CONFIG, maxLoss: 0.4, timeZone: "Asia/Shanghai" }),
+        ]);
+        const bot = yield* rig.boot();
+        rig.brain.script(write("I noted a lunch.", { name: "lunch", text: LUNCH }));
+        yield* bot.drain;
+        yield* ask(bot, "m1");
+        yield* ask(bot, "m2");
+        yield* dreamWith(rig, bot, plan([]));
+        const input = dreamInputs(rig)[0];
+        expect(input?.trigger.instruction).toContain(
+          "a pass that would leave fewer than 60% of the characters now in your notes is refused as a whole",
+        );
+        expect(section(input, DREAM_NOW_TITLE)).toBe("Thu 1 Jan 1970, 09:00 (Asia/Shanghai)");
       }),
     ));
 
@@ -490,7 +512,7 @@ describe("a dream sees only what it is given", () => {
         const titles = dreamInputs(rig)
           .at(-1)
           ?.picture.map((candidate) => candidate.title);
-        expect(titles).toHaveLength(2);
+        expect(titles).toEqual([DREAM_NOW_TITLE, DREAM_RUNS_TITLE, DREAM_NOTES_TITLE]);
         expect(titles).not.toContain("What happened recently");
       }),
     ));

@@ -1,7 +1,7 @@
 import { Effect, Fiber } from "effect";
 import { TestClock } from "effect/testing";
 import { describe, expect, it } from "vitest";
-import { BrainError, type Capability, FIRST_RUN, MESSAGE, WAKE } from "../src";
+import { BrainError, type Capability, FIRST_RUN, type Inbound, MESSAGE, WAKE } from "../src";
 import { callTool, SILENT, say } from "../src/testing";
 import { HOUR, MINUTE, makeRig, OWNER, run } from "./rig";
 
@@ -170,10 +170,76 @@ describe("it speaks only when it should", () => {
       Effect.gen(function* () {
         const rig = makeRig();
         const bot = yield* rig.boot();
-        rig.brain.script(say("nothing worth saying"));
         yield* bot.drain;
+        rig.brain.script(say("nothing worth saying"));
+        yield* bot.receive({ id: "w1", kind: WAKE, provenance: "self", text: "look around" });
+        yield* bot.drain;
+        expect(rig.brain.inputs.at(-1)?.trigger.kind).toBe(WAKE);
         expect(rig.transport.attempts).toHaveLength(0);
         expect((yield* rig.store.runs(OWNER, 1))[0]?.summary).toContain("stayed silent");
+      }),
+    ));
+
+  it("is told at the end of every instruction where its final text goes", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig();
+        const bot = yield* rig.boot();
+        yield* bot.drain;
+        const instructionFor = (inbound: Inbound) =>
+          Effect.gen(function* () {
+            yield* bot.receive(inbound);
+            yield* bot.drain;
+            return rig.brain.inputs.at(-1)?.trigger.instruction ?? "";
+          });
+        const nowhere = /Your final text is not sent to anyone\.$/;
+        expect(rig.brain.inputs[0]?.trigger.instruction).toMatch(
+          /Your final text is sent to your owner as the introduction\.$/,
+        );
+        expect(yield* instructionFor({ id: "m1", provenance: "owner", text: "hi" })).toMatch(
+          /Your final text is your reply\.$/,
+        );
+        expect(
+          yield* instructionFor({ id: "w1", kind: WAKE, provenance: "self", text: "look" }),
+        ).toMatch(nowhere);
+        expect(yield* instructionFor({ id: "o1", provenance: "outside", text: "news" })).toMatch(
+          nowhere,
+        );
+        expect(yield* instructionFor({ id: "k1", kind: "tick", provenance: "self" })).toMatch(
+          nowhere,
+        );
+      }),
+    ));
+
+  it("delivers the text of a run whose handler asked for it, unless the handler also silenced it", () =>
+    run(
+      Effect.gen(function* () {
+        const reporter: Capability = {
+          name: "reporter",
+          handle: {
+            report: () => Effect.succeed({ _tag: "Run", instruction: "report", deliver: true }),
+            hush: () =>
+              Effect.succeed({ _tag: "Run", instruction: "hush", deliver: true, silent: true }),
+          },
+        };
+        const rig = makeRig([reporter]);
+        const bot = yield* rig.boot();
+        yield* bot.drain;
+        rig.brain.script(say("the report"), say("never sent"));
+        yield* bot.receive({
+          id: "r1",
+          kind: "report",
+          provenance: "self",
+          thread: "desk",
+          source: "webhook",
+        });
+        yield* bot.receive({ id: "h1", kind: "hush", provenance: "self" });
+        yield* bot.drain;
+        expect(rig.brain.inputs).toHaveLength(3);
+        expect(rig.transport.delivered()).toMatchObject([
+          { text: "the report", reply: false, to: "conversation", thread: "desk" },
+        ]);
+        expect(rig.transport.delivered()).toHaveLength(1);
       }),
     ));
 

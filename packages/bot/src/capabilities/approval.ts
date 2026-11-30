@@ -65,6 +65,8 @@ const decodeId = Schema.decodeUnknownOption(Schema.Struct({ id: Schema.String })
 const toJson = Option.liftThrowable((value: unknown): string | undefined => JSON.stringify(value));
 const render = (value: unknown): string => Option.getOrUndefined(toJson(value)) ?? String(value);
 
+const TEXT_GOES_TO_OWNER = "Your final text is sent to your owner; leave it empty to say nothing.";
+
 const ORIGINAL = Symbol("approval/original");
 interface Guarded extends BotTool {
   readonly [ORIGINAL]: BotTool;
@@ -360,7 +362,11 @@ export const approval = (config: Partial<ApprovalConfig> = {}): Capability => {
           );
           return lines.length === 0
             ? { _tag: "Skip", summary: `${APPROVAL_RESULT}: ignored, not from the owner` }
-            : { _tag: "Run", instruction: lines.join("\n") };
+            : {
+                _tag: "Run",
+                instruction: [...lines, TEXT_GOES_TO_OWNER].join("\n"),
+                deliver: true,
+              };
         }),
       [APPROVAL_AUTO]: (events, ctx) =>
         Effect.gen(function* () {
@@ -385,7 +391,13 @@ export const approval = (config: Partial<ApprovalConfig> = {}): Capability => {
             if (line !== undefined) lines.push(line);
           }
           const handling: Handling =
-            lines.length === 0 ? { _tag: "Skip" } : { _tag: "Run", instruction: lines.join("\n") };
+            lines.length === 0
+              ? { _tag: "Skip" }
+              : {
+                  _tag: "Run",
+                  instruction: [...lines, TEXT_GOES_TO_OWNER].join("\n"),
+                  deliver: true,
+                };
           return handling;
         }),
     },
