@@ -1,0 +1,56 @@
+import type { Limits } from "./types";
+
+export const MAIN_THREAD = "main";
+
+/** Where a reply goes when the event names no source. */
+export const CONVERSATION = "conversation";
+
+export const KERNEL_NAMESPACE = "kernel";
+export const STATE_KEY = "state";
+
+export const FIRST_RUN_ID = "first-run";
+
+export interface Policy {
+  /** Runs an event gets before it is buried, counting ones cut by a restart. */
+  readonly maxAttempts: number;
+  /** Doubles with each failed attempt. */
+  readonly retryBaseMs: number;
+  /** Pending events one bot may hold; more are refused so a flood cannot bury the owner. */
+  readonly inboxCap: number;
+  readonly maxSendAttempts: number;
+  readonly sendRetryBaseMs: number;
+  readonly replyTo: string;
+  /** How much of the recent timeline every run starts with. */
+  readonly timelineTokens: number;
+  /**
+   * Which tools a run started by outside data is offered: `open` gives every tool that did not
+   * set `outside: false`, `closed` only those that set `outside: true`.
+   */
+  readonly outsideTools: "open" | "closed";
+}
+
+export const DEFAULT_POLICY: Policy = {
+  maxAttempts: 3,
+  retryBaseMs: 30_000,
+  inboxCap: 100,
+  maxSendAttempts: 3,
+  sendRetryBaseMs: 30_000,
+  replyTo: CONVERSATION,
+  timelineTokens: 1_500,
+  outsideTools: "open",
+};
+
+/** How far back the timeline is read before it is cut to its token budget. */
+export const TIMELINE_SCAN_RUNS = 60;
+
+export const DEFAULT_LIMITS: Limits = {
+  maxModelCalls: 12,
+  maxToolCalls: 24,
+  maxMillis: 120_000,
+  maxTokens: 200_000,
+};
+
+export const LATE_NOTICE_MS = 60_000;
+
+export const backoffMs = (baseMs: number, attempt: number): number =>
+  baseMs * 2 ** (Math.max(attempt, 1) - 1);

@@ -1,0 +1,177 @@
+import { Context, Data, type Effect } from "effect";
+import type {
+  BotDoc,
+  BotEvent,
+  BotMessage,
+  Change,
+  EventStatus,
+  Limits,
+  MessageStatus,
+  Provenance,
+  RunRecord,
+  Section,
+  Usage,
+} from "./types";
+
+export class StoreError extends Data.TaggedError("bot/StoreError")<{
+  readonly op: string;
+  readonly detail: string;
+}> {
+  override get message() {
+    return `bot store ${this.op} failed: ${this.detail}`;
+  }
+}
+
+/**
+ * How a run failed, as the kernel must tell them apart: `retryable` is tried again with backoff,
+ * `fatal` kills this event only, `budget` means no run can succeed (rejected key, no quota) and
+ * pauses the bot.
+ */
+export type BrainFailure = "retryable" | "fatal" | "budget";
+
+export class BrainError extends Data.TaggedError("bot/BrainError")<{
+  readonly failure: BrainFailure;
+  readonly detail: string;
+  /** What the failed run had already spent; a budget must count it. */
+  readonly usage?: Usage | undefined;
+}> {
+  override get message() {
+    return `brain ${this.failure}: ${this.detail}`;
+  }
+}
+
+/** A tool's failure is returned to the brain as a result, never thrown through the run. */
+export class ToolError extends Data.TaggedError("bot/ToolError")<{ readonly reason: string }> {
+  override get message() {
+    return this.reason;
+  }
+}
+
+export class InboxFull extends Data.TaggedError("bot/InboxFull")<{ readonly owner: string }> {
+  override get message() {
+    return `inbox full for ${this.owner}`;
+  }
+}
+
+export interface BotTool {
+  readonly name: string;
+  readonly description: string;
+  /** JSON Schema of the arguments. */
+  readonly parameters: unknown;
+  /**
+   * Whether a run started by outside data may use it. Open unless the tool closes itself with
+   * `false`; under `Policy.outsideTools: "closed"` only `true` opens it.
+   */
+  readonly outside?: boolean | undefined;
+  /**
+   * Dropped from a run unless a capability wraps it into a request to the owner. `unless-revoked`
+   * lets that capability proceed without an answer when the owner asked for the action themself.
+   */
+  readonly needsApproval?: boolean | "unless-revoked" | undefined;
+  readonly execute: (args: unknown) => Effect.Effect<unknown, ToolError | StoreError>;
+}
+
+export interface Trigger {
+  readonly kind: string;
+  readonly thread: string;
+  readonly provenance: Provenance;
+  readonly events: ReadonlyArray<BotEvent>;
+  /** How long past its due time the oldest event is; a bot that was down knows it is late. */
+  readonly lateByMs: number;
+  readonly instruction: string;
+}
+
+export type BrainPart =
+  | { readonly type: "text-delta"; readonly delta: string }
+  | { readonly type: "tool-call"; readonly name: string }
+  | { readonly type: "tool-result"; readonly name: string; readonly ok: boolean };
+
+export interface BrainInput {
+  readonly owner: string;
+  readonly runId: string;
+  readonly picture: ReadonlyArray<Section>;
+  readonly trigger: Trigger;
+  readonly tools: ReadonlyArray<BotTool>;
+  readonly limits: Limits;
+  readonly emit: (part: BrainPart) => Effect.Effect<void>;
+}
+
+export interface BrainResult {
+  readonly text?: string | undefined;
+  readonly usage: Usage;
+  /**
+   * What the bot leaves for its later self before it sleeps: what it looked at, what it made of
+   * it, what it told its owner. Required, because the next run knows this one only through it.
+   */
+  readonly summary: string;
+}
+
+/** The model and tool loop. The only place a model library is allowed to live. */
+export class Brain extends Context.Service<
+  Brain,
+  { readonly run: (input: BrainInput) => Effect.Effect<BrainResult, BrainError> }
+>()("bot/Brain") {}
+
+export interface EventQuery {
+  readonly status?: EventStatus | undefined;
+  readonly kind?: string | undefined;
+  readonly thread?: string | undefined;
+  readonly dueBefore?: number | undefined;
+}
+
+export interface MessageQuery {
+  readonly status?: MessageStatus | undefined;
+  readonly thread?: string | undefined;
+  readonly dueBefore?: number | undefined;
+}
+
+export class BotStore extends Context.Service<
+  BotStore,
+  {
+    /**
+     * Applies all changes or none. An `EventInsert` whose id exists is skipped, not an error;
+     * the skipped ids are returned so the caller can tell a duplicate delivery.
+     */
+    readonly commit: (
+      changes: ReadonlyArray<Change>,
+    ) => Effect.Effect<ReadonlyArray<string>, StoreError>;
+    readonly events: (
+      owner: string,
+      query?: EventQuery,
+    ) => Effect.Effect<ReadonlyArray<BotEvent>, StoreError>;
+    readonly messages: (
+      owner: string,
+      query?: MessageQuery,
+    ) => Effect.Effect<ReadonlyArray<BotMessage>, StoreError>;
+    /** Newest first. */
+    readonly runs: (
+      owner: string,
+      limit: number,
+    ) => Effect.Effect<ReadonlyArray<RunRecord>, StoreError>;
+    readonly doc: (
+      owner: string,
+      namespace: string,
+      key: string,
+    ) => Effect.Effect<BotDoc | undefined, StoreError>;
+    readonly docs: (
+      owner: string,
+      namespace?: string,
+    ) => Effect.Effect<ReadonlyArray<BotDoc>, StoreError>;
+    /** Every version of a document, oldest first, including deleted ones' last bodies. */
+    readonly docHistory: (
+      owner: string,
+      namespace: string,
+      key: string,
+    ) => Effect.Effect<ReadonlyArray<BotDoc>, StoreError>;
+    readonly owners: Effect.Effect<ReadonlyArray<string>, StoreError>;
+    readonly deleteOwner: (owner: string) => Effect.Effect<void, StoreError>;
+  }
+>()("bot/BotStore") {}
+
+/** `unknown` means the send may or may not have happened; the kernel never replays it. */
+export type SendResult = "delivered" | "retryable" | "fatal" | "unknown";
+
+export class Transport extends Context.Service<
+  Transport,
+  { readonly send: (message: BotMessage) => Effect.Effect<SendResult> }
+>()("bot/Transport") {}
