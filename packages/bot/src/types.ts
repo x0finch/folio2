@@ -1,0 +1,123 @@
+/** Who caused something: the owner, the bot itself, or anything from outside (webhooks, pages). */
+export type Provenance = "owner" | "self" | "outside";
+
+/** Kinds the kernel itself knows. Capabilities add their own through `handle`. */
+export const MESSAGE = "message";
+export const WAKE = "wake";
+export const FIRST_RUN = "first-run";
+
+export type EventStatus = "pending" | "done" | "dead" | "cancelled";
+
+/** Everything that can start a run. A wake-up is an event due in the future. */
+export interface BotEvent {
+  readonly id: string;
+  readonly owner: string;
+  readonly kind: string;
+  readonly thread: string;
+  readonly provenance: Provenance;
+  readonly dueAt: number;
+  readonly createdAt: number;
+  readonly status: EventStatus;
+  /** Counted when a run claims the event, so a run cut by a crash is a spent attempt. */
+  readonly attempts: number;
+  /** Set while a run holds the event; still set after a restart means the run was cut. */
+  readonly claimedAt?: number | undefined;
+  readonly text?: string | undefined;
+  /** The destination a reply goes back to ("answer where asked"). */
+  readonly source?: string | undefined;
+  readonly payload?: unknown;
+  readonly reason?: string | undefined;
+}
+
+export type MessageStatus = "pending" | "sending" | "sent" | "failed" | "unknown" | "dropped";
+
+/** Something the bot says. Delivery is the kernel's job, never the brain's. */
+export interface BotMessage {
+  readonly id: string;
+  readonly owner: string;
+  readonly thread: string;
+  readonly to: string;
+  readonly text: string;
+  readonly provenance: Provenance;
+  readonly runId: string;
+  /** A reply answers an owner message; anything else is the bot speaking unprompted. */
+  readonly reply: boolean;
+  readonly status: MessageStatus;
+  readonly attempts: number;
+  readonly dueAt: number;
+  readonly createdAt: number;
+  readonly sentAt?: number | undefined;
+  readonly reason?: string | undefined;
+}
+
+export interface Usage {
+  readonly inputTokens: number;
+  readonly outputTokens: number;
+}
+
+export interface ToolCallRecord {
+  readonly name: string;
+  readonly ok: boolean;
+}
+
+export type RunStatus = "ok" | "skipped" | "failed" | "stopped";
+
+/** The audit record of one run, silent ones included. `summary` is its journal line. */
+export interface RunRecord {
+  readonly id: string;
+  readonly owner: string;
+  readonly kind: string;
+  readonly thread: string;
+  readonly provenance: Provenance;
+  readonly eventIds: ReadonlyArray<string>;
+  readonly startedAt: number;
+  readonly endedAt: number;
+  readonly status: RunStatus;
+  readonly error?: string | undefined;
+  readonly usage: Usage;
+  readonly toolCalls: ReadonlyArray<ToolCallRecord>;
+  readonly messageIds: ReadonlyArray<string>;
+  readonly summary: string;
+}
+
+/** A versioned document in a capability's own namespace. Every earlier version is kept. */
+export interface BotDoc {
+  readonly owner: string;
+  readonly namespace: string;
+  readonly key: string;
+  readonly body: string;
+  readonly version: number;
+  readonly provenance: Provenance;
+  readonly updatedAt: number;
+}
+
+/** One write. A run's changes reach the store together, in a single `commit`. */
+export type Change =
+  | { readonly _tag: "EventInsert"; readonly event: BotEvent }
+  | { readonly _tag: "EventUpdate"; readonly event: BotEvent }
+  | { readonly _tag: "MessagePut"; readonly message: BotMessage }
+  | { readonly _tag: "DocPut"; readonly doc: BotDoc }
+  | {
+      readonly _tag: "DocDelete";
+      readonly owner: string;
+      readonly namespace: string;
+      readonly key: string;
+    }
+  | { readonly _tag: "RunPut"; readonly run: RunRecord };
+
+/** A titled block of the picture every run starts from. */
+export interface Section {
+  readonly title: string;
+  readonly body: string;
+}
+
+export interface Limits {
+  readonly maxModelCalls: number;
+  readonly maxToolCalls: number;
+  readonly maxMillis: number;
+  readonly maxTokens: number;
+}
+
+export const ZERO_USAGE: Usage = { inputTokens: 0, outputTokens: 0 };
+
+export const totalTokens = (usage: Usage): number => usage.inputTokens + usage.outputTokens;
