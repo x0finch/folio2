@@ -21,6 +21,7 @@ import {
   readStoredCurrency,
   useStoredCurrency,
 } from "@/lib/hooks/use-prefer-currency";
+import { reloadIfOutdated } from "@/lib/pwa/service-worker";
 import { RETRY, withRetry } from "@/lib/queries/constants";
 import { watchDataVersion } from "@/lib/queries/data-version";
 import { dataVersionKeys } from "@/lib/queries/keys";
@@ -103,7 +104,10 @@ function PendingShell() {
   const t = useTranslations("Shell");
   const [stalled, setStalled] = useState(false);
   useEffect(() => {
-    const timer = setTimeout(() => setStalled(true), SAY_STALLED_AFTER);
+    const timer = setTimeout(() => {
+      setStalled(true);
+      void reloadIfOutdated();
+    }, SAY_STALLED_AFTER);
     return () => clearTimeout(timer);
   }, []);
   return <AppShellSkeleton note={stalled ? t("stalled") : null} />;
@@ -113,6 +117,9 @@ function PendingShell() {
 // clear, so fetches are guarded by retrying forever instead.
 function StalledShell({ reset }: { reset?: () => void }) {
   const t = useTranslations("Shell");
+  useEffect(() => {
+    void reloadIfOutdated();
+  }, []);
   useEffect(() => {
     if (!reset) return;
     const timer = setInterval(reset, RETRY.selfHeal);

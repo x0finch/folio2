@@ -75,6 +75,15 @@ export async function checkForUpdate(): Promise<boolean> {
   return newer;
 }
 
+/**
+ * For a page that can't load its data or code: a release replaces the hashed chunks and server-fn
+ * ids an already-open page still asks for, so that page can retry forever without recovering.
+ * Reloads only when a newer version is deployed, so a real outage doesn't loop.
+ */
+export async function reloadIfOutdated(): Promise<void> {
+  if (await checkForUpdate()) applyUpdate();
+}
+
 export function registerServiceWorker(): () => void {
   if (!import.meta.env.PROD) return () => {};
   if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return () => {};
@@ -92,6 +101,9 @@ export function registerServiceWorker(): () => void {
     if (document.visibilityState === "visible") void checkForUpdate();
   };
   document.addEventListener("visibilitychange", onVisible);
+  // Vite fires this when a lazy chunk fails to load, e.g. its hash is gone after a release.
+  const onPreloadError = () => void reloadIfOutdated();
+  window.addEventListener("vite:preloadError", onPreloadError);
 
   // updateViaCache: none — update checks bypass the HTTP cache.
   navigator.serviceWorker
@@ -107,6 +119,7 @@ export function registerServiceWorker(): () => void {
     navigator.serviceWorker.removeEventListener("controllerchange", onControllerChange);
     clearInterval(poll);
     document.removeEventListener("visibilitychange", onVisible);
+    window.removeEventListener("vite:preloadError", onPreloadError);
   };
 }
 

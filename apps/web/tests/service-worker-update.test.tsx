@@ -216,6 +216,28 @@ describe('clicking "Update"', () => {
   });
 });
 
+describe("reloadIfOutdated", () => {
+  it("a newer version is deployed: reloads, so a page stuck on old chunks recovers", async () => {
+    vi.useFakeTimers();
+    const sw = await load();
+    deploy("v1.1.0-0-gdef456");
+    await sw.reloadIfOutdated();
+    await vi.advanceTimersByTimeAsync(600);
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("same version or unreachable: no reload, so a real outage doesn't loop", async () => {
+    vi.useFakeTimers();
+    const sw = await load();
+    deploy("v1.0.0-3-gabc123");
+    await sw.reloadIfOutdated();
+    deploy(null);
+    await sw.reloadIfOutdated();
+    await vi.advanceTimersByTimeAsync(600);
+    expect(reload).not.toHaveBeenCalled();
+  });
+});
+
 describe("registerServiceWorker", () => {
   it("non-production build does nothing", async () => {
     const container = fakeServiceWorker({});
