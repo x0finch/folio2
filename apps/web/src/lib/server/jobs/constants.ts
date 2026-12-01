@@ -60,3 +60,6 @@ export const DAILY_PRICES_CALLS_PER_MESSAGE = 8;
 
 /** Message-body cap only; the work per message is bounded above. */
 export const DAILY_PRICES_IDS_PER_MESSAGE = 1000;
+
+/** The ref index refreshes daily; older than this at start-up means the daily run kept failing, so it runs now. */
+export const REF_INDEX_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;

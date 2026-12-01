@@ -1,7 +1,8 @@
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { runCron } from "@/lib/server/entry/cron";
+import { refreshStaleRefIndex, runCron } from "@/lib/server/entry/cron";
 import type { Enqueued } from "@/lib/server/jobs/queue";
+import { sql } from "./_kit/database";
 import { db } from "./_kit/db";
 import { freshUser } from "./_kit/user";
 
@@ -163,5 +164,50 @@ describe("fetch", () => {
     vi.stubEnv("TSS_PRERENDERING", "true");
     await call(new Request("http://localhost/"));
     expect(background.started).toBe(1);
+  });
+});
+
+describe("start-up ref index check", () => {
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  const NOW = Date.UTC(2026, 11, 1);
+  const refIndexJobs = () => sent().filter((m) => m.job.kind === "ref-index");
+  const refreshedDaysAgo = (days: number) =>
+    sql(
+      "INSERT INTO global_token_ref_index (chain_ref, upstream, upstream_local_name, updated_at) VALUES (?, ?, ?, ?)",
+      "evm:1/contract:0x0000000000000000000000000000000000000001",
+      "coingecko",
+      "issued:x",
+      NOW - days * DAY_MS,
+    );
+
+  beforeEach(async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    await sql("DELETE FROM global_token_ref_index");
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("never refreshed: enqueues one ref-index", async () => {
+    await refreshStaleRefIndex();
+    expect(refIndexJobs()).toHaveLength(1);
+  });
+
+  it("refreshed 6 days ago: enqueues nothing", async () => {
+    await refreshedDaysAgo(6);
+    await refreshStaleRefIndex();
+    expect(refIndexJobs()).toHaveLength(0);
+  });
+
+  it("refreshed 8 days ago: enqueues one ref-index", async () => {
+    await refreshedDaysAgo(8);
+    await refreshStaleRefIndex();
+    expect(refIndexJobs()).toHaveLength(1);
+  });
+
+  it("an unreachable queue is logged, never thrown into start-up", async () => {
+    ledger.failEnqueue = true;
+    await expect(refreshStaleRefIndex()).resolves.toBeUndefined();
   });
 });

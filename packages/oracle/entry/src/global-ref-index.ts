@@ -53,7 +53,7 @@ export class GlobalRefIndexService extends Context.Service<GlobalRefIndexService
             };
           }),
 
-        // Last successful refresh time of a source; `none` if never refreshed (first deploy needs a manual trigger).
+        // Last successful refresh time of a source; `none` if never refreshed.
         refreshedAt: (): Effect.Effect<Option.Option<number>, never, DbClient> =>
           refIndex.refreshedAt(upstream.id),
       };

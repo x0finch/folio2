@@ -67,9 +67,10 @@ export const makeGlobalRefIndexStore = (client: DbClient["Service"]) => {
   const applyDiff = (
     toWrite: readonly RefIndexRow[],
     toDelete: readonly RefKey[],
+    toTouch: readonly RefKey[],
     updatedAt: number,
   ): Effect.Effect<void> =>
-    toWrite.length === 0 && toDelete.length === 0
+    toWrite.length === 0 && toDelete.length === 0 && toTouch.length === 0
       ? Effect.void
       : client.transaction(async (tx) => {
           for (const part of chunk(toWrite, ROWS_PER_STATEMENT)) {
@@ -95,6 +96,17 @@ export const makeGlobalRefIndexStore = (client: DbClient["Service"]) => {
                       eq(globalTokenRefIndex.upstream, k.upstream),
                     ),
                   ),
+                ),
+              );
+          }
+          for (const k of toTouch) {
+            await tx
+              .update(globalTokenRefIndex)
+              .set({ updatedAt })
+              .where(
+                and(
+                  eq(globalTokenRefIndex.chainRef, k.chainRef),
+                  eq(globalTokenRefIndex.upstream, k.upstream),
                 ),
               );
           }
@@ -171,6 +183,9 @@ export const makeGlobalRefIndexStore = (client: DbClient["Service"]) => {
         const upstreams = [...new Set([...expected.values()].map((r) => r.upstream))];
         const updates: RefIndexRow[] = [];
         const deletes: RefKey[] = [];
+        // One unchanged row per upstream, touched when that upstream writes nothing, so
+        // `refreshedAt` still moves on a refresh that found no change.
+        const unchanged = new Map<string, RefKey>();
 
         // Keyset pagination over the PK, diffing page by page.
         let cursor: RefKey | null = null;
@@ -200,6 +215,11 @@ export const makeGlobalRefIndexStore = (client: DbClient["Service"]) => {
             chainRef: page[page.length - 1].chainRef,
             upstream: page[page.length - 1].upstream,
           };
+          for (const r of page) {
+            if (!unchanged.has(r.upstream) && expected.has(refKey(r.chainRef, r.upstream))) {
+              unchanged.set(r.upstream, { chainRef: r.chainRef, upstream: r.upstream });
+            }
+          }
           const diff = diffRefIndexPage(expected, page);
           for (const u of diff.updates) updates.push(u);
           for (const d of diff.deletes) deletes.push(d);
@@ -207,13 +227,16 @@ export const makeGlobalRefIndexStore = (client: DbClient["Service"]) => {
         }
 
         // Leftovers in `expected` are new; updates and inserts share one upsert.
-        yield* applyDiff([...updates, ...expected.values()], deletes, updatedAt);
+        const toWrite = [...updates, ...expected.values()];
+        const written = new Set(toWrite.map((r) => r.upstream));
+        const toTouch = [...unchanged.values()].filter((k) => !written.has(k.upstream));
+        yield* applyDiff(toWrite, deletes, toTouch, updatedAt);
 
         return { updated: updates.length, inserted: expected.size, deleted: deletes.length };
       }),
 
-    // none = never refreshed (first deploy needs a manual run). Derived from max(updated_at) rather
-    // than a separate marker row that could drift.
+    // none = never refreshed. Derived from max(updated_at) rather than a separate marker row that
+    // could drift; `putAll` touches a row when nothing changed, so this is the last successful refresh.
     refreshedAt: (upstream: string): Effect.Effect<Option.Option<number>> =>
       Effect.map(
         client.query((db) =>

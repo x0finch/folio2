@@ -4,6 +4,7 @@ import { Cause, Effect, Exit } from "effect";
 import { pokeRunner } from "@/lib/server/jobs/queue";
 import { fanOutDaily } from "@/lib/server/jobs/schedule";
 import { runAtEdge, withGlobalDb } from "@/lib/server/runtime";
+import { enqueueRefIndexIfStale } from "@/lib/server/sync/ref-index";
 import { fanOutAllUsers } from "@/lib/server/sync/round";
 import { configureLogging } from "./log";
 
@@ -60,5 +61,16 @@ export async function runCron(kind: "daily" | "sweep", cron: string): Promise<vo
       code: (err as { code?: string })?.code,
     });
     throw err;
+  }
+}
+
+/** Start-up check: a missing or week-old ref index is refreshed now instead of at the next daily run. Never rejects. */
+export async function refreshStaleRefIndex(): Promise<void> {
+  try {
+    await runAtEdge(enqueueRefIndexIfStale);
+  } catch (err) {
+    cronLog.error("ref index check failed", {
+      error: err instanceof Error ? err.message : String(err),
+    });
   }
 }
