@@ -22,7 +22,7 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
     environment:
-      name: production
+      name: release
       url: ${{ vars.FLY_APP_URL }}
     steps:
       - uses: actions/checkout@v7
