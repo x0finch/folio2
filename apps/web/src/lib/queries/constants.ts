@@ -20,6 +20,8 @@ export const STALE_TIME = {
   dataVersion: 5_000,
   // Static within a deployment.
   deployment: Number.POSITIVE_INFINITY,
+  // The assistant writes on its own, outside the data version: a revisit after a minute rereads it.
+  assistant: 60_000,
 } as const;
 
 /**
@@ -35,6 +37,8 @@ export const POLL_INTERVAL = {
   dataVersion: 60_000,
   /** First sync in progress: exponential backoff from 1s, giving up after 8 attempts. */
   pending: 1_000,
+  /** The assistant has a message to answer: a reply takes seconds, so this is often enough to feel live. */
+  assistant: 2_000,
 } as const;
 
 const PENDING_POLL_ATTEMPTS = 8;

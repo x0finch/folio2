@@ -16,7 +16,7 @@ import { logCategory, logTapeLogger } from "./effect-log";
 import { type AppError, toError, withPrettyCause } from "./errors";
 import { type Enqueued, enqueue } from "./jobs/queue";
 import { oracleServices } from "./oracle";
-import { assistantHost } from "./platform/assistant";
+import { assistantHost, wakeAssistant } from "./platform/assistant";
 import { databaseConnection } from "./platform/database";
 import { withSpanTree } from "./tracing";
 
@@ -97,7 +97,11 @@ export type { UserJobs };
  */
 class UserAssistant extends Context.Service<
   UserAssistant,
-  { readonly bot: Effect.Effect<Bot, StoreError> }
+  {
+    readonly bot: Effect.Effect<Bot, StoreError>;
+    /** Runs what is now due for this user in the background, instead of on the next tick. */
+    readonly wake: Effect.Effect<void>;
+  }
 >()("web/UserAssistant") {}
 
 export type { UserAssistant };
@@ -105,6 +109,12 @@ export type { UserAssistant };
 export const currentAssistant: Effect.Effect<Bot, StoreError, UserAssistant> = Effect.flatMap(
   UserAssistant,
   (assistant) => assistant.bot,
+);
+
+/** Asks the host to run the current user's assistant now rather than on its next tick. */
+export const wakeCurrentAssistant: Effect.Effect<void, never, UserAssistant> = Effect.flatMap(
+  UserAssistant,
+  (assistant) => assistant.wake,
 );
 
 export const enqueueForUser = (
@@ -129,6 +139,7 @@ const asUser =
       Effect.provideService(UserJobs, { enqueue: (build) => enqueue(build(userId)) }),
       Effect.provideService(UserAssistant, {
         bot: Effect.suspend(() => assistantHost().bot(userId)),
+        wake: Effect.sync(() => wakeAssistant(userId)),
       }),
       provideCurrentUser(userId),
       withDatabase,

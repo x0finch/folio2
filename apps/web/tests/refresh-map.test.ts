@@ -2,6 +2,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   accountKeys,
+  assistantKeys,
   portfolioKeys,
   preferenceKeys,
   settingsKeys,
@@ -190,6 +191,31 @@ describe("refresh map", () => {
     expect(keys.map(isInvalidated)).toEqual([true, true, true, true, true, true]);
   });
 
+  it("assistant writes refresh only the assistant, and a key change all of it", async () => {
+    const assistant = [
+      assistantKeys.status(),
+      assistantKeys.settings(),
+      assistantKeys.modelKeys(),
+      assistantKeys.models(),
+      assistantKeys.conversation(),
+      assistantKeys.timeline(),
+    ];
+    for (const key of [...assistant, settingsKeys.valuation()]) seed(key);
+
+    await invalidateFor(queryClient, "assistant.conversation");
+    expect(assistant.map(isInvalidated)).toEqual([true, false, false, false, true, true]);
+    expect(isInvalidated(settingsKeys.valuation())).toBe(false);
+
+    await invalidateFor(queryClient, "assistant.key");
+    expect(assistant.every(isInvalidated)).toBe(true);
+  });
+
+  it("the server's data version leaves the assistant alone: its tables are outside it", async () => {
+    seed(assistantKeys.conversation());
+    await invalidateFor(queryClient, "data.changed");
+    expect(isInvalidated(assistantKeys.conversation())).toBe(false);
+  });
+
   it("every prefix in the map lands on a known domain prefix", () => {
     const domains: readonly (readonly string[])[] = [
       syncKeys.all,
@@ -199,6 +225,7 @@ describe("refresh map", () => {
       settingsKeys.all,
       preferenceKeys.all,
       tokenKeys.all,
+      assistantKeys.all,
     ];
     for (const [event, prefixes] of Object.entries(REFRESH_MAP)) {
       expect(prefixes.length, `${event} must refresh at least one prefix`).toBeGreaterThan(0);

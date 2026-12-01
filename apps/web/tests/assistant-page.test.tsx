@@ -1,0 +1,392 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { type ReactNode, Suspense } from "react";
+import { IntlProvider } from "use-intl";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { messages } from "@/lib/i18n/messages";
+import type {
+  AssistantStatus,
+  ConversationItem,
+  ConversationPage,
+  PendingApproval,
+  ProviderModels,
+} from "@/lib/queries/assistant";
+import { assistantKeys } from "@/lib/queries/keys";
+
+// The assistant page as its owner sees it: what it says when it cannot run, each kind of message,
+// a request's two answers, the composer's keys, and the model a message goes out with.
+
+const server = vi.hoisted(() => ({
+  sendMessage: vi.fn(),
+  getConversation: vi.fn(),
+  listModels: vi.fn(),
+  getAssistantStatus: vi.fn(),
+  getAssistantSettings: vi.fn(),
+  answerApproval: vi.fn(),
+  resumeAssistant: vi.fn(),
+  setTimeZone: vi.fn(),
+  setAssistantCurrency: vi.fn(),
+  getModelKeys: vi.fn(),
+}));
+const navigate = vi.hoisted(() => vi.fn(async () => {}));
+
+vi.mock("@/lib/server/assistant", () => server);
+vi.mock("@tanstack/react-router", async (orig) => ({
+  ...(await orig<object>()),
+  useNavigate: () => navigate,
+  getRouteApi: () => ({ useRouteContext: () => ({ user: { id: "owner-1" } }) }),
+}));
+
+const { AssistantEmptyState } = await import("@/routes/_authed/-assistant");
+const { ThreadItem, Conversation } = await import("@/routes/_authed/-assistant/conversation");
+const { ApprovalCard } = await import("@/routes/_authed/-assistant/approval-card");
+const { Composer } = await import("@/routes/_authed/-assistant/composer");
+
+const AT = Date.UTC(2026, 11, 1, 9, 30);
+
+const status = (over: Partial<AssistantStatus> = {}): AssistantStatus => ({
+  state: "active",
+  fix: null,
+  pausedBecause: null,
+  defaultModel: "anthropic:claude-a",
+  timeZone: "UTC",
+  tokensToday: 0,
+  dailyTokenBudget: 200_000,
+  ...over,
+});
+
+const MODELS: ProviderModels[] = [
+  {
+    provider: "anthropic",
+    label: "Anthropic",
+    ok: true,
+    detail: null,
+    models: [
+      { ref: "anthropic:claude-a", id: "claude-a", name: "Claude A", contextLength: null },
+      { ref: "anthropic:claude-b", id: "claude-b", name: "Claude B", contextLength: null },
+    ],
+  },
+  {
+    provider: "openai",
+    label: "OpenAI",
+    ok: true,
+    detail: null,
+    models: [{ ref: "openai:gpt-x", id: "gpt-x", name: "GPT X", contextLength: null }],
+  },
+];
+
+function wrap(children: ReactNode, client = new QueryClient()) {
+  return (
+    <QueryClientProvider client={client}>
+      <IntlProvider locale="en" messages={messages.en} timeZone="UTC" now={new Date(AT)}>
+        <Suspense fallback={<p>loading</p>}>{children}</Suspense>
+      </IntlProvider>
+    </QueryClientProvider>
+  );
+}
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  localStorage.clear();
+  document.body.innerHTML = "";
+});
+afterEach(() => vi.useRealTimers());
+
+describe("when the assistant cannot run", () => {
+  it.each([
+    ["dormant", null, "Add a model key to start your assistant."],
+    ["needs-default", null, "Choose a default model to start your assistant."],
+    ["needs-key", "openrouter:some/model", "Your default model needs a OpenRouter key."],
+  ] as const)("%s says what is missing and opens the settings that fix it", async (state, model, line) => {
+    render(wrap(<AssistantEmptyState status={status({ state, defaultModel: model })} />));
+    expect(screen.getByText(line)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Open settings" }));
+    expect(navigate).toHaveBeenCalledWith({ to: "/{-$page}", params: { page: "settings" } });
+  });
+});
+
+const letter = (over: Partial<Extract<ConversationItem, { kind: "letter" }>> = {}) =>
+  ({
+    kind: "letter",
+    id: "l1",
+    at: AT,
+    text: "How am I doing?",
+    status: "done",
+    model: null,
+    ...over,
+  }) as ConversationItem;
+
+const reply = (over: Partial<Extract<ConversationItem, { kind: "message" }>> = {}) =>
+  ({
+    kind: "message",
+    id: "m1",
+    at: AT,
+    text: "Up 3% this week.\nBTC led.",
+    status: "sent",
+    system: false,
+    reply: true,
+    ...over,
+  }) as ConversationItem;
+
+describe("each kind of message", () => {
+  it("the owner's letter sits on their side, with its time", () => {
+    const { container } = render(wrap(<ThreadItem item={letter()} />));
+    const row = container.querySelector('[data-kind="letter"]') as HTMLElement;
+    expect(row.dataset.from).toBe("user");
+    expect(within(row).getByText("How am I doing?")).toBeTruthy();
+    expect(within(row).getByText("You")).toBeTruthy();
+    expect(row.querySelector("time")?.textContent).toBe("9:30 AM");
+  });
+
+  it("a reply keeps its line breaks and is not marked as unprompted", () => {
+    const { container } = render(wrap(<ThreadItem item={reply()} />));
+    const row = container.querySelector('[data-kind="message"]') as HTMLElement;
+    expect(row.dataset.from).toBe("assistant");
+    expect(row.textContent).toContain("Up 3% this week.\nBTC led.");
+    expect(row.querySelector("[data-unprompted]")).toBeNull();
+  });
+
+  it("a message the assistant sent on its own is marked so", () => {
+    const { container } = render(wrap(<ThreadItem item={reply({ reply: false })} />));
+    expect(container.querySelector("[data-unprompted]")?.textContent).toContain("On its own");
+  });
+
+  it("a system notice reads as the system, not as the assistant", () => {
+    const { container } = render(
+      wrap(<ThreadItem item={reply({ system: true, text: "No API key for anthropic." })} />),
+    );
+    expect(container.querySelector('[data-kind="system"]')?.textContent).toBe(
+      "No API key for anthropic.",
+    );
+    expect(container.querySelector('[data-slot="message"]')).toBeNull();
+  });
+
+  it("a letter that will never be answered says so", () => {
+    render(wrap(<ThreadItem item={letter({ status: "dead" })} />));
+    expect(screen.getByText("Not answered")).toBeTruthy();
+  });
+
+  it("an older message shows its date as well", () => {
+    const { container } = render(wrap(<ThreadItem item={reply({ at: AT - 3 * 86_400_000 })} />));
+    expect(container.querySelector("time")?.textContent).toBe("Nov 28, 9:30 AM");
+  });
+});
+
+const approval = (over: Partial<PendingApproval> = {}): PendingApproval => ({
+  id: "req-1",
+  tool: "propose_goals",
+  args: JSON.stringify({ text: "Watch BTC weekly" }),
+  requestedAt: AT,
+  expiresAt: null,
+  proceedsAt: AT + 60 * 60_000,
+  ...over,
+});
+
+describe("a request for approval", () => {
+  it("says what would run and when it goes ahead, and answers either way", () => {
+    const onAnswer = vi.fn();
+    render(wrap(<ApprovalCard approval={approval()} pending={false} onAnswer={onAnswer} />));
+    expect(screen.getByText("Wants to change its goals")).toBeTruthy();
+    expect(screen.getByText("Watch BTC weekly")).toBeTruthy();
+    expect(screen.getByText("Goes ahead at Dec 1, 10:30 AM unless you decline")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Approve" }));
+    fireEvent.click(screen.getByRole("button", { name: "Decline" }));
+    expect(onAnswer.mock.calls).toEqual([["approve"], ["deny"]]);
+  });
+
+  it("puts an unknown tool and its arguments in plain words, with the deadline to answer by", () => {
+    render(
+      wrap(
+        <ApprovalCard
+          approval={approval({
+            tool: "move_funds",
+            args: JSON.stringify({ toAccount: "Cold", amount: 2 }),
+            proceedsAt: null,
+            expiresAt: AT + 86_400_000,
+          })}
+          pending={false}
+          onAnswer={() => {}}
+        />,
+      ),
+    );
+    expect(screen.getByText("Wants to move funds")).toBeTruthy();
+    expect(screen.getByText("to account")).toBeTruthy();
+    expect(screen.getByText("Cold")).toBeTruthy();
+    expect(screen.getByText("2")).toBeTruthy();
+    expect(screen.getByText("Waits for you until Dec 2, 9:30 AM")).toBeTruthy();
+  });
+
+  it("cannot be answered twice while the first answer is on its way", () => {
+    render(wrap(<ApprovalCard approval={approval()} pending onAnswer={() => {}} />));
+    for (const name of ["Approve", "Decline"])
+      expect((screen.getByRole("button", { name }) as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe("the composer", () => {
+  const mountComposer = () => {
+    const onSend = vi.fn();
+    render(
+      wrap(
+        <Composer
+          groups={MODELS}
+          pick={undefined}
+          defaultModel="anthropic:claude-a"
+          onPick={() => {}}
+          onSend={onSend}
+        />,
+      ),
+    );
+    const box = screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+    const sendButton = screen.getByRole("button", { name: "Send" }) as HTMLButtonElement;
+    return { onSend, box, sendButton };
+  };
+
+  it("cannot send while empty", () => {
+    const { onSend, box, sendButton } = mountComposer();
+    expect(sendButton.disabled).toBe(true);
+    fireEvent.change(box, { target: { value: "   " } });
+    expect(sendButton.disabled).toBe(true);
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("Shift+Enter breaks the line, Enter sends the trimmed text and clears the box", () => {
+    const { onSend, box, sendButton } = mountComposer();
+    fireEvent.change(box, { target: { value: "first line" } });
+    const breakLine = fireEvent.keyDown(box, { key: "Enter", shiftKey: true });
+    expect(breakLine).toBe(true);
+    expect(onSend).not.toHaveBeenCalled();
+    fireEvent.change(box, { target: { value: "  first line\nsecond line  " } });
+    expect(sendButton.disabled).toBe(false);
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(onSend).toHaveBeenCalledWith("first line\nsecond line");
+    expect(box.value).toBe("");
+  });
+
+  it("shows the default model until another is picked", () => {
+    mountComposer();
+    expect((screen.getByRole("combobox", { name: "Choose model" }) as HTMLInputElement).value).toBe(
+      "Claude A",
+    );
+  });
+});
+
+describe("a conversation", () => {
+  const page = (over: Partial<ConversationPage> = {}): ConversationPage => ({
+    items: [letter({ id: "l0", text: "Hi" }), reply({ id: "m0", text: "Hello." })],
+    running: false,
+    waiting: 0,
+    approvals: [],
+    ...over,
+  });
+
+  const mountConversation = (first: ConversationPage, st = status()) => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(assistantKeys.conversation(), {
+      pages: [first],
+      pageParams: [undefined],
+    });
+    client.setQueryData(assistantKeys.models(), MODELS);
+    client.setQueryData(assistantKeys.status(), st);
+    client.setQueryData(assistantKeys.settings(), {
+      defaultModel: st.defaultModel,
+      timeZone: "Europe/Berlin",
+      timeZoneSet: true,
+      currency: "USD",
+    });
+    server.getConversation.mockResolvedValue(first);
+    server.getAssistantStatus.mockResolvedValue(st);
+    server.listModels.mockResolvedValue(MODELS);
+    render(wrap(<Conversation status={st} />, client));
+    return client;
+  };
+
+  it("sends a message with the model picked for the conversation, and remembers the pick", async () => {
+    // Still in flight: what shows is the page's own copy of the letter.
+    server.sendMessage.mockReturnValue(new Promise(() => {}));
+    mountConversation(page());
+    const picker = screen.getByRole("combobox", { name: "Choose model" });
+    fireEvent.click(picker);
+    fireEvent.click(await screen.findByRole("option", { name: "GPT X" }));
+    const box = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(box, { target: { value: "What changed?" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+
+    await waitFor(() =>
+      expect(server.sendMessage).toHaveBeenCalledWith({
+        data: { text: "What changed?", model: "openai:gpt-x" },
+      }),
+    );
+    expect(localStorage.getItem("folio_assistant_model:owner-1")).toBe("openai:gpt-x");
+    expect(screen.getByText("What changed?")).toBeTruthy();
+    expect(screen.getByText("Thinking…")).toBeTruthy();
+  });
+
+  it("goes out without a model, so the default applies, until one is picked", async () => {
+    server.sendMessage.mockResolvedValue({ id: "owner:1" });
+    mountConversation(page());
+    const box = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(box, { target: { value: "Hi again" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() =>
+      expect(server.sendMessage).toHaveBeenCalledWith({
+        data: { text: "Hi again", model: undefined },
+      }),
+    );
+  });
+
+  it("a remembered pick the keys can no longer use falls back to the default", async () => {
+    localStorage.setItem("folio_assistant_model:owner-1", "openrouter:gone");
+    server.sendMessage.mockResolvedValue({ id: "owner:1" });
+    mountConversation(page());
+    expect((screen.getByRole("combobox", { name: "Choose model" }) as HTMLInputElement).value).toBe(
+      "Claude A",
+    );
+    const box = screen.getByRole("textbox", { name: "Message" });
+    fireEvent.change(box, { target: { value: "Still there?" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() =>
+      expect(server.sendMessage).toHaveBeenCalledWith({
+        data: { text: "Still there?", model: undefined },
+      }),
+    );
+  });
+
+  it("shows it is thinking while a letter waits, and stops polling once answered", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const busy = page({ waiting: 1 });
+    mountConversation(busy);
+    expect(screen.getByText("Thinking…")).toBeTruthy();
+    server.getConversation.mockResolvedValue(page());
+    await act(() => vi.advanceTimersByTimeAsync(2_500));
+    await waitFor(() => expect(screen.queryByText("Thinking…")).toBeNull());
+    const calls = server.getConversation.mock.calls.length;
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(server.getConversation.mock.calls.length).toBe(calls);
+  });
+
+  it("answers a pending request from the thread", async () => {
+    server.answerApproval.mockResolvedValue({ result: "accepted" });
+    mountConversation(page({ approvals: [approval()] }));
+    fireEvent.click(screen.getByRole("button", { name: "Decline" }));
+    await waitFor(() =>
+      expect(server.answerApproval).toHaveBeenCalledWith({
+        data: { id: "req-1", decision: "deny" },
+      }),
+    );
+  });
+
+  it("says when it is paused, and resumes on request", async () => {
+    server.resumeAssistant.mockResolvedValue({ paused: false });
+    mountConversation(page(), status({ state: "paused", pausedBecause: "paused by the owner" }));
+    expect(screen.getByText("Paused")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+    await waitFor(() => expect(server.resumeAssistant).toHaveBeenCalled());
+  });
+
+  it("says when today's budget is spent", () => {
+    mountConversation(page(), status({ tokensToday: 300_000 }));
+    expect(screen.getByText("Today's budget is spent. It picks up again tomorrow.")).toBeTruthy();
+  });
+});

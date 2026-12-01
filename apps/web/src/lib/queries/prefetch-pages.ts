@@ -1,6 +1,12 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { floorToHour } from "@/lib/core/portfolio";
 import { accountListQuery } from "@/lib/queries/accounts";
+import {
+  assistantSettingsQuery,
+  assistantStatusQuery,
+  conversationQuery,
+  modelKeysQuery,
+} from "@/lib/queries/assistant";
 import { connectorCatalogQuery } from "@/lib/queries/connectors";
 import { portfolioHistoryQuery, portfolioTabPinsQuery } from "@/lib/queries/portfolio";
 import { fiatRefsQuery } from "@/lib/queries/portfolio-overview-compose";
@@ -62,9 +68,19 @@ export function prefetchInsights(queryClient: QueryClient, selectedId: string) {
   queryClient.ensureQueryData(portfolioHistoryQuery(selectedId, "all"));
 }
 
+export function prefetchAssistant(queryClient: QueryClient) {
+  // Not portfolio data. The thread is fetched even before the status says it can be shown: one
+  // round trip either way, and an assistant that just became ready opens on its messages.
+  queryClient.ensureQueryData(assistantStatusQuery());
+  queryClient.ensureInfiniteQueryData(conversationQuery());
+}
+
 export function prefetchSettings(queryClient: QueryClient) {
-  // Settings doesn't read portfolios: these three don't depend on selectedId.
+  // Settings doesn't read portfolios: none of these depend on selectedId.
   queryClient.ensureQueryData(providerKeyStatusQuery());
   queryClient.ensureQueryData(valuationSettingsQuery());
   queryClient.ensureQueryData(dataStatsQuery());
+  queryClient.ensureQueryData(modelKeysQuery());
+  queryClient.ensureQueryData(assistantSettingsQuery());
+  queryClient.ensureQueryData(assistantStatusQuery());
 }

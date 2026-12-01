@@ -26,6 +26,9 @@ vi.mock("@/lib/server/tab-pins", () =>
 vi.mock("@/lib/server/settings", () =>
   import("./helpers/fake-portfolio-server").then((m) => m.modules.settings),
 );
+vi.mock("@/lib/server/assistant", () =>
+  import("./helpers/fake-portfolio-server").then((m) => m.modules.assistant),
+);
 vi.mock("@/lib/server/tags", () =>
   import("./helpers/fake-portfolio-server").then((m) => m.modules.tags),
 );
@@ -36,9 +39,13 @@ vi.mock("@/lib/server/connectors", () =>
   import("./helpers/fake-portfolio-server").then((m) => m.modules.connectors),
 );
 
-const { prefetchAccounts, prefetchInsights, prefetchOverview, prefetchSettings } = await import(
-  "@/lib/queries/prefetch-pages"
-);
+const {
+  prefetchAccounts,
+  prefetchAssistant,
+  prefetchInsights,
+  prefetchOverview,
+  prefetchSettings,
+} = await import("@/lib/queries/prefetch-pages");
 const { fetchPortfolioSnapshotAtoms } = await import("@/lib/queries/portfolio-overview-compose");
 
 const T0 = Date.UTC(2026, 9, 4, 10, 25);
@@ -67,11 +74,20 @@ describe("Returns immediately", () => {
     expect(prefetchInsights(qc, "p1")).toBeUndefined();
     expect(prefetchAccounts(qc, "p1")).toBeUndefined();
     expect(prefetchSettings(qc)).toBeUndefined();
+    expect(prefetchAssistant(qc)).toBeUndefined();
     expect(server.getSnapshots).toHaveBeenCalled();
   });
 });
 
 describe("Prefetch keys match the keys pages read", () => {
+  it("the assistant page opens on its prefetched status and thread", async () => {
+    const { assistantStatusQuery, conversationQuery } = await import("@/lib/queries/assistant");
+    prefetchAssistant(qc);
+    await settle();
+    expect(qc.getQueryData(assistantStatusQuery().queryKey)).toMatchObject({ state: "dormant" });
+    expect(qc.getQueryData(conversationQuery().queryKey)?.pages).toHaveLength(1);
+  });
+
   it("after the overview prefetch, assembling snapshot inputs within the hour does not refetch", async () => {
     world.accounts = { p1: [account({ id: "a1" })] };
     prefetchOverview(qc, "p1");

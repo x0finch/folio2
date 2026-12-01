@@ -1,0 +1,97 @@
+import type { AssistantStatus, ConversationItem, ConversationPage } from "@/lib/queries/assistant";
+
+// How the page reads the conversation: pure, so it is tested without rendering.
+
+/** Proper nouns, as the providers write them; the server labels its own lists the same way. */
+export const PROVIDER_NAMES: Record<string, string> = {
+  anthropic: "Anthropic",
+  openai: "OpenAI",
+  openrouter: "OpenRouter",
+};
+
+/** `provider:model` → its two halves; anything else names no model. */
+export const splitModelRef = (ref: string | null | undefined) => {
+  const at = ref?.indexOf(":") ?? -1;
+  if (!ref || at <= 0 || at === ref.length - 1) return undefined;
+  return { provider: ref.slice(0, at), model: ref.slice(at + 1) };
+};
+
+/**
+ * Pages arrive newest first; the thread reads oldest first. A page fetched before new messages
+ * arrived can overlap the newest one, so items are kept once, by id.
+ */
+export const threadOf = (pages: ReadonlyArray<ConversationPage>): ConversationItem[] => {
+  const seen = new Set<string>();
+  const items: ConversationItem[] = [];
+  for (const page of pages.toReversed()) {
+    for (const item of page.items) {
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      items.push(item);
+    }
+  }
+  // A message waiting for quiet hours to end has not reached the owner yet.
+  return items
+    .filter(
+      (item) => item.kind === "letter" || (item.status !== "pending" && item.status !== "sending"),
+    )
+    .toSorted((a, b) => a.at - b.at);
+};
+
+/**
+ * The notice the system sent when it asked for an approval says the same as the card shown for
+ * it while it waits; the thread keeps only the card.
+ */
+export const withoutAnnouncedApprovals = (
+  items: ReadonlyArray<ConversationItem>,
+  approvalIds: ReadonlyArray<string>,
+): ConversationItem[] =>
+  items.filter(
+    (item) =>
+      item.kind !== "message" ||
+      !item.system ||
+      !approvalIds.some((id) => item.text.includes(`Request id: ${id}`)),
+  );
+
+/** A letter the assistant will never answer, or a message that never arrived. */
+export const undelivered = (item: ConversationItem): boolean =>
+  item.kind === "letter"
+    ? item.status === "dead" || item.status === "cancelled"
+    : item.status === "failed" || item.status === "unknown";
+
+/** Past one and a half times the daily budget the assistant stops until its midnight. */
+const BUDGET_STOP_FACTOR = 1.5;
+
+export const budgetSpent = (status: Pick<AssistantStatus, "tokensToday" | "dailyTokenBudget">) =>
+  status.tokensToday >= status.dailyTokenBudget * BUDGET_STOP_FACTOR;
+
+/** "propose_goals" → "propose goals", "getHistory" → "get history". */
+export const toolWords = (tool: string): string =>
+  tool
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/[_-]+/g, " ")
+    .trim()
+    .toLowerCase();
+
+export interface ApprovalArg {
+  readonly name: string;
+  readonly value: string;
+}
+
+/** The arguments as lines a person reads: text as written, anything else as compact JSON. */
+export const approvalArgs = (json: string): ApprovalArg[] => {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json);
+  } catch {
+    return json === "" ? [] : [{ name: "", value: json }];
+  }
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed))
+    return [{ name: "", value: JSON.stringify(parsed) }];
+  const entries = Object.entries(parsed);
+  // A lone argument is the request itself; its name only adds noise.
+  return entries.map(([name, value]) => ({
+    name: entries.length === 1 ? "" : toolWords(name),
+    value: typeof value === "string" ? value : JSON.stringify(value),
+  }));
+};

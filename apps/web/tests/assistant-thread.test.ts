@@ -1,0 +1,88 @@
+import { describe, expect, it } from "vitest";
+import type { ConversationItem, ConversationPage } from "@/lib/queries/assistant";
+import {
+  approvalArgs,
+  budgetSpent,
+  splitModelRef,
+  threadOf,
+  toolWords,
+  withoutAnnouncedApprovals,
+} from "@/routes/_authed/-assistant/conversation-view";
+
+const message = (id: string, at: number, status = "sent"): ConversationItem =>
+  ({ kind: "message", id, at, text: id, status, system: false, reply: true }) as ConversationItem;
+const letter = (id: string, at: number): ConversationItem =>
+  ({ kind: "letter", id, at, text: id, status: "pending", model: null }) as ConversationItem;
+const page = (items: ConversationItem[]): ConversationPage => ({
+  items,
+  running: false,
+  waiting: 0,
+  approvals: [],
+});
+
+describe("the thread", () => {
+  it("reads oldest first across pages, once per item, without undelivered messages", () => {
+    const newest = page([message("b", 2), letter("c", 3), message("held", 4, "pending")]);
+    const older = page([message("a", 1), message("b", 2)]);
+    expect(threadOf([newest, older]).map((item) => item.id)).toEqual(["a", "b", "c"]);
+  });
+
+  it("knows when today's budget has run out", () => {
+    expect(budgetSpent({ tokensToday: 299_999, dailyTokenBudget: 200_000 })).toBe(false);
+    expect(budgetSpent({ tokensToday: 300_000, dailyTokenBudget: 200_000 })).toBe(true);
+  });
+
+  it("splits a model reference, and refuses what is not one", () => {
+    expect(splitModelRef("openrouter:anthropic/claude")).toEqual({
+      provider: "openrouter",
+      model: "anthropic/claude",
+    });
+    for (const bad of [null, "", "anthropic", "anthropic:", ":model"])
+      expect(splitModelRef(bad)).toBeUndefined();
+  });
+});
+
+describe("a request in plain words", () => {
+  it("names the tool as words", () => {
+    expect(toolWords("propose_goals")).toBe("propose goals");
+    expect(toolWords("getTokenPrice")).toBe("get token price");
+  });
+
+  it("lists arguments as text, naming them only when there are several", () => {
+    expect(approvalArgs('{"text":"Watch BTC"}')).toEqual([{ name: "", value: "Watch BTC" }]);
+    expect(approvalArgs('{"toAccount":"Cold","amount":2,"tags":["a"]}')).toEqual([
+      { name: "to account", value: "Cold" },
+      { name: "amount", value: "2" },
+      { name: "tags", value: '["a"]' },
+    ]);
+    expect(approvalArgs("{}")).toEqual([]);
+    expect(approvalArgs("[1]")).toEqual([{ name: "", value: "[1]" }]);
+    expect(approvalArgs("not json")).toEqual([{ name: "", value: "not json" }]);
+  });
+});
+
+describe("an approval waiting on the owner", () => {
+  const notice = (id: string, requestId: string): ConversationItem =>
+    ({
+      kind: "message",
+      id,
+      at: 1,
+      text: `I need your approval to run transfer.\nRequest id: ${requestId}`,
+      status: "sent",
+      system: true,
+      reply: false,
+    }) as ConversationItem;
+
+  it("shows as its card only, not also as the notice that asked for it", () => {
+    const items = [notice("n1", "r1"), notice("n2", "r2"), message("m", 2), letter("l", 3)];
+    expect(withoutAnnouncedApprovals(items, ["r1"]).map((item) => item.id)).toEqual([
+      "n2",
+      "m",
+      "l",
+    ]);
+  });
+
+  it("keeps the notice once nothing waits on it", () => {
+    expect(withoutAnnouncedApprovals([notice("n1", "r1")], [])).toHaveLength(1);
+  });
+});

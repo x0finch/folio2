@@ -71,6 +71,17 @@ export const settingsKeys = {
   dataStats: () => [...settingsKeys.all, "data-stats"] as const,
 };
 
+/** Not portfolio data: the assistant's tables sit outside the data version, so none of it is refreshed by "data.changed". */
+export const assistantKeys = {
+  all: ["assistant"] as const,
+  status: () => [...assistantKeys.all, "status"] as const,
+  settings: () => [...assistantKeys.all, "settings"] as const,
+  modelKeys: () => [...assistantKeys.all, "model-keys"] as const,
+  models: () => [...assistantKeys.all, "models"] as const,
+  conversation: () => [...assistantKeys.all, "conversation"] as const,
+  timeline: () => [...assistantKeys.all, "timeline"] as const,
+};
+
 export const preferenceKeys = {
   /** UI language lives in localStorage, not here. */
   all: ["preferences"] as const,

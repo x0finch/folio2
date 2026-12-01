@@ -1,3 +1,16 @@
+export { ThinkingShimmer } from "./components/agents/loading-states/thinking-shimmer";
+export {
+  Message,
+  MessageBubble,
+  MessageBubbleContent,
+  MessageContent,
+  MessageFooter,
+  MessageGroup,
+  MessageHeader,
+  MessageMarker,
+  MessageScroller,
+} from "./components/agents/message";
+export { PromptInput } from "./components/agents/prompt-input";
 export {
   Avatar,
   AvatarBadge,
@@ -28,6 +41,18 @@ export {
 } from "./components/motion/bouncy-accordion";
 export { Button, buttonVariants, StatefulButton } from "./components/motion/button";
 export { Checkbox } from "./components/motion/checkbox";
+export {
+  Combobox,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxGroup,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxLabel,
+  ComboboxList,
+  ComboboxSeparator,
+  ComboboxTrigger,
+} from "./components/motion/combobox";
 export { Dock, DockItem, DockSeparator } from "./components/motion/dock";
 export { Drawer } from "./components/motion/drawer";
 export { Input } from "./components/motion/input";

@@ -3,6 +3,7 @@ import { LogoAvatar, Select, SelectContent, SelectItem, SelectTrigger, toast } f
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "use-intl";
 import { storeCurrency, usePreferCurrency } from "@/lib/hooks/use-prefer-currency";
+import { assistantSettingsQuery, syncAssistantSettings } from "@/lib/queries/assistant";
 import { currencyPreferenceQuery } from "@/lib/queries/preferences";
 
 // Row content shared by items and the trigger: logo (base64 data URI in SUPPORTED_CURRENCIES) + localized label.
@@ -41,6 +42,9 @@ export function CurrencySwitcher() {
       const preference = await queryClient.ensureQueryData(currencyPreferenceQuery(code));
       storeCurrency(code);
       if (preference.currency.code !== code) toast.message(t("noRateYet", { code }));
+      // The assistant reports in the display currency; one never seen here is synced when first used.
+      if (queryClient.getQueryData(assistantSettingsQuery().queryKey))
+        await syncAssistantSettings(queryClient, code);
     },
   });
 

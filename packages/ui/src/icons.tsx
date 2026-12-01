@@ -3,12 +3,16 @@ import {
   AlertCircle as AlertCircleGlyph,
   AlertTriangle as AlertTriangleGlyph,
   Archive as ArchiveGlyph,
+  ArrowDown as ArrowDownGlyph,
   ArrowLeft as ArrowLeftGlyph,
+  ArrowUp as ArrowUpGlyph,
   Bell as BellGlyph,
   ChartBar as ChartBarGlyph,
+  ChatRoundDots as ChatRoundDotsGlyph,
   CheckCircle as CheckCircleGlyph,
   Check as CheckGlyph,
   ChevronDown as ChevronDownGlyph,
+  ChevronExpandY as ChevronExpandYGlyph,
   ChevronLeft as ChevronLeftGlyph,
   ChevronRight as ChevronRightGlyph,
   Edit as EditGlyph,
@@ -30,10 +34,12 @@ import {
   Record as RecordGlyph,
   Refresh as RefreshGlyph,
   Reply as ReplyGlyph,
+  Search as SearchGlyph,
   SearchMinus as SearchMinusGlyph,
   Settings as SettingsGlyph,
   Sliders as SlidersGlyph,
   Stickynote as StickynoteGlyph,
+  Stop as StopGlyph,
   Sun as SunGlyph,
   Tag as TagGlyph,
   Trash as TrashGlyph,
@@ -76,13 +82,17 @@ const boxed = (Glyph: Glyph): Icon =>
 export const AlertCircle = boxed(AlertCircleGlyph);
 export const AlertTriangle = boxed(AlertTriangleGlyph);
 export const Archive = boxed(ArchiveGlyph);
+export const ArrowDown = boxed(ArrowDownGlyph);
 export const ArrowLeft = boxed(ArrowLeftGlyph);
+export const ArrowUp = boxed(ArrowUpGlyph);
 export const BarChart3 = boxed(ChartBarGlyph);
 export const Bell = boxed(BellGlyph);
 export const Check = boxed(CheckGlyph);
+export const ChatDots = boxed(ChatRoundDotsGlyph);
 export const ChevronDown = boxed(ChevronDownGlyph);
 export const ChevronLeft = boxed(ChevronLeftGlyph);
 export const ChevronRight = boxed(ChevronRightGlyph);
+export const ChevronsUpDown = boxed(ChevronExpandYGlyph);
 export const Circle = boxed(RecordGlyph);
 export const CircleAlert = boxed(AlertCircleGlyph);
 export const CircleCheck = boxed(CheckCircleGlyph);
@@ -105,9 +115,11 @@ export const Pin = boxed(PinGlyph);
 export const Plus = boxed(PlusGlyph);
 export const Receipt = boxed(ReceiptGlyph);
 export const RefreshCw = boxed(RefreshGlyph);
+export const Search = boxed(SearchGlyph);
 export const SearchX = boxed(SearchMinusGlyph);
 export const Settings = boxed(SettingsGlyph);
 export const Settings2 = boxed(SlidersGlyph);
+export const Square = boxed(StopGlyph);
 export const StickyNote = boxed(StickynoteGlyph);
 export const Sun = boxed(SunGlyph);
 export const Tag = boxed(TagGlyph);

@@ -116,10 +116,14 @@ describe("the conversation", () => {
         doc("b", JSON.stringify({ tool: "t", status: "approved" })),
         doc("c", "{"),
         doc("d", JSON.stringify({ tool: "t", status: "pending", expiresAt: 9 })),
+        doc("e", JSON.stringify({ tool: "t", status: "pending", mode: "auto", autoAt: 11 })),
+        doc("f", JSON.stringify({ tool: "t", status: "pending", mode: "ask", autoAt: 12 })),
       ]),
     ).toEqual([
-      { id: "a", tool: "t", args: '{"x":1}', requestedAt: 3, expiresAt: null },
-      { id: "d", tool: "t", args: "{}", requestedAt: 5, expiresAt: 9 },
+      { id: "a", tool: "t", args: '{"x":1}', requestedAt: 3, expiresAt: null, proceedsAt: null },
+      { id: "d", tool: "t", args: "{}", requestedAt: 5, expiresAt: 9, proceedsAt: null },
+      { id: "e", tool: "t", args: "{}", requestedAt: 5, expiresAt: null, proceedsAt: 11 },
+      { id: "f", tool: "t", args: "{}", requestedAt: 5, expiresAt: null, proceedsAt: null },
     ]);
   });
 });

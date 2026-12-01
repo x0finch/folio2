@@ -4,7 +4,7 @@ import { dismissPasskeyPrompt, signUpAndLogin } from "./fixtures/app";
 // Authed pages ship a prerendered, data-free skeleton shell; every path serves the same static file.
 // HTML checks use raw `request` — a browser would run the JS and hide what was actually served.
 
-const AUTHED_PATHS = ["/", "/accounts", "/insights", "/settings"] as const;
+const AUTHED_PATHS = ["/", "/accounts", "/insights", "/assistant", "/settings"] as const;
 
 // Hydration errors are recoverable: they never reach `console`, only `pageerror`.
 const IS_MISMATCH = /Hydration failed|hydration-mismatch|did not match|React error #(418|423|425)/i;

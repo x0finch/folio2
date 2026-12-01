@@ -3,7 +3,7 @@ import { Database } from "@folio/db";
 import { Redacted } from "effect";
 import { z } from "zod";
 import { serverFn } from "@/lib/server/server-fn";
-import { withProviderHttp } from "./http";
+import { modelBaseUrls, withProviderHttp } from "./http";
 import { lastCharsOf, sealModelKey } from "./model-keys";
 import { PROVIDER_LABELS } from "./readiness";
 import { resumeIfStalled } from "./state";
@@ -47,7 +47,9 @@ export const handleSaveModelKey = serverFn("saveModelKey")(function* (
   data: z.infer<typeof SaveModelKeyInput>,
 ) {
   const { provider } = data;
-  const check = yield* withProviderHttp(checkKey(provider, Redacted.make(data.key)));
+  const check = yield* withProviderHttp(
+    checkKey(provider, Redacted.make(data.key), { baseUrls: modelBaseUrls() }),
+  );
   const last4 = lastCharsOf(data.key);
   if (!check.ok && check.failure !== "retryable")
     return { provider, saved: false, ok: false, last4: null, detail: check.detail };

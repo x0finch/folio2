@@ -4,6 +4,7 @@ import { parseModelRef } from "@folio/bot-effect-ai";
 import { Database } from "@folio/db";
 import { Effect, Option } from "effect";
 import { z } from "zod";
+import { wakeCurrentAssistant } from "@/lib/server/runtime";
 import { serverFn } from "@/lib/server/server-fn";
 import { conversationItems, pendingApprovals } from "./conversation-view";
 import { OWNER_PAUSE_REASON } from "./readiness";
@@ -26,7 +27,7 @@ export const SendMessageInput = z.object({
     .optional(),
 });
 
-/** Queues the owner's letter; the host answers it on its next tick. */
+/** Queues the owner's letter and wakes the assistant to answer it now. */
 export const handleSendMessage = serverFn("sendMessage")(function* (
   data: z.infer<typeof SendMessageInput>,
 ) {
@@ -40,6 +41,7 @@ export const handleSendMessage = serverFn("sendMessage")(function* (
     source: CONVERSATION,
     model: data.model,
   });
+  yield* wakeCurrentAssistant;
   return { id };
 });
 
@@ -80,6 +82,7 @@ export const handleAnswerApproval = serverFn("answerApproval")(function* (
 ) {
   const bot = yield* readyAssistant;
   const result = yield* bot.receive(answerApproval(data.id, data.decision, data.note));
+  yield* wakeCurrentAssistant;
   return { result };
 });
 
@@ -92,6 +95,7 @@ export const handlePauseAssistant = serverFn("pauseAssistant")(function* () {
 export const handleResumeAssistant = serverFn("resumeAssistant")(function* () {
   const bot = yield* readyAssistant;
   yield* bot.resume;
+  yield* wakeCurrentAssistant;
   return { paused: false };
 });
 

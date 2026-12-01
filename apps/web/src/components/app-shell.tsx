@@ -1,5 +1,5 @@
 import { cn, Dock, DockItem, SharedLayoutBg, Skeleton } from "@folio/ui";
-import { BarChart3, Home, Settings, Wallet } from "@folio/ui/icons";
+import { BarChart3, ChatDots, Home, Settings, Wallet } from "@folio/ui/icons";
 import { Link, useRouterState } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useTranslations } from "use-intl";
@@ -15,8 +15,12 @@ const NAVS = [
   { key: "overview", page: undefined, icon: Home },
   { key: "accounts", page: "accounts", icon: Wallet },
   { key: "insights", page: "insights", icon: BarChart3 },
+  { key: "assistant", page: "assistant", icon: ChatDots },
   { key: "settings", page: "settings", icon: Settings },
 ] as const;
+
+// The portfolio selector sits only on pages that show one portfolio.
+const PORTFOLIO_PAGES: ReadonlySet<PageKey> = new Set(["overview", "accounts", "insights"]);
 
 // Layout boxes shared with AppShellSkeleton so the page doesn't jump when data arrives.
 const SHELL_ROOT = "min-h-svh lg:flex";
@@ -128,7 +132,10 @@ export function AppShell({
         </header>
 
         <main className={SHELL_MAIN}>
-          <PageHeader title={pageTitle} eyebrow={activeNav.key !== "settings" ? selector : null} />
+          <PageHeader
+            title={pageTitle}
+            eyebrow={PORTFOLIO_PAGES.has(activeNav.key) ? selector : null}
+          />
           {children}
         </main>
       </div>

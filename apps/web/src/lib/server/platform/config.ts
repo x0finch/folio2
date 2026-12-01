@@ -57,6 +57,18 @@ const OPTIONAL = {
   LOG_LEVEL: { schema: Text, expects: "trace | debug | info | warning | error | fatal" },
   LOG_PRETTY: { schema: Text, expects: "true or false" },
   NODE_ENV: { schema: Text, expects: "production | development | test" },
+  /** Another origin for a model provider's API: a gateway, or a fake in tests. Anthropic's is a bare origin. */
+  ANTHROPIC_BASE_URL: {
+    schema: HttpUrl,
+    expects: "an http(s) origin, e.g. https://api.anthropic.com",
+  },
+  /** OpenAI's ends in its `/v1`. */
+  OPENAI_BASE_URL: { schema: HttpUrl, expects: "an http(s) URL, e.g. https://api.openai.com/v1" },
+  /** OpenRouter's ends in its `/api/v1`. */
+  OPENROUTER_BASE_URL: {
+    schema: HttpUrl,
+    expects: "an http(s) URL, e.g. https://openrouter.ai/api/v1",
+  },
 } as const;
 
 const KEYS = { ...REQUIRED, ...OPTIONAL };
