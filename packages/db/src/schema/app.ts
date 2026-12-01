@@ -353,7 +353,7 @@ export const manualActivity = pgTable(
 // Per-user data version: bumped by any visible data change, so the browser's persisted query cache asks only this number (`getDataVersion`) and refetches on change.
 // Maintained by triggers (appended by hand to the initial migration; drizzle-kit ignores them), not by write ops: each owner-bearing table has AFTER INSERT/UPDATE/DELETE triggers upserting this row in the same statement, so no op can forget. `data-version.test.ts` checks coverage against the catalog.
 //
-// Deliberately not triggered: `snapshot_balances` / `account_daily_totals` (written with their snapshot, whose trigger already bumps), `user_cache`, and `token_refs` / `tokens` price and info refreshes (only symbol / name / self_price changes bump).
+// Deliberately not triggered: `snapshot_balances` / `account_daily_totals` (written with their snapshot, whose trigger already bumps), `user_cache`, and `token_refs` / `tokens` price and info refreshes (only symbol / name / self_price changes bump), and every assistant table (see below).
 //
 // User-delete cascades are guarded by `EXISTS (SELECT 1 FROM "user" ...)` so triggers don't re-insert version rows and hit the FK.
 //
@@ -386,3 +386,160 @@ export const scheduleTicks = pgTable("schedule_ticks", {
   schedule: text("schedule").primaryKey(),
   lastTick: epochMs("last_tick").notNull(),
 });
+
+// The assistant (`@folio/bot`): its store, its settings and the owner's model keys. All owned by a
+// user and all kept out of the data-version triggers: the assistant writes on every run, and none of
+// it is portfolio data the browser caches. `seq` is the write order the kernel reads rows back in; an
+// upsert keeps it, so an updated row stays where it was first written.
+
+export const assistantEvents = pgTable(
+  "assistant_events",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    id: text("id").notNull(),
+    seq: bigint("seq", { mode: "number" }).generatedAlwaysAsIdentity(),
+    kind: text("kind").notNull(),
+    thread: text("thread").notNull(),
+    provenance: text("provenance").notNull(),
+    dueAt: epochMs("due_at").notNull(),
+    createdAt: epochMs("created_at").notNull(),
+    status: text("status").notNull(),
+    attempts: integer("attempts").notNull(),
+    claimedAt: epochMs("claimed_at"),
+    text: text("text"),
+    source: text("source"),
+    // JSON of the event's payload.
+    payload: text("payload"),
+    reason: text("reason"),
+    model: text("model"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.id] }),
+    index("assistant_events_user_status_due_idx").on(t.userId, t.status, t.dueAt),
+  ],
+);
+
+export const assistantMessages = pgTable(
+  "assistant_messages",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    id: text("id").notNull(),
+    seq: bigint("seq", { mode: "number" }).generatedAlwaysAsIdentity(),
+    thread: text("thread").notNull(),
+    recipient: text("recipient").notNull(),
+    text: text("text").notNull(),
+    provenance: text("provenance").notNull(),
+    runId: text("run_id").notNull(),
+    reply: boolean("reply").notNull(),
+    system: boolean("system"),
+    urgent: boolean("urgent"),
+    status: text("status").notNull(),
+    attempts: integer("attempts").notNull(),
+    dueAt: epochMs("due_at").notNull(),
+    createdAt: epochMs("created_at").notNull(),
+    sentAt: epochMs("sent_at"),
+    reason: text("reason"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.id] }),
+    index("assistant_messages_user_status_due_idx").on(t.userId, t.status, t.dueAt),
+  ],
+);
+
+// A run id repeats when a run cut by a pause is tried again, so rows are keyed by `seq` alone.
+export const assistantRuns = pgTable(
+  "assistant_runs",
+  {
+    seq: bigint("seq", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    id: text("id").notNull(),
+    kind: text("kind").notNull(),
+    thread: text("thread").notNull(),
+    provenance: text("provenance").notNull(),
+    // JSON arrays.
+    eventIds: text("event_ids").notNull(),
+    startedAt: epochMs("started_at").notNull(),
+    endedAt: epochMs("ended_at").notNull(),
+    status: text("status").notNull(),
+    error: text("error"),
+    inputTokens: bigint("input_tokens", { mode: "number" }).notNull(),
+    outputTokens: bigint("output_tokens", { mode: "number" }).notNull(),
+    toolCalls: text("tool_calls").notNull(),
+    messageIds: text("message_ids").notNull(),
+    summary: text("summary").notNull(),
+    model: text("model"),
+  },
+  (t) => [index("assistant_runs_user_seq_idx").on(t.userId, t.seq)],
+);
+
+export const assistantDocs = pgTable(
+  "assistant_docs",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    namespace: text("namespace").notNull(),
+    key: text("key").notNull(),
+    seq: bigint("seq", { mode: "number" }).generatedAlwaysAsIdentity(),
+    body: text("body").notNull(),
+    version: integer("version").notNull(),
+    provenance: text("provenance").notNull(),
+    updatedAt: epochMs("updated_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.namespace, t.key] })],
+);
+
+// Every version ever written, deleted documents' included.
+export const assistantDocVersions = pgTable(
+  "assistant_doc_versions",
+  {
+    seq: bigint("seq", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    namespace: text("namespace").notNull(),
+    key: text("key").notNull(),
+    body: text("body").notNull(),
+    version: integer("version").notNull(),
+    provenance: text("provenance").notNull(),
+    updatedAt: epochMs("updated_at").notNull(),
+  },
+  (t) => [index("assistant_doc_versions_user_doc_idx").on(t.userId, t.namespace, t.key, t.seq)],
+);
+
+export const assistantSettings = pgTable("assistant_settings", {
+  userId: text("user_id")
+    .primaryKey()
+    .references(() => user.id, { onDelete: "cascade" }),
+  // A model reference (`<provider>:<model id>`); null until the owner picks one.
+  defaultModel: text("default_model"),
+  // IANA zone; null reads as UTC.
+  timeZone: text("time_zone"),
+  // ISO 4217 code the assistant reports in besides USD; null reads as USD.
+  currency: text("currency"),
+  updatedAt: epochMs("updated_at").notNull(),
+});
+
+export const modelKeys = pgTable(
+  "model_keys",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull(),
+    // AES-GCM ciphertext under SECRETS_KEY.
+    sealedKey: text("sealed_key").notNull(),
+    last4: text("last4").notNull(),
+    updatedAt: epochMs("updated_at").notNull(),
+    checkedAt: epochMs("checked_at"),
+    checkOk: boolean("check_ok"),
+    checkDetail: text("check_detail"),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.provider] })],
+);

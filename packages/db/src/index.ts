@@ -19,6 +19,19 @@ export type {
   AccountWithPortfolio,
   CreateAccountInput,
 } from "./domains/accounts";
+export type {
+  AssistantChange,
+  AssistantDoc,
+  AssistantEvent,
+  AssistantEventQuery,
+  AssistantMessage,
+  AssistantMessageQuery,
+  AssistantRun,
+  AssistantSettingsPatch,
+  AssistantSettingsView,
+  ModelKeyInput,
+  ModelKeyRow,
+} from "./domains/assistant";
 export type { CacheEntry, CacheWrite } from "./domains/cache";
 export type { RefIndexDiffCounts } from "./domains/global-ref-index";
 export type { ClaimedJob, NewJob } from "./domains/jobs";

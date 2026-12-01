@@ -1,8 +1,23 @@
-import { Effect, Fiber } from "effect";
+import { Effect, Fiber, Layer } from "effect";
 import { TestClock } from "effect/testing";
 import { describe, expect, it } from "vitest";
-import { BrainError, type Capability, FIRST_RUN, type Inbound, MESSAGE, WAKE } from "../src";
-import { callTool, SILENT, say } from "../src/testing";
+import {
+  BrainError,
+  type Capability,
+  FIRST_RUN,
+  type Inbound,
+  MESSAGE,
+  makeHost,
+  WAKE,
+} from "../src";
+import {
+  callTool,
+  memoryStoreLayer,
+  recordingTransportLayer,
+  SILENT,
+  say,
+  scriptedBrainLayer,
+} from "../src/testing";
 import { HOUR, MINUTE, makeRig, OWNER, run } from "./rig";
 
 /** A capability written outside the package, the way a host would write one. */
@@ -799,6 +814,33 @@ describe("many bots in one host", () => {
         expect(last?.picture).toContainEqual({ title: "Probe", body: "value=for alice" });
         expect(rig.transport.delivered().map((message) => message.owner)).toEqual(["alice"]);
         expect(yield* rig.store.messages("bob")).toHaveLength(0);
+      }),
+    ));
+
+  it("gives two callers asking for a new owner at once the same bot", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig();
+        // A store that waits on I/O, as a real one does: the two creations interleave.
+        const slow = {
+          ...rig.store,
+          commit: (changes: Parameters<typeof rig.store.commit>[0]) =>
+            Effect.andThen(Effect.yieldNow, rig.store.commit(changes)),
+        };
+        const host = yield* makeHost(() => ({ owner: "carol", capabilities: [] })).pipe(
+          Effect.provide(
+            Layer.mergeAll(
+              memoryStoreLayer(slow),
+              scriptedBrainLayer(rig.brain),
+              recordingTransportLayer(rig.transport),
+            ),
+          ),
+        );
+        const [first, second] = yield* Effect.all([host.bot("carol"), host.bot("carol")], {
+          concurrency: "unbounded",
+        });
+        expect(first).toBe(second);
+        expect(yield* host.bot("carol")).toBe(first);
       }),
     ));
 });

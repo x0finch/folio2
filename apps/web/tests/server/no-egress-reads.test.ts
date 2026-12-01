@@ -4,6 +4,12 @@ import { type HistoryRange, rangeSince } from "@/lib/core/history";
 import { floorToHour, GAIN_START_FLOOR_MS, GAIN_WINDOW_MS } from "@/lib/core/portfolio";
 import { handleGetAccountHistory } from "@/lib/server/accounts/history";
 import { handleListAccounts } from "@/lib/server/accounts/list";
+import { handleGetConversation, handleGetTimeline } from "@/lib/server/assistant/conversation";
+import { handleGetModelKeys } from "@/lib/server/assistant/keys";
+import {
+  handleGetAssistantSettings,
+  handleGetAssistantStatus,
+} from "@/lib/server/assistant/settings";
 import type { AppError } from "@/lib/server/errors";
 import { handleGetTokenValueHistory } from "@/lib/server/holdings/history";
 import { createManualAccount } from "@/lib/server/manual/store";
@@ -60,6 +66,8 @@ const ALLOWED: Record<string, string> = {
     "token picker search: searches the upstream for what the user typed; results are never local.",
   getTokenPrice:
     "'fill in market price' when entering a manual holding: the user wants an upstream price right then.",
+  listModels:
+    "the assistant's model picker: lists what the user's own keys can use, from the providers (cached per key set).",
 };
 
 /**
@@ -213,6 +221,19 @@ const cases = (f: Fixture): Case[] => [
     : []),
   { name: "listTags", fn: "listTags", run: () => handleListTags({}) },
   { name: "listAccountTags", fn: "listAccountTags", run: () => handleListAccountTags({}) },
+  { name: "getModelKeys", fn: "getModelKeys", run: () => handleGetModelKeys() },
+  {
+    name: "getAssistantSettings",
+    fn: "getAssistantSettings",
+    run: () => handleGetAssistantSettings(),
+  },
+  { name: "getAssistantStatus", fn: "getAssistantStatus", run: () => handleGetAssistantStatus() },
+  {
+    name: "getConversation",
+    fn: "getConversation",
+    run: () => handleGetConversation({ limit: 50 }),
+  },
+  { name: "getTimeline", fn: "getTimeline", run: () => handleGetTimeline({ limit: 50 }) },
 ];
 
 // getProviderKeyStatus reads only env (not Effect): called directly, also under the offline fetch.

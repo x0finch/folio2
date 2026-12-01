@@ -22,6 +22,7 @@ TanStack Start + Vite, one Node process (`apps/web/server.mjs`) in Docker; Postg
 - Store and aggregate in USD; display currency is presentation only.
 - CoinGecko is known only to `@folio/upstreams` (`src/market/coingecko/`); `@folio/oracle` depends on no upstream implementation, only on the ports in `@folio/upstream-basic`.
 - Manual accounts write no snapshots (computed from the ledger). Multi-wallet CEX sync is best-effort (failed wallet → account Note).
+- Assistant (`@folio/bot` kernel, `@folio/bot-effect-ai` brain): wired in `lib/server/assistant/`. One host per process (`platform/assistant.ts`), ticked from `platform/process.ts`; handlers reach their user's bot only via `currentAssistant` from `runtime.ts`, and only once the user has a key and a default (asking the host creates a bot, and created bots get ticked). Its tools call the pages' handlers as the bot's owner (`forUser`). Model keys are sealed with `SECRETS_KEY`, opened only inside `ModelSource.resolve` / listing / checking, and shown as last 4. Provider HTTP runs untraced (`withProviderHttp`). Assistant tables stay out of the data-version triggers.
 - Scope on the server (`portfolioId`), never filter on the client.
 - Keep requests fast: authed pages `ssr: false`; precompute at sync into `user_cache`; recompute after mutations in `afterResponse`.
 - Background jobs: the `jobs` table and one in-process worker, one job at a time, idempotent; leases and retries in `lib/server/jobs/`. Schedules are an in-process timer that records each finished tick, so a missed one runs once at start.

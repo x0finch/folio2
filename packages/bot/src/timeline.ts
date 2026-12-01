@@ -35,7 +35,7 @@ const CHARS_PER_TOKEN = 4;
 
 /** Newest first. Runs handled without the brain are bookkeeping, not part of the bot's life. */
 export const readTimeline = (
-  store: BotStore["Service"],
+  store: Pick<BotStore["Service"], "runs" | "events" | "messages">,
   owner: string,
   limit: number,
 ): Effect.Effect<ReadonlyArray<TimelineEntry>, StoreError> =>

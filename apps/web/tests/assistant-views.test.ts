@@ -1,0 +1,281 @@
+import type { AssistantDoc, AssistantEvent, AssistantMessage } from "@folio/db";
+import { describe, expect, it } from "vitest";
+import type { OverviewView } from "@/lib/core/portfolio";
+import { conversationItems, pendingApprovals } from "@/lib/server/assistant/conversation-view";
+import {
+  isTimeZone,
+  parseKernelState,
+  parseSpentTokens,
+  readinessOf,
+} from "@/lib/server/assistant/readiness";
+import {
+  distanceToLiquidationPct,
+  HISTORY_MAX_POINTS,
+  historyOutput,
+  holdingsOutput,
+  overviewOutput,
+  tokenPriceOutput,
+} from "@/lib/server/assistant/tool-output";
+
+// The assistant's pure pieces: what it needs before it runs, how the conversation reads, and the
+// shapes its tools hand the model.
+
+describe("readiness", () => {
+  it("is dormant without keys, needs a default, then a key for the default's provider", () => {
+    expect(readinessOf([], "anthropic:claude").state).toBe("dormant");
+    expect(readinessOf(["openai"], null).state).toBe("needs-default");
+    expect(readinessOf(["openai"], "nonsense").state).toBe("needs-default");
+    expect(readinessOf(["openai"], "anthropic:claude")).toMatchObject({
+      state: "needs-key",
+      fix: expect.stringContaining("Anthropic"),
+    });
+    expect(readinessOf(["openai", "anthropic"], "anthropic:claude").state).toBe("ready");
+  });
+
+  it("reads the kernel's pause and the budget's spend, and treats junk as nothing", () => {
+    expect(parseKernelState(undefined)).toEqual({ paused: false });
+    expect(parseKernelState('{"paused":true,"reason":"x"}')).toEqual({ paused: true, reason: "x" });
+    expect(parseKernelState("not json")).toEqual({ paused: false });
+    expect(parseKernelState("null")).toEqual({ paused: false });
+    expect(parseSpentTokens('{"tokens":1234}')).toBe(1234);
+    expect(parseSpentTokens('{"tokens":"many"}')).toBe(0);
+    expect(parseSpentTokens("{")).toBe(0);
+    expect(parseSpentTokens(undefined)).toBe(0);
+  });
+
+  it("accepts IANA zones only", () => {
+    expect(isTimeZone("Europe/Berlin")).toBe(true);
+    expect(isTimeZone("UTC")).toBe(true);
+    expect(isTimeZone("Mars/Olympus")).toBe(false);
+    expect(isTimeZone("")).toBe(false);
+  });
+});
+
+const letter = (id: string, at: number): AssistantEvent => ({
+  id,
+  owner: "u",
+  kind: "message",
+  thread: "main",
+  provenance: "owner",
+  dueAt: at,
+  createdAt: at,
+  status: "done",
+  attempts: 1,
+  text: id,
+});
+
+const message = (
+  id: string,
+  at: number,
+  extra: Partial<AssistantMessage> = {},
+): AssistantMessage => ({
+  id,
+  owner: "u",
+  thread: "main",
+  to: "conversation",
+  text: id,
+  provenance: "self",
+  runId: "r",
+  reply: true,
+  status: "sent",
+  attempts: 1,
+  dueAt: at,
+  createdAt: at,
+  ...extra,
+});
+
+describe("the conversation", () => {
+  it("puts letters before replies of the same moment, hides dropped messages, and pages back", () => {
+    const items = conversationItems(
+      [letter("q1", 10), letter("q2", 30)],
+      [message("a1", 10), message("held", 20, { status: "dropped" }), message("a2", 40)],
+      { limit: 10 },
+    );
+    expect(items.map((item) => item.id)).toEqual(["q1", "a1", "q2", "a2"]);
+    expect(
+      conversationItems([letter("q1", 10), letter("q2", 30)], [message("a2", 40)], {
+        before: 40,
+        limit: 1,
+      }).map((item) => item.id),
+    ).toEqual(["q2"]);
+  });
+
+  it("lists only pending approval requests, skipping unreadable ones", () => {
+    const doc = (key: string, body: string): AssistantDoc => ({
+      owner: "u",
+      namespace: "approvals",
+      key,
+      body,
+      version: 1,
+      provenance: "self",
+      updatedAt: 5,
+    });
+    expect(
+      pendingApprovals([
+        doc("a", JSON.stringify({ tool: "t", args: { x: 1 }, status: "pending", requestedAt: 3 })),
+        doc("b", JSON.stringify({ tool: "t", status: "approved" })),
+        doc("c", "{"),
+        doc("d", JSON.stringify({ tool: "t", status: "pending", expiresAt: 9 })),
+      ]),
+    ).toEqual([
+      { id: "a", tool: "t", args: '{"x":1}', requestedAt: 3, expiresAt: null },
+      { id: "d", tool: "t", args: "{}", requestedAt: 5, expiresAt: 9 },
+    ]);
+  });
+});
+
+const position = (side: "long" | "short", size: number, liquidationPx: number | null) => ({
+  coin: "ETH",
+  side,
+  entryPx: 2_000,
+  positionValue: 2_500 * Math.abs(size),
+  unrealizedPnl: 100,
+  liquidationPx,
+  marginUsed: 50,
+  size,
+});
+
+const overview = (): OverviewView => ({
+  holdings: [
+    {
+      key: "btc",
+      token: { id: "btc", symbol: "BTC", name: "Bitcoin", unitPrice: 50_000 },
+      totalValue: 75_000,
+      totalAmount: 1.5,
+      gain24h: { amount: 1_000, pct: 1.351 },
+      sources: [
+        {
+          platform: { id: "x", name: "x" },
+          account: { id: "a", label: "Cold" },
+          amount: 1.5,
+          value: 75_000,
+          kind: "spot",
+        },
+      ],
+    },
+  ],
+  sections: [
+    {
+      account: { id: "p", label: "Perps" },
+      defi: [
+        {
+          protocol: "Aave",
+          rows: [{ id: "r", symbol: "USDC", amount: 5, usdValue: 5 }],
+          gain24h: null,
+        },
+      ],
+      perp: {
+        equity: { accountValue: 1_000, withdrawable: 500, totalMarginUsed: 50, totalNtlPos: 2_500 },
+        positions: [position("long", 1, 2_000)],
+      },
+    },
+  ],
+  accountTotals: [],
+  totalUsd: 100_000,
+  gain24h: { amount: -500, pct: -0.4975 },
+  holdingsSubtotal: 75_000,
+  defiSubtotal: 5,
+});
+
+describe("tool output", () => {
+  it("measures the distance to liquidation from the mark price, on either side", () => {
+    expect(distanceToLiquidationPct(position("long", 1, 2_000))).toBe(20);
+    expect(distanceToLiquidationPct(position("short", -2, 3_000))).toBe(20);
+    expect(distanceToLiquidationPct(position("long", 1, null))).toBeNull();
+    expect(distanceToLiquidationPct(position("long", 0, 2_000))).toBeNull();
+  });
+
+  it("reports net worth in USD and the display currency, with the 24h change", () => {
+    const out = overviewOutput(
+      { overview: overview(), accounts: 2, lastSyncAt: 0 },
+      { currency: "EUR", usdPerUnit: 1.25 },
+    );
+    expect(out).toMatchObject({
+      net_worth_usd: 100_000,
+      net_worth_in_display_currency: 80_000,
+      change_24h_usd: -500,
+      change_24h_pct: -0.5,
+      last_sync_at: "1970-01-01T00:00:00.000Z",
+    });
+    expect(
+      overviewOutput(
+        { overview: overview(), accounts: 2, lastSyncAt: null },
+        { currency: "EUR", usdPerUnit: undefined },
+      ).net_worth_in_display_currency,
+    ).toBeNull();
+  });
+
+  it("lists holdings with shares, DeFi per protocol and perp positions", () => {
+    const out = holdingsOutput(overview(), 10);
+    expect(out.holdings).toEqual([
+      {
+        token_id: "btc",
+        symbol: "BTC",
+        name: "Bitcoin",
+        amount: 1.5,
+        unit_price_usd: 50_000,
+        value_usd: 75_000,
+        share_of_net_worth_pct: 75,
+        change_24h_usd: 1_000,
+        change_24h_pct: 1.35,
+        accounts: ["Cold"],
+      },
+    ]);
+    expect(out.defi).toEqual([
+      { account: "Perps", protocol: "Aave", value_usd: 5, change_24h_usd: null },
+    ]);
+    expect(out.perp[0]?.positions[0]).toMatchObject({
+      side: "long",
+      mark_price_usd: 2_500,
+      liquidation_price_usd: 2_000,
+      distance_to_liquidation_pct: 20,
+    });
+    expect(holdingsOutput(overview(), 0)).toMatchObject({ holdings_shown: 0, holdings_total: 1 });
+  });
+
+  it("summarises history in a bounded number of points", () => {
+    const series = Array.from({ length: 500 }, (_, i) => ({ t: i * 3_600_000, total: 100 + i }));
+    const out = historyOutput("30d", series);
+    expect(out.points.length).toBeLessThanOrEqual(HISTORY_MAX_POINTS);
+    expect(out).toMatchObject({ range: "30d", start_usd: expect.any(Number), max_usd: 599 });
+    expect(historyOutput("7d", [])).toMatchObject({
+      start_usd: null,
+      change_pct: null,
+      points: [],
+    });
+  });
+
+  it("finds a token by id first, else by symbol in any case", () => {
+    const tokens = [
+      {
+        id: "eth-1",
+        symbol: "ETH",
+        name: "Ether",
+        hasLogo: false,
+        price: { unitPrice: 3_000, change24h: 2.345, asOf: 0, stale: false },
+      },
+      { id: "eth-2", symbol: "eth", name: "Bridged", hasLogo: false },
+    ];
+    expect(tokenPriceOutput(tokens, "eth-2").matches.map((m) => m.token_id)).toEqual(["eth-2"]);
+    expect(tokenPriceOutput(tokens, "Eth").matches).toEqual([
+      {
+        token_id: "eth-1",
+        symbol: "ETH",
+        name: "Ether",
+        price_usd: 3_000,
+        change_24h_pct: 2.35,
+        price_as_of: "1970-01-01T00:00:00.000Z",
+        price_stale: false,
+      },
+      {
+        token_id: "eth-2",
+        symbol: "eth",
+        name: "Bridged",
+        price_usd: null,
+        change_24h_pct: null,
+        price_as_of: null,
+        price_stale: null,
+      },
+    ]);
+  });
+});
