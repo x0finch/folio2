@@ -353,7 +353,7 @@ export const manualActivity = pgTable(
 // Per-user data version: bumped by any visible data change, so the browser's persisted query cache asks only this number (`getDataVersion`) and refetches on change.
 // Maintained by triggers (appended by hand to the initial migration; drizzle-kit ignores them), not by write ops: each owner-bearing table has AFTER INSERT/UPDATE/DELETE triggers upserting this row in the same statement, so no op can forget. `data-version.test.ts` checks coverage against the catalog.
 //
-// Deliberately not triggered: `snapshot_balances` / `account_daily_totals` (written with their snapshot, whose trigger already bumps), `user_cache`, and `token_refs` / `tokens` price and info refreshes (only symbol / name / self_price changes bump), and every assistant table (see below).
+// Deliberately not triggered: `snapshot_balances` / `account_daily_totals` (written with their snapshot, whose trigger already bumps), `user_cache`, and `token_refs` / `tokens` price and info refreshes (only symbol / name / self_price changes bump; the `prices` job bumps its users itself), and every assistant table (see below).
 //
 // User-delete cascades are guarded by `EXISTS (SELECT 1 FROM "user" ...)` so triggers don't re-insert version rows and hit the FK.
 //

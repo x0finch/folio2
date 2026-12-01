@@ -29,19 +29,21 @@ const heldTokenIdsOf = (
     return refreshableTokenIds(userDisplayBalances(snapshotRows, manualBalances));
   });
 
-/** Refreshes stale or missing prices / meta in one id batch of at most `PRICES_IDS_PER_MESSAGE`. A failure to warm is logged loudly. */
+/**
+ * Refreshes stale or missing prices / meta in one id batch of at most `PRICES_IDS_PER_MESSAGE`. A failure to warm is logged loudly.
+ * Anything written changes what the user's page shows, so it bumps their data version (the price table is shared, so no trigger can).
+ */
 const refreshPricesOf = (
   ids: readonly string[],
-): Effect.Effect<RefreshStaleReport, never, Oracle | DbRequest> =>
-  Effect.tap(
-    Effect.flatMap(Oracle, (o) => o.tokens.refreshStale(ids)),
-    (report) =>
-      Effect.sync(() => {
-        const meta = { ids: ids.length, ...report };
-        if (report.degraded) log.warn("held prices partially refreshed", meta);
-        else log.debug("held prices refreshed", meta);
-      }),
-  );
+): Effect.Effect<RefreshStaleReport, never, Oracle | Database | DbRequest> =>
+  Effect.gen(function* () {
+    const report = yield* (yield* Oracle).tokens.refreshStale(ids);
+    const meta = { ids: ids.length, ...report };
+    if (report.degraded) log.warn("held prices partially refreshed", meta);
+    else log.debug("held prices refreshed", meta);
+    if (report.prices > 0 || report.infos > 0) yield* (yield* Database).dataVersion.bump();
+    return report;
+  });
 
 /** Splits into message-sized chunks; empty input gives one empty chunk (the planning message still "refreshes", with no network). */
 const chunkTokenIds = (

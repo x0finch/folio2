@@ -1,3 +1,4 @@
+import { Database } from "@folio/db";
 import { Oracle } from "@folio/oracle";
 import { Effect, Result } from "effect";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -119,6 +120,36 @@ describe("jobs/prices", () => {
     const again = pricedUpstream();
     await consume({ kind: "prices", userId: USER });
     expect(count(again.calls, "/simple/price")).toBe(0);
+  });
+
+  it("writing held prices bumps the data version; a run that writes nothing doesn't", async () => {
+    await hold(2);
+    const version = () =>
+      call(
+        USER,
+        Effect.flatMap(Database, (d) => d.dataVersion.get()),
+      );
+    const start = await version();
+
+    pricedUpstream();
+    await consume({ kind: "prices", userId: USER });
+    const afterFirst = await version();
+    expect(afterFirst).toBe(start + 1);
+
+    // Still fresh: nothing fetched, nothing written.
+    pricedUpstream();
+    await consume({ kind: "prices", userId: USER });
+    expect(await version()).toBe(afterFirst);
+
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + 24 * 60 * 60 * 1000);
+    try {
+      pricedUpstream();
+      await consume({ kind: "prices", userId: USER });
+      expect(await version()).toBe(afterFirst + 1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("more than one message's ids -> refreshes the first 1000 itself, enqueues the rest in chunks", async () => {

@@ -1,10 +1,10 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import type { DbClient } from "../client";
 import { userDataVersion } from "../schema";
 
-// Read-only: the version is bumped by DB triggers, so no write op has to remember it.
-// No row = nothing written yet -> 0. Clients only compare for change.
+// Bumped by DB triggers, so no write op has to remember it; `bump` is only for writes to shared
+// tables no trigger can tie to a user (held tokens' prices). No row = nothing written yet -> 0.
 export const makeDataVersionStore = (client: DbClient["Service"], userId: string) => ({
   get: (): Effect.Effect<number> =>
     Effect.map(
@@ -15,5 +15,18 @@ export const makeDataVersionStore = (client: DbClient["Service"], userId: string
           .where(eq(userDataVersion.userId, userId)),
       ),
       (rows) => rows[0]?.version ?? 0,
+    ),
+
+  bump: (): Effect.Effect<void> =>
+    Effect.asVoid(
+      client.query((db) =>
+        db
+          .insert(userDataVersion)
+          .values({ userId, version: 1 })
+          .onConflictDoUpdate({
+            target: userDataVersion.userId,
+            set: { version: sql`${userDataVersion.version} + 1` },
+          }),
+      ),
     ),
 });
