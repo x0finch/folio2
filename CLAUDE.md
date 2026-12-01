@@ -105,6 +105,7 @@ TanStack Start + Vite, one Node process (`apps/web/server.mjs`) in Docker; Postg
 
 ## Git
 - Issues and PRs on GitHub. Branch from `main`; never push to `main`. Squash-merge only. Commits are signed.
+- Deploys: pushing to `release` deploys to Fly.io (`.github/workflows/fly.yml`); `release` only ever takes what is on `main`.
 - Small commits, each passing typecheck / test / biome / build. Conventional-commit messages.
 - Never `git commit` without explicit approval ("提交"/"commit" yes; "执行"/"go" no).
 - Planning drafts go in `.scratch/plans/` (gitignored).
