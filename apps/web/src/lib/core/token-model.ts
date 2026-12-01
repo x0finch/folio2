@@ -122,7 +122,9 @@ export function userDisplayBalances(
 ): BalanceLike[] {
   const out: BalanceLike[] = snapshotRows.map((r) => ({
     kind: r[4],
-    usdValue: r[3],
+    // A held amount valued at exactly $0 was never priced (a native coin's provider reports no
+    // value); as dust it would never get the price that values it.
+    usdValue: r[2] !== 0 && r[3] === 0 ? null : r[3],
     platform: r[6],
     tokenId: r[7],
   }));
