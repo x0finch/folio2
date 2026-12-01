@@ -1,6 +1,6 @@
-# Fly.io machine config. The app name is not here: the deploy workflow passes it (`FLY_APP`), so a
-# fork deploys to its own app. Secrets (DATABASE_URL, BETTER_AUTH_*, SECRETS_KEY) are set with
-# `fly secrets set`; see apps/web/DEPLOY.md.
+# Fly.io machine config. A fork changes `app` to its own. Secrets (DATABASE_URL, BETTER_AUTH_*,
+# SECRETS_KEY) are set with `fly secrets set`; see apps/web/DEPLOY.md.
+app = "my-folio"
 
 [build]
   dockerfile = "Dockerfile"

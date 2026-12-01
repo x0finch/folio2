@@ -38,7 +38,7 @@ The repository deploys itself to Fly.io: every push to `release` builds the imag
 
 One-time setup, with [`flyctl`](https://fly.io/docs/flyctl/install/) logged in:
 
-1. Create the app: `fly apps create <app>`.
+1. Create the app: `fly apps create <app>`, and set `app` in `fly.toml` to its name.
 2. Create a Postgres 16+ database (Fly Managed Postgres in the same region, or any provider) and note its connection URL.
 3. Set the runtime secrets on the app:
 
@@ -51,7 +51,7 @@ One-time setup, with [`flyctl`](https://fly.io/docs/flyctl/install/) logged in:
    ```
 
    Add the optional provider keys (`COINSTATS_API_KEY`, …) the same way. Keep a copy of `SECRETS_KEY`. `CLIENT_IP_HEADER` is already set in `fly.toml`.
-4. In the GitHub repository settings, an environment named `release` (the workflow deploys through it) holding the secret `FLY_API_TOKEN` (from `fly tokens create deploy -a <app>`) and the variable `FLY_APP` (the app name); optionally `FLY_APP_URL` for the link shown on each deploy. Repository-level secrets and variables work too. If the environment limits deployment branches, allow `release`.
+4. In the GitHub repository settings, an environment named `release` (the workflow deploys through it) holding the secret `FLY_API_TOKEN` (from `fly tokens create deploy -a <app>`); optionally the variable `FLY_APP_URL` for the link shown on each deploy. A repository-level secret works too. If the environment limits deployment branches, allow `release`.
 5. Create the branch: `git push origin main:release`. The first deploy starts.
 
 Afterwards, to release what is on `main`: `git push origin main:release`, or open a pull request from `main` into `release` and merge it. Protect `release` so only those two paths reach it. The app migrates the database on start; a failed health check (`/api/health`) leaves the previous machine running.
