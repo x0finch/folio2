@@ -7,7 +7,7 @@ import { prefetchSyncStatusAtoms } from "@/lib/queries/sync";
 import { DEFAULT_PAGE, isPageSlug, type PageSlug } from "./-page-keys";
 import { PAGES, prefetchPage } from "./-pages";
 
-// All four pages share one route (optional `page` param), so switching pages keeps visited pages
+// All five pages share one route (optional `page` param), so switching pages keeps visited pages
 // alive via <Activity> instead of unmounting them.
 export const Route = createFileRoute("/_authed/{-$page}")({
   // An optional param matches anything; without notFound, `/anything` would render an empty shell.

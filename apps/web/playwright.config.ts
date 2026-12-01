@@ -1,4 +1,5 @@
 import { defineConfig, devices } from "@playwright/test";
+import { FAKE_ANTHROPIC_URL } from "./e2e/fixtures/assistant";
 import { FAKE_BINANCE_URL } from "./e2e/fixtures/sync";
 
 // Port 3100, not 3000: keeps e2e apart from the daily dev server, which has its own database and
@@ -25,6 +26,8 @@ const SERVER_ENV = {
   BINANCE_FAPI_BASE: FAKE_BINANCE_URL,
   BINANCE_DAPI_BASE: FAKE_BINANCE_URL,
   COINGECKO_API_BASE: `${FAKE_BINANCE_URL}/coingecko/api/v3`,
+  // The assistant's model provider: the fake Messages API (e2e/fixtures/anthropic-server.mjs).
+  ANTHROPIC_BASE_URL: FAKE_ANTHROPIC_URL,
 };
 
 // E2E covers what unit tests can't: WebAuthn ceremonies are judged by the browser and
@@ -57,6 +60,14 @@ export default defineConfig({
       // Fake Binance: an offline, always-succeeding, controllable upstream for the sync flow.
       command: "node e2e/fixtures/binance-server.mjs",
       url: `${FAKE_BINANCE_URL}/ping`,
+      reuseExistingServer: !process.env.CI,
+      stdout: "pipe",
+      stderr: "pipe",
+    },
+    {
+      // Fake Anthropic: model listing and a `finish`-only Messages API, so the assistant answers offline.
+      command: "node e2e/fixtures/anthropic-server.mjs",
+      url: `${FAKE_ANTHROPIC_URL}/ping`,
       reuseExistingServer: !process.env.CI,
       stdout: "pipe",
       stderr: "pipe",

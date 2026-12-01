@@ -1,6 +1,7 @@
 import { getRouteApi } from "@tanstack/react-router";
 import { StaggerReveal } from "@/components/page-switcher/stagger-reveal";
 import { AppearanceCard } from "./appearance-card";
+import { AssistantCard } from "./assistant-card";
 import { DataCard } from "./data-card";
 import { PasskeysCard } from "./passkey";
 import { AutoLockCard } from "./passkey/auto-lock-card";
@@ -23,6 +24,7 @@ export function Settings() {
       <AutoLockCard />
       <PasskeysCard />
       <ProviderKeysCard />
+      <AssistantCard />
       <ValuationCard />
       <DataCard />
     </StaggerReveal>

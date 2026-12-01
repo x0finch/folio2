@@ -4,7 +4,7 @@ import { ModelSource, parseModelRef } from "@folio/bot-effect-ai";
 import { decrypt } from "@folio/connectors-basic";
 import { configure, type LogRecord, reset } from "@logtape/logtape";
 import { Effect, Layer, Option, Redacted } from "effect";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   handleAnswerApproval,
   handleGetConversation,
@@ -27,7 +27,12 @@ import {
   handleSetAssistantCurrency,
   handleSetTimeZone,
 } from "@/lib/server/assistant/settings";
-import { assistantHost, attachAssistant } from "@/lib/server/platform/assistant";
+import {
+  assistantHost,
+  attachAssistant,
+  startAssistant,
+  stopAssistant,
+} from "@/lib/server/platform/assistant";
 import { sql } from "../_kit/database";
 import { json, stubOutbound } from "../_kit/outbound";
 import { call, callExit, failureOf } from "../_kit/run";
@@ -223,6 +228,30 @@ describe("setting the assistant up", () => {
   });
 });
 
+describe("a deployment's own provider origin", () => {
+  it("checks keys and lists models there", async () => {
+    vi.stubEnv("ANTHROPIC_BASE_URL", "http://gateway.test");
+    try {
+      const outbound = stubOutbound([
+        [
+          "gateway.test/v1/models",
+          () =>
+            json({
+              data: [{ id: "claude-gw", display_name: "Claude GW", created_at: "2026-01-01" }],
+              has_more: false,
+            }),
+        ],
+      ]);
+      await call(ALICE, handleSaveModelKey({ provider: "anthropic", key: ANTHROPIC_KEY }));
+      const listed = await call(ALICE, handleListModels({ refresh: true }));
+      expect(listed[0]?.models.map((model) => model.ref)).toEqual(["anthropic:claude-gw"]);
+      expect(outbound.calls.every((url) => url.startsWith("http://gateway.test/"))).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+});
+
 describe("keys", () => {
   it("are stored sealed, shown only as set + last 4, and never logged", async () => {
     logs.length = 0;
@@ -298,6 +327,26 @@ describe("a conversation", () => {
       ["message", PICKED],
       [WAKE, DEFAULT],
     ]);
+  });
+
+  it("answers a message at once while the host runs, without waiting for its next tick", async () => {
+    await setUpAlice();
+    scripted.script(say("Hello."), say("Right away."));
+    // An hour between ticks: the first one runs at start, the next never within this test.
+    startAssistant(makeAssistantHost(recordingBrain), 60 * 60_000);
+    try {
+      await vi.waitFor(async () =>
+        expect((await call(ALICE, handleGetConversation({ limit: 50 }))).items).toHaveLength(1),
+      );
+      await call(ALICE, handleSendMessage({ text: "Quick question" }));
+      await vi.waitFor(async () =>
+        expect(
+          (await call(ALICE, handleGetConversation({ limit: 50 }))).items.map((item) => item.text),
+        ).toEqual(["Hello.", "Quick question", "Right away."]),
+      );
+    } finally {
+      await stopAssistant();
+    }
   });
 
   it("refuses a message while the assistant cannot run", async () => {
@@ -505,11 +554,13 @@ describe("the owner is in charge", () => {
     expect(await call(ALICE, handleGetAssistantSettings())).toEqual({
       defaultModel: null,
       timeZone: "Europe/Berlin",
+      timeZoneSet: true,
       currency: "USD",
     });
     expect(await call(BOB, handleGetAssistantSettings())).toEqual({
       defaultModel: null,
       timeZone: "UTC",
+      timeZoneSet: false,
       currency: "USD",
     });
   });

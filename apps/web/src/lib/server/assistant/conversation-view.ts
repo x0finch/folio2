@@ -70,7 +70,10 @@ export interface PendingApproval {
   /** The arguments the assistant wants to call the tool with, as JSON. */
   readonly args: string;
   readonly requestedAt: number;
+  /** The last moment the owner can approve an `ask` request. */
   readonly expiresAt: number | null;
+  /** When an "unless you object" request runs by itself; null for one that waits for a yes. */
+  readonly proceedsAt: number | null;
 }
 
 /** Requests still waiting on the owner; their bodies are the approval capability's own JSON. */
@@ -83,6 +86,8 @@ export const pendingApprovals = (docs: ReadonlyArray<AssistantDoc>): PendingAppr
         status?: unknown;
         requestedAt?: unknown;
         expiresAt?: unknown;
+        mode?: unknown;
+        autoAt?: unknown;
       };
       if (body.status !== "pending" || typeof body.tool !== "string") return [];
       return [
@@ -92,6 +97,7 @@ export const pendingApprovals = (docs: ReadonlyArray<AssistantDoc>): PendingAppr
           args: JSON.stringify(body.args ?? {}),
           requestedAt: typeof body.requestedAt === "number" ? body.requestedAt : doc.updatedAt,
           expiresAt: typeof body.expiresAt === "number" ? body.expiresAt : null,
+          proceedsAt: body.mode === "auto" && typeof body.autoAt === "number" ? body.autoAt : null,
         },
       ];
     } catch {

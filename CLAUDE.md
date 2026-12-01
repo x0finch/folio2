@@ -60,7 +60,7 @@ TanStack Start + Vite, one Node process (`apps/web/server.mjs`) in Docker; Postg
 
 ### React
 - Server data via react-query: `queryOptions` in `lib/queries/<domain>.ts`, loaders only prefetch, components `useSuspenseQuery`. Invalidate hierarchical keys after every mutation; never `router.invalidate()`.
-- The four pages are one route kept alive with `<Activity>`; URL carries only `?portfolio` and `?focus`.
+- The five pages (overview, accounts, insights, assistant, settings) are one route kept alive with `<Activity>`; URL carries only `?portfolio` and `?focus`.
 - No `useEffect` for fetching or derived state.
 
 ### Effect

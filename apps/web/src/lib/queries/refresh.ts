@@ -1,5 +1,13 @@
 import type { QueryClient, QueryKey } from "@tanstack/react-query";
-import { accountKeys, portfolioKeys, settingsKeys, syncKeys, tagKeys, tokenKeys } from "./keys";
+import {
+  accountKeys,
+  assistantKeys,
+  portfolioKeys,
+  settingsKeys,
+  syncKeys,
+  tagKeys,
+  tokenKeys,
+} from "./keys";
 
 // Refresh map: a write's semantics -> the key prefixes it changes. A missed refresh raises no error and only
 // shows as a screen that doesn't update, so the prefixes live in one reviewable table and call sites only say what they did.
@@ -79,6 +87,29 @@ export const REFRESH_MAP = {
     accountKeys.all,
     tagKeys.all,
     tokenKeys.enrichment(),
+  ],
+
+  /**
+   * A model key saved or removed: the keys, the models they can list, whether the assistant can run, and the conversation
+   * (a key that fixes a stalled assistant resumes it), so the whole assistant domain.
+   */
+  "assistant.key": [assistantKeys.all],
+
+  /** Default model, time zone or reporting currency: the settings and the status built from them (readiness, today's spend). */
+  "assistant.settings": [assistantKeys.settings(), assistantKeys.status()],
+
+  /** A message sent or a request answered: the thread, the spend it costs, and the timeline it adds to. */
+  "assistant.conversation": [
+    assistantKeys.conversation(),
+    assistantKeys.status(),
+    assistantKeys.timeline(),
+  ],
+
+  /** Pause / resume: the status, and the conversation the resumed assistant goes on answering. */
+  "assistant.state": [
+    assistantKeys.status(),
+    assistantKeys.conversation(),
+    assistantKeys.timeline(),
   ],
 
   /**

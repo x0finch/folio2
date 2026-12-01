@@ -1,6 +1,6 @@
 // Kept dependency-free: the app shell file also hosts AppShellSkeleton, which must render with no
 // providers, and importing `-pages` would drag in the whole server-side query chain.
-const PAGE_KEYS = ["overview", "accounts", "insights", "settings"] as const;
+const PAGE_KEYS = ["overview", "accounts", "insights", "assistant", "settings"] as const;
 export type PageKey = (typeof PAGE_KEYS)[number];
 
 export const DEFAULT_PAGE = "overview" satisfies PageKey;

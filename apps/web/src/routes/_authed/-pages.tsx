@@ -3,6 +3,7 @@ import { lazy } from "react";
 import type { SwitcherPage } from "@/components/page-switcher";
 import {
   prefetchAccounts,
+  prefetchAssistant,
   prefetchInsights,
   prefetchOverview,
   prefetchSettings,
@@ -10,6 +11,7 @@ import {
 import type { PageKey } from "./-page-keys";
 import {
   AccountsSkeleton,
+  AssistantSkeleton,
   InsightsSkeleton,
   OverviewSkeleton,
   SettingsSkeleton,
@@ -20,11 +22,12 @@ import {
 const loadOverview = () => import("./-home").then((m) => ({ default: m.Overview }));
 const loadAccounts = () => import("./-accounts").then((m) => ({ default: m.Accounts }));
 const loadInsights = () => import("./-insights").then((m) => ({ default: m.Insights }));
+const loadAssistant = () => import("./-assistant").then((m) => ({ default: m.Assistant }));
 const loadSettings = () => import("./-settings").then((m) => ({ default: m.Settings }));
 
 interface PageEntry extends SwitcherPage<PageKey> {
   load: () => Promise<unknown>;
-  /** Fire-and-forget. Settings ignores `selectedId`. */
+  /** Fire-and-forget. Assistant and Settings ignore `selectedId`. */
   prefetch: (queryClient: QueryClient, selectedId: string) => void;
 }
 
@@ -49,6 +52,13 @@ export const PAGES: readonly PageEntry[] = [
     Component: lazy(loadInsights),
     Skeleton: InsightsSkeleton,
     prefetch: prefetchInsights,
+  },
+  {
+    key: "assistant",
+    load: loadAssistant,
+    Component: lazy(loadAssistant),
+    Skeleton: AssistantSkeleton,
+    prefetch: prefetchAssistant,
   },
   {
     key: "settings",

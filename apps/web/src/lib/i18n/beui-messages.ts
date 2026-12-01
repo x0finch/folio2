@@ -34,5 +34,31 @@ export const BEUI_MESSAGES: Record<keyof typeof messages, LocaleMessages> = {
       label: "环形图",
       total: "合计",
     },
+    message: {
+      user: "我的消息",
+      assistant: "助理的消息",
+      typing: "正在回复",
+    },
+    messageScroller: {
+      label: "对话",
+      jumpToLatest: "回到最新",
+    },
+    promptInput: {
+      placeholder: "给助理发消息",
+      label: "消息",
+      send: "发送",
+      stop: "停止",
+      chooseModel: "选择模型",
+    },
+    combobox: {
+      valuePlaceholder: "请选择",
+      inputLabel: "搜索",
+      inputPlaceholder: "搜索…",
+      listLabel: "选项",
+      empty: "没有找到。",
+    },
+    loadingStates: {
+      thinking: "思考中…",
+    },
   },
 };

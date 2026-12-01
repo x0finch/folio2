@@ -5,7 +5,7 @@ import { Effect } from "effect";
 import { z } from "zod";
 import { createMemoryCache } from "@/lib/server/platform/memory-cache";
 import { serverFn } from "@/lib/server/server-fn";
-import { withProviderHttp } from "./http";
+import { modelBaseUrls, withProviderHttp } from "./http";
 import { openAllModelKeys } from "./model-keys";
 import { PROVIDER_LABELS } from "./readiness";
 import { resumeIfStalled } from "./state";
@@ -34,7 +34,9 @@ const listFor = (rows: ReadonlyArray<ModelKeyRow>, refresh: boolean) =>
     const key = keySetOf(rows);
     const cached = refresh ? undefined : cache.get(key);
     if (cached) return cached;
-    const listed = yield* withProviderHttp(listAllModels(yield* openAllModelKeys(rows)));
+    const listed = yield* withProviderHttp(
+      listAllModels(yield* openAllModelKeys(rows), { baseUrls: modelBaseUrls() }),
+    );
     // A provider that failed is asked again next time instead of staying empty for the TTL.
     if (listed.every((entry) => entry._tag === "Listed"))
       cache.set(key, listed, JSON.stringify(listed).length);

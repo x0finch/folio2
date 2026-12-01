@@ -8,7 +8,7 @@ const STAT_SLOTS = ["s1", "s2", "s3"];
 const HOLDING_ROWS = ["r1", "r2", "r3", "r4", "r5", "r6"];
 const ACCOUNT_ROWS = ["r1", "r2", "r3", "r4"];
 const ALLOC_LEGEND = ["l1", "l2", "l3", "l4", "l5"];
-const SETTINGS_SECTIONS = ["c1", "c2", "c3", "c4", "c5", "c6", "c7"];
+const SETTINGS_SECTIONS = ["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8"];
 
 // Also rendered inside AppShellSkeleton, so it must stay hook- and provider-free. Box sizes match
 // the real overview at 390px; changing them changes the cold-start first frame.
@@ -102,6 +102,17 @@ export function InsightsSkeleton() {
           </ul>
         </div>
       </div>
+    </div>
+  );
+}
+
+// Same frame as the conversation: the thread fills the height above the composer.
+export function AssistantSkeleton() {
+  return (
+    <div className="flex h-[calc(100svh-15rem)] flex-col justify-end gap-6 lg:h-[calc(100svh-7rem)]">
+      <Skeleton className="h-10 w-2/3 self-end rounded-2xl" />
+      <Skeleton className="h-16 w-3/4 rounded-2xl" />
+      <Skeleton className="h-24 w-full rounded-3xl" />
     </div>
   );
 }

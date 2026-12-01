@@ -9,9 +9,13 @@
   "exports": {
     ".": "./src/index.ts",
     "./globals.css": "./src/styles/globals.css",
+    "./components/motion/button": "./src/components/motion/button/index.tsx",
+    "./components/motion/popover-position": "./src/components/motion/popover-position.ts",
+    "./components/motion/menu/use-menu-navigation": "./src/components/motion/menu/use-menu-navigation.ts",
     "./components/*": "./src/components/*.tsx",
     "./lib/i18n": "./src/lib/i18n.tsx",
     "./lib/presence-gate": "./src/lib/presence-gate.tsx",
+    "./lib/sound": "./src/lib/sound.tsx",
     "./lib/*": "./src/lib/*.ts",
     "./icons": "./src/icons.tsx"
   },
