@@ -31,23 +31,17 @@ const heldTokenIdsOf = (
 
 /**
  * Refreshes stale or missing prices / meta in one id batch of at most `PRICES_IDS_PER_MESSAGE`. A failure to warm is logged loudly.
- * Price refreshes don't bump the data version, but a held token's first price does: until then its holding shows $0.
+ * Anything written changes what the user's page shows, so it bumps their data version (the price table is shared, so no trigger can).
  */
 const refreshPricesOf = (
   ids: readonly string[],
 ): Effect.Effect<RefreshStaleReport, never, Oracle | Database | DbRequest> =>
   Effect.gen(function* () {
-    const { tokens } = yield* Oracle;
-    const pricedBefore = yield* tokens.pricesOf(ids);
-    const unpriced = ids.filter((id) => !pricedBefore.has(id));
-    const report = yield* tokens.refreshStale(ids);
+    const report = yield* (yield* Oracle).tokens.refreshStale(ids);
     const meta = { ids: ids.length, ...report };
     if (report.degraded) log.warn("held prices partially refreshed", meta);
     else log.debug("held prices refreshed", meta);
-    if (unpriced.length > 0 && report.prices > 0) {
-      const firstPriced = yield* tokens.pricesOf(unpriced);
-      if (firstPriced.size > 0) yield* (yield* Database).dataVersion.bump();
-    }
+    if (report.prices > 0 || report.infos > 0) yield* (yield* Database).dataVersion.bump();
     return report;
   });
 

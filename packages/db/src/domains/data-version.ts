@@ -3,8 +3,8 @@ import { Effect } from "effect";
 import type { DbClient } from "../client";
 import { userDataVersion } from "../schema";
 
-// Bumped by DB triggers, so no write op has to remember it; `bump` is only for changes to shared
-// tables no trigger can tie to a user (a held token's first price). No row = nothing written yet -> 0.
+// Bumped by DB triggers, so no write op has to remember it; `bump` is only for writes to shared
+// tables no trigger can tie to a user (held tokens' prices). No row = nothing written yet -> 0.
 export const makeDataVersionStore = (client: DbClient["Service"], userId: string) => ({
   get: (): Effect.Effect<number> =>
     Effect.map(

@@ -122,8 +122,8 @@ describe("jobs/prices", () => {
     expect(count(again.calls, "/simple/price")).toBe(0);
   });
 
-  it("a held token's first price bumps the data version; a later refresh of the same price doesn't", async () => {
-    const tokenIds = await hold(2);
+  it("writing held prices bumps the data version; a run that writes nothing doesn't", async () => {
+    await hold(2);
     const version = () =>
       call(
         USER,
@@ -136,17 +136,20 @@ describe("jobs/prices", () => {
     const afterFirst = await version();
     expect(afterFirst).toBe(start + 1);
 
+    // Still fresh: nothing fetched, nothing written.
+    pricedUpstream();
+    await consume({ kind: "prices", userId: USER });
+    expect(await version()).toBe(afterFirst);
+
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(Date.now() + 24 * 60 * 60 * 1000);
     try {
-      const again = pricedUpstream();
+      pricedUpstream();
       await consume({ kind: "prices", userId: USER });
-      expect(count(again.calls, "/simple/price")).toBeGreaterThan(0);
-      expect(await version()).toBe(afterFirst);
+      expect(await version()).toBe(afterFirst + 1);
     } finally {
       vi.useRealTimers();
     }
-    expect(tokenIds).toHaveLength(2);
   });
 
   it("more than one message's ids -> refreshes the first 1000 itself, enqueues the rest in chunks", async () => {
