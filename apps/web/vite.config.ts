@@ -89,6 +89,9 @@ const config = defineConfig(({ command }) => ({
   },
   resolve: { tsconfigPaths: true },
   server: { allowedHosts },
+  // The build's prerender starts a preview server on `localhost` and fetches it over IPv4; where
+  // `localhost` resolves to ::1 first (a Docker build), the two miss each other.
+  preview: { host: "127.0.0.1" },
   // The built server carries its dependencies, so it runs from `dist/` alone (no node_modules in the
   // image). Not PGlite: it is development-only and finds its wasm next to its own module.
   ssr: { noExternal: command === "build" ? true : undefined, external: ["@electric-sql/pglite"] },
