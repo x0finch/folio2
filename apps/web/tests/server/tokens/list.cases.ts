@@ -6,7 +6,7 @@ import { blockOutbound, json, stubOutbound } from "../_kit/outbound";
 import { call } from "../_kit/run";
 import { freshUser } from "../_kit/user";
 
-// Runs inside tokens/index.test.ts: each vitest file re-evaluates the whole import graph in workerd (~9s/file), so cases are merged per directory.
+// Runs inside tokens/index.test.ts: each vitest file gets its own database and import graph, so cases are merged per directory.
 describe("tokens/list", () => {
   // The most important thing here is that clicking a candidate creates no row: picking a coin is a read, so browsing ten candidates
   // must not leave ten junk rows. The upstream is stubbed with fixed answers; both endpoints' results are user-independent (no userId in the edge cache key).
@@ -54,8 +54,7 @@ describe("tokens/list", () => {
       expect(await countRows("tokens", USER)).toBe(before);
     });
 
-    it("upstream down but edge cache has it -> returns the cached copy, no error", async () => {
-      // Workers Cache really takes effect in this harness (it's a no-op only on workers.dev), so this case is testable rather than inferred.
+    it("upstream down but the process cache has it -> returns the cached copy, no error", async () => {
       stubOutbound([["/coins/markets", () => json(MARKETS)]]);
       const warm = await call(USER, handleListTokenCatalogue());
       expect(warm.length).toBeGreaterThan(0);

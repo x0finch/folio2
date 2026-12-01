@@ -1,6 +1,6 @@
-// Default for edge caching: a response that doesn't explicitly declare itself cacheable is never cached.
-// `wrangler.jsonc` enables `cache` (the logo proxy needs it) and CF's edge cache key is the URL only, not Cookie;
-// SSR pages with a logged-in user's holdings and no `cache-control` were cached and served to other users.
+// Default for shared caches: a response that doesn't explicitly declare itself cacheable is never cached.
+// A reverse proxy or CDN in front keys its cache by URL, not Cookie; SSR pages with a logged-in user's holdings and
+// no `cache-control` were once cached and served to other users.
 // Responses that set their own `cache-control` (logo proxy, static assets) are untouched. Don't flip this to
 // cacheable-by-default and patch endpoints one by one: one miss leaks a user's holdings.
 const PRIVATE_NO_STORE = "private, no-store";

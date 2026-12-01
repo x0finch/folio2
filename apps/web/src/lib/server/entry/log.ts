@@ -4,9 +4,9 @@ import { getPrettyFormatter } from "@logtape/pretty";
 import { config } from "@/lib/server/platform/config";
 import { LOG_LEVELS, resolveLogLevel } from "./log-level";
 
-// One-time LogTape setup, idempotent; called by the worker entry before fetch/scheduled. Server-only (reads config).
-// Formatter: LOG_PRETTY=true gives colored output (local / wrangler tail), otherwise JSON Lines for Workers Logs.
-// contextLocalStorage uses AsyncLocalStorage (nodejs_compat) so `withContext` is implicit.
+// One-time LogTape setup, idempotent; called at start-up and before each request. Server-only (reads config).
+// Formatter: LOG_PRETTY=true gives colored output for a terminal, otherwise JSON Lines for a log collector.
+// contextLocalStorage uses AsyncLocalStorage so `withContext` is implicit.
 let configured = false;
 
 export async function configureLogging(): Promise<void> {

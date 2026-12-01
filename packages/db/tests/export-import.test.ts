@@ -1,10 +1,8 @@
-import { env } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
-import { getDb } from "../src/connect";
 import { tokenRefs, tokens } from "../src/schema";
 import { user } from "../src/schema/auth";
-import { forDomain } from "./effect";
+import { db, forDomain } from "./harness";
 
 const transferOf = forDomain((db) => db.transfer);
 
@@ -22,7 +20,6 @@ const USDC_ETH = { namer: "evm:1", localName: "contract:0xa0b8" };
 const BTC_CGK = { namer: "coingecko", localName: "issued:bitcoin" };
 
 async function resetUser(userId: string): Promise<void> {
-  const db = getDb(env);
   await db.delete(user).where(eq(user.id, userId));
   await db.insert(user).values({
     id: userId,
@@ -75,7 +72,7 @@ describe("importToken —— find-or-create", () => {
       USDC_CGK,
     ]);
     expect(id).toBeTruthy();
-    const rows = await getDb(env).select().from(tokens).where(eq(tokens.userId, USER_A));
+    const rows = await db.select().from(tokens).where(eq(tokens.userId, USER_A));
     expect(rows).toHaveLength(1);
     expect(rows[0]!.symbol).toBe("USDC");
   });
@@ -88,7 +85,7 @@ describe("importToken —— find-or-create", () => {
       USDC_CGK,
     ]);
     expect(id2).toBe(id1);
-    expect(await getDb(env).select().from(tokens).where(eq(tokens.userId, USER_A))).toHaveLength(1);
+    expect(await db.select().from(tokens).where(eq(tokens.userId, USER_A))).toHaveLength(1);
   });
 
   it("on reuse, attaches the missing refs to the existing Token", async () => {
@@ -100,15 +97,13 @@ describe("importToken —— find-or-create", () => {
       USDC_ETH,
     ]);
     expect(id2).toBe(id1);
-    const refs = await getDb(env).select().from(tokenRefs).where(eq(tokenRefs.tokenId, id1));
+    const refs = await db.select().from(tokenRefs).where(eq(tokenRefs.tokenId, id1));
     expect(new Set(refs.map(refKey))).toEqual(new Set([refKey(USDC_CGK), refKey(USDC_ETH)]));
   });
 
   it("a Token with no ref (theoretical edge) still creates a row", async () => {
     const id = await transferOf(USER_A).importToken({ symbol: "FOO", name: "Foo" }, []);
-    expect((await getDb(env).select().from(tokens).where(eq(tokens.id, id)))[0]!.symbol).toBe(
-      "FOO",
-    );
+    expect((await db.select().from(tokens).where(eq(tokens.id, id)))[0]!.symbol).toBe("FOO");
   });
 });
 

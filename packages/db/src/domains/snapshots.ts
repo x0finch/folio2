@@ -13,10 +13,10 @@ import {
   lte,
   sql,
 } from "drizzle-orm";
-import { alias } from "drizzle-orm/sqlite-core";
+import { alias } from "drizzle-orm/pg-core";
 import { Effect } from "effect";
-import type { DbClient } from "../client";
-import type { Drizzle } from "../connect";
+import { chunk, type DbClient } from "../client";
+import { type Drizzle, rowsOf } from "../connect";
 import type { NotFound } from "../errors";
 import { accounts, snapshotBalances, snapshots } from "../schema";
 import type { Snapshot, SnapshotBalance } from "../schema/types";
@@ -39,9 +39,9 @@ import { assertAccountOwned } from "./ownership";
 
 // Snapshots: the balance slice written by each sync, plus total / history / paging reads.
 
-// D1 allows 100 bind params per statement; snapshot_balances has 10 columns -> 8 rows per chunk.
-// Adding a column means revisiting this, or accounts with many holdings fail "too many SQL variables".
-const BALANCE_INSERT_CHUNK = 8;
+// 10 bind parameters per balance row against Postgres' cap of 65,535 per statement: an account
+// with thousands of holdings must not fail its sync on that.
+const BALANCE_ROWS_PER_INSERT = 1_000;
 
 // Collapse bucket: must equal the reader's finest bucket (one hour, last point wins), cut on
 // absolute clock hours (`floor(t / HOUR)`), not "within an hour of the previous snapshot".
@@ -110,8 +110,8 @@ export interface SnapshotTotal {
 
 /**
  * Compact positional tuples with note / meta left as raw JSON; parsing happens in the browser.
- * This read runs twice per page load, and per-row parse + re-serialisation would eat the free
- * tier's 10ms Worker CPU, while D1's `raw()` already returns arrays.
+ * This read runs twice per page load: tuples keep the payload small, and skipping the per-row
+ * parse + re-serialisation keeps the server out of the way.
  */
 export type SnapshotRawRow = [
   accountId: string,
@@ -136,40 +136,90 @@ export interface SnapshotRawRows {
   balances: BalanceRawRow[];
 }
 
+// The public columns of a snapshot row: `seq` stays inside the package.
+const snapshotColumns = {
+  id: snapshots.id,
+  accountId: snapshots.accountId,
+  takenAt: snapshots.takenAt,
+  totalUsd: snapshots.totalUsd,
+  note: snapshots.note,
+};
+
 export const makeSnapshotStore = (client: DbClient["Service"], userId: string) => {
-  /**
-   * Raw variant of `latestWithBalances` via `db.values` (D1 `raw()`), skipping drizzle's row mapping.
-   * The second query inlines the first as a subquery instead of `IN (?, ...)`, which avoids D1's ~100
-   * bind-parameter limit and runs in D1 rather than on Worker CPU.
-   */
+  // Each account's latest snapshot within the optional `[floor, upTo]` window, as a derived table
+  // to join against. One backwards walk of the (account_id, taken_at, seq) index per account, so
+  // the cost follows the number of accounts, not the length of their history; `seq` makes the
+  // later write win a same-millisecond tie.
+  const latestPerAccount = (db: Drizzle, bounds?: { upTo?: number; floor?: number }) => {
+    const x = alias(snapshots, "x");
+    const conds = [eq(x.accountId, accounts.id)];
+    if (bounds?.upTo != null) conds.push(lte(x.takenAt, bounds.upTo));
+    if (bounds?.floor != null) conds.push(gte(x.takenAt, bounds.floor));
+    return db
+      .select({
+        id: x.id,
+        accountId: x.accountId,
+        takenAt: x.takenAt,
+        totalUsd: x.totalUsd,
+        note: x.note,
+      })
+      .from(x)
+      .where(and(...conds))
+      .orderBy(desc(x.takenAt), desc(x.seq))
+      .limit(1)
+      .as("latest");
+  };
+
+  /** Raw variant of `latestWithBalances`: positional tuples, JSON left unparsed. */
   const latestRawRows = (bounds?: {
     upTo?: number;
     floor?: number;
   }): Effect.Effect<SnapshotRawRows> =>
     client.query(async (db) => {
-      const upTo = bounds?.upTo != null ? sql` AND x.taken_at <= ${bounds.upTo}` : sql``;
-      const floor = bounds?.floor != null ? sql` AND x.taken_at >= ${bounds.floor}` : sql``;
-      const latestIds = sql`
-        SELECT (
-          SELECT x.id FROM ${snapshots} x
-          WHERE x.account_id = a.id${upTo}${floor}
-          ORDER BY x.taken_at DESC, x.rowid DESC
-          LIMIT 1
-        )
-        FROM ${accounts} a
-        WHERE a.user_id = ${userId}`;
-      const snaps = await db.values<SnapshotRawRow>(sql`
-        SELECT s.account_id, s.taken_at, s.total_usd, s.note
-        FROM ${snapshots} s
-        WHERE s.id IN (${latestIds})`);
+      const latest = latestPerAccount(db, bounds);
+      const snaps = await db
+        .select({
+          accountId: latest.accountId,
+          takenAt: latest.takenAt,
+          totalUsd: latest.totalUsd,
+          note: latest.note,
+        })
+        .from(accounts)
+        .innerJoinLateral(latest, sql`true`)
+        .where(eq(accounts.userId, userId));
       if (snaps.length === 0) return { snapshots: [], balances: [] };
-      const balances = await db.values<BalanceRawRow>(sql`
-        SELECT s.account_id, b.id, b.amount, b.usd_value, b.kind, b.self_price, b.platform,
-               b.token_id, b.meta_json
-        FROM ${snapshotBalances} b
-        JOIN ${snapshots} s ON s.id = b.snapshot_id
-        WHERE b.snapshot_id IN (${latestIds})`);
-      return { snapshots: snaps, balances };
+      const balances = await db
+        .select({
+          accountId: latest.accountId,
+          id: snapshotBalances.id,
+          amount: snapshotBalances.amount,
+          usdValue: snapshotBalances.usdValue,
+          kind: snapshotBalances.kind,
+          selfPrice: snapshotBalances.selfPrice,
+          platform: snapshotBalances.platform,
+          tokenId: snapshotBalances.tokenId,
+          metaJson: snapshotBalances.metaJson,
+        })
+        .from(accounts)
+        .innerJoinLateral(latest, sql`true`)
+        .innerJoin(snapshotBalances, eq(snapshotBalances.snapshotId, latest.id))
+        .where(eq(accounts.userId, userId));
+      return {
+        snapshots: snaps.map((s): SnapshotRawRow => [s.accountId, s.takenAt, s.totalUsd, s.note]),
+        balances: balances.map(
+          (b): BalanceRawRow => [
+            b.accountId,
+            b.id,
+            b.amount,
+            b.usdValue,
+            b.kind,
+            b.selfPrice,
+            b.platform,
+            b.tokenId,
+            b.metaJson,
+          ],
+        ),
+      };
     });
 
   /**
@@ -182,40 +232,32 @@ export const makeSnapshotStore = (client: DbClient["Service"], userId: string) =
     floor?: number;
   }): Effect.Effect<SnapshotWithBalances[]> =>
     Effect.gen(function* () {
-      // One point lookup per account on the (account_id, taken_at) index, reading ~3 rows per
-      // account regardless of history. `GROUP BY account_id` + max() reads ~2x all snapshots, and D1
-      // bills (and errors) on rows_read. Ties within a millisecond take the later write via `rowid`,
-      // which sits on the index entry; `id DESC` would need a table lookup (3 -> 5 rows per account).
       const snaps = yield* client.query((db) => {
-        const x = alias(snapshots, "x");
-        const conds = [eq(x.accountId, accounts.id)];
-        if (bounds?.upTo != null) conds.push(lte(x.takenAt, bounds.upTo));
-        if (bounds?.floor != null) conds.push(gte(x.takenAt, bounds.floor));
-        const latestId = db
-          .select({ id: x.id })
-          .from(x)
-          .where(and(...conds))
-          .orderBy(desc(x.takenAt), desc(sql`"x"."rowid"`))
-          .limit(1);
+        const latest = latestPerAccount(db, bounds);
         return db
-          .select(getTableColumns(snapshots))
+          .select({
+            id: latest.id,
+            accountId: latest.accountId,
+            takenAt: latest.takenAt,
+            totalUsd: latest.totalUsd,
+            note: latest.note,
+          })
           .from(accounts)
-          .innerJoin(snapshots, eq(snapshots.id, latestId))
+          .innerJoinLateral(latest, sql`true`)
           .where(eq(accounts.userId, userId));
       });
       if (snaps.length === 0) return [];
 
-      const balanceRows = yield* client.query((db) =>
-        db
-          .select()
-          .from(snapshotBalances)
-          .where(
-            inArray(
-              snapshotBalances.snapshotId,
-              snaps.map((s) => s.id),
-            ),
-          ),
-      );
+      // Joined through the same derived table rather than `IN (ids...)`: no bind parameter per account.
+      const balanceRows = yield* client.query((db) => {
+        const latest = latestPerAccount(db, bounds);
+        return db
+          .select(getTableColumns(snapshotBalances))
+          .from(accounts)
+          .innerJoinLateral(latest, sql`true`)
+          .innerJoin(snapshotBalances, eq(snapshotBalances.snapshotId, latest.id))
+          .where(eq(accounts.userId, userId));
+      });
 
       const bySnapshot = new Map<string, SnapshotBalanceView[]>();
       for (const b of balanceRows) {
@@ -234,7 +276,7 @@ export const makeSnapshotStore = (client: DbClient["Service"], userId: string) =
 
   return {
     /**
-     * Atomic write of snapshot + balances (one D1 batch). Returns the snapshot id.
+     * Atomic write of snapshot + balances + daily rollup (one transaction). Returns the snapshot id.
      *
      * `collapseSameHour` deletes an existing snapshot in the same clock hour first, keeping one per
      * account per hour: charts only show the last point per hour anyway, and nothing else caps
@@ -264,48 +306,37 @@ export const makeSnapshotStore = (client: DbClient["Service"], userId: string) =
           metaJson: b.meta ? JSON.stringify(b.meta) : null,
           note: b.note ? JSON.stringify(b.note) : null,
         }));
-        // One atomic batch; balances chunked under D1's 100-bind limit (see BALANCE_INSERT_CHUNK).
         const hourStart = Math.floor(input.takenAt / HOUR_MS) * HOUR_MS;
-        yield* client.batch((db) => {
-          const balanceInserts = [];
-          for (let i = 0; i < balanceRows.length; i += BALANCE_INSERT_CHUNK) {
-            balanceInserts.push(
-              db.insert(snapshotBalances).values(balanceRows.slice(i, i + BALANCE_INSERT_CHUNK)),
-            );
+        yield* client.transaction(async (tx) => {
+          // Delete before insert, in the same transaction: reversed, it would delete the new row
+          // too (same hour); committed separately, a failure leaves the hour empty. Balances go
+          // via ON DELETE CASCADE.
+          if (opts?.collapseSameHour) {
+            await tx
+              .delete(snapshots)
+              .where(
+                and(
+                  eq(snapshots.accountId, accountId),
+                  gte(snapshots.takenAt, hourStart),
+                  lt(snapshots.takenAt, hourStart + HOUR_MS),
+                ),
+              );
           }
-          return [
-            // Delete before insert, in the same batch: reversed, it would delete the new row too
-            // (same hour); split across calls, a failure leaves the hour empty. The batch runs in
-            // order as one transaction, so concurrent syncs can't leave two copies. Balances go via
-            // ON DELETE CASCADE.
-            ...(opts?.collapseSameHour
-              ? [
-                  db
-                    .delete(snapshots)
-                    .where(
-                      and(
-                        eq(snapshots.accountId, accountId),
-                        gte(snapshots.takenAt, hourStart),
-                        lt(snapshots.takenAt, hourStart + HOUR_MS),
-                      ),
-                    ),
-                ]
-              : []),
-            db.insert(snapshots).values({
-              id: snapshotId,
-              accountId,
-              takenAt: input.takenAt,
-              totalUsd: input.totalUsd,
-              note: input.note && input.note.length > 0 ? JSON.stringify(input.note) : null,
-            }),
-            ...balanceInserts,
-            // Daily rollup in the same batch so it lands with the snapshot. After a collapse the
-            // deleted row may have been the day's extreme, so recompute the whole day; plain
-            // appends only merge in.
-            opts?.collapseSameHour
-              ? recomputeDailyTotal(db, accountId, utcDay(input.takenAt))
-              : upsertDailyTotal(db, accountId, input.takenAt, input.totalUsd),
-          ];
+          await tx.insert(snapshots).values({
+            id: snapshotId,
+            accountId,
+            takenAt: input.takenAt,
+            totalUsd: input.totalUsd,
+            note: input.note && input.note.length > 0 ? JSON.stringify(input.note) : null,
+          });
+          for (const part of chunk(balanceRows, BALANCE_ROWS_PER_INSERT)) {
+            await tx.insert(snapshotBalances).values(part);
+          }
+          // Daily rollup lands with the snapshot. After a collapse the deleted row may have been
+          // the day's extreme, so recompute the whole day; plain appends only merge in.
+          await (opts?.collapseSameHour
+            ? recomputeDailyTotal(tx, accountId, utcDay(input.takenAt))
+            : upsertDailyTotal(tx, accountId, input.takenAt, input.totalUsd));
         });
         return snapshotId;
       }),
@@ -315,7 +346,7 @@ export const makeSnapshotStore = (client: DbClient["Service"], userId: string) =
         yield* assertAccountOwned(client, userId, accountId);
         return yield* client.query((db) =>
           db
-            .select()
+            .select(snapshotColumns)
             .from(snapshots)
             .where(eq(snapshots.accountId, accountId))
             .orderBy(desc(snapshots.takenAt)),
@@ -392,7 +423,7 @@ export const makeSnapshotStore = (client: DbClient["Service"], userId: string) =
 
     /**
      * Per-token spot value history: per (account x snapshot) sum, shaped like `listTotals`.
-     * Summing and the spot test happen in SQL instead of reading every balance row into the Worker.
+     * Summing and the spot test happen in SQL instead of reading every balance row into the server.
      * The spot test must match the app's `viewKind(kind) === "spot"`.
      *
      * `bucket`: "snapshot" = one row per snapshot (windows <= 7 days); "day" = last row per UTC day;
@@ -425,9 +456,12 @@ export const makeSnapshotStore = (client: DbClient["Service"], userId: string) =
             HISTORY_SAMPLED_BUCKETS,
           );
         }
+        // bigint / bigint truncates, giving the UTC day index.
         const bucketExpr =
-          bucket === "snapshot" ? sql`p.taken_at` : sql`CAST(p.taken_at / ${DAY_MS} AS INTEGER)`;
-        const rows = await db.values<[string, number, number]>(sql`
+          bucket === "snapshot" ? sql`p.taken_at` : sql`p.taken_at / ${DAY_MS}::bigint`;
+        const rows = await rowsOf<{ account_id: string; taken_at: number | string; total: number }>(
+          db,
+          sql`
           WITH p AS (${perSnapshot}),
           ranked AS (
             SELECT p.account_id, p.taken_at, p.total,
@@ -437,8 +471,14 @@ export const makeSnapshotStore = (client: DbClient["Service"], userId: string) =
             FROM p
           )
           SELECT account_id, taken_at, total FROM ranked WHERE rn = 1 ORDER BY taken_at
-        `);
-        return rows.map(([accountId, takenAt, totalUsd]) => ({ accountId, takenAt, totalUsd }));
+        `,
+        );
+        // `execute` skips drizzle's decoders, and postgres.js hands a `bigint` back as a string.
+        return rows.map((r) => ({
+          accountId: r.account_id,
+          takenAt: Number(r.taken_at),
+          totalUsd: r.total,
+        }));
       }),
 
     /** Totals only (no balances); the browser rebuilds the step series. */
@@ -486,7 +526,7 @@ export const makeSnapshotStore = (client: DbClient["Service"], userId: string) =
     listPage: (limit: number, offset: number): Effect.Effect<Snapshot[]> =>
       client.query((db) =>
         db
-          .select(getTableColumns(snapshots))
+          .select(snapshotColumns)
           .from(snapshots)
           .innerJoin(accounts, eq(accounts.id, snapshots.accountId))
           .where(eq(accounts.userId, userId))
@@ -496,8 +536,8 @@ export const makeSnapshotStore = (client: DbClient["Service"], userId: string) =
       ),
 
     /**
-     * Caller must keep ids within the page size (below D1's 100-bind limit). Takes no userId: it is
-     * only called after `listPage` has already scoped the ids to the user.
+     * Caller keeps ids within the export page size. Takes no userId: it is only called after
+     * `listPage` has already scoped the ids to the user.
      */
     balancesFor: (snapshotIds: string[]): Effect.Effect<SnapshotBalance[]> =>
       snapshotIds.length === 0
@@ -552,21 +592,23 @@ export const makeSnapshotStore = (client: DbClient["Service"], userId: string) =
             ),
         );
 
-        yield* client.batch((db) => [
-          db
-            .update(snapshots)
-            .set({ note: null })
-            .where(and(isNotNull(snapshots.note), inArray(snapshots.id, stale(db)))),
-          db
+        // Snapshots last: `stale` doesn't look at notes, so the order is free, and one transaction
+        // keeps a snapshot's note and its balances' notes together.
+        yield* client.transaction(async (tx) => {
+          await tx
             .update(snapshotBalances)
             .set({ note: null })
             .where(
               and(
                 isNotNull(snapshotBalances.note),
-                inArray(snapshotBalances.snapshotId, stale(db)),
+                inArray(snapshotBalances.snapshotId, stale(tx)),
               ),
-            ),
-        ]);
+            );
+          await tx
+            .update(snapshots)
+            .set({ note: null })
+            .where(and(isNotNull(snapshots.note), inArray(snapshots.id, stale(tx))));
+        });
         return { snapshots: snapCount?.n ?? 0, balances: balCount?.n ?? 0 };
       }),
   };

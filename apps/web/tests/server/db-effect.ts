@@ -1,4 +1,3 @@
-import { env } from "cloudflare:test";
 import {
   Database,
   DatabaseForOracle,
@@ -10,9 +9,10 @@ import {
 } from "@folio/db";
 import { COINGECKO_ID } from "@folio/upstreams";
 import { Effect, Layer } from "effect";
+import { databaseConnection } from "@/lib/server/platform/database";
 
-// Fixture helpers for workers-pool tests that insert rows into D1 and read them back.
-// Each op gets `provideDbClient(env)` (real D1, Miniflare) and `provideCurrentUser` at run time.
+// Fixture helpers for server tests that insert rows and read them back.
+// Each op gets the test database's `DbClient` and `provideCurrentUser` at run time.
 
 const runWith = <I, A>(
   layer: Layer.Layer<I>,
@@ -24,12 +24,12 @@ const runWith = <I, A>(
       Effect.provide(layer),
       Effect.provide(Database.layer),
       provideCurrentUser(userId),
-      provideDbClient(env),
+      provideDbClient(databaseConnection()),
     ),
   );
 
 // Promise-shaped per-user fixture helpers: these cases check persisted data, not timing. Each call provides
-// the same layer then `runPromise`, one independent D1 operation per call.
+// the same layer then `runPromise`, one independent database operation per call.
 type Promisified<S> = {
   [K in keyof S]: S[K] extends (...args: infer A) => Effect.Effect<infer R, infer _E, infer _R>
     ? (...args: A) => Promise<R>
@@ -88,7 +88,9 @@ export const oracleDbFor = (userId: string) => {
 
 // Runs an effect needing only `GlobalDatabase`: its ops have no owner, so there is no `CurrentUser` to provide.
 const runGlobal = <A>(effect: Effect.Effect<A, never, GlobalDatabase | DbClient>): Promise<A> =>
-  Effect.runPromise(effect.pipe(Effect.provide(GlobalDatabase.layer), provideDbClient(env)));
+  Effect.runPromise(
+    effect.pipe(Effect.provide(GlobalDatabase.layer), provideDbClient(databaseConnection())),
+  );
 
 /** Fixture helpers for the global (user-less) tables: `globalDb.refIndex.putAll(...)`. */
 export const globalDb = {

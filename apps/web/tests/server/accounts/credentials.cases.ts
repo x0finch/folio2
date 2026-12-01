@@ -1,4 +1,3 @@
-import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
   handleReplaceAccountCredentials,
@@ -84,7 +83,7 @@ describe("accounts/credentials", () => {
       const opened = await openCreds(
         registry.specs.binance ?? [],
         JSON.parse(await rawOf(USER, account.id)),
-        env.SECRETS_KEY as string,
+        process.env.SECRETS_KEY as string,
       );
       expect(opened).toMatchObject({ apiKey: "新的 key", secret: "新的 secret" });
     });
@@ -108,7 +107,7 @@ describe("accounts/credentials", () => {
       const opened = await openCreds(
         registry.specs.binance ?? [],
         JSON.parse(raw),
-        env.SECRETS_KEY as string,
+        process.env.SECRETS_KEY as string,
       );
       expect(opened.secret).toBe("新的 secret");
     });
@@ -320,7 +319,11 @@ describe("accounts/credentials: custom source", () => {
 
     const raw = await rawOf(account.id);
     expect(raw.apiKey).toBe(sealedBefore);
-    const opened = await openCreds(registry.specs.custom ?? [], raw, env.SECRETS_KEY as string);
+    const opened = await openCreds(
+      registry.specs.custom ?? [],
+      raw,
+      process.env.SECRETS_KEY as string,
+    );
     expect(opened.apiKey).toBe("旧 key");
   });
 
@@ -337,7 +340,11 @@ describe("accounts/credentials: custom source", () => {
     );
 
     const raw = await rawOf(account.id);
-    const opened = await openCreds(registry.specs.custom ?? [], raw, env.SECRETS_KEY as string);
+    const opened = await openCreds(
+      registry.specs.custom ?? [],
+      raw,
+      process.env.SECRETS_KEY as string,
+    );
     expect(opened.apiKey).toBe("新 key");
   });
 

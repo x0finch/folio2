@@ -1,6 +1,6 @@
 // Kills leftover dev servers of this repo before dev starts (called by package.json `predev`).
 //
-// `vite dev --port 3000` bumps the port silently when it's taken, so stale servers pile up and new ones land past 3020, breaking everything that targets 3000 (`sync:*:local` curls, callback URLs, tunnels).
+// `vite dev --port 3000` bumps the port silently when it's taken, so stale servers pile up and new ones land past 3020, breaking everything that targets 3000 (BETTER_AUTH_URL, callback URLs, tunnels).
 //
 // Not `pkill -f`: it isn't on every PATH and pattern matching easily runs too wide. `ps` is POSIX; filtering by this repo's absolute path in Node can't hit other projects.
 
@@ -37,7 +37,7 @@ function staleDevServers() {
 const stale = staleDevServers();
 if (stale.length === 0) process.exit(0);
 
-// SIGTERM first so it can clean up (workerd children, file handles in .wrangler).
+// SIGTERM first so it can clean up (the database pool, the PGlite data directory).
 for (const { pid } of stale) {
   try {
     process.kill(pid, "SIGTERM");

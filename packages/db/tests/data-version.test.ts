@@ -1,12 +1,10 @@
-import { env } from "cloudflare:test";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
-import { getDb } from "../src/connect";
 import { tokens as tokensTable, userDataVersion } from "../src/schema";
 import { user } from "../src/schema/auth";
-import { forDomain, forOracle } from "./effect";
+import { db, forDomain, forOracle, rows } from "./harness";
 
-// Data version: bumps by 1 whenever user-visible data changes, so the browser knows whether to refetch. The migration 0010 triggers bump it, not the ops; so two things are tested: coverage (by sqlite_master, every owner-bearing table has a trigger or a documented exemption) and behaviour (main write ops bump once, reads don't, no cross-user leakage, user deletion isn't blocked).
+// Data version: bumps by 1 whenever user-visible data changes, so the browser knows whether to refetch. The migration's triggers bump it, not the ops; so two things are tested: coverage (by the catalog, every owner-bearing table has a trigger or a documented exemption) and behaviour (main write ops bump once, reads don't, no cross-user leakage, user deletion isn't blocked).
 
 const dataVersion = forDomain((db) => db.dataVersion);
 const accounts = forDomain((db) => db.accounts);
@@ -24,7 +22,6 @@ const USER_B = "dv-user-b";
 const NAMER = "coingecko";
 
 async function resetUser(userId: string): Promise<void> {
-  const db = getDb(env);
   await db.delete(user).where(eq(user.id, userId));
   await db.insert(user).values({
     id: userId,
@@ -51,7 +48,7 @@ async function bumpOf(userId: string, write: () => Promise<unknown>): Promise<nu
 const manualAccount = (userId: string) =>
   accounts(userId).create({ connectorId: "manual", label: "M", creds: "{}" });
 
-describe("coverage (sqlite_master)", () => {
+describe("coverage (catalog)", () => {
   // Tables with triggers and which events. Editing this table redefines "what counts as a user-visible write"; check it in review.
   const COVERED: Record<string, string[]> = {
     accounts: ["insert", "update", "delete"],
@@ -82,27 +79,29 @@ describe("coverage (sqlite_master)", () => {
   const OWNER_COLUMNS = ["user_id", "account_id", "portfolio_id", "snapshot_id", "tag_id"];
 
   it("the triggers are exactly the COVERED set", async () => {
-    const { results } = await env.DB.prepare(
-      "SELECT name, tbl_name FROM sqlite_master WHERE type = 'trigger' ORDER BY name",
-    ).all<{ name: string; tbl_name: string }>();
+    // One row per trigger event; foreign keys are internal triggers and don't show here.
+    const live = await rows<{ trigger_name: string; table: string; event: string }>(
+      sql`select trigger_name, event_object_table as "table", lower(event_manipulation) as event
+          from information_schema.triggers where trigger_schema = 'public'`,
+    );
     const expected = Object.entries(COVERED)
       .flatMap(([table, events]) => events.map((e) => `${table}_data_version_${e}`))
       .sort();
-    expect(results.map((r) => r.name)).toEqual(expected);
+    expect(live.map((r) => r.trigger_name).sort()).toEqual(expected);
+    // The name says what the trigger is attached to and fires on.
+    expect(live.filter((r) => r.trigger_name !== `${r.table}_data_version_${r.event}`)).toEqual([]);
   });
 
   it("every owner-bearing table has a decision: a trigger, or the exemption list", async () => {
-    // D1 disallows the table-valued function `pragma_table_info(...)`; ask `PRAGMA table_info` per table.
-    const { results: tables } = await env.DB.prepare(
-      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '\\_cf\\_%' ESCAPE '\\' AND name <> 'd1_migrations'",
-    ).all<{ name: string }>();
-    const owned: string[] = [];
-    for (const { name } of tables) {
-      const { results: cols } = await env.DB.prepare(`PRAGMA table_info(\`${name}\`)`).all<{
-        name: string;
-      }>();
-      if (cols.some((c) => OWNER_COLUMNS.includes(c.name))) owned.push(name);
-    }
+    const owned = (
+      await rows<{ table_name: string }>(
+        sql`select distinct table_name from information_schema.columns
+            where table_schema = 'public' and column_name in (${sql.join(
+              OWNER_COLUMNS.map((c) => sql`${c}`),
+              sql`, `,
+            )})`,
+      )
+    ).map((r) => r.table_name);
     expect(owned).toContain("accounts"); // the probe itself isn't broken
     expect(owned.filter((t) => !(t in COVERED) && !EXEMPT.has(t))).toEqual([]);
   });
@@ -193,7 +192,6 @@ describe("behaviour", () => {
       totalUsd: 1,
       balances: [{ amount: 1, usdValue: 1, kind: "spot", tokenId }],
     });
-    const db = getDb(env);
     await db.delete(user).where(eq(user.id, USER_A));
     expect(
       await db.select().from(userDataVersion).where(eq(userDataVersion.userId, USER_A)),

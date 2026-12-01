@@ -34,7 +34,8 @@ async function tagNameTaken(
       and(
         eq(tags.userId, userId),
         eq(tags.portfolioId, portfolioId),
-        sql`lower(${tags.name}) = lower(${name})`,
+        // Must match the index expression exactly, or a name passing here collides on insert.
+        sql`lower(${tags.name} collate "C") = lower(${name} collate "C")`,
       ),
     );
   return rows.some((r) => r.id !== exceptTagId);

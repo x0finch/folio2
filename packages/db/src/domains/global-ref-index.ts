@@ -1,6 +1,6 @@
 import type { TokenRef, TokenRefIndexRow } from "@folio/oracle-basic";
 import { formatTokenRef, parseTokenRef } from "@folio/oracle-ref";
-import { and, eq, inArray, max, sql } from "drizzle-orm";
+import { and, eq, inArray, max, or, sql } from "drizzle-orm";
 import { Effect, Option } from "effect";
 import { chunk, type DbClient } from "../client";
 import { globalTokenRefIndex } from "../schema";
@@ -9,10 +9,9 @@ import { globalTokenRefIndex } from "../schema";
 // Deliberately has no user_id: it holds only public upstream data and can be rebuilt from scratch.
 // Refreshed by a daily cron (~23k rows); sync only reads it.
 
-// D1's ~100 bind-parameter limit is per statement, so pack rows into multi-row INSERTs
-// (20 rows x 4 params) and statements into batches (50 per batch -> ~24 batches for the full table).
-const ROWS_PER_STATEMENT = 20;
-const STATEMENTS_PER_BATCH = 50;
+// 4 bind parameters per upserted row, 2 per deleted key, against Postgres' cap of 65,535 per
+// statement: the first refresh writes the whole table (~23k rows), so it must be cut.
+const ROWS_PER_STATEMENT = 1_000;
 
 // ~30k rows -> 6-7 keyset pages, each under 1 MB.
 const PAGE_ROWS = 5000;
@@ -63,18 +62,18 @@ export function diffRefIndexPage(
 }
 
 export const makeGlobalRefIndexStore = (client: DbClient["Service"]) => {
-  // Multi-row upsert, chunked two levels (rows per statement, statements per batch).
-  const writeRefRows = (
+  // One transaction for the whole diff: a refresh that fails midway leaves the previous index, not
+  // a mix of two upstream snapshots.
+  const applyDiff = (
     toWrite: readonly RefIndexRow[],
+    toDelete: readonly RefKey[],
     updatedAt: number,
-  ): Effect.Effect<void> => {
-    const statementRows = chunk(toWrite, ROWS_PER_STATEMENT).filter((p) => p.length > 0);
-    return Effect.forEach(
-      chunk(statementRows, STATEMENTS_PER_BATCH),
-      (batch) =>
-        client.batch((db) =>
-          batch.map((part) =>
-            db
+  ): Effect.Effect<void> =>
+    toWrite.length === 0 && toDelete.length === 0
+      ? Effect.void
+      : client.transaction(async (tx) => {
+          for (const part of chunk(toWrite, ROWS_PER_STATEMENT)) {
+            await tx
               .insert(globalTokenRefIndex)
               .values(part.map((r) => ({ ...r, updatedAt })))
               .onConflictDoUpdate({
@@ -83,31 +82,23 @@ export const makeGlobalRefIndexStore = (client: DbClient["Service"]) => {
                   upstreamLocalName: sql`excluded.upstream_local_name`,
                   updatedAt: sql`excluded.updated_at`,
                 },
-              }),
-          ),
-        ),
-      { discard: true },
-    );
-  };
-
-  const deleteRefRows = (keys: readonly RefKey[]): Effect.Effect<void> =>
-    Effect.forEach(
-      chunk(keys, STATEMENTS_PER_BATCH),
-      (batch) =>
-        client.batch((db) =>
-          batch.map((k) =>
-            db
+              });
+          }
+          for (const part of chunk(toDelete, ROWS_PER_STATEMENT)) {
+            await tx
               .delete(globalTokenRefIndex)
               .where(
-                and(
-                  eq(globalTokenRefIndex.chainRef, k.chainRef),
-                  eq(globalTokenRefIndex.upstream, k.upstream),
+                or(
+                  ...part.map((k) =>
+                    and(
+                      eq(globalTokenRefIndex.chainRef, k.chainRef),
+                      eq(globalTokenRefIndex.upstream, k.upstream),
+                    ),
+                  ),
                 ),
-              ),
-          ),
-        ),
-      { discard: true },
-    );
+              );
+          }
+        });
 
   return {
     // Values are full upstream refs (`coingecko/issued:bitcoin`), ready to use. Misses are absent.
@@ -127,7 +118,6 @@ export const makeGlobalRefIndexStore = (client: DbClient["Service"]) => {
         }
         if (canonical.size === 0) return out;
 
-        // Chunked for the bind-parameter limit: a few statements per sync, not one per ref.
         const parts = chunk([...canonical.keys()]).filter((p) => p.length > 0);
         const batches = yield* Effect.forEach(parts, (part) =>
           client.query((db) =>
@@ -217,9 +207,7 @@ export const makeGlobalRefIndexStore = (client: DbClient["Service"]) => {
         }
 
         // Leftovers in `expected` are new; updates and inserts share one upsert.
-        const writes = [...updates, ...expected.values()];
-        yield* writeRefRows(writes, updatedAt);
-        yield* deleteRefRows(deletes);
+        yield* applyDiff([...updates, ...expected.values()], deletes, updatedAt);
 
         return { updated: updates.length, inserted: expected.size, deleted: deletes.length };
       }),

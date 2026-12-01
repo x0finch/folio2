@@ -1,23 +1,14 @@
-import { env } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { handleGetProviderKeyStatus } from "@/lib/server/settings/provider-keys";
 
 describe("settings/provider-keys", () => {
-  // This handler needs no services (it only reads two env flags), so it's called directly. It reads
-  // `cloudflare:workers` env, the same object as `cloudflare:test`'s `env` in the workers pool.
+  // This handler needs no services (it only reads two env flags), so it's called directly.
 
   const withKeys = (patch: Record<string, string | undefined>) => {
-    const target = env as unknown as Record<string, string | undefined>;
-    for (const [k, v] of Object.entries(patch)) {
-      if (v === undefined) vi.stubEnv(k, ""); // placeholder; the next line is what takes effect
-      target[k] = v;
-    }
+    for (const [k, v] of Object.entries(patch)) vi.stubEnv(k, v);
   };
 
   afterEach(() => {
-    const target = env as unknown as Record<string, string | undefined>;
-    target.ZERION_API_KEY = undefined;
-    target.COINSTATS_API_KEY = undefined;
     vi.unstubAllEnvs();
   });
 

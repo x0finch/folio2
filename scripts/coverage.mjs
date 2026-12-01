@@ -1,16 +1,15 @@
 // Repo-wide line coverage: one command, one number.
 //
-//   pnpm coverage            # run the three passes, merge, print the table (HTML in coverage/index.html)
+//   pnpm coverage            # run both passes, merge, print the table (HTML in coverage/index.html)
 //   pnpm coverage --no-run   # only merge the coverage-final.json files left by the last run
 //   pnpm coverage --min 80   # exit non-zero when repo-wide line coverage is below 80% (CI)
 //
-// Three passes then a merge, since apps/web has its own config (`@/` alias, per-extension environments) that the root projects can't absorb:
-//   1) packages (root `test.projects`, including packages/db's workers pool)
-//   2) apps/web unit tests (logic + dom projects)
-//   3) apps/web server tests (workers pool, tests/server/**)
+// Two passes then a merge, since apps/web has its own config (`@/` alias, per-extension environments) that the root projects can't absorb:
+//   1) packages (root `test.projects`)
+//   2) apps/web (logic, server and dom projects)
 // Each pass emits raw istanbul data merged per file; hits for a file covered by two passes add up.
 //
-// istanbul, not v8: workers pools run in workerd with no `node:inspector`, and istanbul counts never-loaded files in the denominator (v8 drops them and inflates the number).
+// istanbul, not v8: istanbul counts never-loaded files in the denominator (v8 drops them and inflates the number).
 
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, rmSync } from "node:fs";
@@ -40,12 +39,6 @@ const EXCLUDE = [
 const RUNS = [
   { name: "packages", cwd: ROOT, args: [], include: "packages/**/src/**" },
   { name: "web", cwd: WEB, args: [], include: "src/**" },
-  {
-    name: "web-server",
-    cwd: WEB,
-    args: ["--config", "vitest.workers.config.ts"],
-    include: "src/**",
-  },
 ];
 
 // apps/web paths resolve against its own root; root-style exclusions are harmless there and the wildcard ones hold for both.

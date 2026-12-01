@@ -30,8 +30,7 @@
   "pnpm": {
     "onlyBuiltDependencies": [
       "esbuild",
-      "lightningcss",
-      "workerd"
+      "lightningcss"
     ]
   }
 }

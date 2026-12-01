@@ -1,7 +1,7 @@
-import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { deriveAmount } from "@/lib/core/manual";
 import { NAMER } from "@/lib/server/oracle";
+import { freshUser } from "./_kit/user";
 import { dbFor } from "./db-effect";
 import {
   addManualActivities,
@@ -13,7 +13,7 @@ import {
 } from "./manual-fns";
 import { ticketOf } from "./ticket";
 
-// Server write-path integration: holding CRUD + batch activities (atomic) + delete/edit activities, all persisted. Real D1 (Miniflare);
+// Server write-path integration: holding CRUD + batch activities (atomic) + delete/edit activities, all persisted. A real database;
 // storage not isolated per test, so beforeEach resets. Assertions read holding definitions + ledger fold (compute-on-read).
 const USER = "user-manual-t3";
 // seedAccount's opening set has occurredAt = Date.now(); later activities must come after it or the set resets the baseline.
@@ -21,13 +21,7 @@ const USER = "user-manual-t3";
 const LATER = 4_000_000_000_000;
 
 async function resetUser(): Promise<void> {
-  await env.DB.prepare("DELETE FROM user WHERE id = ?").bind(USER).run();
-  const now = Date.now();
-  await env.DB.prepare(
-    "INSERT INTO user (id, name, email, email_verified, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-  )
-    .bind(USER, USER, `${USER}@example.com`, 0, now, now)
-    .run();
+  await freshUser(USER);
 }
 
 beforeEach(resetUser);
@@ -181,13 +175,7 @@ describe("addManualActivities", () => {
 describe("authorization defense (cross-user / cross-account)", () => {
   const OTHER = "user-manual-t3-other";
   async function ensureOther(): Promise<void> {
-    await env.DB.prepare("DELETE FROM user WHERE id = ?").bind(OTHER).run();
-    const now = Date.now();
-    await env.DB.prepare(
-      "INSERT INTO user (id, name, email, email_verified, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-    )
-      .bind(OTHER, OTHER, `${OTHER}@example.com`, 0, now, now)
-      .run();
+    await freshUser(OTHER);
   }
 
   it("cross-user edit of a holding -> throws (token ownership check)", async () => {

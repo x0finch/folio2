@@ -45,16 +45,16 @@ export const makeGlobalAccountStore = (client: DbClient["Service"]) => {
 
 export const makeAccountStore = (client: DbClient["Service"], userId: string) => {
   return {
-    // Invariant: every account has exactly one membership row. Insert both in one batch so the
-    // account never drops out of the portfolio view.
+    // Invariant: every account has exactly one membership row. Insert both in one transaction so
+    // the account never drops out of the portfolio view.
     create: (input: CreateAccountInput): Effect.Effect<AccountSafe> =>
       Effect.gen(function* () {
         const pf = yield* ensureDefault(client, userId);
         const id = crypto.randomUUID();
         const createdAt = Date.now();
         const platform = input.platform ?? null;
-        yield* client.batch((db) => [
-          db.insert(accounts).values({
+        yield* client.transaction(async (tx) => {
+          await tx.insert(accounts).values({
             id,
             userId,
             connectorId: input.connectorId,
@@ -62,9 +62,9 @@ export const makeAccountStore = (client: DbClient["Service"], userId: string) =>
             label: input.label,
             creds: input.creds,
             createdAt,
-          }),
-          db.insert(portfolioAccounts).values({ portfolioId: pf.id, accountId: id }),
-        ]);
+          });
+          await tx.insert(portfolioAccounts).values({ portfolioId: pf.id, accountId: id });
+        });
         return {
           id,
           userId,
@@ -82,7 +82,7 @@ export const makeAccountStore = (client: DbClient["Service"], userId: string) =>
       ),
 
     // portfolioId is null without a membership row (readers fall back to the default portfolio).
-    // One joined query rather than two: every D1 round trip costs fixed Worker CPU.
+    // One joined query rather than two round trips.
     listWithPortfolio: (): Effect.Effect<AccountWithPortfolio[]> =>
       client.query((db) =>
         db

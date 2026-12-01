@@ -22,7 +22,7 @@ import {
 // is overridable in production (provider creds), so pointing it at a local fake server gives an offline, always-succeeding upstream with
 // controllable speed, via a mechanism production also runs, with no test branch in production code.
 // The core promise: running and watching are separate, so closing the tab doesn't stop the sync. Even the watching half is polling of the round
-// record, not a stream, so after the page closes what remains is a background job tied to no connection (one job per account, run by the runner Durable Object's alarm; Miniflare simulates it locally).
+// record, not a stream, so after the page closes what remains is a background job tied to no connection (one job per account, run by the server's job worker).
 
 /** A snapshot with a balance whose quantity is exactly amount. Asserts balance quantity, not totalUsd: quantity comes straight from the provider, without revaluation. */
 const holds = (amount: number) => (s: { balances: { amount: number }[] }) =>
@@ -90,9 +90,8 @@ test.describe("sync round", () => {
 
   // This case is the reason for the whole file: if it fails, the core promise (running and watching are separate) is false.
   // It pins "when the connection is gone the round is unaffected": `POST /api/sync` already returned, and each account is a background job run by the runner
-  // with results written to the DB, not pushed to a connection. It runs a real disconnect + real persistence (Miniflare's real Durable Object + alarm), which
-  // unit tests can't. It guards against design regressions (going pull-based / tying the run to a connection or request). Local and production differ: Miniflare's
-  // DO has different CPU limits, so green doesn't mean production is fine.
+  // with results written to the DB, not pushed to a connection. It runs a real disconnect + real persistence (the built server's own worker and database), which
+  // unit tests can't. It guards against design regressions (going pull-based / tying the run to a connection or request).
   test("close the tab mid-sync -> the server still finishes the round", async ({
     page,
     context,

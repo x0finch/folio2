@@ -1,4 +1,3 @@
-import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { CreateAccountInput, handleCreateAccount } from "@/lib/server/accounts/create";
 import { handleListAccounts } from "@/lib/server/accounts/list";
@@ -62,7 +61,7 @@ describe("accounts/create", () => {
       expect(raw).not.toContain("secret-绝不可见");
 
       const specs = registry.specs.binance ?? [];
-      const opened = await openCreds(specs, JSON.parse(raw), env.SECRETS_KEY as string);
+      const opened = await openCreds(specs, JSON.parse(raw), process.env.SECRETS_KEY as string);
       expect(opened.secret).toBe("secret-绝不可见");
     });
 

@@ -1,12 +1,13 @@
-import { env } from "cloudflare:test";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { consumeMessage, type JobMessage } from "@/lib/server/jobs/consume";
 import { handleGetCurrencyPreference } from "@/lib/server/preferences/currency";
 import { displayRate as rateOf } from "@/lib/server/preferences/fx";
 import { runEffect } from "@/lib/server/runtime";
+import { sql } from "./_kit/database";
+import { freshUser } from "./_kit/user";
 
-// App-level wiring of display-currency rates against real D1 (Miniflare): the risk is the per-user cache
+// App-level wiring of display-currency rates against a real database: the risk is the per-user cache
 // really being written and read back, which an in-memory fake can't show. Runs via `runEffect`, the server fn entry.
 // The upstream is always stubbed, recording calls so assertions can count outbound requests.
 
@@ -34,17 +35,12 @@ const USER = "user-fx";
 const OTHER = "user-fx-other";
 
 async function insertUser(id: string): Promise<void> {
-  const now = Date.now();
-  await env.DB.prepare(
-    "INSERT INTO user (id, name, email, email_verified, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-  )
-    .bind(id, id, `${id}@example.com`, 0, now, now)
-    .run();
+  await freshUser(id);
 }
 
 async function resetUser(): Promise<void> {
   for (const id of [USER, OTHER]) {
-    await env.DB.prepare("DELETE FROM user WHERE id = ?").bind(id).run(); // cascade → user_cache
+    await sql('DELETE FROM "user" WHERE id = ?', id); // cascade → user_cache
   }
   await insertUser(USER);
 }
@@ -100,9 +96,11 @@ describe("after warming (rates are refreshed only by the queue's fx job)", () =>
 
   it("really persisted in this user's cache (not only in memory)", async () => {
     await warmFx(USER);
-    const row = await env.DB.prepare("SELECT v FROM user_cache WHERE user_id = ? AND k = ?")
-      .bind(USER, "fx:EUR")
-      .first<{ v: string }>();
+    const [row] = await sql<{ v: string }>(
+      "SELECT v FROM user_cache WHERE user_id = ? AND k = ?",
+      USER,
+      "fx:EUR",
+    );
     expect(Number(row?.v)).toBeCloseTo(100000 / 92000, 6);
   });
 
@@ -152,9 +150,7 @@ describe("soft expiry", () => {
   it("expired cache still returns the stale value without going outbound -- an old rate beats none", async () => {
     await warmFx(USER);
     // Push the expiry stamp into the past.
-    await env.DB.prepare("UPDATE user_cache SET expires_at = 1 WHERE user_id = ? AND k = ?")
-      .bind(USER, "fx:EUR")
-      .run();
+    await sql("UPDATE user_cache SET expires_at = 1 WHERE user_id = ? AND k = ?", USER, "fx:EUR");
     outbound = [];
 
     expect(await displayRate(USER, "EUR")).toBeCloseTo(100000 / 92000, 6);
@@ -162,7 +158,7 @@ describe("soft expiry", () => {
   });
 });
 
-// `getCurrencyPreference`: the code arrives as a parameter from the browser; this is "validate code -> ask rate -> shape" on real D1.
+// `getCurrencyPreference`: the code arrives as a parameter from the browser; this is "validate code -> ask rate -> shape" on a real database.
 describe("getCurrencyPreference", () => {
   const preferenceOf = (userId: string, code: string) =>
     runEffect(handleGetCurrencyPreference)({ data: { code }, context: { userId } });

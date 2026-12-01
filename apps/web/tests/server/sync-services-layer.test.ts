@@ -1,4 +1,3 @@
-import { env } from "cloudflare:test";
 import type { Balance } from "@folio/connectors-basic";
 import { Database } from "@folio/db";
 import { Account, BalanceSource, AccountStore as SyncAccountStore } from "@folio/sync";
@@ -7,12 +6,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppError } from "@/lib/server/errors";
 import { runForUser, type UserServices } from "@/lib/server/runtime";
 import { makeSyncServicesLayer } from "@/lib/server/sync/deps";
+import { freshUser } from "./_kit/user";
 import { dbFor } from "./db-effect";
 
 // App-side wiring of `@folio/sync`'s four capabilities (`makeSyncServicesLayer()`). Other cases test orchestration with
 // "fetch balances" as background; this layer's own jobs are the four Tags' wiring, the shared seed collector, lazy valuation-mode
-// reads and translating db defects into `SyncDepError` (without which one user's D1 hiccup silently takes down the whole cron round).
-// Real D1 (Miniflare) and the real reference layer; only "fetch balances", the one step that goes outbound, is faked.
+// reads and translating db defects into `SyncDepError` (without which one user's database hiccup silently takes down the whole cron round).
+// A real database and the real reference layer; only "fetch balances", the one step that goes outbound, is faked.
 
 const USER = "user-sync-services-layer";
 
@@ -23,13 +23,7 @@ const run = <A, E extends AppError, R extends UserServices>(
 ): Promise<A> => runForUser(userId, effect);
 
 async function resetUser(): Promise<void> {
-  await env.DB.prepare("DELETE FROM user WHERE id = ?").bind(USER).run();
-  const now = Date.now();
-  await env.DB.prepare(
-    "INSERT INTO user (id, name, email, email_verified, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-  )
-    .bind(USER, USER, `${USER}@example.com`, 0, now, now)
-    .run();
+  await freshUser(USER);
 }
 
 beforeEach(async () => {
@@ -117,15 +111,15 @@ describe("makeSyncServicesLayer() wiring", () => {
     expect(rows[0].totalUsd).toBe(80);
   });
 
-  // db failures must be typed `SyncDepError`, not defects: the db store's error channel is `never` (D1 down = defect), while
+  // db failures must be typed `SyncDepError`, not defects: the db store's error channel is `never` (database down = defect), while
   // orchestration isolation relies on typed failures (`bestEffort` and the `catchAll` at the end of `syncAccount` catch only that);
-  // without this translation one user's D1 hiccup would take down the whole cron round as a defect.
+  // without this translation one user's database hiccup would take down the whole cron round as a defect.
   it("db down -> typed failure, not a defect (only then can cron isolate it)", async () => {
     const exit = await run(
       USER,
       Effect.flatMap(SyncAccountStore, (s) => s.list()).pipe(
         Effect.provide(makeSyncServicesLayer()),
-        // Inject a db aggregate that dies (real D1 can't be made to fail); only `accounts.list` is reached, other fields needn't be built.
+        // Inject a db aggregate that dies (a real database can't be made to fail); only `accounts.list` is reached, other fields needn't be built.
         Effect.provide(
           Layer.succeed(Database, {
             accounts: { list: () => Effect.die(new Error("d1 down")) },

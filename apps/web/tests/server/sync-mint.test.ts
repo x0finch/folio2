@@ -1,13 +1,14 @@
-import { env } from "cloudflare:test";
 import type { Balance } from "@folio/connectors-basic";
 import { UpstreamUnavailableError } from "@folio/upstream-basic";
 import { Option } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { sql } from "./_kit/database";
+import { freshUser } from "./_kit/user";
 import { dbFor, globalDb, oracleDbFor } from "./db-effect";
 import { refreshCatalogueFor, syncOne, syncRound } from "./sync-fns";
 
 // End to end for the mint write path: provider balances in -> persisted -> snapshot rows carry the right token_id.
-// Real D1, not an in-memory fake: the risk is real table constraints (`token_refs` primary key, upsert-then-read under concurrency).
+// A real database, not an in-memory fake: the risk is real table constraints (`token_refs` primary key, upsert-then-read under concurrency).
 // The upstream is stubbed to throw: mint never touches the network.
 
 const USER = "user-sync-mint";
@@ -17,14 +18,8 @@ const USDC_ARB = "evm:42161/contract:0xaf88d065e77c8cc2239327c5edb3a432268e5831"
 const USDC_SOL = "solana/contract:EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 
 async function resetUser(): Promise<void> {
-  await env.DB.prepare("DELETE FROM user WHERE id = ?").bind(USER).run();
-  await env.DB.prepare("DELETE FROM global_token_ref_index").run();
-  const now = Date.now();
-  await env.DB.prepare(
-    "INSERT INTO user (id, name, email, email_verified, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-  )
-    .bind(USER, USER, `${USER}@example.com`, 0, now, now)
-    .run();
+  await sql("DELETE FROM global_token_ref_index");
+  await freshUser(USER);
 }
 
 // Counts outbound calls as well as throwing: SWR swallows a throw as "upstream has none", so a throw alone wouldn't fail a case.
@@ -104,11 +99,10 @@ async function syncWith(balances: Balance[], accountId: string): Promise<string>
 
 async function balancesOf(snapshotId: string) {
   // symbol / token_ref no longer live on snapshots: identity is only token_id; the upstream naming is looked up via store.getById().ref.
-  const { results } = await env.DB.prepare(
-    "SELECT token_id as tokenId FROM snapshot_balances WHERE snapshot_id = ?",
-  )
-    .bind(snapshotId)
-    .all<{ tokenId: string | null }>();
+  const results = await sql<{ tokenId: string | null }>(
+    'SELECT token_id AS "tokenId" FROM snapshot_balances WHERE snapshot_id = ?',
+    snapshotId,
+  );
   return results;
 }
 
@@ -166,7 +160,7 @@ describe("snapshot rows carry token_id after persisting", () => {
 
   // A `coingecko/<id>` ref is already the upstream's own naming (the user picked a coin manually), so it is the anchor.
   // Without the short-circuit the same ref ends up twice in one batch and the real table's `token_refs` primary key clashes,
-  // failing the whole account's snapshot write; an in-memory Map fake swallows that, so this must run on real D1.
+  // failing the whole account's snapshot write; an in-memory Map fake swallows that, so this must run on a real database.
   it("upstream-named ref (coin picked manually) -> is its own anchor, yields one ref row", async () => {
     const accountId = await makeAccount();
     const snapshotId = await syncWith([bal("coingecko/issued:usd-coin", "USDC")], accountId);
@@ -177,11 +171,11 @@ describe("snapshot rows carry token_id after persisting", () => {
     const info = await tokenInfo(rows[0].tokenId as string);
     expect(info?.ref).toBe("coingecko/issued:usd-coin");
     // Only one ref row: dedupe worked (else the primary key would clash).
-    const { results } = await env.DB.prepare(
-      "SELECT count(*) as n FROM token_refs WHERE user_id = ? AND token_id = ?",
-    )
-      .bind(USER, rows[0].tokenId)
-      .all<{ n: number }>();
+    const results = await sql<{ n: number }>(
+      "SELECT count(*)::int as n FROM token_refs WHERE user_id = ? AND token_id = ?",
+      USER,
+      rows[0].tokenId,
+    );
     expect(results[0].n).toBe(1);
   });
 
@@ -210,11 +204,11 @@ describe("snapshot rows carry token_id after persisting", () => {
 
     const rows = await balancesOf(snapshotId);
     expect(new Set(rows.map((r) => r.tokenId)).size).toBe(1); // all land on one Token
-    const { results } = await env.DB.prepare(
-      "SELECT count(*) as n FROM token_refs WHERE user_id = ? AND token_id = ?",
-    )
-      .bind(USER, rows[0].tokenId)
-      .all<{ n: number }>();
+    const results = await sql<{ n: number }>(
+      "SELECT count(*)::int as n FROM token_refs WHERE user_id = ? AND token_id = ?",
+      USER,
+      rows[0].tokenId,
+    );
     expect(results[0].n).toBe(6); // one row per source
   });
 });
@@ -272,9 +266,10 @@ describe("per-account independent persistence still holds", () => {
 
     const [r1, r2] = [await balancesOf(s1), await balancesOf(s2)];
     expect(r1[0].tokenId).toBe(r2[0].tokenId);
-    const { results } = await env.DB.prepare("SELECT count(*) as n FROM tokens WHERE user_id = ?")
-      .bind(USER)
-      .all<{ n: number }>();
+    const results = await sql<{ n: number }>(
+      "SELECT count(*)::int as n FROM tokens WHERE user_id = ?",
+      USER,
+    );
     expect(results[0].n).toBe(1);
   });
 });
@@ -367,8 +362,7 @@ describe("post-sync warming refreshes the catalogue", () => {
   });
 });
 
-describe("multi-row batches stay within D1's parameter limit", () => {
-  // snapshot_balances now has 12 columns -> 8 rows per batch. Seeded with 25 rows across 4 batches.
+describe("multi-row snapshots persist whole", () => {
   it("25 rows persisted at once, all with token_id", async () => {
     const accountId = await makeAccount();
     const balances = Array.from({ length: 25 }, (_, i) =>

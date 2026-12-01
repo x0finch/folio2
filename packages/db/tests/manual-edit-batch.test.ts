@@ -1,10 +1,8 @@
-import { env } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
-import { getDb } from "../src/connect";
 import { tokens as tokensTable } from "../src/schema";
 import { user } from "../src/schema/auth";
-import { forDomain, forOracle } from "./effect";
+import { db, forDomain, forOracle } from "./harness";
 
 // Manual ledger editing and batch commit (`activityOwner` / `updateActivity` / `commitBatch`): edits overwrite only given fields; others' activity reads as NotFound and stays untouched; a batch lands whole in commit order, and one foreign token aborts the whole batch. Real D1 via the production ticket path (`./effect`).
 
@@ -16,7 +14,6 @@ const USER_A = "user-manual-edit-a";
 const USER_B = "user-manual-edit-b";
 
 async function resetUser(userId: string): Promise<void> {
-  const db = getDb(env);
   await db.delete(user).where(eq(user.id, userId));
   await db.insert(user).values({
     id: userId,
@@ -147,7 +144,7 @@ describe("commitBatch", () => {
       [eth, "add", 2, 3000, 1, "m"],
       [acc.tokenId, "add", 4, null, null, null],
     ]);
-    const [tok] = await getDb(env)
+    const [tok] = await db
       .select({ symbol: tokensTable.symbol })
       .from(tokensTable)
       .where(eq(tokensTable.id, acc.tokenId));
@@ -170,7 +167,7 @@ describe("commitBatch", () => {
     ).rejects.toThrow(`token not owned: ${theirs}`);
 
     expect(await manualOf(USER_A).listActivityByAccount(acc.id)).toEqual([]);
-    const [tok] = await getDb(env)
+    const [tok] = await db
       .select({ symbol: tokensTable.symbol })
       .from(tokensTable)
       .where(eq(tokensTable.id, acc.tokenId));

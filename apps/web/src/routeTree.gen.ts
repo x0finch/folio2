@@ -13,6 +13,7 @@ import { Route as LoginRouteImport } from './routes/login'
 import { Route as AuthedRouteImport } from './routes/_authed'
 import { Route as ApiSyncRouteImport } from './routes/api/sync'
 import { Route as ApiImportRouteImport } from './routes/api/import'
+import { Route as ApiHealthRouteImport } from './routes/api/health'
 import { Route as ApiExportRouteImport } from './routes/api/export'
 import { Route as AuthedChar123PageChar125RouteImport } from './routes/_authed/{-$page}'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
@@ -37,6 +38,11 @@ const ApiSyncRoute = ApiSyncRouteImport.update({
 const ApiImportRoute = ApiImportRouteImport.update({
   id: '/api/import',
   path: '/api/import',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiHealthRoute = ApiHealthRouteImport.update({
+  id: '/api/health',
+  path: '/api/health',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiExportRoute = ApiExportRouteImport.update({
@@ -76,6 +82,7 @@ export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
   '/{-$page}': typeof AuthedChar123PageChar125Route
   '/api/export': typeof ApiExportRoute
+  '/api/health': typeof ApiHealthRoute
   '/api/import': typeof ApiImportRoute
   '/api/sync': typeof ApiSyncRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
@@ -88,6 +95,7 @@ export interface FileRoutesByTo {
   '/login': typeof LoginRoute
   '/{-$page}': typeof AuthedChar123PageChar125Route
   '/api/export': typeof ApiExportRoute
+  '/api/health': typeof ApiHealthRoute
   '/api/import': typeof ApiImportRoute
   '/api/sync': typeof ApiSyncRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
@@ -101,6 +109,7 @@ export interface FileRoutesById {
   '/login': typeof LoginRoute
   '/_authed/{-$page}': typeof AuthedChar123PageChar125Route
   '/api/export': typeof ApiExportRoute
+  '/api/health': typeof ApiHealthRoute
   '/api/import': typeof ApiImportRoute
   '/api/sync': typeof ApiSyncRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
@@ -115,6 +124,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/{-$page}'
     | '/api/export'
+    | '/api/health'
     | '/api/import'
     | '/api/sync'
     | '/api/auth/$'
@@ -127,6 +137,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/{-$page}'
     | '/api/export'
+    | '/api/health'
     | '/api/import'
     | '/api/sync'
     | '/api/auth/$'
@@ -139,6 +150,7 @@ export interface FileRouteTypes {
     | '/login'
     | '/_authed/{-$page}'
     | '/api/export'
+    | '/api/health'
     | '/api/import'
     | '/api/sync'
     | '/api/auth/$'
@@ -151,6 +163,7 @@ export interface RootRouteChildren {
   AuthedRoute: typeof AuthedRouteWithChildren
   LoginRoute: typeof LoginRoute
   ApiExportRoute: typeof ApiExportRoute
+  ApiHealthRoute: typeof ApiHealthRoute
   ApiImportRoute: typeof ApiImportRoute
   ApiSyncRoute: typeof ApiSyncRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
@@ -187,6 +200,13 @@ declare module '@tanstack/react-router' {
       path: '/api/import'
       fullPath: '/api/import'
       preLoaderRoute: typeof ApiImportRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/health': {
+      id: '/api/health'
+      path: '/api/health'
+      fullPath: '/api/health'
+      preLoaderRoute: typeof ApiHealthRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/export': {
@@ -249,6 +269,7 @@ const rootRouteChildren: RootRouteChildren = {
   AuthedRoute: AuthedRouteWithChildren,
   LoginRoute: LoginRoute,
   ApiExportRoute: ApiExportRoute,
+  ApiHealthRoute: ApiHealthRoute,
   ApiImportRoute: ApiImportRoute,
   ApiSyncRoute: ApiSyncRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,

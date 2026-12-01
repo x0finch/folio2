@@ -9,6 +9,7 @@ import {
 } from "effect/http";
 import { HttpFailure, type HttpFailureKind, SigningFailure } from "./errors";
 import { disableBuiltInTracing } from "./http-client";
+import { guardedDispatcher, isPrivateAddressRefusal } from "./outbound-guard";
 import type { RateLimit } from "./ratelimit";
 import { classifyFailure } from "./upstream-error";
 
@@ -64,6 +65,9 @@ export interface HttpConfig {
   readonly refuseRedirects?: boolean;
   // A body over this many bytes is `refused`; it is counted while read, never buffered whole first.
   readonly maxBodyBytes?: number;
+  // The host is user-chosen: connections to private addresses are `refused`, except to the
+  // comma-separated `allowHosts` (see `outbound-guard.ts`).
+  readonly guardAddresses?: { readonly allowHosts?: string };
 }
 
 const mergeHeaders = (
@@ -88,7 +92,10 @@ const transportFailure =
   (error: HttpClientError.HttpClientError): HttpFailure =>
     error.reason._tag === "DecodeError"
       ? new HttpFailure({ kind: "parse", where, cause: summarize(error) })
-      : new HttpFailure({ kind: "network", where, cause: summarize(error) });
+      : // Not a transport fault: retrying a destination the guard refuses can only be refused again.
+        isPrivateAddressRefusal(error.reason.cause)
+        ? new HttpFailure({ kind: "refused", where, cause: "private address" })
+        : new HttpFailure({ kind: "network", where, cause: summarize(error) });
 
 // Loggable summary of an outbound failure; never pass the library's error object through.
 // A request-side reason keeps the inner message (at most a hostname, and it says why). A
@@ -130,7 +137,7 @@ const leavesOf = (
 };
 
 const isRedirect = (status: number): boolean =>
-  // `redirect: "manual"` yields 0 (an opaque redirect) in browsers and the 3xx itself on workerd.
+  // `redirect: "manual"` yields 0 (an opaque redirect) in browsers and the 3xx itself on Node.
   status === 0 || (status >= 300 && status < 400);
 
 const oversized = (where: string, max: number) =>
@@ -233,8 +240,14 @@ export function makeRequester(config: HttpConfig): Requester {
       );
 
       const sent = client.execute(request).pipe(Effect.mapError(transportFailure(where)));
-      const res = yield* config.refuseRedirects
-        ? Effect.provideService(sent, FetchHttpClient.RequestInit, { redirect: "manual" })
+      const init = {
+        ...(config.refuseRedirects ? { redirect: "manual" as const } : {}),
+        ...(config.guardAddresses
+          ? { dispatcher: guardedDispatcher(config.guardAddresses.allowHosts) }
+          : {}),
+      };
+      const res = yield* Object.keys(init).length > 0
+        ? Effect.provideService(sent, FetchHttpClient.RequestInit, init as RequestInit)
         : sent;
 
       if (config.refuseRedirects && isRedirect(res.status)) {

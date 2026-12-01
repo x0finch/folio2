@@ -9,7 +9,7 @@ import { syncRoundView } from "@/lib/server/sync/status";
 const log = getLogger(["folio", "web", "sync"]);
 
 // Opens the round and enqueues one job per account, then returns; progress is polled. No upstream
-// calls and no waitUntil here: waitUntil work counts against this request's 10ms CPU budget.
+// calls here: the worker makes them, one account at a time, with its own retries.
 // Opening is idempotent, so a repeated POST returns the running round instead of a second one.
 //
 // Malformed bodies fall back to defaults rather than 400: it's a button/page-entry action.

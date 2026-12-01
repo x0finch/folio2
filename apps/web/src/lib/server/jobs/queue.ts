@@ -2,7 +2,7 @@ import { Context, Effect, Option } from "effect";
 import { runnerQueue } from "@/lib/server/platform/job-queue";
 import type { Job } from "./message";
 
-// Jobs go to the job runner; to the caller it behaves like a queue.
+// Jobs go to the `jobs` table; to the caller it behaves like a queue.
 
 /** `delaySeconds` see `AFTER_SYNC_DELAY_SECONDS`. */
 export interface Enqueued {
@@ -11,8 +11,8 @@ export interface Enqueued {
 }
 
 /**
- * Optional service: production falls back to the platform's runner; tests provide a fake that
- * collects messages, since the test Worker has no runner binding.
+ * Optional service: production falls back to the platform's ledger; tests provide a fake that
+ * collects messages, so nothing runs behind their back.
  */
 export class JobQueue extends Context.Service<
   JobQueue,
@@ -27,7 +27,7 @@ const port = Effect.map(
   Option.getOrElse(() => runnerQueue),
 );
 
-/** Empty batches don't touch the runner. */
+/** Empty batches don't touch the ledger. */
 export const enqueue = (batch: readonly Enqueued[]): Effect.Effect<void> =>
   batch.length === 0 ? Effect.void : Effect.flatMap(port, (queue) => queue.send(batch));
 

@@ -2,7 +2,7 @@ import { Result, Schema, type SchemaIssue } from "effect";
 import { DAILY_PRICES_IDS_PER_MESSAGE, PRICES_IDS_PER_MESSAGE } from "./constants";
 
 // Bodies carry only ids, never data: data is read at run time and may change while queued.
-// Every body is schema-decoded first: delivery spans deploys, so an old-shaped message can reach a
+// Every body is schema-decoded first: a job outlives a deploy, so an old-shaped message can reach a
 // new consumer. Undecodable → ack + log, never retried.
 
 /** Sync one account and record it in its round. */
@@ -17,7 +17,7 @@ export const SyncAccountJob = Schema.Struct({
 });
 export type SyncAccountJob = typeof SyncAccountJob.Type;
 
-// Reference jobs, one message each so each gets its own CPU / subrequest budget. All are per-user
+// Reference jobs, one message each so each fails and retries on its own. All are per-user
 // (they write `user_cache` or the user's snapshots) and idempotent: TTL-gated or overwrite writes.
 const userJob = <K extends string>(kind: K) =>
   Schema.Struct({ kind: Schema.Literal(kind), userId: Schema.NonEmptyString });
@@ -32,6 +32,9 @@ const CatalogueJob = userJob("catalogue");
 const DefiLogosJob = userJob("defi-logos");
 /** Prune display notes past retention. No upstream. */
 const PruneNotesJob = userJob("prune-notes");
+
+/** Rebuild the global on-chain-address index from the upstream's coin list. Owned by no user; a diff write, so idempotent. */
+const RefIndexJob = Schema.Struct({ kind: Schema.Literal("ref-index") });
 
 export type ReferenceJob =
   | typeof FxJob.Type
@@ -76,6 +79,7 @@ export const Job = Schema.Union([
   CatalogueJob,
   DefiLogosJob,
   PruneNotesJob,
+  RefIndexJob,
 ]);
 export type Job = typeof Job.Type;
 

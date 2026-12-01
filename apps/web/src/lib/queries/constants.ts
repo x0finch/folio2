@@ -73,7 +73,7 @@ export function pollWhilePending(
 }
 
 /**
- * Writes only bump a watermark and recompute in `waitUntil`, so the immediate refetch often returns
+ * Writes only bump a watermark and recompute after the response, so the immediate refetch often returns
  * pre-write data; without waiting, a freshly pinned tab can't be selected. Returns the last result
  * even if `ok` never holds.
  */

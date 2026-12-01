@@ -19,10 +19,7 @@ import { oracleServices } from "./oracle";
 import { databaseConnection } from "./platform/database";
 import { withSpanTree } from "./tracing";
 
-/**
- * Adds an info log with handler name and duration (TanStack paths are REDACTED in Workers logs).
- * `durationMs` is I/O wall-clock, not CPU: workerd freezes `performance.now()` during synchronous compute.
- */
+/** Adds an info log with handler name and wall-clock duration: the request path alone doesn't say which server fn ran. */
 const withServerFnTiming =
   <A, E extends AppError>(handler: string) =>
   (effect: Effect.Effect<A, E, UserServices>): Effect.Effect<A, E, UserServices> =>
@@ -46,15 +43,14 @@ const withServerFnTiming =
       );
     });
 
-/** Built once per isolate; holds nothing request- or user-specific (no fiber, timer or I/O handle). */
+/** Built once per process; holds nothing request- or user-specific (no fiber, timer or I/O handle). */
 type IsolateServices = Database | OracleServices | ConnectorRegistry | GlobalDatabase;
 
 /** The db-only half; cron and note pruning need nothing more. */
 type DbServices = Database | GlobalDatabase;
 
 /**
- * Lazy: nothing runs at module load (Workers startup CPU limit). Two contexts because building the
- * whole graph via Layer costs ~45 ms CPU on a cold isolate, mostly Layer machinery.
+ * Lazy: nothing runs at module load, so importing this file needs no configuration. Two contexts:
  *   - `dbContext`: hand-assembled db tickets + log forwarder; used by cron, note pruning and the edge.
  *   - `isolateContext`: adds the oracle and connector tickets on first need. `GlobalDatabase` exists
  *     twice (oracleServices brings its own, merge picks it); both are stateless, never compare by reference.
@@ -86,8 +82,8 @@ const isolateContext = (): Context.Context<IsolateServices> => {
  */
 const runWith =
   <R>(context: Context.Context<R>) =>
-  <A, E>(effect: Effect.Effect<A, E, R>): Promise<A> =>
-    Effect.runPromiseExitWith(context)(effect).then((exit) => {
+  <A, E>(effect: Effect.Effect<A, E, R>, signal?: AbortSignal): Promise<A> =>
+    Effect.runPromiseExitWith(context)(effect, { signal }).then((exit) => {
       if (Exit.isSuccess(exit)) return exit.value;
       throw withPrettyCause(Cause.squash(exit.cause), Cause.pretty(exit.cause));
     });
@@ -113,6 +109,13 @@ export const enqueueForUser = (
   build: (userId: string) => readonly Enqueued[],
 ): Effect.Effect<void, never, UserJobs> => Effect.flatMap(UserJobs, (jobs) => jobs.enqueue(build));
 
+// The connection is looked up when the effect runs: module-level effects (cron's user listing) are
+// built before the database is open.
+const withDatabase = <A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, Exclude<R, DbClient>> =>
+  Effect.suspend(() => provideDbClient(databaseConnection())(effect));
+
 /**
  * Gives the effect its user and exactly one `DbClient`: every op inside shares that handle.
  * This is the only place the app provides a user.
@@ -123,7 +126,7 @@ const asUser =
     effect.pipe(
       Effect.provideService(UserJobs, { enqueue: (build) => enqueue(build(userId)) }),
       provideCurrentUser(userId),
-      provideDbClient(databaseConnection()),
+      withDatabase,
     );
 
 // Annotations wrap outside `asUser` so logs from the injection step carry the userId.
@@ -144,7 +147,7 @@ export const forUser = <A, E extends AppError>(
   effect: Effect.Effect<A, E, UserServices>,
 ): Effect.Effect<A, Error> => Effect.provide(inRequest(userId, effect), isolateContext());
 
-/** `forUser` for db-only effects: skips building the oracle / connector half on a cold isolate. */
+/** `forUser` for db-only effects: needs neither the oracle nor the connector half. */
 export const forUserDb = <A, E extends AppError>(
   userId: string,
   effect: Effect.Effect<A, E, Database | DbRequest | UserJobs>,
@@ -185,10 +188,12 @@ export const runEffectJson =
 /** System-level work without a user (cron enumerating users); `R` has no `CurrentUser`. */
 export const withGlobalDb = <A, E>(
   effect: Effect.Effect<A, E, GlobalDatabase | DbClient>,
-): Effect.Effect<A, E> =>
-  Effect.provide(provideDbClient(databaseConnection())(effect), dbContext());
+): Effect.Effect<A, E> => Effect.suspend(() => Effect.provide(withDatabase(effect), dbContext()));
 
-/** Runs an already-assembled effect on `dbContext`; effects needing the oracle / connectors bring `isolateContext` via `forUser`. */
-export const runAtEdge = <A>(effect: Effect.Effect<A, Error>): Promise<A> =>
+/**
+ * Runs an already-assembled effect on `dbContext`; effects needing the oracle / connectors bring `isolateContext` via `forUser`.
+ * Aborting `signal` interrupts the run, which then rejects.
+ */
+export const runAtEdge = <A>(effect: Effect.Effect<A, Error>, signal?: AbortSignal): Promise<A> =>
   // Cron is one trip, so the span tree covers the whole run (debug only).
-  runWith(dbContext())(withSpanTree(effect));
+  runWith(dbContext())(withSpanTree(effect), signal);

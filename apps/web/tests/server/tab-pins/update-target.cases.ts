@@ -6,7 +6,7 @@ import { blockOutbound } from "../_kit/outbound";
 import { call, callExit, failureOf, readTabStrip } from "../_kit/run";
 import { freshUser, otherUser } from "../_kit/user";
 
-// Runs inside tab-pins/index.test.ts: each vitest file re-evaluates the whole import graph in workerd (~9s/file), so cases are merged per directory.
+// Runs inside tab-pins/index.test.ts: each vitest file gets its own database and import graph, so cases are merged per directory.
 describe("tab-pins/update-target", () => {
   const USER = "h-pins-update";
 

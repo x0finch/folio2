@@ -3,7 +3,14 @@ import { Effect, Schema } from "effect";
 import type { Call } from "../../runtime/define";
 import type { RequestOptions } from "../../runtime/http";
 import type { CustomAuth, CustomConfig } from "./config";
-import { ADDRESS_PLACEHOLDER, ID, MAX_PAGES, type OWN_ORIGIN, PAGE_PLACEHOLDER } from "./constants";
+import {
+  ADDRESS_PLACEHOLDER,
+  type ALLOW_PRIVATE_HOSTS,
+  ID,
+  MAX_PAGES,
+  type OWN_ORIGIN,
+  PAGE_PLACEHOLDER,
+} from "./constants";
 
 // Own properties only: a path like `__proto__.x` must not walk into prototypes.
 export function valueAt(body: unknown, path: string): unknown {
@@ -63,7 +70,7 @@ export type Incomplete = "page-cap" | "repeated" | "unreadable";
 
 /** Every row across the pages read, and why the read may be incomplete. */
 export const fetchRows = (
-  call: Call<never, typeof OWN_ORIGIN>,
+  call: Call<never, typeof OWN_ORIGIN | typeof ALLOW_PRIVATE_HOSTS>,
   { config, apiKey, address }: Target,
 ): Effect.Effect<{ rows: unknown[]; incomplete?: Incomplete }, UpstreamError, UpstreamNeeds> =>
   Effect.gen(function* () {

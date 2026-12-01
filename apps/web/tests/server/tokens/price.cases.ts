@@ -6,7 +6,7 @@ import { json, stubOutbound } from "../_kit/outbound";
 import { call } from "../_kit/run";
 import { freshUser } from "../_kit/user";
 
-// Runs inside tokens/index.test.ts: each vitest file re-evaluates the whole import graph in workerd (~9s/file), so cases are merged per directory.
+// Runs inside tokens/index.test.ts: each vitest file gets its own database and import graph, so cases are merged per directory.
 describe("tokens/price", () => {
   // The ticket comes from search results, matching the user's real path (search, click, then price) and avoiding a hand-forged ticket
   // whose encoding may have changed.

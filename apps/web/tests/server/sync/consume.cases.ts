@@ -218,7 +218,7 @@ describe("jobs/consume", () => {
   });
 
   describe("failed jobs", () => {
-    const boom = () => Effect.fail(new Error("D1 hiccup"));
+    const boom = () => Effect.fail(new Error("database hiccup"));
 
     it("retries remain -> retry, the account stays pending in the round", async () => {
       await cex("a");
@@ -241,7 +241,7 @@ describe("jobs/consume", () => {
       expect(state).toEqual({ acked: false, retried: true });
       const round = await roundOf(job.portfolioId);
       expect(round?.accounts[job.accountId]?.status).toBe("failed");
-      expect(round?.accounts[job.accountId]?.error).toContain("D1 hiccup");
+      expect(round?.accounts[job.accountId]?.error).toContain("database hiccup");
       expect(round?.finishedAt).not.toBeNull();
     });
 
@@ -262,7 +262,7 @@ describe("jobs/consume", () => {
       expect(await consume(job)).toEqual({ acked: true, retried: false });
       expect(outbound.calls).toEqual([]);
       expect((await roundOf(job.portfolioId))?.accounts[job.accountId]?.error).toContain(
-        "D1 hiccup",
+        "database hiccup",
       );
     });
   });

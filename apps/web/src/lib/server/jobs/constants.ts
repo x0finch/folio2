@@ -1,6 +1,6 @@
 import { DEFAULT_TOP_N } from "@folio/oracle-basic";
 
-/** Retries after the first run. Once exhausted the runner buries the job (kept in DO storage). */
+/** Retries after the first run. Once exhausted the runner buries the job (the row stays, marked dead). */
 export const JOB_MAX_RETRIES = 3;
 
 export const isFinalAttempt = (attempts: number): boolean => attempts > JOB_MAX_RETRIES;
@@ -8,24 +8,22 @@ export const isFinalAttempt = (attempts: number): boolean => attempts > JOB_MAX_
 /** Exponential backoff base; doubles each retry. */
 const JOB_RETRY_BASE_DELAY_MS = 30_000;
 
-/**
- * Delay after failed `attempt` (30s → 60s → 120s). Retries are ours, not the platform's: alarm
- * retries are capped at 6 with no control over spacing, so the alarm always returns normally.
- */
+/** Delay after failed `attempt` (30s → 60s → 120s). */
 export const jobRetryDelayMs = (attempt: number): number =>
   JOB_RETRY_BASE_DELAY_MS * 2 ** (Math.max(attempt, 1) - 1);
 
 export const JOB_RETRY_MAX_DELAY_MS = jobRetryDelayMs(JOB_MAX_RETRIES);
 
-/** One `sync-account` delivery: 3 upstream tries × 20s timeout + backoff ≈ 70s, plus 10s for D1. */
+/** One `sync-account` delivery: 3 upstream tries × 20s timeout + backoff ≈ 70s, plus 10s for the database. */
 export const SYNC_ATTEMPT_BUDGET_MS = 80_000;
 
-/** Delay between due time and actual start, excluding backlog (one DO runs one job per alarm). */
+/** Delay between due time and actual start, excluding backlog (the worker runs one job at a time). */
 export const SCHEDULING_SLACK_MS = 10_000;
 
 /**
- * Lease after claiming a job. The attempt is counted at claim time, so a DO evicted mid-run
- * re-claims after the lease, and an unfinished final attempt is buried instead of rerun.
+ * Lease after claiming a job, and the longest the worker lets one run. The attempt is counted at
+ * claim time, so a process killed mid-run re-claims after the lease, and an unfinished final
+ * attempt is buried instead of rerun.
  */
 export const JOB_LEASE_MS = SYNC_ATTEMPT_BUDGET_MS + SCHEDULING_SLACK_MS;
 
@@ -38,8 +36,11 @@ export const SYNC_RETRY_CHAIN_MS =
 
 export const DEAD_JOB_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
-/** Overdue alarm age at which a cron poke warns and force re-arms; the runner may be stuck. */
-export const RUNNER_STALL_MS = 15 * 60 * 1000;
+/** How long an idle worker sleeps before looking at the ledger unprompted. */
+export const WORKER_IDLE_POLL_MS = 30_000;
+
+/** How long shutdown lets a running job finish before interrupting it and releasing its claim. */
+export const WORKER_SHUTDOWN_GRACE_MS = 20_000;
 
 /**
  * Delay for jobs that read the latest snapshot (`platforms` / `defi-logos`) so they run after the

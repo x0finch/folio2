@@ -1,14 +1,12 @@
-import { env } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { Cause, Effect, Exit, Option } from "effect";
 import { beforeEach, describe, expect, it } from "vitest";
 import { provideDbClient } from "../src/client";
-import { getDb } from "../src/connect";
 import { provideCurrentUser } from "../src/current-user";
 import { Database } from "../src/database";
 import { InvalidInput } from "../src/errors";
 import { user } from "../src/schema/auth";
-import { forDomain } from "./effect";
+import { connection, db, forDomain } from "./harness";
 
 const tabPinsOf = forDomain((db) => db.tabPins);
 const tagsOf = forDomain((db) => db.tags);
@@ -16,13 +14,12 @@ const tagsOf = forDomain((db) => db.tags);
 const accounts = forDomain((db) => db.accounts);
 const portfolios = forDomain((db) => db.portfolios);
 
-// Runs on real D1: tag pin FK cascade, FK-less connector pins surviving, and owner assertions all take effect. Storage isn't isolated per test, so beforeEach resets users.
+// Runs on a real database: tag pin FK cascade, FK-less connector pins surviving, and owner assertions all take effect. Storage isn't isolated per test, so beforeEach resets users.
 
 const USER_A = "user-a";
 const USER_B = "user-b";
 
 async function resetUser(userId: string, name = userId): Promise<void> {
-  const db = getDb(env);
   await db.delete(user).where(eq(user.id, userId));
   await db.insert(user).values({
     id: userId,
@@ -45,7 +42,7 @@ const createExit = (userId: string, input: Parameters<TabPinCreate>[0]) =>
     Effect.flatMap(Database, (db) => db.tabPins.create(input)).pipe(
       Effect.provide(Database.layer),
       provideCurrentUser(userId),
-      provideDbClient(env),
+      provideDbClient(connection),
     ),
   );
 

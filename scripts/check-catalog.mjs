@@ -10,15 +10,7 @@ import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
-const SKIP_DIRS = new Set([
-  "node_modules",
-  ".git",
-  ".claude",
-  "dist",
-  ".wrangler",
-  ".scratch",
-  "drizzle",
-]);
+const SKIP_DIRS = new Set(["node_modules", ".git", ".claude", "dist", ".scratch", "drizzle"]);
 const CHECKED_FIELDS = ["dependencies", "devDependencies"];
 
 // The `catalog:` block of pnpm-workspace.yaml, parsed by hand (a fixed two-level shape isn't worth a `yaml` dependency).

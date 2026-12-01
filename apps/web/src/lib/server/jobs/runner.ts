@@ -2,18 +2,19 @@ import { isFinalAttempt, JOB_LEASE_MS, jobRetryDelayMs } from "./constants";
 import type { JobMessage } from "./consume";
 import type { JobStore } from "./store";
 
-// One alarm runs one job: the free plan's 50-subrequest cap per invocation is about one
-// `sync-account`. Rows are wrapped as `JobMessage`: ack() deletes, retry() backs off or buries.
-// A job claimed with its final attempt already spent (DO died mid-run) is abandoned and buried,
-// so a job that keeps crashing the DO can't loop forever. Unit-tested with `node:sqlite`.
+// One step runs one job. Rows are wrapped as `JobMessage`: ack() deletes, retry() backs off or buries.
+// A job claimed with its final attempt already spent (the process died mid-run) is abandoned and
+// buried, so a job that keeps killing the process can't loop forever.
 
 export interface JobHandlers {
-  readonly consume: (message: JobMessage) => Promise<void>;
+  /** `signal` aborts when the run must stop: the lease ran out, or the process is shutting down. */
+  readonly consume: (message: JobMessage, signal: AbortSignal) => Promise<void>;
   /** Give-up only; the runner buries the job afterwards. */
   readonly abandon: (message: Omit<JobMessage, "ack" | "retry">, reason: string) => Promise<void>;
 }
 
-type Outcome = "done" | "retry" | "buried";
+/** `interrupted`: stopped by the signal before settling; the row is left exactly as the claim wrote it. */
+type Outcome = "done" | "retry" | "buried" | "interrupted";
 
 /** `abandonError`: the give-up step itself threw; the job is buried anyway. */
 export interface StepResult {
@@ -37,21 +38,25 @@ const parse = (body: string): unknown => {
 export const errorText = (err: unknown): string =>
   err instanceof Error ? err.message : String(err);
 
-export async function runOneDueJob(store: JobStore, handlers: JobHandlers): Promise<StepResult> {
-  const job = store.claimNext(Date.now(), JOB_LEASE_MS);
+export async function runOneDueJob(
+  store: JobStore,
+  handlers: JobHandlers,
+  signal: AbortSignal = new AbortController().signal,
+): Promise<StepResult> {
+  const job = await store.claimNext(Date.now(), JOB_LEASE_MS);
   if (!job) return { ran: null };
   const step = (outcome: Outcome, abandonError?: string): StepResult => ({
     ran: { id: job.id, attempts: job.attempts, outcome, abandonError },
   });
 
   // Backoff counts from settle time: a job that failed after 80s would otherwise retry immediately.
-  const fail = (error: string): Outcome => {
+  const fail = async (error: string): Promise<Outcome> => {
     const now = Date.now();
     if (isFinalAttempt(job.attempts)) {
-      store.bury(job.id, now, error);
+      await store.bury(job.id, now, error);
       return "buried";
     }
-    store.retryAt(job.id, now + jobRetryDelayMs(job.attempts), error);
+    await store.retryAt(job.id, now + jobRetryDelayMs(job.attempts), error);
     return "retry";
   };
 
@@ -66,60 +71,36 @@ export async function runOneDueJob(store: JobStore, handlers: JobHandlers): Prom
     } catch (err) {
       abandonError = errorText(err);
     }
-    store.bury(job.id, Date.now(), reason);
+    await store.bury(job.id, Date.now(), reason);
     return step("buried", abandonError);
   }
 
-  // Neither ack nor retry, or a throw → failure, so a job never silently disappears.
-  // Held in an object because TS narrowing can't see assignments inside callbacks.
-  const settled: { outcome: Outcome | null } = { outcome: null };
+  // ack() / retry() only record the consumer's verdict; the ledger write happens after it returns,
+  // so a verdict is written once and never from inside the consumer's own fiber.
+  const verdict: { settled: "ack" | "retry" | null } = { settled: null };
+  let thrown: string | undefined;
   try {
-    await handlers.consume({
-      ...base,
-      ack: () => {
-        store.done(job.id);
-        settled.outcome = "done";
+    await handlers.consume(
+      {
+        ...base,
+        ack: () => {
+          verdict.settled ??= "ack";
+        },
+        retry: () => {
+          verdict.settled ??= "retry";
+        },
       },
-      retry: () => {
-        settled.outcome = fail("job failed");
-      },
-    });
+      signal,
+    );
   } catch (err) {
-    settled.outcome ??= fail(errorText(err));
+    thrown = errorText(err);
   }
-  return step(settled.outcome ?? fail("consumer settled neither ack nor retry"));
+  if (verdict.settled === "ack") {
+    await store.done(job.id);
+    return step("done");
+  }
+  if (verdict.settled === "retry") return step(await fail("job failed"));
+  if (signal.aborted) return step("interrupted");
+  // Neither ack nor retry, or a throw → failure, so a job never silently disappears.
+  return step(await fail(thrown ?? "consumer settled neither ack nor retry"));
 }
-
-/**
- * Alarm time to set, or `null` to leave it. A null `current` means no alarm or we're inside one
- * (`getAlarm()` is null then), both of which need arming; force re-arm by passing null.
- */
-export const alarmToSet = ({
-  due,
-  current,
-  now,
-}: {
-  due: number | null;
-  current: number | null;
-  now: number;
-}): number | null => {
-  if (due === null) return null;
-  const at = Math.max(due, now);
-  return current !== null && current <= at ? null : at;
-};
-
-/**
- * Stalled if a job is due and our own recorded alarm is `stallMs` overdue. Not `getAlarm()`: it is
- * null while an alarm runs and may claim one exists on a broken chain.
- */
-export const isStalled = ({
-  due,
-  armedAt,
-  now,
-  stallMs,
-}: {
-  due: number | null;
-  armedAt: number | null;
-  now: number;
-  stallMs: number;
-}): boolean => due !== null && due <= now && (armedAt === null || armedAt <= now - stallMs);

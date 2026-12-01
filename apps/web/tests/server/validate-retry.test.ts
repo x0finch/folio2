@@ -2,7 +2,7 @@ import { Effect } from "effect";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ConnectorRegistry } from "@/lib/server/connectors/registry";
 
-// Liveness probe for adding accounts. Runs in the workers pool because connector-registry reads `cloudflare:workers` env.
+// Liveness probe for adding accounts, through the real connector registry.
 // Stubs the global fetch to exercise the real path (form -> ConnectorRegistry.validate -> provider -> outbound) with the evm connector.
 // `validateAccount` separates rejected credentials (401/403 -> returns `false`) from an unreachable upstream (429 / 5xx / network ->
 // error channel): transport failures retry, rejected credentials never do.

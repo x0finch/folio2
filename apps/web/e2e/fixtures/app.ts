@@ -41,7 +41,7 @@ export async function gotoHydrated(page: Page, path: keyof typeof HYDRATION_PROB
 /**
  * Creates a test user and logs in (better-auth has autoSignIn, so signing up yields a session cookie).
  * Goes over HTTP, not the UI: the login form has its own tests; this just needs a logged-in starting point. The email is random each time, so repeated runs on
- * one local D1 don't hit the unique constraint.
+ * one database don't hit the unique constraint.
  */
 export async function signUpAndLogin(page: Page, overrides: Partial<TestUser> = {}) {
   const suffix = `${Date.now().toString(36)}${Math.floor(Math.random() * 1e6).toString(36)}`;

@@ -8,7 +8,7 @@ Self-hosted crypto portfolio tracker: on-chain wallets, Bitcoin, CEX, perp DEX a
 - Comments only say what the code can't: the *why* behind a non-obvious choice (platform limits, upstream quirks, workarounds, invariants). One or two lines. No restating code, no history, no issue/PR refs. Prefer a better name over a comment. Tool directives (`biome-ignore`, `/// <reference>`, `@ts-expect-error`) stay.
 
 ## Stack
-TanStack Start + Vite on Cloudflare Workers; D1 + Drizzle; better-auth; Effect 4, pinned `~4.1` (`effect/http` `HttpClient` for outbound); pnpm monorepo; TypeScript 7 strict; Vitest 4; Biome; knip; Wrangler 4 (`wrangler.jsonc`).
+TanStack Start + Vite, one Node process (`apps/web/server.mjs`) in Docker; Postgres 16+ via Drizzle (`postgres.js`; PGlite in tests and `pglite://` dev); better-auth; Effect 4, pinned `~4.1` (`effect/http` `HttpClient` for outbound); pnpm monorepo; TypeScript 7 strict; Vitest 4; Biome; knip.
 
 ## Architecture rules
 - Contract-first: every upstream implements a port from `@folio/upstream-basic` (`BalanceUpstream`, `PriceUpstream`, …) and fails only with its six `UpstreamError` tiers.
@@ -23,8 +23,9 @@ TanStack Start + Vite on Cloudflare Workers; D1 + Drizzle; better-auth; Effect 4
 - CoinGecko is known only to `@folio/upstreams` (`src/market/coingecko/`); `@folio/oracle` depends on no upstream implementation, only on the ports in `@folio/upstream-basic`.
 - Manual accounts write no snapshots (computed from the ledger). Multi-wallet CEX sync is best-effort (failed wallet → account Note).
 - Scope on the server (`portfolioId`), never filter on the client.
-- Requests carry no compute (10 ms CPU): authed pages `ssr: false`; precompute at sync into `user_cache`; recompute after mutations in `waitUntil`.
-- Background jobs: `JobRunner` Durable Object, one job per alarm, idempotent.
+- Keep requests fast: authed pages `ssr: false`; precompute at sync into `user_cache`; recompute after mutations in `afterResponse`.
+- Background jobs: the `jobs` table and one in-process worker, one job at a time, idempotent; leases and retries in `lib/server/jobs/`. Schedules are an in-process timer that records each finished tick, so a missed one runs once at start.
+- Only `apps/web/src/lib/server/platform/` touches the process: environment, database connection, job queue, timers, caches, outbound guard. Nothing imports `cloudflare:*` (`tests/platform-seam.test.ts`).
 
 ## Packages
 - Create a package only when needed. Internal packages export `./src/index.ts`, no build; depend via `workspace:*`.
@@ -34,14 +35,14 @@ TanStack Start + Vite on Cloudflare Workers; D1 + Drizzle; better-auth; Effect 4
 ## Code
 - No import extensions. `apps/web`: `@/` across dirs, `./` within; packages use relative paths. Every resolver config needs `resolve: { tsconfigPaths: true }`.
 - kebab-case files; `PascalCase` components/types, `camelCase` functions, `UPPER_SNAKE` constants. Name magic numbers; env-specific → env, stable → `constants.ts`.
-- Prefer mature libraries (must run on Workers, maintained, worth it, no conflicts).
+- Prefer mature libraries (maintained, worth it, no conflicts).
 - Factories and closures, not classes (Effect services excepted). No logic-free wrappers. Guard clauses.
-- Read `cloudflare:workers` env at call time, never at module load.
-- Outside Effect, call global `fetch` directly (method-call fetch throws `Illegal invocation` on workerd); mock with `vi.spyOn(globalThis, "fetch")`. Inside Effect, use `HttpClient` (keeps the abort signal); `FolioHttpClient` reads the global `fetch` per call, so the same spy works.
+- Read configuration through `platform/config.ts` (`config(key)`) at call time, never at module load; every key is declared there and validated once at start-up.
+- Outside Effect, call global `fetch` directly; mock with `vi.spyOn(globalThis, "fetch")`. Inside Effect, use `HttpClient` (keeps the abort signal); `FolioHttpClient` reads the global `fetch` per call, so the same spy works.
 
 ### apps/web boundaries
 - Client code value-imports only contract packages (`@folio/connectors-basic`, `@folio/oracle-basic`). Effect Tags go in subpaths (`/ports`) so `effect` stays out of the client bundle.
-- `cloudflare:workers` / node built-ins in client-imported modules only inside `createServerFn` handlers.
+- Node built-ins and `lib/server/platform` in client-imported modules only inside `createServerFn` handlers.
 - `lib/core` pure client-callable; `lib/hooks`, `lib/i18n`, `lib/queries` client-only; `lib/server/<resource>/index.ts` is the server-fn surface (`createServerFn().middleware([requireAuth]).validator(Input).handler(runEffect(handleX))`, `handleX = serverFn("x")(…)` (the label the timing log and span tree show)); the rest of `lib/server` is server-only. No files at the top of `lib/`.
 - Handlers return Effects; `runtime.ts` runs them and supplies the user.
 - Node-tested pure logic never shares a file with a handler.
@@ -68,37 +69,38 @@ TanStack Start + Vite on Cloudflare Workers; D1 + Drizzle; better-auth; Effect 4
 - Derive service types from the implementation: `class X extends Context.Service<X>()("pkg/X", { make })` with `static readonly layer = Layer.effect(this, this.make)`; the shape type is `X["Service"]`; annotate method return types. Name with role suffix (`Store`, `Upstream`, `Source`, `Client`); never `Resolver`.
 - Errors split by what the consumer must distinguish; match `_tag`; unhandled → defect. `NotFound` covers "not yours".
 - Degrade with typed `catch` / `catchTag` + `logWarning`, never blanket try/catch. Retry whole business operations in `@folio/sync`.
-- Isolate-level layers build only closures; anything holding I/O (connections, `RateLimiter`, `Cache`) is per-request.
+- Process-level layers build only closures; anything holding I/O (connections, `RateLimiter`, `Cache`) is per-request.
 - `HttpClient` spans record full URLs/headers by default — record by allowlist and test what's absent.
 
 ### Tests
 - Don't unit-test vendored beUI. Scenario tests (`apps/web/tests/server/scenarios.test.ts`) assert what was stored, its values, and what the screen shows; break the covered line to confirm the test goes red.
 - `apps/web`: `*.test.ts` → node, `*.test.tsx` → jsdom.
 - Never assert wall-clock time; use fake timers / `TestClock`.
-- No `@effect/vitest`: 4.x needs vitest 5, and `@cloudflare/vitest-pool-workers` still needs vitest 4. Use `TestClock` from `effect/testing`.
+- Database tests run on PGlite, a fresh migrated database per file (`packages/db/tests/harness.ts`, `apps/web/tests/server/_kit/database.ts`); `FOLIO_TEST_POSTGRES_URL` runs `@folio/db` against a real server, as CI does.
+- No `@effect/vitest`; use `TestClock` from `effect/testing`.
 
 ## Platform gotchas
 - Root vitest `test.projects` globs config files (`packages/**/vitest.config.ts`), not dirs.
 - TS7: nothing may `import typescript`; never use `baseUrl`, `downlevelIteration`, ES5, AMD/UMD/SystemJS, `moduleResolution: node*/classic`, `esModuleInterop: false`. `paths` is fine.
-- Byte arrays for Web Crypto / D1: `Uint8Array<ArrayBuffer>`.
-- D1 tests: `@cloudflare/vitest-pool-workers` 0.16 + `readD1Migrations`; storage isn't isolated — reset in `beforeEach`.
-- D1 has no `transaction()`; `db.batch()` is one ordered transaction — resolve dependent values with subqueries, not read-then-write.
-- Migrations: `drizzle-kit generate` in `packages/db`; apply only from `apps/web` (`db:migrate:local` / `db:migrate:remote`). Never `drizzle-kit migrate`.
-- Miniflare keys local D1 off `database_id`; changing it gives an empty DB → `db:migrate:local` and re-register.
-- Column renames need a TTY (drive `drizzle-kit generate` with `expect`).
-- Rebuilding a table referenced by data-version triggers drops them: wrap the migration with the drop/create blocks from `pnpm --filter @folio/db db:triggers`. New owner tables must be decided in/out of the triggers.
-- better-auth: one lazy module-level instance; no auth calls at module load; post-response work in `ctx.waitUntil`; secondaryStorage TTL ≥ 60 s; `cookieCache` on (5 min); auth schema is hand-written (CLI doesn't work).
-- Server routes: `createFileRoute(...).server.handlers`; keep `/// <reference types="@tanstack/react-start" />` in `src/env.d.ts`; run `wrangler types` after binding changes.
+- Byte arrays for Web Crypto: `Uint8Array<ArrayBuffer>`.
+- Migrations: `pnpm --filter @folio/db db:generate`; the app applies them at start-up. Never `drizzle-kit migrate` / `push`. Column renames need a TTY (drive `drizzle-kit generate` with `expect`). New owner tables must be decided in/out of the data-version triggers (`db:triggers`).
+- Multi-statement writes go in one transaction; per-user writes that must not interleave take the user's advisory lock (`packages/db`). Postgres refuses to touch a row twice in one upsert: dedupe first.
+- Column types and every SQLite → Postgres translation: `packages/db/README.md`. JSON stays `text` (jsonb reorders keys); `text` rejects NUL bytes.
+- PGlite is single-connection: concurrency bugs only show on a real server.
+- better-auth: one lazy module-level instance; no auth calls at module load; `cookieCache` on (5 min); auth schema is hand-written (CLI doesn't work). Behind a proxy it needs `CLIENT_IP_HEADER` or `TRUSTED_PROXIES`, or rate limits are shared.
+- Server routes: `createFileRoute(...).server.handlers`; keep `/// <reference types="@tanstack/react-start" />` in `src/env.d.ts`.
+- The server build inlines every dependency (`ssr.noExternal`), so the image runs `dist/` without `node_modules`; only PGlite stays external (dev only).
 - Tailwind v4 needs `@source` on real workspace source paths.
 - Biome runs with `--error-on-warnings`; `linter.domains` sets `react`/`test` explicitly. `biome-ignore` must be a single line directly above the code.
 - Coverage: istanbul, CI fails under 80% (`pnpm coverage --min 80`). Don't add exclusions to inflate it.
 - knip in CI: delete unused exports/files/deps; never silence real dead code.
 
 ## Security
-- Provider keys are CF secrets. Per-account `creds`: `secret` fields AES-GCM with `SECRETS_KEY`, `public`/`semi` plaintext. APIs return only `safeView` + `needsCredentials`. Shaping lives in `apps/web/src/lib/server/creds.ts`.
+- Provider keys are environment secrets (`.env.example` lists them). Per-account `creds`: `secret` fields AES-GCM with `SECRETS_KEY`, `public`/`semi` plaintext. APIs return only `safeView` + `needsCredentials`. Shaping lives in `apps/web/src/lib/server/creds.ts`.
 - Read-only: no private keys anywhere; on-chain accounts store addresses / xpubs.
 - Decrypt only at fetch time, never log secrets (log accountId / type / code / counts).
 - Logos go through `/api/logo/:kind/:id`; the client never hits third-party image CDNs.
+- Requests to user-supplied destinations (the `custom` source, logos) refuse private, loopback, link-local, CGNAT and unique-local addresses after DNS resolution and on every redirect (`outbound-guard.ts`); `OUTBOUND_ALLOW_PRIVATE_HOSTS` opts hosts in.
 
 ## Git
 - Issues and PRs on GitHub. Branch from `main`; never push to `main`. Squash-merge only. Commits are signed.

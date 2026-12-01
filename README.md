@@ -2,7 +2,7 @@
 
 A self-hosted crypto portfolio tracker: on-chain wallets, Bitcoin, CEX, perp DEX and manual assets in one dashboard.
 
-Folio pulls balances **read-only** from every source you use, normalizes them through a per-user token layer into USD, and shows one portfolio — holdings, 24h gain, allocation, net-worth history and per-asset drill-down — in the currency of your choice (fiat or BTC/ETH). It runs entirely on your own Cloudflare account.
+Folio pulls balances **read-only** from every source you use, normalizes them through a per-user token layer into USD, and shows one portfolio — holdings, 24h gain, allocation, net-worth history and per-asset drill-down — in the currency of your choice (fiat or BTC/ETH). It runs on your own server: one container and one Postgres.
 
 ## Features
 
@@ -14,24 +14,21 @@ Folio pulls balances **read-only** from every source you use, normalizes them th
 
 ## Stack
 
-TanStack Start + Vite · Cloudflare Workers + D1 (SQLite) + Drizzle · better-auth · Effect · pnpm workspace · TypeScript · Vitest · Biome.
+TanStack Start + Vite on Node · Postgres + Drizzle · better-auth · Effect · Docker · pnpm workspace · TypeScript · Vitest · Biome.
 
 ## Setup
 
-Prerequisites: Node, `pnpm@10`, a Cloudflare account (for deploy).
+To run it: [apps/web/DEPLOY.md](apps/web/DEPLOY.md) (`docker compose up -d` with a filled-in `.env`).
+
+To work on it: Node 22, `pnpm@10`.
 
 ```bash
 pnpm install
-cp apps/web/.dev.vars.example apps/web/.dev.vars   # fill in the secrets below
-pnpm --filter @folio/web db:migrate:local          # apply D1 migrations locally
-pnpm dev                                            # → http://localhost:3000
+cp .env.example .env   # fill in the required keys; DATABASE_URL=pglite://.data/dev needs no Postgres server
+pnpm dev               # → http://localhost:3000; migrations apply on start
 ```
 
-Secrets in `apps/web/.dev.vars`:
-
-- `SECRETS_KEY` — `openssl rand -base64 32` (AES-GCM key for per-account credentials).
-- `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL` — auth.
-- Provider keys (optional, per source): `COINSTATS_API_KEY` (Solana/Sui/Cosmos), `COINGECKO_API_KEY` (pricing), `ZERION_API_KEY` (alternative EVM source). EVM and Bitcoin need no key.
+`.env.example` documents every key.
 
 ## Common commands
 
@@ -44,12 +41,13 @@ Secrets in `apps/web/.dev.vars`:
 | `pnpm knip` | Unused files, exports and dependencies |
 | `pnpm coverage` | Repo-wide istanbul coverage (CI requires ≥ 80%) |
 | `pnpm build` | Production build |
-| `pnpm --filter @folio/web db:migrate:local` | Apply migrations to the local D1 |
+| `pnpm --filter @folio/web start` | Run the production build (`node server.mjs`) |
+| `pnpm --filter @folio/db db:generate` | Generate a migration after a schema change |
 | `pnpm --filter @folio/web test:e2e` | Playwright end-to-end tests |
 
 ## Docs
 
-- [apps/web/DEPLOY.md](apps/web/DEPLOY.md) — deploying to Cloudflare Workers.
+- [apps/web/DEPLOY.md](apps/web/DEPLOY.md) — running Folio with Docker, upgrades, backups, moving from the Cloudflare build.
 - [docs/roadmap.md](docs/roadmap.md) — forward scope.
 - [CLAUDE.md](CLAUDE.md) — engineering conventions.
 

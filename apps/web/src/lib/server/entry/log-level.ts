@@ -5,7 +5,7 @@ export const LOG_LEVELS = ["trace", "debug", "info", "warning", "error", "fatal"
 
 /**
  * Narrows the hand-written LOG_LEVEL env to a valid level, falling back to `info`: a typo like `warn` used to
- * make every server function throw. Separate pure file because log.ts reads the platform config, which node tests can't load.
+ * make every server function throw. Separate pure file so tests need no logging setup.
  */
 export function resolveLogLevel(
   raw: string | undefined,

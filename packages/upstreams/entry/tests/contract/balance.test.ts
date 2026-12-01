@@ -89,7 +89,7 @@ balanceContract("rabby", {
     ],
     { total_usd_value: 1 },
   ),
-  // The real signer is wasm that only loads on Workers.
+  // The contract is about the wiring; the real signer has its own test (balance/rabby/sign.test.ts).
   provide: (effect) => Effect.provideService(effect, RabbySigner, fakeSign),
 });
 

@@ -1,9 +1,7 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "types": ["@cloudflare/workers-types", "@cloudflare/vitest-pool-workers/types"]
+    "types": ["node"]
   },
-  "include": ["src", "tests"],
-  // The Postgres tree is checked by tsconfig.pg.json (node types, not Workers ones).
-  "exclude": ["src/pg", "tests/pg"]
+  "include": ["src", "tests", "scripts", "drizzle.config.ts", "vitest.config.ts"]
 }

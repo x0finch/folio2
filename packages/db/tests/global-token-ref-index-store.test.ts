@@ -1,13 +1,11 @@
-import { env } from "cloudflare:test";
 import { tokenRef } from "@folio/oracle-ref";
 import { Option } from "effect";
 import { beforeEach, describe, expect, it } from "vitest";
-import { getDb } from "../src/connect";
 import { diffRefIndexPage, type RefIndexRow, refKey } from "../src/domains/global-ref-index";
 import { globalTokenRefIndex } from "../src/schema";
-import { forGlobal } from "./effect";
+import { db, forGlobal } from "./harness";
 
-// Real-D1 tests for `global_token_ref_index`. No userId: no user data, only public upstream knowledge (a controlled exception to user scoping). Two refs per row: chain_ref and the upstream ref (split into upstream / upstream_local_name).
+// Real-database tests for `global_token_ref_index`. No userId: no user data, only public upstream knowledge (a controlled exception to user scoping). Two refs per row: chain_ref and the upstream ref (split into upstream / upstream_local_name).
 //
 // `putAll` writes diffs: compared with the upstream full set, only really changed rows (rename / add / delist) are written, so steady state is ~0 writes. The "diff write" section pins this; the rest verify the read path.
 
@@ -21,13 +19,13 @@ const cgk = (id: string) => tokenRef.issued(CGK, id);
 const cmc = (id: string) => tokenRef.issued(CMC, id);
 
 beforeEach(async () => {
-  await getDb(env).delete(globalTokenRefIndex);
+  await db.delete(globalTokenRefIndex);
 });
 
 // The production path (`GlobalDatabase`); the handle just lets cases `await s.xxx(...)`. The global table isn't user-scoped, so there is no `CurrentUser` to give.
 const store = forGlobal((db) => db.refIndex);
 
-const rowCount = async () => (await getDb(env).select().from(globalTokenRefIndex)).length;
+const rowCount = async () => (await db.select().from(globalTokenRefIndex)).length;
 
 describe("full load + forward lookup", () => {
   it("after loading, a lookup by (upstream, chainRef) returns the whole upstream ref; missed keys don't appear", async () => {
@@ -50,7 +48,7 @@ describe("full load + forward lookup", () => {
   it("stored as (upstream, upstream_local_name), the latter canonical not a bare id", async () => {
     const s = store();
     await s.putAll([{ chainRef: USDC_ETH, upstreamRef: cgk("usd-coin") }], 1000);
-    const [row] = await getDb(env).select().from(globalTokenRefIndex);
+    const [row] = await db.select().from(globalTokenRefIndex);
     expect(row.chainRef).toBe(USDC_ETH);
     expect(row.upstream).toBe(CGK);
     expect(row.upstreamLocalName).toBe("issued:usd-coin"); // not the bare "usd-coin"

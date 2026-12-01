@@ -2,8 +2,8 @@ import { Effect } from "effect";
 import { AFTER_SYNC_DELAY_SECONDS } from "./constants";
 import { type Enqueued, enqueue } from "./queue";
 
-// Freshness is gated in the consumer, not the cron: checking caches here would cost cron CPU per
-// user, while an extra no-op message is cheap. Frequency follows how fast data changes, not TTL:
+// Freshness is gated in the consumer, not the cron: the cron stays a list of users and an insert,
+// and an extra no-op message is cheap. Frequency follows how fast data changes, not TTL:
 // hourly with sync for prices / fx / platforms / defi-logos, daily for catalogue and prune-notes.
 
 /** Snapshot readers are delayed until after the user's `sync-account`. */
@@ -20,8 +20,8 @@ const dailyUserJobs = (userId: string): Enqueued[] => [
   { job: { kind: "catalogue", userId } },
 ];
 
-/** No upstream, no DB: per-user messages give per-user failure isolation. */
+/** No upstream here: per-user messages give per-user failure isolation; the ref index is one message for the deployment. */
 export const fanOutDaily = (userIds: readonly string[]): Effect.Effect<{ jobs: number }> => {
-  const batch = userIds.flatMap(dailyUserJobs);
+  const batch: Enqueued[] = [{ job: { kind: "ref-index" } }, ...userIds.flatMap(dailyUserJobs)];
   return Effect.as(enqueue(batch), { jobs: batch.length });
 };

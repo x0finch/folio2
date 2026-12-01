@@ -87,7 +87,8 @@ export const makeTransferStore = (client: DbClient["Service"], userId: string) =
      * Known limit: refs hitting different local tokens get merged into the first hit. Import only
      * targets an empty database, so that path doesn't reach it.
      */
-    // Untargeted onConflict: a clash on either the PK or the (user, token, namer) index is skipped.
+    // Untargeted ON CONFLICT: a clash on either the PK or the (user, token, namer) index is skipped,
+    // also between two refs of the same statement.
     importToken: (
       t: ImportTokenInput,
       refs: readonly { namer: string; localName: string }[],
@@ -114,21 +115,26 @@ export const makeTransferStore = (client: DbClient["Service"], userId: string) =
           const target = hit[0]?.tokenId;
           if (target) {
             // Reusing: attach the refs it lacks; clashes are skipped.
-            yield* client.batch((db) =>
-              refs.map((r) =>
-                db
-                  .insert(tokenRefs)
-                  .values({ userId, namer: r.namer, localName: r.localName, tokenId: target })
-                  .onConflictDoNothing(),
-              ),
+            yield* client.query((db) =>
+              db
+                .insert(tokenRefs)
+                .values(
+                  refs.map((r) => ({
+                    userId,
+                    namer: r.namer,
+                    localName: r.localName,
+                    tokenId: target,
+                  })),
+                )
+                .onConflictDoNothing(),
             );
             return target;
           }
         }
 
         const id = crypto.randomUUID();
-        yield* client.batch((db) => [
-          db.insert(tokens).values({
+        yield* client.transaction(async (tx) => {
+          await tx.insert(tokens).values({
             id,
             userId,
             symbol: t.symbol,
@@ -137,14 +143,15 @@ export const makeTransferStore = (client: DbClient["Service"], userId: string) =
             providerLogo: t.providerLogo ?? null,
             marketCapRank: t.marketCapRank ?? null,
             infoExpiresAt: now(), // stale on insert, so the next refresh fills name/logo/price
-          }),
-          ...refs.map((r) =>
-            db
-              .insert(tokenRefs)
-              .values({ userId, namer: r.namer, localName: r.localName, tokenId: id })
-              .onConflictDoNothing(),
-          ),
-        ]);
+          });
+          if (refs.length === 0) return;
+          await tx
+            .insert(tokenRefs)
+            .values(
+              refs.map((r) => ({ userId, namer: r.namer, localName: r.localName, tokenId: id })),
+            )
+            .onConflictDoNothing();
+        });
         return id;
       }),
 
@@ -182,11 +189,11 @@ export const makeTransferStore = (client: DbClient["Service"], userId: string) =
           }
           return { id: hit.id, created: false };
         }
-        // Account + default-portfolio membership in one batch (one membership per account).
+        // Account + default-portfolio membership in one transaction (one membership per account).
         const pf = yield* ensureDefault(client, userId);
         const id = crypto.randomUUID();
-        yield* client.batch((db) => [
-          db.insert(accounts).values({
+        yield* client.transaction(async (tx) => {
+          await tx.insert(accounts).values({
             id,
             userId,
             connectorId: input.connectorId,
@@ -195,9 +202,9 @@ export const makeTransferStore = (client: DbClient["Service"], userId: string) =
             creds,
             createdAt: Date.now(),
             archivedAt: input.archivedAt ?? null,
-          }),
-          db.insert(portfolioAccounts).values({ portfolioId: pf.id, accountId: id }),
-        ]);
+          });
+          await tx.insert(portfolioAccounts).values({ portfolioId: pf.id, accountId: id });
+        });
         return { id, created: true };
       }),
 

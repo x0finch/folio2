@@ -18,11 +18,8 @@ import { accounts, snapshotBalances, snapshots, tokenRefs, tokens } from "../sch
 //
 // `namer` only answers "did the upstream recognise this Token", i.e. a ref row at that namer exists.
 
-// D1 caps ~100 bound parameters per statement: a ref lookup takes 2 plus 1 for user_id, so batches of 40 (81) stay under.
-const REF_PAIR_CHUNK = 40;
-
-// One UPDATE per row; the real limit is statements per batch. A refresh is the user's on-screen holdings (tens to hundreds), so 50 per batch.
-const INFO_WRITES_PER_BATCH = 50;
+// A ref lookup binds 2 parameters per pair; this keeps a statement far below Postgres' cap of 65,535 and its OR list short enough to plan quickly.
+const REF_PAIR_CHUNK = 1_000;
 
 // tokenRef <-> two columns is split/built by @folio/oracle-ref; this file never knows the right-hand grammar. Unparseable strings are skipped on read and write.
 const partsOf = (ref: string): { namer: string; localName: string } | undefined => {
@@ -41,7 +38,7 @@ type InfoRow = {
 
 export const makeUserTokenStore =
   (namer: string) => (client: DbClient["Service"], userId: string) => {
-    // One batch's where: (namer=? AND local_name=?) OR ...; all rows are this user's, so user_id once.
+    // One chunk's where: (namer=? AND local_name=?) OR ...; all rows are this user's, so user_id once.
     const whereRefs = (pairs: { namer: string; localName: string }[]) =>
       and(
         eq(tokenRefs.userId, userId),
@@ -103,7 +100,7 @@ export const makeUserTokenStore =
         return out;
       });
 
-    const expireInfoStmt = (db: Drizzle, tokenId: string) =>
+    const expireInfo = (db: Drizzle, tokenId: string) =>
       db
         .update(tokens)
         .set({ infoExpiresAt: 0 })
@@ -233,8 +230,8 @@ export const makeUserTokenStore =
           });
           const id = crypto.randomUUID();
           const now = yield* Clock.currentTimeMillis;
-          yield* client.batch((db) => [
-            db.insert(tokens).values({
+          yield* client.transaction(async (tx) => {
+            await tx.insert(tokens).values({
               id,
               userId,
               symbol: seed.symbol,
@@ -242,17 +239,18 @@ export const makeUserTokenStore =
               providerLogo: seed.providerLogo ?? null,
               // info TTL keeps the old column (NOT NULL); reads aren't gated on it (see getByIds).
               infoExpiresAt: now,
-            }),
-            ...pairs.map((p) =>
-              db
-                .insert(tokenRefs)
-                .values({ userId, namer: p.namer, localName: p.localName, tokenId: id })
-                // PK conflict: someone already created this token; keep theirs, ours becomes an unreferenced orphan.
-                .onConflictDoNothing({
-                  target: [tokenRefs.userId, tokenRefs.namer, tokenRefs.localName],
-                }),
-            ),
-          ]);
+            });
+            if (pairs.length === 0) return;
+            await tx
+              .insert(tokenRefs)
+              .values(
+                pairs.map((p) => ({ userId, namer: p.namer, localName: p.localName, tokenId: id })),
+              )
+              // PK conflict: someone already created this token; keep theirs, ours becomes an unreferenced orphan.
+              .onConflictDoNothing({
+                target: [tokenRefs.userId, tokenRefs.namer, tokenRefs.localName],
+              });
+          });
           if (pairs.length === 0) return id;
           const rows = yield* client.query((db) =>
             db.select({ tokenId: tokenRefs.tokenId }).from(tokenRefs).where(whereRefs(pairs)),
@@ -288,15 +286,15 @@ export const makeUserTokenStore =
           const owner = existing.find((r) => r.localName === p.localName);
           if (owner) return owner.tokenId;
           if (existing.length > 0) return tokenId;
-          // A real add means a source renamed a coin we know: mark info stale in the same batch.
-          yield* client.batch((db) => [
+          // A real add means a source renamed a coin we know: mark info stale in the same transaction.
+          yield* client.transaction(async (tx) => {
             // No conflict target: either constraint (PK or the unique index) silently no-ops; a concurrent insert with a different local_name hits the unique index, not the PK.
-            db
+            await tx
               .insert(tokenRefs)
               .values({ userId, namer: p.namer, localName: p.localName, tokenId })
-              .onConflictDoNothing(),
-            expireInfoStmt(db, tokenId),
-          ]);
+              .onConflictDoNothing();
+            await expireInfo(tx, tokenId);
+          });
           return tokenId;
         }),
 
@@ -321,9 +319,9 @@ export const makeUserTokenStore =
           const taken = new Set(intoRefs.map((r) => r.namer));
           const dupes = fromRefs.filter((r) => taken.has(r.namer));
 
-          yield* client.batch((db) => [
-            ...dupes.map((d) =>
-              db
+          yield* client.transaction(async (tx) => {
+            for (const d of dupes) {
+              await tx
                 .delete(tokenRefs)
                 .where(
                   and(
@@ -332,21 +330,21 @@ export const makeUserTokenStore =
                     eq(tokenRefs.namer, d.namer),
                     eq(tokenRefs.localName, d.localName),
                   ),
-                ),
-            ),
-            db
+                );
+            }
+            await tx
               .update(tokenRefs)
               .set({ tokenId: into })
-              .where(and(eq(tokenRefs.userId, userId), eq(tokenRefs.tokenId, from))),
+              .where(and(eq(tokenRefs.userId, userId), eq(tokenRefs.tokenId, from)));
             // snapshot_balances has no user_id: scope via snapshot -> account so a foreign token id can't rewrite another user's history.
-            db
+            await tx
               .update(snapshotBalances)
               .set({ tokenId: into })
               .where(
                 and(
                   eq(snapshotBalances.tokenId, from),
                   exists(
-                    db
+                    tx
                       .select({ one: sql`1` })
                       .from(snapshots)
                       .innerJoin(accounts, eq(accounts.id, snapshots.accountId))
@@ -358,17 +356,17 @@ export const makeUserTokenStore =
                       ),
                   ),
                 ),
-              ),
+              );
             // The old row's provider logo is a display fallback; carry it over (fill empty slot only), scoped by user on read and write.
-            db
+            await tx
               .update(tokens)
               .set({
-                providerLogo: sql`coalesce(${tokens.providerLogo}, (select provider_logo from ${tokens} where id = ${from} and user_id = ${userId}))`,
+                providerLogo: sql`coalesce(${tokens.providerLogo}, (select old.provider_logo from ${tokens} old where old.id = ${from} and old.user_id = ${userId}))`,
               })
-              .where(and(eq(tokens.userId, userId), eq(tokens.id, into))),
-            db.delete(tokens).where(and(eq(tokens.userId, userId), eq(tokens.id, from))),
-            expireInfoStmt(db, into),
-          ]);
+              .where(and(eq(tokens.userId, userId), eq(tokens.id, into)));
+            await tx.delete(tokens).where(and(eq(tokens.userId, userId), eq(tokens.id, from)));
+            await expireInfo(tx, into);
+          });
         }),
 
       // Not gated on info TTL: gating would render a logo proxy URL that 404s.
@@ -403,29 +401,34 @@ export const makeUserTokenStore =
 
       // Overwrites the three upstream fields and renews the info TTL (unlike fillInfo); `providerLogo` is left alone as the connector's fallback image.
       // Upstream wins here: an on-chain symbol may differ from the upstream's name (MATIC to POL). Only for recognised rows (ref non-null).
+      //
+      // One statement for the whole refresh (a single JSON bind, `UPDATE ... FROM`), so it is atomic and costs one round trip however many tokens are on screen.
       putInfo: (rows: readonly TokenInfoWrite[], ttlMs: number): Effect.Effect<void> =>
         Effect.gen(function* () {
           if (rows.length === 0) return;
           const expiresAt = (yield* Clock.currentTimeMillis) + ttlMs;
-          // Batches run sequentially (write path).
-          yield* Effect.forEach(
-            chunk([...rows], INFO_WRITES_PER_BATCH).filter((p) => p.length > 0),
-            (part) =>
-              client.batch((db) =>
-                part.map((r) =>
-                  db
-                    .update(tokens)
-                    .set({
-                      symbol: r.symbol,
-                      name: r.name,
-                      // Keep the existing logo when upstream gave none, rather than nulling it with undefined.
-                      ...(r.logo === undefined ? {} : { logo: r.logo }),
-                      infoExpiresAt: expiresAt,
-                    })
-                    .where(and(eq(tokens.userId, userId), eq(tokens.id, r.tokenId))),
-                ),
-              ),
-            { discard: true },
+          // `UPDATE ... FROM` picks an arbitrary row when a token matches twice, so fold repeats first: the last write wins, and a write without a logo keeps an earlier one.
+          const byToken = new Map<string, TokenInfoWrite>();
+          for (const r of rows) {
+            byToken.set(r.tokenId, { ...r, logo: r.logo ?? byToken.get(r.tokenId)?.logo });
+          }
+          const writes = JSON.stringify(
+            Array.from(byToken.values(), (r) => ({
+              id: r.tokenId,
+              symbol: r.symbol,
+              name: r.name,
+              logo: r.logo ?? null,
+            })),
+          );
+          yield* client.query((db) =>
+            db.execute(sql`
+            update ${tokens} set
+              symbol = j.symbol,
+              name = j.name,
+              logo = coalesce(j.logo, ${tokens.logo}),
+              info_expires_at = ${expiresAt}
+            from jsonb_to_recordset(${writes}::jsonb) as j(id text, symbol text, name text, logo text)
+            where ${tokens.userId} = ${userId} and ${tokens.id} = j.id`),
           );
         }),
 

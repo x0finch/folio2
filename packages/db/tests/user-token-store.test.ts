@@ -1,9 +1,7 @@
-import { env } from "cloudflare:test";
 import type { TokenInfo } from "@folio/oracle-basic";
 import { eq, inArray } from "drizzle-orm";
 import { Option } from "effect";
 import { beforeEach, describe, expect, it } from "vitest";
-import { getDb } from "../src/connect";
 import {
   accounts,
   globalTokenRefIndex,
@@ -14,7 +12,7 @@ import {
   tokens,
 } from "../src/schema";
 import { user } from "../src/schema/auth";
-import { forDomain, forOracle, NOW } from "./effect";
+import { db, forDomain, forOracle, NOW } from "./harness";
 
 // Why real tables: the oracle pieces use in-memory fakes where `Map` refs silently overwrite duplicates in a batch, while on the real table the `token_refs` PK conflicts and the whole batch fails. These rerun mint's shapes against the constraints.
 
@@ -26,7 +24,6 @@ const USDC_ARB = "evm:42161/contract:0xaf88d065e77c8cc2239327c5edb3a432268e5831"
 const USDC_UP = "coingecko/issued:usd-coin";
 
 async function resetUser(userId: string): Promise<void> {
-  const db = getDb(env);
   await db.delete(user).where(eq(user.id, userId));
   await db.insert(user).values({
     id: userId,
@@ -39,11 +36,11 @@ async function resetUser(userId: string): Promise<void> {
 }
 
 beforeEach(async () => {
-  const db = getDb(env);
   // Deleting the user cascades tokens / token_refs / user_cache; the two global tables have no userId and are cleared separately.
   await resetUser(USER_A);
   await resetUser(USER_B);
-  await db.batch([db.delete(globalTokenRefIndex), db.delete(tokenDailyPrices)]);
+  await db.delete(globalTokenRefIndex);
+  await db.delete(tokenDailyPrices);
 });
 
 // The store comes through the ticket (production path); the handle just lets cases `await store.xxx(...)`. The clock is fixed at `NOW`; cases needing "long after" pass the last argument.
@@ -115,7 +112,7 @@ describe("create row and idempotency", () => {
       store.create(seed("USDC"), [USDC_ETH, USDC_UP]),
     ]);
     expect(a).toBe(b);
-    const rows = await getDb(env).select().from(tokens).where(eq(tokens.userId, USER_A));
+    const rows = await db.select().from(tokens).where(eq(tokens.userId, USER_A));
     expect(rows).toHaveLength(1); // the loser deleted the orphan row it created
   });
 
@@ -157,7 +154,7 @@ describe("multi-chain merge", () => {
 
     const hits = await store.findByRefs([USDC_ETH, USDC_ARB, USDC_UP]);
     expect(new Set([...hits.values()].map((h) => h.tokenId))).toEqual(new Set([id]));
-    const rows = await getDb(env).select().from(tokens).where(eq(tokens.userId, USER_A));
+    const rows = await db.select().from(tokens).where(eq(tokens.userId, USER_A));
     expect(rows).toHaveLength(1);
   });
 
@@ -177,9 +174,8 @@ describe("multi-chain merge", () => {
     expect((await store.findByRefs(["coingecko/issued:tether"])).size).toBe(0);
   });
 
-  // The app-level read-then-write isn't atomic across Workers instances; the unique index is the real race guard. Bypass the store and insert two rows with the same (user_id, token_id, namer) and different local_name to verify the constraint exists.
+  // The app-level read-then-write isn't atomic across concurrent requests; the unique index is the real race guard. Bypass the store and insert two rows with the same (user_id, token_id, namer) and different local_name to verify the constraint exists.
   it("the unique index blocks two refs for one Token under one namer: a direct second insert errors", async () => {
-    const db = getDb(env);
     const store = storeFor(USER_A);
     const id = await store.create(seed("USDC"), [USDC_UP]); // coingecko/issued:usd-coin
     await expect(
@@ -195,7 +191,6 @@ describe("multi-chain merge", () => {
 
 describe("merge", () => {
   it("re-points refs and historical snapshot token_id, and deletes the old row", async () => {
-    const db = getDb(env);
     const store = storeFor(USER_A);
     const orphan = await store.create(seed("USDC", undefined, "p.png"), [USDC_ETH]);
     const owner = await store.create(seed("USDC", "USD Coin"), [USDC_UP]);
@@ -256,7 +251,7 @@ describe("merge", () => {
     // into keeps its own; from's coingecko/bitcoin is dropped, not merged in.
     expect((await getInfo(store, into))?.ref).toBe("coingecko/issued:wrapped-bitcoin");
     expect((await store.findByRefs(["coingecko/issued:bitcoin"])).size).toBe(0);
-    const refs = await getDb(env)
+    const refs = await db
       .select({ tokenId: tokenRefs.tokenId })
       .from(tokenRefs)
       .where(eq(tokenRefs.tokenId, into));
@@ -265,7 +260,6 @@ describe("merge", () => {
 
   // Defensive: merge takes token ids (UUIDs) the caller should own; if another user's id arrives, snapshot-balance re-pointing and providerLogo backfill must still be scoped by userId. The adversarial fixture sits at the layer it would touch: B's token row plus B's historical balance pointing at it.
   it("merging with another user's token id leaves their snapshot balances and token rows untouched", async () => {
-    const db = getDb(env);
     const a = storeFor(USER_A);
     const b = storeFor(USER_B);
     const fromB = await b.create(seed("USDC", undefined, "b.png"), [USDC_ETH]);
@@ -456,7 +450,6 @@ describe("price facet", () => {
 
   // The price-refresh endpoint carries no rank; `?? null` would repeatedly wipe holdings' ranks.
   it("a price refresh doesn't wipe the existing market-cap rank", async () => {
-    const db = getDb(env);
     const store = storeFor(USER_A);
     const id = await store.create(seed("USDC"), [USDC_UP]);
     await db.update(tokens).set({ marketCapRank: 7 }).where(eq(tokens.id, id));
@@ -465,7 +458,7 @@ describe("price facet", () => {
     expect((await prices.getByIds([id])).get(id)?.marketCapRank).toBe(7);
   });
 
-  // A batch is one `UPDATE ... FROM json_each(?)`. These pin what the old per-row UPDATE gave naturally and the single statement must deliberately keep.
+  // A batch is one `UPDATE ... FROM` over a JSON bind. These pin what the old per-row UPDATE gave naturally and the single statement must deliberately keep.
   it("a batch of several rows: each written on its own; ranked ones set, missing change24h written as NULL; other users' rows untouched", async () => {
     const a = storeFor(USER_A);
     const x = await a.create(seed("AAA"), ["coingecko/issued:aaa"]);
@@ -526,7 +519,7 @@ describe("historical daily prices keyed globally by tokenRef", () => {
     // B wrote nothing yet can read it: that is the whole point of global keying.
     expect(await pricesB.getDaily(idB, [20180])).toEqual(new Map([[20180, 42000]]));
     // The table really has one row.
-    const rows = await getDb(env).select().from(tokenDailyPrices);
+    const rows = await db.select().from(tokenDailyPrices);
     expect(rows).toHaveLength(1);
     expect(rows[0].tokenRef).toBe("coingecko/issued:bitcoin");
   });
@@ -537,7 +530,7 @@ describe("historical daily prices keyed globally by tokenRef", () => {
     const prices = priceStoreFor(USER_A);
     await prices.putDaily(id, [{ dayBucket: 20180, unitPrice: 1 }]);
     expect((await prices.getDaily(id, [20180])).size).toBe(0);
-    expect(await getDb(env).select().from(tokenDailyPrices)).toHaveLength(0);
+    expect(await db.select().from(tokenDailyPrices)).toHaveLength(0);
   });
 
   it("writing the same (ref, day) again overwrites, not a duplicate row", async () => {
@@ -636,7 +629,7 @@ describe("per-user cache", () => {
     expect(await a.getMany([])).toEqual(new Map());
   });
 
-  it("batch read beyond the chunk size still returns everything (D1 bound-parameter cap leads to chunked IN)", async () => {
+  it("batch read of a few hundred keys returns everything", async () => {
     const a = cacheFor(USER_A, 1000);
     const keys = Array.from({ length: 200 }, (_, i) => `platform:evm:${i}`);
     await a.putMany(keys.map((key, i) => ({ key, value: { name: `c${i}` }, ttlMs: 500 })));
@@ -649,7 +642,6 @@ describe("per-user cache", () => {
 
 describe("cascade on user delete", () => {
   it("deleting a user also clears their token rows, ref rows and cache (no FK conflict)", async () => {
-    const db = getDb(env);
     const store = storeFor(USER_A);
     await store.create(seed("USDC"), [USDC_ETH, USDC_UP]);
     await cacheFor(USER_A).put("warm", [], 500);

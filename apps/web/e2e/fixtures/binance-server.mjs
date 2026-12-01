@@ -4,7 +4,7 @@
 // Only two endpoints are needed: a Binance account's wallets are best-effort, so a wallet that can't be fetched doesn't block the rest (it becomes an account-level Note);
 // spot + a price table is enough for a snapshot, and futures / funding / earn return empty structures.
 // No signature check: the provider sends an HMAC and this just replies; e2e wants "does the path work", not "is the signature right" (unit-tested).
-// How it's pointed at: `.dev.vars.test` sets BINANCE_{API,FAPI,DAPI}_BASE to this process, the provider-creds override production also uses (proxying when the egress IP is refused).
+// How it's pointed at: playwright.config.ts sets BINANCE_{API,FAPI,DAPI}_BASE to this process, the provider-creds override production also uses (proxying when the egress IP is refused).
 // Who starts it: playwright.config.ts's webServer (`node e2e/fixtures/binance-server.mjs`), so it's its own process entry with no import pointing at it;
 // knip.json lists it under `entry` rather than `ignore`, so dead code inside it is still checked.
 
@@ -17,7 +17,7 @@ const COINGECKO_PREFIX = "/coingecko/api/v3";
 // One process plays two upstreams in a run: fast when adding accounts (credential validation shouldn't wait) and slow when measuring the "close the tab" case.
 // spotBtc matters most: the "round finished after the tab closed" assertion relies on the balance having been changed before clicking sync, so a new number read later can only
 // come from a fetch after closing; a constant fixed at startup can't do that. hits is an increase-only counter used as a guardrail: locally `reuseExistingServer` may reuse a plain
-// `pnpm dev` server (without CLOUDFLARE_ENV=test) that talks to real Binance, and the failure ("binance auth failed") wouldn't show the environment wasn't switched; counting
+// `pnpm dev` server (without the e2e environment) that talks to real Binance, and the failure ("binance auth failed") wouldn't show the environment wasn't switched; counting
 // requests makes it obvious. Tests can POST hits:0 to reset.
 const state = { delayMs: 0, spotBtc: "1.50000000", btcPrice: "60000.00", hits: 0 };
 const NUMERIC_KEYS = new Set(["delayMs", "hits"]);
@@ -74,7 +74,7 @@ createServer(async (req, res) => {
     return json(res, 200, state);
   }
 
-  // Fake CoinGecko: `.dev.vars.test`'s `COINGECKO_API_BASE` points at `/coingecko/api/v3`. It only needs to be fast: local Miniflare consumes the queue serially, and real-CoinGecko
+  // Fake CoinGecko: playwright.config.ts points `COINGECKO_API_BASE` at `/coingecko/api/v3`. It only needs to be fast: the job worker runs one job at a time, and real-CoinGecko
   // price jobs (rejected + retried in e2e, ~12s each) would block ahead of the sync message so "click sync -> upstream gets a request within 15s" times out. Empty results
   // make the reference layer degrade as "not refreshed" and e2e doesn't verify prices. Doesn't count hits or honor delayMs: those serve the Binance path.
   if (path.startsWith(COINGECKO_PREFIX)) {

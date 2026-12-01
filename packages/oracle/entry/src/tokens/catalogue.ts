@@ -16,7 +16,7 @@ export interface TokenCatalogue {
   // Search by keyword; always fetched from upstream (results are user-independent, edge cache handles it). Surfaces upstream errors.
   search(query: string): Effect.Effect<UpstreamToken[], UpstreamError>;
   // Background warm: refreshes the whole catalogue when older than WARM_TTL_MS (one week), otherwise zero requests; returns the entry count.
-  // The only path that proactively refreshes the catalogue; call it best-effort (post-sync `waitUntil`).
+  // The only path that proactively refreshes the catalogue; call it best-effort (after a sync).
   refreshCatalogue(): Effect.Effect<number, never, DbRequest>;
 }
 

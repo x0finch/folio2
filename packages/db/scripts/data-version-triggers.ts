@@ -1,7 +1,6 @@
-// Single source of the data-version triggers; tests/data-version-rebuild.test.ts diffs it against sqlite_master.
+// Single source of the data-version triggers; tests/data-version-triggers.test.ts diffs it against the migration and the catalog.
 //
-// Use when a migration rebuilds any REBUILD_SENSITIVE_TABLES table: SQLite's RENAME re-parses all triggers (failing on ones that reference the dropped table) and DROP TABLE silently drops its own.
-// So paste the drop block at the top of the migration and the create block at the end, for all tables.
+// drizzle-kit doesn't know triggers: when a migration adds an owner table, append the create block to it by hand (functions are `CREATE OR REPLACE`, triggers are dropped first, so the block is re-runnable).
 //
 // Usage (in packages/db): pnpm db:triggers
 
@@ -27,67 +26,84 @@ const VIA: ReadonlyArray<
   ["portfolio_accounts", ["insert", "update", "delete"], "portfolios", "portfolio_id"],
 ];
 
-const UPSERT_TAIL =
-  "\tON CONFLICT(`user_id`) DO UPDATE SET `version` = `user_data_version`.`version` + 1;\nEND;";
-const INSERT_HEAD = "\tINSERT INTO `user_data_version` (`user_id`, `version`)\n";
-const rowOf = (e: Event) => (e === "delete" ? "OLD" : "NEW");
+const OWN_FUNCTION = "data_version_bump_own";
+const viaFunction = (parent: string) => `data_version_bump_via_${parent}`;
 const nameOf = (table: string, e: Event) => `${table}_data_version_${e}`;
-const head = (table: string, e: Event) =>
-  `CREATE TRIGGER \`${nameOf(table, e)}\` AFTER ${e.toUpperCase()} ON \`${table}\` FOR EACH ROW BEGIN\n`;
 
-// Tables referenced by triggers (attached to, or queried in a body). Rebuilding any needs the drop/create blocks. `user` is in every body (cascade EXISTS guard); `user_data_version` is the write target.
-export const REBUILD_SENSITIVE_TABLES: readonly string[] = [
-  ...new Set([
-    ...OWN.map(([t]) => t),
-    ...VIA.flatMap(([t, , parent]) => [t, parent]),
-    "tokens",
-    "user",
-    "user_data_version",
-  ]),
-];
+// The EXISTS guard keeps a user-delete cascade from re-inserting the version row (and failing its FK); the upsert makes concurrent bumps add up.
+const BUMP =
+  '\tINSERT INTO "user_data_version" ("user_id", "version")\n' +
+  '\tSELECT owner, 1 WHERE EXISTS (SELECT 1 FROM "user" WHERE "id" = owner)\n' +
+  '\tON CONFLICT ("user_id") DO UPDATE SET "version" = "user_data_version"."version" + 1;\n' +
+  "\tRETURN NULL;\nEND;\n$$;";
 
-export function createDataVersionTriggers(): string[] {
+const functionHead = (name: string) =>
+  `CREATE OR REPLACE FUNCTION "${name}"() RETURNS trigger LANGUAGE plpgsql AS $$\nDECLARE\n\towner text;\nBEGIN\n`;
+
+const ownFunction = (): string =>
+  functionHead(OWN_FUNCTION) +
+  '\tIF TG_OP = \'DELETE\' THEN owner := OLD."user_id"; ELSE owner := NEW."user_id"; END IF;\n' +
+  BUMP;
+
+// One function per parent: a static lookup, not dynamic SQL built from trigger arguments.
+const viaFunctionSql = (parent: string, fk: string): string =>
+  functionHead(viaFunction(parent)) +
+  `\tIF TG_OP = 'DELETE' THEN\n\t\tSELECT p."user_id" INTO owner FROM "${parent}" p WHERE p."id" = OLD."${fk}";\n` +
+  `\tELSE\n\t\tSELECT p."user_id" INTO owner FROM "${parent}" p WHERE p."id" = NEW."${fk}";\n\tEND IF;\n` +
+  BUMP;
+
+const trigger = (table: string, e: Event, fn: string): string =>
+  `CREATE TRIGGER "${nameOf(table, e)}" AFTER ${e.toUpperCase()} ON "${table}" FOR EACH ROW EXECUTE FUNCTION "${fn}"();`;
+
+// Bump only when one of the three user-editable columns really changed (price / info refreshes don't).
+const TOKENS_TRIGGER =
+  'CREATE TRIGGER "tokens_data_version_update" AFTER UPDATE OF "symbol", "name", "self_price" ON "tokens" FOR EACH ROW\n' +
+  '\tWHEN (OLD."symbol" IS DISTINCT FROM NEW."symbol" OR OLD."name" IS DISTINCT FROM NEW."name" OR OLD."self_price" IS DISTINCT FROM NEW."self_price")\n' +
+  `\tEXECUTE FUNCTION "${OWN_FUNCTION}"();`;
+
+export interface DataVersionTrigger {
+  name: string;
+  table: string;
+  sql: string;
+}
+
+export function dataVersionFunctions(): string[] {
+  const parents = new Map(VIA.map(([, , parent, fk]) => [parent, fk]));
+  return [ownFunction(), ...[...parents].map(([parent, fk]) => viaFunctionSql(parent, fk))];
+}
+
+export function dataVersionTriggers(): DataVersionTrigger[] {
   const own = OWN.flatMap(([table, events]) =>
-    events.map(
-      (e) =>
-        head(table, e) +
-        INSERT_HEAD +
-        `\tSELECT ${rowOf(e)}.\`user_id\`, 1 WHERE EXISTS (SELECT 1 FROM \`user\` WHERE \`id\` = ${rowOf(e)}.\`user_id\`)\n` +
-        UPSERT_TAIL,
-    ),
+    events.map((e) => ({ name: nameOf(table, e), table, sql: trigger(table, e, OWN_FUNCTION) })),
   );
-  const via = VIA.flatMap(([table, events, parent, fk]) =>
-    events.map(
-      (e) =>
-        head(table, e) +
-        INSERT_HEAD +
-        `\tSELECT p.\`user_id\`, 1 FROM \`${parent}\` p WHERE p.\`id\` = ${rowOf(e)}.\`${fk}\` AND EXISTS (SELECT 1 FROM \`user\` WHERE \`id\` = p.\`user_id\`)\n` +
-        UPSERT_TAIL,
-    ),
+  const via = VIA.flatMap(([table, events, parent]) =>
+    events.map((e) => ({
+      name: nameOf(table, e),
+      table,
+      sql: trigger(table, e, viaFunction(parent)),
+    })),
   );
-  // Bump only when one of the three user-editable columns really changed (price / info refreshes don't).
-  const tokens =
-    "CREATE TRIGGER `tokens_data_version_update` AFTER UPDATE OF `symbol`, `name`, `self_price` ON `tokens` FOR EACH ROW\n" +
-    "\tWHEN OLD.`symbol` IS NOT NEW.`symbol` OR OLD.`name` IS NOT NEW.`name` OR OLD.`self_price` IS NOT NEW.`self_price`\n" +
-    "BEGIN\n" +
-    INSERT_HEAD +
-    "\tSELECT NEW.`user_id`, 1 WHERE EXISTS (SELECT 1 FROM `user` WHERE `id` = NEW.`user_id`)\n" +
-    UPSERT_TAIL;
-  return [...own, ...via, tokens];
+  return [
+    ...own,
+    ...via,
+    { name: "tokens_data_version_update", table: "tokens", sql: TOKENS_TRIGGER },
+  ];
 }
 
-export function dropDataVersionTriggers(): string[] {
-  return createDataVersionTriggers().map((sql) => {
-    const name = /^CREATE TRIGGER `([^`]+)`/.exec(sql)?.[1];
-    return `DROP TRIGGER IF EXISTS \`${name}\`;`;
-  });
+/** Functions first, then each trigger dropped and recreated: the whole block can be pasted into any later migration. */
+export function createDataVersionTriggers(): string[] {
+  return [
+    ...dataVersionFunctions(),
+    ...dataVersionTriggers().flatMap((t) => [
+      `DROP TRIGGER IF EXISTS "${t.name}" ON "${t.table}";`,
+      t.sql,
+    ]),
+  ];
 }
 
-const BREAK = "\n--> statement-breakpoint\n";
+export const STATEMENT_BREAK = "\n--> statement-breakpoint\n";
 
 if ((import.meta as { main?: boolean }).main) {
-  console.log("-- (1) Paste at the very top of the migration (before any DROP TABLE / RENAME):");
-  console.log(dropDataVersionTriggers().join(BREAK) + BREAK);
-  console.log("-- (2) Paste at the very end of the migration (after all RENAMEs):");
-  console.log(BREAK + createDataVersionTriggers().join(BREAK));
+  console.log("-- Append to the end of the migration (after its last statement):");
+  console.log(STATEMENT_BREAK + createDataVersionTriggers().join(STATEMENT_BREAK));
 }

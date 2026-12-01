@@ -10,8 +10,7 @@ packages:
 # Single-consumer deps stay out. `packages/ui` keeps its wider peer `react: ^19.0.0` on purpose:
 # a peer range says what it works with, not what is installed.
 catalog:
-  "@cloudflare/vitest-pool-workers": ^0.16.20
-  "@cloudflare/workers-types": ^4.20260626.1
+  "@electric-sql/pglite": ^0.6.1
   "@types/node": ^22.20.0
   "@types/react": ^19.2.17
   "@types/react-dom": ^19.2.3
@@ -25,5 +24,4 @@ catalog:
   react-dom: ^19.2.7
   typescript: ^7.0.2
   vitest: ^4.1.9
-  wrangler: ^4.105.0
   zod: ^4.0.0

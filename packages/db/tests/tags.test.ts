@@ -1,22 +1,20 @@
-import { env } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
-import { getDb } from "../src/connect";
+import { tags as tagsTable } from "../src/schema";
 import { user } from "../src/schema/auth";
-import { forDomain } from "./effect";
+import { db, forDomain, rejection } from "./harness";
 
 const tagsOf = forDomain((db) => db.tags);
 
 const accounts = forDomain((db) => db.accounts);
 const portfolios = forDomain((db) => db.portfolios);
 
-// Runs on real D1: the expression unique index, cascades, and clearing tags in the same batch all take effect. Storage isn't isolated per test, so beforeEach resets users.
+// Runs on a real database: the expression unique index, cascades, and clearing tags in the same transaction all take effect. Storage isn't isolated per test, so beforeEach resets users.
 
 const USER_A = "user-a";
 const USER_B = "user-b";
 
 async function resetUser(userId: string, name = userId): Promise<void> {
-  const db = getDb(env);
   await db.delete(user).where(eq(user.id, userId));
   await db.insert(user).values({
     id: userId,
@@ -87,13 +85,18 @@ describe("names unique within a Portfolio (ignoring case/spaces)", () => {
   it("the expression unique index is the backstop: inserting a case variant directly hits tags_user_portfolio_name_uidx", async () => {
     const pf = await portfolios(USER_A).ensureDefault();
     await tagsOf(USER_A).create({ portfolioId: pf.id, name: "abc" });
-    await expect(
-      env.DB.prepare(
-        "INSERT INTO tags (id, user_id, portfolio_id, name, sort_order, created_at) VALUES (?, ?, ?, ?, 0, 0)",
-      )
-        .bind("dup-tag", USER_A, pf.id, "ABC")
-        .run(),
-    ).rejects.toThrow();
+    expect(
+      await rejection(
+        db.insert(tagsTable).values({
+          id: "dup-tag",
+          userId: USER_A,
+          portfolioId: pf.id,
+          name: "ABC",
+          sortOrder: 0,
+          createdAt: 0,
+        }),
+      ),
+    ).toContain("tags_user_portfolio_name_uidx");
   });
 });
 

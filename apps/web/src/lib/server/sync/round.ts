@@ -87,7 +87,7 @@ const statusOf = (r: AccountSyncResult): Exclude<SyncRoundAccountStatus, "pendin
   r.ok ? "synced" : r.skipped ? "needs-keys" : "failed";
 
 // Auto rounds settle accounts with fresh data as `skipped` and return the ids that still need the
-// upstream. D1 only, no network. Manual rounds always run everything.
+// upstream. Database only, no network. Manual rounds always run everything.
 const planFreshSkips = (
   round: SyncRoundRecord,
   ids: readonly string[],
@@ -144,8 +144,8 @@ const slotOf = (round: Pick<SyncRoundRecord, "portfolioId" | "roundId">) => ({
 const ENQUEUE_FAILED = "could not queue the sync";
 
 /**
- * Manual / auto round: opens a round, enqueues, returns — no upstream calls in this request (10ms
- * CPU covers waitUntil too). A live round is joined rather than overwritten: missing roster
+ * Manual / auto round: opens a round, enqueues, returns — no upstream calls in this request.
+ * A live round is joined rather than overwritten: missing roster
  * accounts are enlisted and only they are queued. Auto rounds skip fresh accounts first; planning
  * failure falls back to a full round. With nothing to queue the round finishes now, or it would
  * read "interrupted" later; an enqueue failure finishes it with a reason before rethrowing.

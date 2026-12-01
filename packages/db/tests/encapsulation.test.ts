@@ -1,9 +1,32 @@
+import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
 import * as db from "../src";
+import { connection } from "./harness";
 
 const surface = db as Record<string, unknown>;
 
 describe("@folio/db encapsulation", () => {
+  it("a connection can be closed and nothing else: no handle, no client on it", () => {
+    expect(Object.keys(connection)).toEqual(["close"]);
+  });
+
+  it("connectPostgres connects lazily: opening and closing reach no server", async () => {
+    const lazy = db.connectPostgres("postgres://nobody@127.0.0.1:1/nowhere");
+    expect(Object.keys(lazy)).toEqual(["close"]);
+    await expect(lazy.close()).resolves.toBeUndefined();
+  });
+
+  it("only connections opened by the package are accepted: a look-alike is a defect, not a query", async () => {
+    const lookAlike = { close: async () => {} };
+    const run = Effect.runPromise(
+      Effect.flatMap(db.GlobalDatabase, (g) => g.accounts.listUserIds()).pipe(
+        Effect.provide(db.GlobalDatabase.layer),
+        db.provideDbClient(lookAlike),
+      ),
+    );
+    await expect(run).rejects.toThrow("not a connection opened by @folio/db");
+  });
+
   it("does not expose the drizzle instance, schema, getDb, or raw tables", () => {
     expect(surface.getDb).toBeUndefined();
     expect(surface.schema).toBeUndefined();
@@ -26,6 +49,7 @@ describe("@folio/db encapsulation", () => {
     expect(typeof db.provideCurrentUser).toBe("function");
     // Global infra not scoped by userId: exported on its own.
     expect(typeof db.createAuthAdapter).toBe("function");
+    expect(typeof db.connectPostgres).toBe("function");
     // Raw query functions aren't exported; reachable only through services.
     expect(surface.createAccount).toBeUndefined();
     expect(surface.writeSnapshot).toBeUndefined();
@@ -33,7 +57,7 @@ describe("@folio/db encapsulation", () => {
   });
 
   it("hands out one ticket per half: Database for the domains, oraclePortsLayer for the ports", () => {
-    // One ticket for all domains; `.layer` needs nothing (built once per isolate); ops' `R` is `DbClient | CurrentUser`.
+    // One ticket for all domains; `.layer` needs nothing (built once per process); ops' `R` is `DbClient | CurrentUser`.
     expect(typeof db.Database).toBe("function");
     expect(typeof db.Database.layer).toBe("object");
     // Second ticket: ops with no owner (global ref index + cron user scan); `R` is only `DbClient`, so no user data is reachable.

@@ -1,4 +1,3 @@
-import { env } from "cloudflare:test";
 import type { SnapshotWithBalances } from "@folio/db";
 import { Oracle } from "@folio/oracle";
 import { Effect } from "effect";
@@ -14,6 +13,8 @@ import { connectorPlatformMeta } from "@/lib/server/connectors/platform";
 import type { AppError } from "@/lib/server/errors";
 import { NAMER } from "@/lib/server/oracle";
 import { runForUser, type UserServices } from "@/lib/server/runtime";
+import { sql } from "./_kit/database";
+import { freshUser } from "./_kit/user";
 import { dbFor, globalDb } from "./db-effect";
 import {
   addManualActivities,
@@ -27,7 +28,7 @@ import { ticketOf } from "./ticket";
 // User scenarios, each checked in three places: what was stored, its values, and what the screen row shows.
 // Every function has its own tests but nothing walked the whole path (a custom coin borrowing a real coin's price; a
 // picked coin missing its logo), and per-side tests can't catch a wrong value crossing a boundary. So this drives the real
-// chain (real D1, real mint, real `buildOverview`) and stubs only fetching and outbound. Upstream is stubbed to record + throw:
+// chain (a real database, real mint, real `buildOverview`) and stubs only fetching and outbound. Upstream is stubbed to record + throw:
 // these paths never go outbound, so any call must be visible.
 
 const USER = "user-scenarios";
@@ -39,14 +40,8 @@ const MARKET_PRICE = 0.9998;
 let outbound: string[] = [];
 
 beforeEach(async () => {
-  await env.DB.prepare("DELETE FROM user WHERE id = ?").bind(USER).run();
-  await env.DB.prepare("DELETE FROM global_token_ref_index").run();
-  const now = Date.now();
-  await env.DB.prepare(
-    "INSERT INTO user (id, name, email, email_verified, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-  )
-    .bind(USER, USER, `${USER}@example.com`, 0, now, now)
-    .run();
+  await sql("DELETE FROM global_token_ref_index");
+  await freshUser(USER);
   outbound = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
     outbound.push(String(input));
@@ -75,7 +70,7 @@ async function overview() {
     snapshots.map((s) => [s.snapshot.accountId, s]),
   );
   await injectManualSnapshots(USER, accounts, byAccount);
-  // Real reference layer (real D1 store + real CoinGecko adapter, outbound stubbed), assembled like the overview:
+  // Real reference layer (a real database store + real CoinGecko adapter, outbound stubbed), assembled like the overview:
   // one assembly feeds the aggregate `Oracle`, builds buildOverview's three dictionaries + refresh set, then called as a pure function.
   return run(
     USER,
@@ -111,27 +106,26 @@ const holdingOf = (view: Awaited<ReturnType<typeof overview>>, symbol: string) =
 
 // -- checks 1/2: stored rows --
 async function tokenRows() {
-  const { results } = await env.DB.prepare(
-    "SELECT id, symbol, name, logo, unit_price AS unitPrice, self_price AS selfPrice FROM tokens WHERE user_id = ? ORDER BY symbol",
-  )
-    .bind(USER)
-    .all<{
-      id: string;
-      symbol: string;
-      name: string;
-      logo: string | null;
-      unitPrice: number | null;
-      selfPrice: number | null;
-    }>();
+  const results = await sql<{
+    id: string;
+    symbol: string;
+    name: string;
+    logo: string | null;
+    unitPrice: number | null;
+    selfPrice: number | null;
+  }>(
+    'SELECT id, symbol, name, logo, unit_price AS "unitPrice", self_price AS "selfPrice" FROM tokens WHERE user_id = ? ORDER BY symbol',
+    USER,
+  );
   return results;
 }
 
 async function refRows(tokenId: string) {
-  const { results } = await env.DB.prepare(
-    "SELECT namer, local_name AS localName FROM token_refs WHERE user_id = ? AND token_id = ? ORDER BY namer",
-  )
-    .bind(USER, tokenId)
-    .all<{ namer: string; localName: string }>();
+  const results = await sql<{ namer: string; localName: string }>(
+    'SELECT namer, local_name AS "localName" FROM token_refs WHERE user_id = ? AND token_id = ? ORDER BY namer',
+    USER,
+    tokenId,
+  );
   return results;
 }
 
@@ -204,11 +198,10 @@ describe("scenario: add a coin manually, picked USDC in the dropdown", () => {
     expect(row.symbol).toBe("USDC"); // not the lowercase coin id from the ticket
     expect(row.selfPrice).toBeNull();
     expect(row.unitPrice).toBeNull(); // upstream hasn't refreshed yet
-    const { results } = await env.DB.prepare(
+    const results = await sql<{ kind: string; price: number | null }>(
       "SELECT kind, price FROM manual_activity WHERE token_id = ?",
-    )
-      .bind(row.id)
-      .all<{ kind: string; price: number | null }>();
+      row.id,
+    );
     expect(results).toEqual([{ kind: "set", price: 777 }]);
   });
 
@@ -255,9 +248,10 @@ describe("scenario: add a coin manually, not picked, typed USDC", () => {
     const [row] = await tokenRows();
     expect(row.selfPrice).toBeNull();
     expect(row.unitPrice).toBeNull();
-    const { results } = await env.DB.prepare("SELECT price FROM manual_activity WHERE token_id = ?")
-      .bind(row.id)
-      .all<{ price: number | null }>();
+    const results = await sql<{ price: number | null }>(
+      "SELECT price FROM manual_activity WHERE token_id = ?",
+      row.id,
+    );
     expect(results).toEqual([{ price: 777 }]);
   });
 
@@ -443,11 +437,10 @@ describe("scenario: an on-chain wallet syncs one USDC", () => {
     const snapshotId = await syncOnchain();
     const [row] = await tokenRows();
     // symbol / token_ref no longer live on snapshots: identity is only token_id; the upstream naming is looked up via token_refs.
-    const { results } = await env.DB.prepare(
-      "SELECT token_id AS tokenId FROM snapshot_balances WHERE snapshot_id = ?",
-    )
-      .bind(snapshotId)
-      .all<{ tokenId: string | null }>();
+    const results = await sql<{ tokenId: string | null }>(
+      'SELECT token_id AS "tokenId" FROM snapshot_balances WHERE snapshot_id = ?',
+      snapshotId,
+    );
     expect(results).toEqual([{ tokenId: row.id }]);
   });
 
@@ -520,11 +513,10 @@ describe("scenario: a custom source reports a coin with its own price", () => {
 
   it("2 data: no market price, so the source's value is stored, never as a selfPrice", async () => {
     const snapshotId = await syncCustom();
-    const { results } = await env.DB.prepare(
-      "SELECT amount, usd_value AS usdValue, self_price AS selfPrice FROM snapshot_balances WHERE snapshot_id = ?",
-    )
-      .bind(snapshotId)
-      .all<{ amount: number; usdValue: number; selfPrice: number | null }>();
+    const results = await sql<{ amount: number; usdValue: number; selfPrice: number | null }>(
+      'SELECT amount, usd_value AS "usdValue", self_price AS "selfPrice" FROM snapshot_balances WHERE snapshot_id = ?',
+      snapshotId,
+    );
     expect(results).toEqual([{ amount: 42, usdValue: 42 * 7, selfPrice: null }]);
   });
 

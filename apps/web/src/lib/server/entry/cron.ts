@@ -20,8 +20,8 @@ const enqueueDailyJobs = (cron: string): Effect.Effect<void, Error> =>
     cronLog.info("daily jobs enqueued", { cron, users: userIds.length, ...result });
   });
 
-// Enqueue-only sweep: a cron invocation has 10ms CPU / 50 subrequests on the free plan, far too
-// little to sync every account inline. Per-user failures are contained inside fanOutAllUsers.
+// Enqueue-only sweep: the worker runs the syncs one at a time, each with its own retries.
+// Per-user failures are contained inside fanOutAllUsers.
 const sweepAllUsers = (cron: string): Effect.Effect<void, Error> =>
   Effect.gen(function* () {
     const userIds = yield* listUserIds;
@@ -31,8 +31,8 @@ const sweepAllUsers = (cron: string): Effect.Effect<void, Error> =>
   });
 
 /**
- * One scheduled run; `cron` is the expression that fired, for the logs. Always pokes the runner as
- * a fallback in case the alarm chain broke; a poke failure is logged without masking the job error.
+ * One scheduled run; `cron` is the expression that fired, for the logs. Always pokes the queue
+ * (dead-job pruning, and a nudge for the worker); a poke failure is logged without masking the job error.
  */
 export async function runCron(kind: "daily" | "sweep", cron: string): Promise<void> {
   await configureLogging();
@@ -53,7 +53,7 @@ export async function runCron(kind: "daily" | "sweep", cron: string): Promise<vo
       ),
     );
   } catch (err) {
-    // The host runs this detached, where a throw is a silent unhandled rejection: log, then rethrow.
+    // Log here, where the cron is known, then rethrow so the scheduler leaves the tick unrecorded.
     cronLog.error("cron threw", {
       cron,
       error: err instanceof Error ? err.message : String(err),

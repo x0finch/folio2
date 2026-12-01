@@ -1,11 +1,13 @@
 node_modules/
 dist/
 .output/
-.wrangler/
 .vinxi/
+# Local state left by the old Cloudflare tooling
+.wrangler/
+# Local in-process Postgres (DATABASE_URL=pglite://.data/…)
+.data/
 *.log
 .DS_Store
-.dev.vars
 .env
 .env.*
 !.env.example

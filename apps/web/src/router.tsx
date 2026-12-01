@@ -16,7 +16,7 @@ export function getRouter() {
         gcTime: PERSIST_MAX_AGE_MS,
       },
     },
-    // react-query only sets isError and swallows the real message (e.g. D1 "no such column").
+    // react-query only sets isError and swallows the real message (e.g. a database "column does not exist").
     queryCache: new QueryCache({
       onError: (error, query) => {
         console.error(`[query ${JSON.stringify(query.queryKey)}] failed:`, error);

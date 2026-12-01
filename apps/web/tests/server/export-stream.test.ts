@@ -1,7 +1,8 @@
-import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { exportStream } from "@/lib/server/io/export-stream";
 import { runForUser } from "@/lib/server/runtime";
+import { sql } from "./_kit/database";
+import { freshUser } from "./_kit/user";
 
 // Pagination boundaries of the export stream. The roundtrip test re-implements the export logic by hand, so
 // `Stream.paginateEffect` (where a page could be fetched twice, skipped or duplicated) was never exercised.
@@ -10,30 +11,24 @@ import { runForUser } from "@/lib/server/runtime";
 const USER = "user-export-stream";
 const SNAPSHOT_PAGE = 50; // same as routes/api/export.ts (not exported there)
 
-async function resetUser(): Promise<void> {
-  await env.DB.prepare("DELETE FROM user WHERE id = ?").bind(USER).run();
-  const now = Date.now();
-  await env.DB.prepare(
-    "INSERT INTO user (id, name, email, email_verified, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-  )
-    .bind(USER, USER, `${USER}@example.com`, 0, now, now)
-    .run();
-}
+const resetUser = () => freshUser(USER);
 
 // Insert rows directly, bypassing writeSnapshot: only "N snapshot rows" matters here.
 async function seedSnapshots(count: number): Promise<void> {
   if (count === 0) return;
-  await env.DB.prepare(
+  await sql(
     "INSERT INTO accounts (id, user_id, connector_id, label, created_at) VALUES (?, ?, ?, ?, ?)",
-  )
-    .bind("acc-export", USER, "evm", "W", Date.now())
-    .run();
-  await env.DB.batch(
-    Array.from({ length: count }, (_, i) =>
-      env.DB.prepare(
-        "INSERT INTO snapshots (id, account_id, taken_at, total_usd) VALUES (?, ?, ?, ?)",
-      ).bind(`snap-${i}`, "acc-export", 1_700_000_000_000 + i, i),
-    ),
+    "acc-export",
+    USER,
+    "evm",
+    "W",
+    Date.now(),
+  );
+  await sql(
+    "INSERT INTO snapshots (id, account_id, taken_at, total_usd) SELECT 'snap-' || i, ?, ?::bigint + i, i FROM generate_series(0, ?::int - 1) AS i",
+    "acc-export",
+    1_700_000_000_000,
+    count,
   );
 }
 

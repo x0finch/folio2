@@ -1,6 +1,7 @@
 // DbClient and CurrentUser are exported as types only: exporting the Tags would let outside code bypass the wrappers or run as any user. Assembly uses the provide* combinators.
 export { type DbClient, provideDbClient } from "./client";
-export { createAuthAdapter, type DbEnv } from "./connect";
+// The connection is opaque: it can be provided, handed to better-auth, migrated (`@folio/db/migrate`), pinged and closed, nothing else.
+export { connectPostgres, createAuthAdapter, type PgConnection, ping } from "./connect";
 export { type CurrentUser, provideCurrentUser } from "./current-user";
 // Tickets: `Database` is per-user; `GlobalDatabase` holds ops with no owner; `DatabaseForOracle` is for @folio/oracle only and deliberately not on `Database`, so no handler can edit token rows directly.
 export {
@@ -21,6 +22,7 @@ export type {
 } from "./domains/accounts";
 export type { CacheEntry, CacheWrite } from "./domains/cache";
 export type { RefIndexDiffCounts } from "./domains/global-ref-index";
+export type { ClaimedJob, NewJob } from "./domains/jobs";
 export type {
   ManualActivity,
   ManualActivityInput,
@@ -52,13 +54,6 @@ export type { TabPinInput } from "./domains/tab-pins";
 export type { AccountTagLink, CreateTagInput } from "./domains/tags";
 export type { ExportToken, ImportTokenInput } from "./domains/transfer";
 export { InvalidInput, NotFound } from "./errors";
-// Second connection kind: Node cron jobs have no D1 binding, so they pass in a SQL transport that becomes the same `DbClient`.
-export {
-  provideRemoteDbClient,
-  type RemoteMethod,
-  type RemoteSql,
-  type RemoteStatement,
-} from "./remote";
 export type {
   Account,
   AccountSafe,

@@ -1,4 +1,3 @@
-import { env } from "cloudflare:test";
 import { Database } from "@folio/db";
 import { configure, type LogLevel, type LogRecord, reset } from "@logtape/logtape";
 import { Cause, Effect, Exit } from "effect";
@@ -6,19 +5,14 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { forUser } from "@/lib/server/runtime";
 import { handleCreateTabPin } from "@/lib/server/tab-pins/create";
 import { spanTracerTo, withSpanTree } from "@/lib/server/tracing";
+import { freshUser } from "./_kit/user";
 
-// Drives the real chain (real D1 + production assembly) and asserts the tree's shape, never milliseconds.
+// Drives the real chain (a real database + production assembly) and asserts the tree's shape, never milliseconds.
 
 const USER = "user-tracing";
 
 beforeEach(async () => {
-  await env.DB.prepare("DELETE FROM user WHERE id = ?").bind(USER).run();
-  const now = Date.now();
-  await env.DB.prepare(
-    "INSERT INTO user (id, name, email, email_verified, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-  )
-    .bind(USER, USER, `${USER}@example.com`, 0, now, now)
-    .run();
+  await freshUser(USER);
 });
 
 const treeOf = async <A>(effect: Effect.Effect<A, never, never>): Promise<string> => {
@@ -39,8 +33,8 @@ describe("span tree", () => {
     expect(tree.split("\n")[0]).toMatch(/^createTabPin \d+\.\d+ms userId=user-tracing$/);
   });
 
-  // Three layers: handler -> domain op (Database aggregate's `bindPerCall`) -> D1 (`DbClient`).
-  it("tree has three layers: handler name -> domain op -> D1", async () => {
+  // Three layers: handler -> domain op (Database aggregate's `bindPerCall`) -> database (`DbClient`).
+  it("tree has three layers: handler name -> domain op -> database", async () => {
     const tree = await treeOf(
       forUser(
         USER,

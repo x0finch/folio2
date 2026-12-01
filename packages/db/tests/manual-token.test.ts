@@ -1,10 +1,8 @@
-import { env } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
-import { getDb } from "../src/connect";
 import { manualActivity, tokens as tokensTable } from "../src/schema";
 import { user } from "../src/schema/auth";
-import { forDomain, forOracle } from "./effect";
+import { db, forDomain, forOracle } from "./harness";
 
 const manualOf = forDomain((db) => db.manual);
 
@@ -18,7 +16,6 @@ const USER_B = "user-b";
 const NAMER = "coingecko";
 
 async function resetUser(userId: string): Promise<void> {
-  const db = getDb(env);
   await db.delete(user).where(eq(user.id, userId));
   await db.insert(user).values({
     id: userId,
@@ -170,7 +167,7 @@ describe("manual holdings (= tokens rows + ledger)", () => {
 
     expect(await manualOf(USER_A).listHoldings(a1.id, NAMER)).toEqual([]);
     expect(await manualOf(USER_A).listHoldings(a2.id, NAMER)).toHaveLength(1);
-    const rows = await getDb(env).select().from(tokensTable).where(eq(tokensTable.id, btc));
+    const rows = await db.select().from(tokensTable).where(eq(tokensTable.id, btc));
     expect(rows).toHaveLength(1); // the token row is still there
   });
 });
@@ -213,9 +210,9 @@ describe("ownership: both gates must block", () => {
 
     await accounts(USER_A).remove(acc.id);
 
-    const acts = await getDb(env).select().from(manualActivity);
+    const acts = await db.select().from(manualActivity);
     expect(acts.filter((r) => r.accountId === acc.id)).toEqual([]);
-    const rows = await getDb(env).select().from(tokensTable).where(eq(tokensTable.id, btc));
+    const rows = await db.select().from(tokensTable).where(eq(tokensTable.id, btc));
     expect(rows).toHaveLength(1);
   });
 });

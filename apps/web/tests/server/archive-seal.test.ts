@@ -1,25 +1,19 @@
-import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readAccountHoldingsView } from "./_kit/run";
+import { freshUser } from "./_kit/user";
 import { dbFor } from "./db-effect";
 import { createManualAccount, sealManualAccount } from "./manual-fns";
 import { ticketOf } from "./ticket";
 
 // Archiving seals: manual accounts never write snapshots, so archiving computes the ledger once and writes one real snapshot.
-// Real D1 throughout; outbound is stubbed to throw since sealing prices from the local reference cache (falling back to the user's own price).
+// A real database throughout; outbound is stubbed to throw since sealing prices from the local reference cache (falling back to the user's own price).
 // Curve cases live in `accounts/archive.cases.ts` and `accounts/history.cases.ts`.
 const USER = "user-archive-seal";
 
 let outbound: string[] = [];
 
 beforeEach(async () => {
-  await env.DB.prepare("DELETE FROM user WHERE id = ?").bind(USER).run();
-  const now = Date.now();
-  await env.DB.prepare(
-    "INSERT INTO user (id, name, email, email_verified, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-  )
-    .bind(USER, USER, `${USER}@example.com`, 0, now, now)
-    .run();
+  await freshUser(USER);
   outbound = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
     outbound.push(String(input));

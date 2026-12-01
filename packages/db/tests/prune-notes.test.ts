@@ -1,14 +1,13 @@
-import { env } from "cloudflare:test";
 import type { Note } from "@folio/connectors-basic";
-import { eq } from "drizzle-orm";
+import { eq, isNotNull, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
-import { getDb } from "../src/connect";
+import { snapshots } from "../src/schema";
 import { user } from "../src/schema/auth";
-import { forDomain } from "./effect";
+import { db, forDomain, rows } from "./harness";
 
 // Retention of display notes: cron prunes notes outside the window daily, only notes (never meta), and never each account's latest snapshot.
 //
-// Needs real D1: after pruning the read path returns null, indistinguishable from "never had a note"; only counting rows tells a real prune from a no-op.
+// Needs a real database: after pruning the read path returns null, indistinguishable from "never had a note"; only counting rows tells a real prune from a no-op.
 //
 // Orchestration (per user, window computation) is in `apps/web/tests/server/prune-notes-all-users.test.ts`.
 const snapshotsOf = forDomain((db) => db.snapshots);
@@ -23,9 +22,8 @@ const WINDOW = 7 * DAY;
 const note = (title: string): Note[] => [{ title, content: [{ label: "n", value: 1 }] }];
 const balanceNote = (title: string): Note => ({ title, content: [{ label: "n", value: 1 }] });
 
-// pool-workers doesn't isolate storage per test: delete the user row (cascades accounts/snapshots/...) and re-insert.
+// Tests in a file share one database: delete the user row (cascades accounts/snapshots/...) and re-insert.
 async function resetUser(userId: string): Promise<void> {
-  const db = getDb(env);
   await db.delete(user).where(eq(user.id, userId));
   await db.insert(user).values({
     id: userId,
@@ -67,14 +65,13 @@ const snap = (accountId: string, takenAt: number, withBalance = false, userId = 
       : [],
   });
 
-const count = async (sql: string): Promise<number> =>
-  (await env.DB.prepare(sql).first<{ n: number }>())?.n ?? 0;
+const count = async (table: string, where = "true"): Promise<number> =>
+  (await rows<{ n: number }>(sql.raw(`select count(*)::int as n from ${table} where ${where}`)))[0]
+    ?.n ?? 0;
 
-const notedSnapshots = () => count("SELECT COUNT(*) AS n FROM snapshots WHERE note IS NOT NULL");
-const notedBalances = () =>
-  count("SELECT COUNT(*) AS n FROM snapshot_balances WHERE note IS NOT NULL");
-const metaRows = () =>
-  count("SELECT COUNT(*) AS n FROM snapshot_balances WHERE meta_json IS NOT NULL");
+const notedSnapshots = () => count("snapshots", "note is not null");
+const notedBalances = () => count("snapshot_balances", "note is not null");
+const metaRows = () => count("snapshot_balances", "meta_json is not null");
 
 const prune = (olderThan = NOW - WINDOW, userId = USER) =>
   snapshotsOf(userId).pruneNotes(olderThan);
@@ -102,10 +99,11 @@ describe("prune notes by retention", () => {
     expect(r.snapshots).toBe(1); // only the earlier one was pruned
     expect(await notedSnapshots()).toBe(1);
     // What remains must be the latest
-    const kept = await env.DB.prepare(
-      "SELECT taken_at AS t FROM snapshots WHERE note IS NOT NULL",
-    ).first<{ t: number }>();
-    expect(kept?.t).toBe(NOW - 90 * DAY);
+    const kept = await db
+      .select({ t: snapshots.takenAt })
+      .from(snapshots)
+      .where(isNotNull(snapshots.note));
+    expect(kept).toEqual([{ t: NOW - 90 * DAY }]);
   });
 
   it("each account judges its own latest, not one global pick", async () => {

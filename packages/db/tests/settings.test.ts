@@ -1,9 +1,7 @@
-import { env } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
-import { getDb } from "../src/connect";
 import { user } from "../src/schema/auth";
-import { forDomain } from "./effect";
+import { db, forDomain } from "./harness";
 
 // Reads have defaults, upsert overwrites only the given fields, and users are isolated; persistence only, so Promise-shaped.
 
@@ -13,7 +11,6 @@ const USER = "settings-user";
 const OTHER = "settings-other";
 
 async function resetUser(userId: string): Promise<void> {
-  const db = getDb(env);
   await db.delete(user).where(eq(user.id, userId));
   await db.insert(user).values({
     id: userId,

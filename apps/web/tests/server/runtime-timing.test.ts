@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { runEffect } from "@/lib/server/runtime";
 import { serverFn } from "@/lib/server/server-fn";
 
-// server fn paths are REDACTED in Workers logs, so the runEffect info line is the only timing signal.
+// The request path does not name the server fn, so the runEffect info line is the only timing signal.
 // Pins handler + durationMs (+ userId from forUser) and nothing from the input.
 
 const captured: LogRecord[] = [];

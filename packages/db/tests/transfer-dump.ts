@@ -2,9 +2,8 @@ import type { Note } from "@folio/connectors-basic";
 import type { Effect } from "effect";
 import type { Database } from "../src/database";
 
-// A user's data as the export endpoints read it, with ids replaced by stable names. Shared by the D1 suite, which
-// pins the committed fixture (`fixtures/d1-export.json`) to what the D1 build really exports, and the Postgres
-// suite, which imports that fixture: the path production data takes.
+// A user's data as the export endpoints read it, with ids replaced by stable names: the shape of the committed
+// fixture (`fixtures/d1-export.json`, an export written by the D1 build), which is the path old deployments' data takes.
 
 type Ops<S> = {
   [K in keyof S]: S[K] extends (...args: infer P) => Effect.Effect<infer A, infer _E, infer _R>
