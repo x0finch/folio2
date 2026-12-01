@@ -18,6 +18,8 @@
   },
   "dependencies": {
     "@better-auth/passkey": "^1.6.25",
+    "@folio/bot": "workspace:*",
+    "@folio/bot-effect-ai": "workspace:*",
     "@folio/connectors": "workspace:*",
     "@folio/connectors-basic": "workspace:*",
     "@folio/db": "workspace:*",

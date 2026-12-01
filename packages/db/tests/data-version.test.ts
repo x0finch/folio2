@@ -71,6 +71,14 @@ describe("coverage (catalog)", () => {
     "user_cache",
     "token_refs",
     "user_data_version",
+    // The assistant writes on every run and none of it is portfolio data.
+    "assistant_events",
+    "assistant_messages",
+    "assistant_runs",
+    "assistant_docs",
+    "assistant_doc_versions",
+    "assistant_settings",
+    "model_keys",
     // better-auth tables: sessions / login methods, not dashboard data.
     "session",
     "account",

@@ -1,3 +1,4 @@
+import type { Bot, StoreError } from "@folio/bot";
 import {
   type CurrentUser,
   Database,
@@ -15,6 +16,7 @@ import { logCategory, logTapeLogger } from "./effect-log";
 import { type AppError, toError, withPrettyCause } from "./errors";
 import { type Enqueued, enqueue } from "./jobs/queue";
 import { oracleServices } from "./oracle";
+import { assistantHost } from "./platform/assistant";
 import { databaseConnection } from "./platform/database";
 import { withSpanTree } from "./tracing";
 
@@ -70,7 +72,13 @@ const run = <A, E>(effect: Effect.Effect<A, E, AppServices>, signal?: AbortSigna
  * Everything a handler's `R` may use. Oracle token/price rows are deliberately absent so no handler
  * can bypass the oracle to write them (`user-services-surface.test.ts` pins this).
  */
-export type UserServices = Database | OracleServices | ConnectorRegistry | DbRequest | UserJobs;
+export type UserServices =
+  | Database
+  | OracleServices
+  | ConnectorRegistry
+  | DbRequest
+  | UserJobs
+  | UserAssistant;
 
 /**
  * Lets a handler enqueue jobs for the current user without seeing the userId. The Tag stays in this
@@ -82,6 +90,22 @@ class UserJobs extends Context.Service<
 >()("web/UserJobs") {}
 
 export type { UserJobs };
+
+/**
+ * The current user's assistant, from the process's host. Like `UserJobs`, the Tag stays here so a
+ * handler reaches its own user's bot and nobody else's.
+ */
+class UserAssistant extends Context.Service<
+  UserAssistant,
+  { readonly bot: Effect.Effect<Bot, StoreError> }
+>()("web/UserAssistant") {}
+
+export type { UserAssistant };
+
+export const currentAssistant: Effect.Effect<Bot, StoreError, UserAssistant> = Effect.flatMap(
+  UserAssistant,
+  (assistant) => assistant.bot,
+);
 
 export const enqueueForUser = (
   build: (userId: string) => readonly Enqueued[],
@@ -103,6 +127,9 @@ const asUser =
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(
       Effect.provideService(UserJobs, { enqueue: (build) => enqueue(build(userId)) }),
+      Effect.provideService(UserAssistant, {
+        bot: Effect.suspend(() => assistantHost().bot(userId)),
+      }),
       provideCurrentUser(userId),
       withDatabase,
     );
@@ -111,7 +138,11 @@ const asUser =
 const inRequest = <A, E extends AppError, R extends UserServices>(
   userId: string,
   effect: Effect.Effect<A, E, R>,
-): Effect.Effect<A, Error, Exclude<Exclude<Exclude<R, UserJobs>, CurrentUser>, DbClient>> =>
+): Effect.Effect<
+  A,
+  Error,
+  Exclude<Exclude<Exclude<Exclude<R, UserJobs>, UserAssistant>, CurrentUser>, DbClient>
+> =>
   effect.pipe(
     asUser(userId),
     Effect.mapError(toError),

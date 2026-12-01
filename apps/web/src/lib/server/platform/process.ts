@@ -2,6 +2,7 @@ import { GlobalDatabase } from "@folio/db";
 import { getLogger } from "@logtape/logtape";
 import { Effect } from "effect";
 import { serve } from "srvx";
+import { ASSISTANT_TICK_MS, makeAssistantHost } from "@/lib/server/assistant/host";
 import { runCron } from "@/lib/server/entry/cron";
 import { configureLogging } from "@/lib/server/entry/log";
 import { SCHEDULES } from "@/lib/server/entry/schedules";
@@ -11,13 +12,14 @@ import { databaseJobStore } from "@/lib/server/jobs/store";
 import { createJobWorker } from "@/lib/server/jobs/worker";
 import { runAtEdge, withGlobalDb } from "@/lib/server/runtime";
 import { afterResponseSettled } from "./after-response";
+import { startAssistant, stopAssistant } from "./assistant";
 import { config, validateConfig } from "./config";
 import { closeDatabase, openDatabase } from "./database";
 import { connectWorker } from "./job-queue";
 import { createScheduler } from "./scheduler";
 import { createStaticFiles } from "./static-files";
 
-// The process: database, background worker, schedules and the HTTP listener, started and stopped
+// The process: database, background worker, assistant host, schedules and the HTTP listener, started and stopped
 // together. The web side and the worker meet only in the database and in `connectWorker`.
 const log = getLogger(["folio", "process"]);
 
@@ -52,6 +54,7 @@ const startBackground = async (migrationsDir?: string): Promise<Background> => {
   });
   connectWorker(worker.wake);
   worker.start();
+  startAssistant(makeAssistantHost(), ASSISTANT_TICK_MS);
 
   const scheduler = createScheduler(SCHEDULES, tickLedger, (schedule, cron) =>
     runCron(schedule.name, cron),
@@ -61,6 +64,7 @@ const startBackground = async (migrationsDir?: string): Promise<Background> => {
   return {
     stop: async () => {
       await scheduler.stop();
+      await stopAssistant();
       await worker.stop(WORKER_SHUTDOWN_GRACE_MS);
       await afterResponseSettled();
       await closeDatabase();

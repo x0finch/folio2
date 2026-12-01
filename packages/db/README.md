@@ -84,5 +84,12 @@ All foreign keys are `ON DELETE CASCADE`. `PK` = primary key, `U` = unique.
 | `user_settings` | PK `user_id`; FK → `user` |
 | `manual_activity` | PK `id`; FKs `account_id` → `accounts`, `token_id` → `tokens`; `manual_activity_account_id_occurred_at_idx`; `manual_activity_token_id_occurred_at_idx` |
 | `user_data_version` | PK `user_id`; FK → `user` |
+| `assistant_events`, `assistant_messages` | PK `(user_id, id)`; FK `user_id` → `user`; `(user_id, status, due_at)` index; `seq` identity keeps first-write order |
+| `assistant_runs`, `assistant_doc_versions` | PK `seq` (identity); FK `user_id` → `user`; `(user_id, …, seq)` index. Append-only |
+| `assistant_docs` | PK `(user_id, namespace, key)`; FK `user_id` → `user` |
+| `assistant_settings` | PK `user_id`; FK → `user` |
+| `model_keys` | PK `(user_id, provider)`; FK `user_id` → `user`; `sealed_key` is AES-GCM ciphertext made by the app |
+
+The assistant tables have no data-version trigger: the assistant writes on every run and none of it is portfolio data the browser caches.
 
 Triggers (PL/pgSQL, `AFTER … FOR EACH ROW`): three functions, `data_version_bump_own` (table has `user_id`), `data_version_bump_via_accounts`, `data_version_bump_via_portfolios` (owner looked up through the parent), attached as `<table>_data_version_<event>` to the same tables and events as before; `tokens` only on a real change of `symbol` / `name` / `self_price` (`IS DISTINCT FROM`). Postgres keeps triggers across `ALTER TABLE`, so the SQLite "drop and recreate around a table rebuild" procedure is gone.

@@ -3,6 +3,7 @@ import { Context, Effect, Layer } from "effect";
 import { DbClient } from "./client";
 import { CurrentUser } from "./current-user";
 import { makeAccountStore, makeGlobalAccountStore } from "./domains/accounts";
+import { makeAssistantStore, makeGlobalAssistantStore } from "./domains/assistant";
 import { makeUserCacheStore } from "./domains/cache";
 import { makeDataVersionStore } from "./domains/data-version";
 import { makeGlobalRefIndexStore } from "./domains/global-ref-index";
@@ -88,6 +89,8 @@ const ownerless = bindPerCall(
 const databaseOps = () =>
   perUser({
     accounts: makeAccountStore,
+    // The assistant's store, settings and model keys (sealed by the app; db never sees a plain key).
+    assistant: makeAssistantStore,
     // Read-only; the triggers bump it (see `domains/data-version.ts`).
     dataVersion: makeDataVersionStore,
     manual: makeManualStore,
@@ -116,6 +119,7 @@ const globalOps = () =>
     accounts: makeGlobalAccountStore,
     jobs: makeJobStore,
     schedules: makeScheduleStore,
+    assistant: makeGlobalAssistantStore,
   });
 
 export class GlobalDatabase extends Context.Service<GlobalDatabase>()("db/GlobalDatabase", {

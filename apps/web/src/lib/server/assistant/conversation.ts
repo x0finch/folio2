@@ -1,0 +1,108 @@
+import { CONVERSATION, MAIN_THREAD, MESSAGE, readTimeline } from "@folio/bot";
+import { APPROVALS_NAMESPACE, answerApproval } from "@folio/bot/capabilities";
+import { parseModelRef } from "@folio/bot-effect-ai";
+import { Database } from "@folio/db";
+import { Effect, Option } from "effect";
+import { z } from "zod";
+import { serverFn } from "@/lib/server/server-fn";
+import { conversationItems, pendingApprovals } from "./conversation-view";
+import { OWNER_PAUSE_REASON } from "./readiness";
+import { readyAssistant } from "./state";
+import { CURRENT_USER, currentUserTimelineStore } from "./store";
+
+// The owner's side of the conversation: writing to the assistant, reading the thread, answering its
+// requests, pausing it. Reads come straight from the store, so reading never wakes an assistant.
+
+const TEXT_MAX_CHARS = 8_000;
+const NOTE_MAX_CHARS = 2_000;
+const PAGE_DEFAULT = 50;
+const PAGE_MAX = 200;
+
+export const SendMessageInput = z.object({
+  text: z.string().trim().min(1).max(TEXT_MAX_CHARS),
+  model: z
+    .string()
+    .refine((ref) => Option.isSome(parseModelRef(ref)), "not a model reference")
+    .optional(),
+});
+
+/** Queues the owner's letter; the host answers it on its next tick. */
+export const handleSendMessage = serverFn("sendMessage")(function* (
+  data: z.infer<typeof SendMessageInput>,
+) {
+  const bot = yield* readyAssistant;
+  const id = `owner:${crypto.randomUUID()}`;
+  yield* bot.receive({
+    id,
+    provenance: "owner",
+    kind: MESSAGE,
+    text: data.text,
+    source: CONVERSATION,
+    model: data.model,
+  });
+  return { id };
+});
+
+export const GetConversationInput = z
+  .object({
+    before: z.number().optional(),
+    limit: z.number().int().min(1).max(PAGE_MAX).default(PAGE_DEFAULT),
+  })
+  .default({ limit: PAGE_DEFAULT });
+
+export const handleGetConversation = serverFn("getConversation")(function* (
+  data: z.infer<typeof GetConversationInput>,
+) {
+  const store = (yield* Database).assistant;
+  const [letters, messages, approvals] = yield* Effect.all([
+    store.events({ kind: MESSAGE, thread: MAIN_THREAD }),
+    store.messages({ thread: MAIN_THREAD }),
+    store.docs(APPROVALS_NAMESPACE),
+  ]);
+  const ownLetters = letters.filter((event) => event.provenance === "owner");
+  const pending = ownLetters.filter((event) => event.status === "pending");
+  return {
+    items: conversationItems(ownLetters, messages, data),
+    running: pending.some((event) => event.claimedAt !== undefined),
+    waiting: pending.filter((event) => event.claimedAt === undefined).length,
+    approvals: pendingApprovals(approvals),
+  };
+});
+
+export const AnswerApprovalInput = z.object({
+  id: z.string().min(1),
+  decision: z.enum(["approve", "deny"]),
+  note: z.string().trim().max(NOTE_MAX_CHARS).optional(),
+});
+
+export const handleAnswerApproval = serverFn("answerApproval")(function* (
+  data: z.infer<typeof AnswerApprovalInput>,
+) {
+  const bot = yield* readyAssistant;
+  const result = yield* bot.receive(answerApproval(data.id, data.decision, data.note));
+  return { result };
+});
+
+export const handlePauseAssistant = serverFn("pauseAssistant")(function* () {
+  const bot = yield* readyAssistant;
+  yield* bot.pause(OWNER_PAUSE_REASON);
+  return { paused: true };
+});
+
+export const handleResumeAssistant = serverFn("resumeAssistant")(function* () {
+  const bot = yield* readyAssistant;
+  yield* bot.resume;
+  return { paused: false };
+});
+
+export const GetTimelineInput = z
+  .object({ limit: z.number().int().min(1).max(PAGE_MAX).default(PAGE_DEFAULT) })
+  .default({ limit: PAGE_DEFAULT });
+
+/** The assistant's life, newest first: what woke it, what it made of it, what it said. */
+export const handleGetTimeline = serverFn("getTimeline")(function* (
+  data: z.infer<typeof GetTimelineInput>,
+) {
+  const store = yield* currentUserTimelineStore;
+  return yield* readTimeline(store, CURRENT_USER, data.limit);
+});

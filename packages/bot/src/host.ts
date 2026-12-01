@@ -1,4 +1,4 @@
-import { type Duration, Effect, Schedule } from "effect";
+import { Deferred, type Duration, Effect, Schedule } from "effect";
 import { type Bot, type BotConfig, makeBotWith } from "./bot";
 import { BotStore, Brain, type StoreError, Transport } from "./ports";
 
@@ -23,15 +23,28 @@ export const makeHost = (
     const transport = yield* Transport;
     const make = makeBotWith({ store, brain, transport });
     const bots = new Map<string, Bot>();
+    // Two callers asking for the same new owner share one creation: two bots would hold two locks.
+    const creating = new Map<string, Deferred.Deferred<Bot, StoreError>>();
 
     const bot: BotHost["bot"] = (owner) =>
-      Effect.gen(function* () {
+      Effect.suspend(() => {
         const known = bots.get(owner);
-        if (known !== undefined) return known;
-        const created = yield* make(configFor(owner));
-        yield* created.recover;
-        bots.set(owner, created);
-        return created;
+        if (known !== undefined) return Effect.succeed(known);
+        const pending = creating.get(owner);
+        if (pending !== undefined) return Deferred.await(pending);
+        const created = Deferred.makeUnsafe<Bot, StoreError>();
+        creating.set(owner, created);
+        return Effect.gen(function* () {
+          const one = yield* make(configFor(owner));
+          yield* one.recover;
+          bots.set(owner, one);
+          return one;
+        }).pipe(
+          Effect.onExit((exit) => {
+            creating.delete(owner);
+            return Deferred.done(created, exit);
+          }),
+        );
       });
 
     const tick: BotHost["tick"] = Effect.gen(function* () {

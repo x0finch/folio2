@@ -44,6 +44,8 @@ Point the reverse proxy at port 3000 (or `FOLIO_PORT`) and open `BETTER_AUTH_URL
 
 Exchange API keys are not deployment config: users enter them per account in the app, and they are stored encrypted with `SECRETS_KEY`.
 
+The assistant needs no deployment config either. Each user adds their own Anthropic, OpenAI or OpenRouter API key in the app (stored encrypted with `SECRETS_KEY`) and picks a model; without a key it stays off and nothing runs. Once on, the server calls `api.anthropic.com`, `api.openai.com` and `openrouter.ai` with that user's key, so those hosts must be reachable. Spend is capped per user at a daily token budget.
+
 ## Upgrades
 
 ```sh
