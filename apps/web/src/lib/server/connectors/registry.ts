@@ -1,4 +1,3 @@
-import { env } from "cloudflare:workers";
 import {
   type ConnectorId,
   registry as connectorRegistry,
@@ -11,6 +10,7 @@ import { FolioHttpClient } from "@folio/upstreams";
 import { Context, Duration, Effect, Layer, Schedule } from "effect";
 import { platformLogoUrl } from "@/lib/core/logo";
 import { type InputSpec, toInputSpec } from "@/lib/server/creds";
+import { upstreamKeys } from "@/lib/server/platform/config";
 
 // Liveness-probe retry: much tighter than sync's (background, nobody waiting) because the user is watching the
 // form. One retry only dodges transient blips; waits are capped at 1.5 s.
@@ -45,7 +45,7 @@ const validateRetryPolicy = Schedule.exponential(Duration.millis(VALIDATE_RETRY_
   (backoff) => Schedule.max([backoff, Schedule.recurs(VALIDATE_RETRY_ATTEMPTS - 1)]),
 );
 
-// App-side connector dispatch hub (server-only: imports cloudflare:workers, so only referenced inside handler bodies;
+// App-side connector dispatch hub (server-only: reads the platform config, so only referenced inside handler bodies;
 // the server fn facade is ./connectors). Owns spec projection, creation-time credential validation and the catalog.
 // Never touches SECRETS_KEY: it sees plaintext from the form and does only a shape gate + optional liveness probe;
 // encryption lives in lib/server/creds.ts.
@@ -78,7 +78,7 @@ const buildSpecs = (): Partial<Record<ConnectorId, InputSpec[]>> => {
 // Upstream errors are `Data.TaggedError` (already Error) and pass through; anything else is wrapped.
 const asError = (e: unknown): Error => (e instanceof Error ? e : new Error(String(e)));
 
-/** App-side connector service. Built once with no args; reads `env` at build time (not module load), and never touches SECRETS_KEY. Catalog and specs are pure projections of the registry. */
+/** App-side connector service. Built once with no args; reads config when called (not at module load), and never touches SECRETS_KEY. Catalog and specs are pure projections of the registry. */
 const makeRegistry = () => ({
   catalog: buildCatalog(),
   specs: buildSpecs(),
@@ -129,10 +129,11 @@ const makeRegistry = () => ({
       if (!provider) {
         return yield* Effect.fail(new Error(`no provider for connector ${connectorId}`));
       }
-      // Default creds come from env by the provider's declared keys (least privilege), same as sync's fetchViaConnector.
+      // Default creds come from config by the provider's declared keys (least privilege), same as sync's fetchViaConnector.
+      const keys = upstreamKeys();
       const providerCreds: Record<string, string> = {};
       for (const f of provider.creds) {
-        const v = (env as unknown as Record<string, string | undefined>)[f.key];
+        const v = keys[f.key];
         if (v != null) providerCreds[f.key] = v;
       }
       const ctx = {

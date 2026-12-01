@@ -4,7 +4,7 @@ import { runEffect } from "@/lib/server/runtime";
 import { requireAuth } from "@/lib/server/session/require-auth";
 import { ConnectorRegistry } from "./registry";
 
-// Both handlers just read a field off the ticket, so they're inlined. `registry` imports cloudflare:workers only
+// Both handlers just read a field off the ticket, so they're inlined. `registry` is referenced only
 // inside handler bodies, which the createServerFn compile strips, so this file is client-safe.
 
 // connectorId -> {label, logo}, consumed by `connectorCatalogQuery`.

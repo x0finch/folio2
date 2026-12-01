@@ -1,8 +1,8 @@
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RUNNER_STALL_MS } from "@/lib/server/jobs/constants";
-import { JobRunner } from "@/lib/server/jobs/durable";
 import { createJobStore, type JobStore, type SqlLike } from "@/lib/server/jobs/store";
+import { JobRunner } from "@/lib/server/platform/job-runner";
 
 vi.mock("cloudflare:workers", () => ({
   env: {},

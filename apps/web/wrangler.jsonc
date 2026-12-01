@@ -27,7 +27,7 @@
 
   // Background job runner. Free plan gives each HTTP / cron call only 10ms CPU while one
   // `sync-account` takes ~50ms, so cron / server fns only enqueue into this Durable Object and its
-  // alarm runs one job at a time (src/lib/server/jobs/durable.ts; 50 subrequests per invocation).
+  // alarm runs one job at a time (src/lib/server/platform/job-runner.ts; 50 subrequests per invocation).
   // Free plan requires SQLite-backed DOs. `durable_objects` is not inherited by envs: test and
   // preview each repeat it (tests/runner-config.test.ts pins this); `migrations` is shared.
   "durable_objects": {

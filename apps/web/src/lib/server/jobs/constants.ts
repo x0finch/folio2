@@ -41,9 +41,6 @@ export const DEAD_JOB_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 /** Overdue alarm age at which a cron poke warns and force re-arms; the runner may be stuck. */
 export const RUNNER_STALL_MS = 15 * 60 * 1000;
 
-/** Single runner instance; all users' jobs share one line. */
-export const JOB_RUNNER_NAME = "jobs";
-
 /**
  * Delay for jobs that read the latest snapshot (`platforms` / `defi-logos`) so they run after the
  * same user's `sync-account` lands. Best-effort cache warming, so lateness costs nothing.

@@ -2,7 +2,7 @@
 // upstream URL. Upstream bytes go through the edge cache keyed by upstream URL (`./edge-cache`); responses
 // are often `private`, so every request still hits the Worker for auth + URL lookup and only the origin hop is saved.
 
-import { waitUntil } from "cloudflare:workers";
+import { afterResponse } from "@/lib/server/platform/after-response";
 import { matchLogo, storeLogo } from "./edge-cache";
 
 const CACHE_HIT = "public, max-age=86400, stale-while-revalidate=2592000"; // 1d fresh + 30d SWR
@@ -106,11 +106,11 @@ export async function serveLogo(
 
   const ct = res.headers.get("content-type");
   let body = res.body;
-  // Only raster images are cached: tee one branch to the client and one to waitUntil, so neither the response nor the worker waits on or buffers the whole image.
+  // Only raster images are cached: tee one branch to the client and one to after-response work, so neither the response nor the worker waits on or buffers the whole image.
   if (body && isRaster(ct)) {
     const [toClient, toCache] = body.tee();
     body = toClient;
-    waitUntil(storeLogo(upstream, toCache, ct));
+    afterResponse(storeLogo(upstream, toCache, ct));
   }
 
   // The ReadableStream body is passed by reference, so bytes stream through.

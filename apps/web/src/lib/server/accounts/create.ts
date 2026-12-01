@@ -1,4 +1,3 @@
-import { env } from "cloudflare:workers";
 import type { ConnectorId } from "@folio/connectors";
 import { type AccountSafe, Database, type DbRequest } from "@folio/db";
 import type { Oracle } from "@folio/oracle";
@@ -9,6 +8,7 @@ import { isManual } from "@/lib/core/manual";
 import { ConnectorRegistry } from "@/lib/server/connectors/registry";
 import { sealCreds } from "@/lib/server/creds";
 import { createManualAccount } from "@/lib/server/manual/store";
+import { config } from "@/lib/server/platform/config";
 import { refillDailyPrices } from "@/lib/server/prices/daily";
 import { serverFn } from "@/lib/server/server-fn";
 
@@ -19,7 +19,7 @@ const raw2sealed = async (
   specs: ConnectorRegistry["Service"]["specs"],
   connectorId: ConnectorId,
   values: Record<string, string>,
-) => JSON.stringify(await sealCreds(specs[connectorId] ?? [], values, env.SECRETS_KEY));
+) => JSON.stringify(await sealCreds(specs[connectorId] ?? [], values, config("SECRETS_KEY")));
 
 export const createAccountFor = (
   connectorId: ConnectorId,
