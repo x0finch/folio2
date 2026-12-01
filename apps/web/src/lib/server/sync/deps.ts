@@ -1,4 +1,3 @@
-import { env } from "cloudflare:workers";
 import {
   type ConnectorManifest,
   registry as connectorRegistry,
@@ -24,10 +23,11 @@ import type { UpstreamError, UpstreamNeeds } from "@folio/upstream-basic";
 import { FolioHttpClient } from "@folio/upstreams";
 import { Context, Effect, Layer } from "effect";
 import { isComplete, openCreds, publicValues, toInputSpec } from "@/lib/server/creds";
+import { config, upstreamKeys } from "@/lib/server/platform/config";
 import { revalue } from "./revalue";
 import { isSyncableAccount } from "./status";
 
-// Server-only (imports cloudflare:workers): reached from server fn handlers, which the client
+// Server-only (reads the platform config): reached from server fn handlers, which the client
 // bundle strips, and from the cron.
 // Stays an Effect end to end: a Promise hop would cut the sync timeout/interrupt off from the
 // provider. Decrypt / validate failures are our own steps, never retried.
@@ -44,7 +44,7 @@ const fetchViaConnector = (
     if (!isComplete(specs, stored, needed))
       return { status: "needs-credentials" } satisfies FetchOutcome;
     const plain = yield* Effect.tryPromise({
-      try: () => openCreds(specs, stored, env.SECRETS_KEY),
+      try: () => openCreds(specs, stored, config("SECRETS_KEY")),
       catch: (e) => depError("readCreds", e),
     });
     // Validate again before fetching: a malformed identifier fails fast as non-retryable instead of
@@ -58,9 +58,10 @@ const fetchViaConnector = (
       return yield* depError("resolveSource", `no provider for connector ${cid}`);
     }
     // Inject only the global keys the provider declares (least privilege).
+    const keys = upstreamKeys();
     const providerCreds: Record<string, string> = {};
     for (const f of provider.creds) {
-      const v = (env as unknown as Record<string, string | undefined>)[f.key];
+      const v = keys[f.key];
       if (v != null) providerCreds[f.key] = v;
     }
     const ctx = {

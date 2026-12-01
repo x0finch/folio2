@@ -1,4 +1,3 @@
-import { env } from "cloudflare:workers";
 import { Database, NotFound } from "@folio/db";
 import { getLogger } from "@logtape/logtape";
 import { Effect } from "effect";
@@ -12,6 +11,7 @@ import {
   SEMI_PREFIX,
   sealCreds,
 } from "@/lib/server/creds";
+import { config } from "@/lib/server/platform/config";
 import { serverFn } from "@/lib/server/server-fn";
 
 // Log safe fields only, never creds.
@@ -57,7 +57,7 @@ export const handleReplaceAccountCredentials = serverFn("replaceAccountCredentia
     ? specs.filter((s) => s.type !== "public" && stored[s.key] != null && given[s.key] == null)
     : [];
   const keptPlain = yield* Effect.tryPromise({
-    try: () => openCreds(kept, stored, env.SECRETS_KEY),
+    try: () => openCreds(kept, stored, config("SECRETS_KEY")),
     catch: () => new Error("stored credentials can't be read; enter them all again"),
   });
   // Typed failure so the validation message reaches the form.
@@ -66,7 +66,7 @@ export const handleReplaceAccountCredentials = serverFn("replaceAccountCredentia
     { ...keptPlain, ...values },
     { liveness: true, label: account.label },
   );
-  const sealed = yield* Effect.promise(() => sealCreds(specs, values, env.SECRETS_KEY));
+  const sealed = yield* Effect.promise(() => sealCreds(specs, values, config("SECRETS_KEY")));
   yield* accounts.setCredentials(
     account.id,
     JSON.stringify(carryOverCreds(specs, stored, sealed, keep)),

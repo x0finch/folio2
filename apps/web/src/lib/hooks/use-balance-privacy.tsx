@@ -18,7 +18,7 @@ import {
 } from "./balance-privacy";
 
 // `hideBalances` comes in as a prop rather than importing the query here: that query pulls in
-// server-only `cloudflare:workers`, which would break node component tests of <Sensitive>.
+// the server-fn surface, which node component tests of <Sensitive> can't load.
 
 interface BalancePrivacy {
   hidden: boolean;

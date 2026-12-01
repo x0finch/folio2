@@ -1,7 +1,7 @@
-import { env } from "cloudflare:workers";
 import { passkey } from "@better-auth/passkey";
 import { betterAuth } from "better-auth";
 import { tanstackStartCookies } from "better-auth/tanstack-start";
+import { config } from "@/lib/server/platform/config";
 import { sharedAuthOptions } from "./auth-options";
 import { derivePasskeyRp } from "./passkey-rp";
 
@@ -11,7 +11,7 @@ import { derivePasskeyRp } from "./passkey-rp";
 function createAuth() {
   // WebAuthn RP derives from BETTER_AUTH_URL (rpID = host), so credentials registered on localhost don't work
   // on a tunnel domain and vice versa.
-  const rp = derivePasskeyRp(env.BETTER_AUTH_URL);
+  const rp = derivePasskeyRp(config("BETTER_AUTH_URL"));
   return betterAuth({
     ...sharedAuthOptions(),
     plugins: [
@@ -31,8 +31,8 @@ function createAuth() {
 
 let authInstance: ReturnType<typeof createAuth> | null = null;
 
-// Lazy singleton: built on first request, never at module load; `env` comes from cloudflare:workers to avoid
-// creating several drizzle instances per request.
+// Lazy singleton: built on first request, never at module load, so one drizzle instance serves
+// every request.
 export function getAuth() {
   authInstance ??= createAuth();
   return authInstance;

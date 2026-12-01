@@ -100,7 +100,7 @@ function run(cmd, args, { logFile, env } = {}) {
 
 /** Name of the worker standing in for the runner under `--cron-only` (the second `-c`, see stubRunnerConfigs). */
 const RUNNER_STUB_NAME = "folio-perf-runner-stub";
-/** Stand-in for the runner DO: accepts and pokes but stores nothing and sets no alarm. Shaped after `enqueue` / `poke` in `jobs/durable.ts` (the only methods the RPC side uses). */
+/** Stand-in for the runner DO: accepts and pokes but stores nothing and sets no alarm. Shaped after `enqueue` / `poke` in `platform/job-runner.ts` (the only methods the RPC side uses). */
 const RUNNER_STUB_SOURCE = `import { DurableObject } from "cloudflare:workers";
 export class JobRunner extends DurableObject {
   async enqueue() {}

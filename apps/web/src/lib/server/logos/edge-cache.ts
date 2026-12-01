@@ -1,4 +1,5 @@
 import { getLogger } from "@logtape/logtape";
+import { hasEdgeCache, openEdgeCache } from "@/lib/server/platform/edge-cache";
 
 const logoLog = getLogger(["folio", "web", "logos"]);
 
@@ -21,9 +22,8 @@ const KEY_PREFIX = "https://folio.internal/logo/v1?u=";
 
 const reason = (err: unknown): string => (err instanceof Error ? err.message : "unknown");
 
-// No `caches` in node tests / some dev setups: act as no cache, no log.
-const openCache = (): Promise<Cache> | null =>
-  typeof caches === "undefined" ? null : caches.open(LOGO_CACHE_NAME);
+// No cache in node tests / some dev setups: act as no cache, no log.
+const openCache = () => (hasEdgeCache() ? openEdgeCache(LOGO_CACHE_NAME) : null);
 
 /** Derived from the upstream URL only; no headers, so no cookie or session can leak in. */
 export const logoCacheKey = (upstream: string): Request =>

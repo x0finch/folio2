@@ -1,4 +1,3 @@
-import { env } from "cloudflare:workers";
 import {
   type CurrentUser,
   type Database,
@@ -17,6 +16,7 @@ import { logCategory, withLogTapeLogger } from "./effect-log";
 import { type AppError, toError, withPrettyCause } from "./errors";
 import { type Enqueued, enqueue } from "./jobs/queue";
 import { oracleServices } from "./oracle";
+import { databaseConnection } from "./platform/database";
 import { withSpanTree } from "./tracing";
 
 /**
@@ -123,7 +123,7 @@ const asUser =
     effect.pipe(
       Effect.provideService(UserJobs, { enqueue: (build) => enqueue(build(userId)) }),
       provideCurrentUser(userId),
-      provideDbClient(env),
+      provideDbClient(databaseConnection()),
     );
 
 // Annotations wrap outside `asUser` so logs from the injection step carry the userId.
@@ -185,7 +185,8 @@ export const runEffectJson =
 /** System-level work without a user (cron enumerating users); `R` has no `CurrentUser`. */
 export const withGlobalDb = <A, E>(
   effect: Effect.Effect<A, E, GlobalDatabase | DbClient>,
-): Effect.Effect<A, E> => Effect.provide(provideDbClient(env)(effect), dbContext());
+): Effect.Effect<A, E> =>
+  Effect.provide(provideDbClient(databaseConnection())(effect), dbContext());
 
 /** Runs an already-assembled effect on `dbContext`; effects needing the oracle / connectors bring `isolateContext` via `forUser`. */
 export const runAtEdge = <A>(effect: Effect.Effect<A, Error>): Promise<A> =>

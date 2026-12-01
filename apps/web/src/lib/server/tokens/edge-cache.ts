@@ -2,6 +2,7 @@ import { getLogger } from "@logtape/logtape";
 import { Effect } from "effect";
 import type { TokenOption } from "@/lib/core/token-model";
 import { NAMER } from "@/lib/server/oracle";
+import { openEdgeCache } from "@/lib/server/platform/edge-cache";
 
 const tokenLog = getLogger(["folio", "web", "tokens"]);
 
@@ -33,7 +34,7 @@ export const edgeCached = <E, R>(
     const key = new Request(`https://folio.internal/${NAMER}/${path}`);
     const op = path.split("?")[0]; // log the endpoint, never the search term
     const hit = yield* Effect.tryPromise(async () => {
-      const cache = await caches.open(TOKEN_CACHE_NAME);
+      const cache = await openEdgeCache(TOKEN_CACHE_NAME);
       const res = await cache.match(key);
       return res ? ((await res.json()) as TokenOption[]) : null;
     }).pipe(
@@ -51,7 +52,7 @@ export const edgeCached = <E, R>(
 
     const out = yield* load;
     yield* Effect.tryPromise(async () => {
-      const cache = await caches.open(TOKEN_CACHE_NAME);
+      const cache = await openEdgeCache(TOKEN_CACHE_NAME);
       await cache.put(
         key,
         new Response(JSON.stringify(out), {
