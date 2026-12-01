@@ -4,7 +4,8 @@
 FROM node:22-slim AS build
 RUN corepack enable
 WORKDIR /src
-COPY pnpm-lock.yaml pnpm-workspace.yaml ./
+# package.json too: it pins the pnpm version corepack installs and lists the builds pnpm may run.
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN --mount=type=cache,id=pnpm,target=/root/.local/share/pnpm/store pnpm fetch --frozen-lockfile
 COPY . .
 RUN --mount=type=cache,id=pnpm,target=/root/.local/share/pnpm/store \
