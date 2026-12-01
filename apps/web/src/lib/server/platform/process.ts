@@ -3,7 +3,7 @@ import { getLogger } from "@logtape/logtape";
 import { Effect } from "effect";
 import { serve } from "srvx";
 import { ASSISTANT_TICK_MS, makeAssistantHost } from "@/lib/server/assistant/host";
-import { runCron } from "@/lib/server/entry/cron";
+import { refreshStaleRefIndex, runCron } from "@/lib/server/entry/cron";
 import { configureLogging } from "@/lib/server/entry/log";
 import { SCHEDULES } from "@/lib/server/entry/schedules";
 import { WORKER_SHUTDOWN_GRACE_MS } from "@/lib/server/jobs/constants";
@@ -60,6 +60,7 @@ const startBackground = async (migrationsDir?: string): Promise<Background> => {
     runCron(schedule.name, cron),
   );
   await scheduler.start();
+  await refreshStaleRefIndex();
 
   return {
     stop: async () => {

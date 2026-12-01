@@ -102,13 +102,26 @@ describe("diff write", () => {
   const ethRow = { chainRef: USDC_ETH, upstreamRef: cgk("usd-coin") };
   const solRow = { chainRef: USDC_SOL, upstreamRef: cgk("usd-coin") };
 
-  it("when the db already holds the upstream full set, refreshing again writes 0 (the quota saver)", async () => {
+  it("when the db already holds the upstream full set, refreshing again writes no mapping", async () => {
     const s = store();
     await s.putAll([ethRow, solRow], 1000);
     const counts = await s.putAll([ethRow, solRow], 2000);
     expect(counts).toEqual({ updated: 0, inserted: 0, deleted: 0 });
-    // Nothing written, so updated_at stays at the first refresh's 1000.
-    expect(await s.refreshedAt(CGK)).toEqual(Option.some(1000));
+    expect(await rowCount()).toBe(2);
+  });
+
+  it("a refresh that changes nothing still moves refreshedAt", async () => {
+    const s = store();
+    await s.putAll([ethRow, solRow], 1000);
+    await s.putAll([ethRow, solRow], 2000);
+    expect(await s.refreshedAt(CGK)).toEqual(Option.some(2000));
+  });
+
+  it("a refresh that only delists still moves refreshedAt", async () => {
+    const s = store();
+    await s.putAll([ethRow, solRow], 1000);
+    await s.putAll([ethRow], 2000);
+    expect(await s.refreshedAt(CGK)).toEqual(Option.some(2000));
   });
 
   it("a renamed ref updates only that row", async () => {
@@ -211,7 +224,7 @@ describe("diff write", () => {
 });
 
 describe("refresh time", () => {
-  it("null if never refreshed; once refreshed, the max updated_at among that upstream's rows (advances only on real changes)", async () => {
+  it("null if never refreshed; once refreshed, the time of that upstream's last refresh", async () => {
     const s = store();
     expect(await s.refreshedAt(CGK)).toEqual(Option.none());
 
@@ -219,11 +232,10 @@ describe("refresh time", () => {
     expect(await s.refreshedAt(CGK)).toEqual(Option.some(1000));
     expect(await s.refreshedAt(CMC)).toEqual(Option.none()); // the other upstream was never refreshed
 
-    // Refreshing the same full set again: 0 writes, so the time doesn't move (it drifts to "last time anything changed").
+    // Refreshing the same full set again changes no mapping but still advances it.
     await s.putAll([{ chainRef: USDC_ETH, upstreamRef: cgk("usd-coin") }], 5000);
-    expect(await s.refreshedAt(CGK)).toEqual(Option.some(1000));
+    expect(await s.refreshedAt(CGK)).toEqual(Option.some(5000));
 
-    // Only a real change advances it.
     await s.putAll([{ chainRef: USDC_ETH, upstreamRef: cgk("usd-coin-v2") }], 9000);
     expect(await s.refreshedAt(CGK)).toEqual(Option.some(9000));
   });
