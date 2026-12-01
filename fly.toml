@@ -2,6 +2,10 @@
 # SECRETS_KEY) are set with `fly secrets set`; see apps/web/DEPLOY.md.
 app = "my-folio"
 
+# Shutdown drains requests (10 s), lets the running job finish (20 s), then closes the pool.
+kill_signal = "SIGTERM"
+kill_timeout = "45s"
+
 [build]
   dockerfile = "Dockerfile"
 
@@ -25,10 +29,6 @@ app = "my-folio"
     interval = "30s"
     timeout = "5s"
     grace_period = "60s"
-
-# Shutdown drains requests (10 s), lets the running job finish (20 s), then closes the pool.
-kill_signal = "SIGTERM"
-kill_timeout = "45s"
 
 [[vm]]
   size = "shared-cpu-1x"
