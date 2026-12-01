@@ -34,7 +34,7 @@ describe("fanOutAllUsers", () => {
 
     expect(maxInFlight).toBe(1);
     expect(events).toEqual(["start:u1", "end:u1", "start:u2", "end:u2", "start:u3", "end:u3"]);
-    expect(result).toEqual({ users: 3, accounts: 3, failed: 0, jobs: 3, alarms: 3 });
+    expect(result).toEqual({ users: 3, accounts: 3, failed: 0, jobs: 3 });
   });
 
   it("subtotals count what was enqueued: sync-account count, total count, queue-ops estimate", async () => {
@@ -42,7 +42,7 @@ describe("fanOutAllUsers", () => {
     const { result } = await run(["a", "b"], (userId) =>
       Effect.succeed([job(userId, `${userId}-1`), job(userId, `${userId}-2`), prices(userId)]),
     );
-    expect(result).toEqual({ users: 2, accounts: 4, failed: 0, jobs: 6, alarms: 6 });
+    expect(result).toEqual({ users: 2, accounts: 4, failed: 0, jobs: 6 });
   });
 
   // One user blowing up (a defect, not a typed failure) must not stop the users after them.
@@ -57,11 +57,11 @@ describe("fanOutAllUsers", () => {
     );
 
     expect(seen).toEqual(["a", "b", "c"]);
-    expect(result).toEqual({ users: 3, accounts: 2, failed: 1, jobs: 2, alarms: 2 });
+    expect(result).toEqual({ users: 3, accounts: 2, failed: 1, jobs: 2 });
   });
 
   it("empty list: zero calls", async () => {
     const { result } = await run([], () => Effect.succeed([]));
-    expect(result).toEqual({ users: 0, accounts: 0, failed: 0, jobs: 0, alarms: 0 });
+    expect(result).toEqual({ users: 0, accounts: 0, failed: 0, jobs: 0 });
   });
 });

@@ -124,12 +124,6 @@ export class GlobalDatabase extends Context.Service<GlobalDatabase>()("db/Global
   static readonly layer = Layer.effect(this, this.make);
 }
 
-/** The two tickets built as a plain context, for entry points that have no layer graph to build (cron, queues). */
-export const databaseTickets = (): Context.Context<Database | GlobalDatabase> =>
-  Context.make(Database, Database.of(databaseOps())).pipe(
-    Context.add(GlobalDatabase, GlobalDatabase.of(globalOps())),
-  );
-
 // Not part of `Database`: tokens / tokenPrices there would let any handler edit token and price rows, bypassing mint and SWR orchestration.
 //
 // `namer` is a parameter, not yielded from a service, so db never consumes an oracle service and stays vendor-free.

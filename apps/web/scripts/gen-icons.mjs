@@ -1,4 +1,4 @@
-// PWA icon generation (one-off, build-time tool, never in the Workers runtime). Produces installable icons from the Folio mark in public/icon.svg: pwa-192 / pwa-512 (purpose any), pwa-maskable-512 (safe margin), apple-touch-icon-180 (solid). The mark is designed for a white background, so every icon is a white square with the mark centred. To change the brand mark, edit LOGO_PATHS below (from icon.svg) and rerun `pnpm --filter @folio/web gen:icons`.
+// PWA icon generation (one-off, build-time tool, never in the server). Produces installable icons from the Folio mark in public/icon.svg: pwa-192 / pwa-512 (purpose any), pwa-maskable-512 (safe margin), apple-touch-icon-180 (solid). The mark is designed for a white background, so every icon is a white square with the mark centred. To change the brand mark, edit LOGO_PATHS below (from icon.svg) and rerun `pnpm --filter @folio/web gen:icons`.
 
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";

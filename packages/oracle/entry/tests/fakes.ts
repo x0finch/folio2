@@ -42,7 +42,7 @@ import { PlatformService } from "../src/platforms";
 import { TokenService } from "../src/tokens";
 import { CandidateSource } from "../src/tokens/candidates";
 
-// In-memory fakes plus the shared test harness (`harness`, below). In-memory rather than real D1: these slices never touch the schema,
+// In-memory fakes plus the shared test harness (`harness`, below). In-memory rather than a real database: these slices never touch the schema,
 // so the contract is pinned here. No data source is named in the fakes (`fakeUpstream()`'s id is a parameter, default "src").
 // Time is not a `now` field on fakes: everything goes through `Clock`, use `yield* TestClock.adjust(…)`.
 // One construction path: every test goes `harness.run` to Tag to Layer, the one production uses.

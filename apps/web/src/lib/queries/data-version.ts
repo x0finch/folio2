@@ -2,7 +2,7 @@ import { type QueryClient, QueryObserver, type QueryObserverOptions } from "@tan
 import type { dataVersionKeys } from "./keys";
 import { invalidateFor } from "./refresh";
 
-// Instead of refetching everything on a timer (costly at 10ms CPU and 100k requests/day), poll one
+// Instead of refetching everything on a timer (every query, every tick), poll one
 // number that a DB trigger bumps on every user-visible write, and invalidate only when it changes.
 //
 // The first version seen without a cached one is recorded, not acted on, so it must not be newer

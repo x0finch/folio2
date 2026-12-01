@@ -8,7 +8,7 @@ import { type DailyFillReport, fillDaily } from "../daily-fill";
 // Historical daily prices, separate from `./price` because the criterion differs: past days are immutable (stored once),
 // today's bucket is mutable.
 //   `priceSeries` / `priceAt`  read-only: past days from `token_daily_prices`, today from the price table's current price; missing days are absent and the caller degrades.
-//   `fillDaily`                the only upstream path: the queue's `daily-prices` job fills first-activity day to yesterday within budget (`../daily-fill`).
+//   `fillDaily`                the only upstream path: the queue's `daily-prices` job fills first-activity day to yesterday, a bounded number of calls per run (`../daily-fill`).
 export interface TokenHistory {
   // Daily price series, zero network: past days only if in the table; today's bucket is the current price (however old; absent if none).
   priceSeries(

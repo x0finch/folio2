@@ -1,18 +1,17 @@
 import {
   type CurrentUser,
-  type Database,
+  Database,
   type DbClient,
   type DbRequest,
-  databaseTickets,
   type GlobalDatabase,
   provideCurrentUser,
   provideDbClient,
 } from "@folio/db";
 import type { OracleServices } from "@folio/oracle";
-import { Cause, Context, Effect, Exit, Layer, Scope } from "effect";
+import { Cause, Context, Effect, Exit, Layer, ManagedRuntime } from "effect";
 import type { JsonResponse } from "@/lib/core/json-response";
-import { type ConnectorRegistry, connectorRegistryContext } from "./connectors/registry";
-import { logCategory, withLogTapeLogger } from "./effect-log";
+import { ConnectorRegistry } from "./connectors/registry";
+import { logCategory, logTapeLogger } from "./effect-log";
 import { type AppError, toError, withPrettyCause } from "./errors";
 import { type Enqueued, enqueue } from "./jobs/queue";
 import { oracleServices } from "./oracle";
@@ -43,50 +42,29 @@ const withServerFnTiming =
       );
     });
 
-/** Built once per process; holds nothing request- or user-specific (no fiber, timer or I/O handle). */
-type IsolateServices = Database | OracleServices | ConnectorRegistry | GlobalDatabase;
+/** Everything the server runs with that holds no user, connection or other I/O handle. */
+type AppServices = Database | GlobalDatabase | OracleServices | ConnectorRegistry;
 
-/** The db-only half; cron and note pruning need nothing more. */
-type DbServices = Database | GlobalDatabase;
+// Built once per process on first use, so importing this file reads no configuration. Never
+// disposed: the graph holds only closures; connections and the user are supplied per run.
+const appRuntime = ManagedRuntime.make(
+  Layer.suspend(() =>
+    Layer.mergeAll(Database.layer, oracleServices(), ConnectorRegistry.layer, logTapeLogger),
+  ),
+);
 
-/**
- * Lazy: nothing runs at module load, so importing this file needs no configuration. Two contexts:
- *   - `dbContext`: hand-assembled db tickets + log forwarder; used by cron, note pruning and the edge.
- *   - `isolateContext`: adds the oracle and connector tickets on first need. `GlobalDatabase` exists
- *     twice (oracleServices brings its own, merge picks it); both are stateless, never compare by reference.
- * Never disposed: nothing in them needs teardown.
- */
-let dbOnly: Context.Context<DbServices> | undefined;
-const dbContext = (): Context.Context<DbServices> => {
-  dbOnly ??= withLogTapeLogger(databaseTickets());
-  return dbOnly;
-};
+const withApp = <A, E>(effect: Effect.Effect<A, E, AppServices>): Effect.Effect<A, E> =>
+  Effect.flatMap(appRuntime.contextEffect, (context) => Effect.provide(effect, context));
 
 /**
- * `dbContext` + connector ticket + oracle layer. The oracle half must go through Layer but is built
- * once, synchronously: `runSync` asserts that, so an I/O-bound layer fails loudly here.
+ * Rejects with the squashed error, which keeps only the outermost message; the full `Cause.pretty`
+ * (handler names, call chain) rides along for `prettyCauseOf`.
  */
-let isolate: Context.Context<IsolateServices> | undefined;
-const isolateContext = (): Context.Context<IsolateServices> => {
-  if (isolate) return isolate;
-  const oracle = Effect.runSync(
-    Effect.flatMap(Scope.make(), (scope) => Layer.buildWithScope(oracleServices(), scope)),
-  );
-  isolate = dbContext().pipe(Context.merge(oracle), Context.merge(connectorRegistryContext()));
-  return isolate;
-};
-
-/**
- * Runs on a context and rejects with the squashed error, which keeps only the outermost message;
- * the full `Cause.pretty` (handler names, call chain) rides along for `prettyCauseOf`.
- */
-const runWith =
-  <R>(context: Context.Context<R>) =>
-  <A, E>(effect: Effect.Effect<A, E, R>, signal?: AbortSignal): Promise<A> =>
-    Effect.runPromiseExitWith(context)(effect, { signal }).then((exit) => {
-      if (Exit.isSuccess(exit)) return exit.value;
-      throw withPrettyCause(Cause.squash(exit.cause), Cause.pretty(exit.cause));
-    });
+const run = <A, E>(effect: Effect.Effect<A, E, AppServices>, signal?: AbortSignal): Promise<A> =>
+  appRuntime.runPromiseExit(effect, { signal }).then((exit) => {
+    if (Exit.isSuccess(exit)) return exit.value;
+    throw withPrettyCause(Cause.squash(exit.cause), Cause.pretty(exit.cause));
+  });
 
 /**
  * Everything a handler's `R` may use. Oracle token/price rows are deliberately absent so no handler
@@ -145,13 +123,7 @@ const inRequest = <A, E extends AppError, R extends UserServices>(
 export const forUser = <A, E extends AppError>(
   userId: string,
   effect: Effect.Effect<A, E, UserServices>,
-): Effect.Effect<A, Error> => Effect.provide(inRequest(userId, effect), isolateContext());
-
-/** `forUser` for db-only effects: needs neither the oracle nor the connector half. */
-export const forUserDb = <A, E extends AppError>(
-  userId: string,
-  effect: Effect.Effect<A, E, Database | DbRequest | UserJobs>,
-): Effect.Effect<A, Error> => Effect.provide(inRequest(userId, effect), dbContext());
+): Effect.Effect<A, Error> => withApp(inRequest(userId, effect));
 
 /** Launch point for routes and tests; server fns go through `runEffect`. Routes authenticate with `resolveAuth` instead of the middleware. */
 export const runForUser = <A, E extends AppError>(
@@ -159,7 +131,7 @@ export const runForUser = <A, E extends AppError>(
   effect: Effect.Effect<A, E, UserServices>,
 ): Promise<A> =>
   // The span tree is installed here, not in `forUser`: cron composes N users into one effect and installs it at its edge.
-  runWith(isolateContext())(withSpanTree(inRequest(userId, effect)));
+  run(withSpanTree(inRequest(userId, effect)));
 
 /**
  * Launch point for server fns: the handler only describes, this decides user, assembly, error mapping
@@ -188,12 +160,9 @@ export const runEffectJson =
 /** System-level work without a user (cron enumerating users); `R` has no `CurrentUser`. */
 export const withGlobalDb = <A, E>(
   effect: Effect.Effect<A, E, GlobalDatabase | DbClient>,
-): Effect.Effect<A, E> => Effect.suspend(() => Effect.provide(withDatabase(effect), dbContext()));
+): Effect.Effect<A, E> => withApp(withDatabase(effect));
 
-/**
- * Runs an already-assembled effect on `dbContext`; effects needing the oracle / connectors bring `isolateContext` via `forUser`.
- * Aborting `signal` interrupts the run, which then rejects.
- */
+/** Runs an already-assembled effect (cron, jobs). Aborting `signal` interrupts the run, which then rejects. */
 export const runAtEdge = <A>(effect: Effect.Effect<A, Error>, signal?: AbortSignal): Promise<A> =>
   // Cron is one trip, so the span tree covers the whole run (debug only).
-  runWith(dbContext())(withSpanTree(effect), signal);
+  run(withSpanTree(effect), signal);

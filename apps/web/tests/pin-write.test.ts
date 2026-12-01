@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 // Pin / unpin / retarget must wait until the tab bar actually changes. The bar is precomputed in
-// `waitUntil`, so the immediate refetch often returns the old bar: `selectTab` on a missing id
+// `afterResponse`, so the immediate refetch often returns the old bar: `selectTab` on a missing id
 // does nothing, and a retarget shows the old name. Reads source because running these mutation
 // callbacks would need router + queryClient + real server fns.
 

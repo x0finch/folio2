@@ -1,8 +1,7 @@
 import type { Balance } from "@folio/connectors-basic";
-import { SUPPORTED_CURRENCIES } from "@folio/oracle-basic";
+import { DEFAULT_TOP_N, SUPPORTED_CURRENCIES } from "@folio/oracle-basic";
 import { Effect, Option } from "effect";
 import { beforeEach, describe, expect, it } from "vitest";
-import { REFERENCE_JOB_UPSTREAM_CALLS } from "@/lib/server/jobs/constants";
 import { consumeMessage, type JobMessage } from "@/lib/server/jobs/consume";
 import type { Job } from "@/lib/server/jobs/message";
 import { type Enqueued, JobQueue } from "@/lib/server/jobs/queue";
@@ -19,9 +18,19 @@ import { DAY, seedAccount, seedSnapshot } from "../_kit/seed";
 import { freshUser } from "../_kit/user";
 
 // The reference layer's five small jobs: rates / platforms / catalogue / DeFi graph / note pruning, one message each.
-// Each pins three things: outbound count within the derived budget (counted on real fetches), a rerun makes zero outbound calls
+// Each pins three things: outbound count within the worst case below (counted on real fetches), a rerun makes zero outbound calls
 // (redelivery on an at-least-once queue must be free), and the data is really written. Also pins that the read paths
 // (display currency / fiat dropdown / sync revaluation) never hit the upstream, even on a cold cache.
+
+// Worst-case calls per job with the CoinGecko adapter's two attempts: fx and platforms are one call each, the catalogue one
+// page per 250 rows of the top N; defi-logos and prune-notes make none.
+const ATTEMPTS = 2;
+const CATALOGUE_ROWS_PER_PAGE = 250;
+const MAX_CALLS = {
+  fx: ATTEMPTS,
+  platforms: ATTEMPTS,
+  catalogue: Math.ceil(DEFAULT_TOP_N / CATALOGUE_ROWS_PER_PAGE) * ATTEMPTS,
+} as const;
 
 describe("jobs/reference", () => {
   const USER = "h-jobs-reference";
@@ -47,7 +56,7 @@ describe("jobs/reference", () => {
 
   // The upstream endpoint is BTC-based: value = how much of the currency 1 BTC is worth. All supported currencies are given
   // (as the real upstream does): `fx.warm()` skips only when all supported currencies are fresh, so a gap would refetch every
-  // time (still within budget at 1 call, but no longer "rerun makes zero outbound").
+  // time (still 1 call, but no longer "rerun makes zero outbound").
   const RATES = {
     rates: {
       ...Object.fromEntries(
@@ -80,7 +89,7 @@ describe("jobs/reference", () => {
       const first = stubOutbound([["/exchange_rates", () => json(RATES)]]);
       expect(await consume({ kind: "fx", userId: USER })).toEqual(ACKED);
       expect(first.calls).toHaveLength(1);
-      expect(first.calls.length).toBeLessThanOrEqual(REFERENCE_JOB_UPSTREAM_CALLS.fx);
+      expect(first.calls.length).toBeLessThanOrEqual(MAX_CALLS.fx);
       const hit = await db(USER).cache.get("fx:EUR");
       expect(Option.map(hit, (e) => Number(e.value))).toEqual(Option.some(EUR_USD));
 
@@ -101,7 +110,7 @@ describe("jobs/reference", () => {
 
       const first = stubOutbound([["/asset_platforms", () => json(CHAINS)]]);
       expect(await consume({ kind: "platforms", userId: USER })).toEqual(ACKED);
-      expect(first.calls.length).toBeLessThanOrEqual(REFERENCE_JOB_UPSTREAM_CALLS.platforms);
+      expect(first.calls.length).toBeLessThanOrEqual(MAX_CALLS.platforms);
       const hit = await db(USER).cache.get("platform:arbitrum-one");
       expect(Option.isSome(hit)).toBe(true);
 
@@ -123,10 +132,10 @@ describe("jobs/reference", () => {
       { id: "ethereum", symbol: "eth", name: "Ethereum", current_price: 3_000, market_cap_rank: 2 },
     ];
 
-    it("cold -> fetch the catalogue once into the cache (within budget); rerun inside the one-week TTL -> zero outbound", async () => {
+    it("cold -> fetch the catalogue once into the cache (within the worst case); rerun inside the one-week TTL -> zero outbound", async () => {
       const first = stubOutbound([["/coins/markets", () => json(MARKETS)]]);
       expect(await consume({ kind: "catalogue", userId: USER })).toEqual(ACKED);
-      expect(first.calls.length).toBeLessThanOrEqual(REFERENCE_JOB_UPSTREAM_CALLS.catalogue);
+      expect(first.calls.length).toBeLessThanOrEqual(MAX_CALLS.catalogue);
       expect(Option.isSome(await db(USER).cache.get("warm"))).toBe(true);
 
       const again = blockOutbound();
@@ -152,7 +161,7 @@ describe("jobs/reference", () => {
       expect(await consume({ kind: "defi-logos", userId: USER })).toEqual(ACKED);
       expect(await consume({ kind: "defi-logos", userId: USER })).toEqual(ACKED);
 
-      expect(outbound.calls).toHaveLength(REFERENCE_JOB_UPSTREAM_CALLS["defi-logos"]);
+      expect(outbound.calls).toEqual([]);
       const hit = await db(USER).cache.get("defi-logo:aave");
       expect(Option.map(hit, (e) => e.value)).toEqual(Option.some("https://example.test/aave.png"));
     });
@@ -187,7 +196,7 @@ describe("jobs/reference", () => {
       // Idempotent: a rerun changes nothing.
       expect(await consume({ kind: "prune-notes", userId: USER })).toEqual(ACKED);
       expect(await noteOf(recent)).not.toBeNull();
-      expect(outbound.calls).toHaveLength(REFERENCE_JOB_UPSTREAM_CALLS["prune-notes"]);
+      expect(outbound.calls).toEqual([]);
     });
   });
 

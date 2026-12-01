@@ -46,8 +46,7 @@ const AddressResponse = Schema.Struct({
   txs: maybe(Schema.Number),
 });
 
-// Module-level so not every sync starts at the same node; a `Scope` would restart it per request
-// on Workers.
+// Module-level so not every sync starts at the same node; a `Scope` would restart it per request.
 let cursor = 0;
 
 // Another node may answer a rate limit or an outage; a refused request (bad xpub), rejected

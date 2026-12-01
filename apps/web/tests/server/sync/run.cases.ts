@@ -93,7 +93,7 @@ describe("sync/run", () => {
     });
 
     it("incomplete credentials -> no upstream call, no message enqueued", async () => {
-      // Answerable on the spot, so it isn't even queued: not worth a message or an invocation.
+      // Answerable on the spot, so it isn't even queued: not worth a message.
       const outbound = blockOutbound();
       const acc = await db(USER).accounts.create({
         connectorId: "binance",

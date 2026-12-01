@@ -1,13 +1,11 @@
 import { Clock, Context, Duration, Effect, Option } from "effect";
 import * as RateLimiter from "effect/persistence/RateLimiter";
-import { cursorFor } from "./slot-cursor";
 
 // Outbound rate gate: wraps a task so it waits for a slot. Scopes decide where the bucket lives:
-//   · `isolated` (default) — shared across CF Workers isolates via the Cache API. That store holds
-//     one value with no atomic read-modify-write, hence GCRA (a single cursor), not a semaphore.
-//   · `memory` — the same GCRA on a cursor private to this gate. Tests / single-process only.
+//   · `process` (default) — one cursor per key, shared by every gate in the process.
+//   · `memory` — the same GCRA on a cursor private to this gate. Tests only.
 //   · `none` — pass-through, for tests that aren't about rate limiting. Never in production.
-export type RateLimitScope = "memory" | "isolated" | "none";
+export type RateLimitScope = "memory" | "process" | "none";
 
 export type RateLimit = <A, E, R>(task: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
 
@@ -23,7 +21,7 @@ export interface RateLimitOptions {
 }
 
 // Optional service (read via `serviceOption`, so `R` stays clean) to switch scope in tests.
-// Unprovided means `isolated` — the single place the default is defined.
+// Unprovided means `process` — the single place the default is defined.
 export class RateLimitScopeOverride extends Context.Service<
   RateLimitScopeOverride,
   RateLimitScope
@@ -37,18 +35,17 @@ export const setScopeDefaultForTests = (scope: RateLimitScope | undefined): void
   scopeDefaultForTests = scope;
 };
 
-// Defaults to `isolated`: on Workers an in-process bucket resets with every new isolate.
 const scopeFor = (explicit?: RateLimitScope): Effect.Effect<RateLimitScope> =>
   explicit !== undefined
     ? Effect.succeed(explicit)
     : Effect.map(Effect.serviceOption(RateLimitScopeOverride), (o) =>
-        Option.isSome(o) ? o.value : (scopeDefaultForTests ?? "isolated"),
+        Option.isSome(o) ? o.value : (scopeDefaultForTests ?? "process"),
       );
 
 export function make(options: RateLimitOptions): Effect.Effect<RateLimit> {
   return Effect.map(scopeFor(options.scope), (scope) => {
     if (scope === "none") return passthrough;
-    const cursor = scope === "memory" ? memoryCursor() : cursorFor(options.key);
+    const cursor = scope === "memory" ? memoryCursor() : sharedCursor(options.key);
     return gcra(options, cursor);
   });
 }
@@ -72,13 +69,22 @@ const memoryCursor = (): Cursor => {
   };
 };
 
+// Module-level, not scoped: each request builds its own layers, so scoped state would reset per
+// request. No reset: tests use distinct keys.
+const sharedCursors = new Map<string, Cursor>();
+
+const sharedCursor = (key: string): Cursor => {
+  const found = sharedCursors.get(key);
+  if (found) return found;
+  const created = memoryCursor();
+  sharedCursors.set(key, created);
+  return created;
+};
+
 // GCRA over one theoretical-arrival-time cursor, served as the token-bucket store of
 // `effect/persistence/RateLimiter`: each grant pushes the cursor one spacing, the cursor never
-// trails `now`, so idle time refills the burst. The Cache API holds one value with no atomic
-// read-modify-write, hence a single cursor rather than a counter. Smooths peaks, not strict:
-// strict limiting would need an atomic store; 429 + retry covers the leak.
-// The cursor is keyed and shared across `make` calls, not scoped: each request builds its own
-// layers, so scoped state would reset per request.
+// trails `now`, so idle time refills the burst. Per process: quota spent elsewhere on the same key
+// (another deployment, the user's own scripts) shows up as 429, which retry covers.
 const unsupported = (what: string) =>
   Effect.die(new Error(`rate limit store: ${what} is not supported`));
 

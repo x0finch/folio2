@@ -14,9 +14,6 @@ import { freshUser } from "../_kit/user";
 // Queue consumer: one `sync-account` = sync exactly that account, record it, the last one closes the round out. Messages come
 // from the real fan-out (not hand-built), so what cron enqueues and what the consumer accepts share one shape.
 
-/** Free-plan cap on external subrequests per invocation; one message = one invocation, so it is one message's outbound budget. */
-const FREE_PLAN_SUBREQUESTS = 50;
-
 // A well-formed BTC address (passes the connector's validation gate); balances are stubbed, so whose address it is doesn't matter.
 const BTC_ADDRESS = "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq";
 
@@ -93,7 +90,7 @@ describe("jobs/consume", () => {
     expect(done?.finishedAt).not.toBeNull();
   });
 
-  it("the successful one: writes the snapshot, records synced -- and one message's outbound stays within the free plan's 50 calls", async () => {
+  it("the successful one: writes the snapshot, records synced, without calling CoinGecko", async () => {
     const acc = await db(USER).accounts.create({
       connectorId: "bitcoin",
       label: "cold",
@@ -101,7 +98,7 @@ describe("jobs/consume", () => {
     });
     const [job] = await fanOut();
     if (!job) throw new Error("no job enqueued");
-    // Only Blockbook has an answer; the rest (the prices valuation needs) still throw, and throwing calls count too since each spends a subrequest.
+    // Only Blockbook has an answer; anything else (a price fetch, say) throws.
     const outbound = stubOutbound([
       [
         "/api/v2/address/",
@@ -117,7 +114,6 @@ describe("jobs/consume", () => {
     const latest = await db(USER).snapshots.latest();
     expect(latest.map((s) => s.snapshot.accountId)).toEqual([acc.id]);
     expect(outbound.calls.length).toBeGreaterThan(0);
-    expect(outbound.calls.length).toBeLessThanOrEqual(FREE_PLAN_SUBREQUESTS);
     // Valuation reads only the price table: not one CoinGecko call (prices belong to the queue's `prices` job).
     expect(outbound.calls.filter((u) => u.includes("coingecko"))).toEqual([]);
   });
@@ -165,21 +161,6 @@ describe("jobs/consume", () => {
     expect(outbound.calls.filter((u) => u.includes("coingecko"))).toEqual([]);
     const [latest] = await db(USER).snapshots.latest();
     expect(latest?.snapshot.totalUsd).toBe(60_000); // 1.5 BTC x 40k from the table
-  });
-
-  // Worst case: the upstream is entirely unreachable and the core's retries are all used up; still one invocation's budget.
-  // Blockbook amplifies the most: four public nodes rotating x the core's retries.
-  it("upstream entirely down (retries used up) -> one message's outbound is still <= 50 calls", async () => {
-    await db(USER).accounts.create({
-      connectorId: "bitcoin",
-      label: "cold",
-      creds: JSON.stringify({ addressOrXpub: BTC_ADDRESS }),
-    });
-    const [job] = await fanOut();
-    const outbound = blockOutbound();
-    await consume(job);
-    expect(outbound.calls.length).toBeGreaterThan(0);
-    expect(outbound.calls.length).toBeLessThanOrEqual(FREE_PLAN_SUBREQUESTS);
   });
 
   // at-least-once: the same message enqueued twice must not hit the upstream a second time.

@@ -35,7 +35,7 @@ import { freshUser } from "./_kit/user";
 import { ticketOf } from "./ticket";
 
 // Read endpoints never go outbound: every GET server fn runs under a fetch that throws on any call and
-// must make none (free plan: 10ms CPU per request; reads use local caches that cron and sync warm).
+// must make none (reads stay fast and off the shared rate limits; they use local caches that cron and sync warm).
 // The set of GET server fns is counted from source (`GET_SERVER_FNS`): adding one without registering it fails the first case.
 // Exceptions are only interactive reads (`ALLOWED`) and cold-cache fills (`COLD_CACHE_FILL`, pinned in reverse: they must still go outbound).
 

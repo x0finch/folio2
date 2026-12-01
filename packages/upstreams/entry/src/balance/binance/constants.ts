@@ -1,8 +1,8 @@
 // Also the issuer in `tokenRef.issued(...)`: changing it changes every binance token's identity.
 export const ID = "binance";
 
-// Binance 403s Cloudflare egress, so production sets all three overrides to a proxy. Values may
-// embed a proxy key: never log them.
+// Binance 403s some egress regions; a deployment there sets all three overrides to a proxy. Values
+// may embed a proxy key: never log them.
 export const BINANCE_API_BASE = "https://api.binance.com";
 export const BINANCE_API_BASE_OVERRIDE = "BINANCE_API_BASE";
 export const BINANCE_FUTURES_API_BASE = "https://fapi.binance.com"; // USDⓈ-M

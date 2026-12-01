@@ -11,7 +11,7 @@ const snapshotsOf = forDomain((db) => db.snapshots);
 
 const accounts = forDomain((db) => db.accounts);
 
-// DB support for export/import v3: listTokensForExport (with ref), listManualActivityByUser (flat across accounts), and the find-or-create family (importToken / importAccount / importSnapshot / importManualActivity), each deduping on a natural content key so repeat imports/merges are idempotent. Real D1.
+// DB support for export/import v3: listTokensForExport (with ref), listManualActivityByUser (flat across accounts), and the find-or-create family (importToken / importAccount / importSnapshot / importManualActivity), each deduping on a natural content key so repeat imports/merges are idempotent. Real database.
 
 const USER_A = "u-a";
 const USER_B = "u-b";

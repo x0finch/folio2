@@ -13,7 +13,7 @@ import { enqueueForUser, forUser, type UserServices } from "@/lib/server/runtime
 
 // Where manual-account daily prices get backfilled: manual accounts write no snapshots, their curve is the
 // ledger times daily prices, and reads only read the table. Fed by the hourly cron (one id-less message per user)
-// and by a targeted message after a manual write. Budget per message is `DAILY_PRICES_CALLS_PER_MESSAGE` range
+// and by a targeted message after a manual write. One message spends at most `DAILY_PRICES_CALLS_PER_MESSAGE` range
 // requests, nearest days first; leftovers enqueue one follow-up, but not if nothing was spent, so the relay can't loop.
 // Several messages may fill the same token concurrently: writes are upserts and the filled-range is unioned on finish.
 
@@ -60,7 +60,7 @@ export const runDailyPricesJob = (job: DailyPricesJob): Effect.Effect<void, Erro
       const spent = DAILY_PRICES_CALLS_PER_MESSAGE - budget;
       const meta = { targets: targets.length, calls: spent, failed, unfinished: unfinished.length };
       if (spent > 0 || failed > 0) log.info("daily prices filled", meta);
-      // Nothing spent with work left means the budget can't cover one window; don't re-enqueue the same message forever.
+      // Nothing spent with work left means one message can't cover one window; don't re-enqueue the same message forever.
       if (unfinished.length === 0 || spent === 0) return;
       yield* enqueue(jobsFor(job.userId, unfinished));
     }),

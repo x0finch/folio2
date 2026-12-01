@@ -1,4 +1,4 @@
-// The prerendered document shell must carry zero data. `dist/client/index.html` is a public file served to everyone from Workers Static Assets (edge-cacheable, bypassing the Worker's `no-store` path) and is baked from a real Worker request to `/` on the build machine, so anything the root route computes server-side lands in it (build time, build locale and login DOM once did). The shell contents are an allowlist: anything extra fails. Widening it is a deliberate edit together with the justification below.
+// The prerendered document shell must carry zero data. `dist/client/index.html` is a public file served to everyone (by the static file handler, outside the app's `no-store` path) and is baked from a real request to `/` on the build machine, so anything the root route computes server-side lands in it (build time, build locale and login DOM once did). The shell contents are an allowlist: anything extra fails. Widening it is a deliberate edit together with the justification below.
 // Runs after `vite build` in apps/web's `build` script (so CI's `pnpm build` and deploy both run it).
 
 import { readdirSync, readFileSync } from "node:fs";

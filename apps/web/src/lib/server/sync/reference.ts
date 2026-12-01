@@ -7,9 +7,8 @@ import { forUser } from "@/lib/server/runtime";
 import { recordDefiLogosOf } from "./defi-logos";
 import { warmPlatforms } from "./platforms";
 
-// Non-price reference warming: fx, platforms, catalogue, DeFi logos. One message each so each gets
-// its own CPU / subrequest budget. Each is TTL-gated and degrades on upstream failure, so
-// idempotent.
+// Non-price reference warming: fx, platforms, catalogue, DeFi logos. One message each so each fails
+// and retries on its own. Each is TTL-gated and degrades on upstream failure, so idempotent.
 
 const log = getLogger(["folio", "jobs", "reference"]);
 
@@ -46,6 +45,6 @@ const workOf = (kind: ReferenceJob["kind"]): Work => {
   }
 };
 
-/** Fails only on defects (D1, bugs); upstream errors are already degraded. The runner retries. */
+/** Fails only on defects (database, bugs); upstream errors are already degraded. The runner retries. */
 export const runReferenceJob = (job: ReferenceJob): Effect.Effect<void, Error> =>
   forUser(job.userId, workOf(job.kind));

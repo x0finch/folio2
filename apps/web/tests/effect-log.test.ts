@@ -1,7 +1,7 @@
 import { configure, type LogRecord } from "@logtape/logtape";
-import { Context, Effect } from "effect";
+import { Effect } from "effect";
 import { beforeAll, describe, expect, it } from "vitest";
-import { logCategory, logTapeLogger, withLogTapeLogger } from "@/lib/server/effect-log";
+import { logCategory, logTapeLogger } from "@/lib/server/effect-log";
 
 // Forwards Effect logs to LogTape. It runs on error paths, so if it throws, a degradation becomes a 500.
 
@@ -15,14 +15,10 @@ beforeAll(async () => {
   });
 });
 
-// Both installs — the layer and the context-patching withLogTapeLogger — must pass the same assertions.
-const routes = {
-  layer: <A>(effect: Effect.Effect<A>) => Effect.runPromise(Effect.provide(effect, logTapeLogger)),
-  context: <A>(effect: Effect.Effect<A>) =>
-    Effect.runPromiseWith(withLogTapeLogger(Context.empty()))(effect),
-};
+const run = <A>(effect: Effect.Effect<A>) =>
+  Effect.runPromise(Effect.provide(effect, logTapeLogger));
 
-describe.each(Object.entries(routes))("Effect log → LogTape (%s)", (_route, run) => {
+describe("Effect log → LogTape", () => {
   it("warning + annotations → LogTape warning + properties", async () => {
     captured.length = 0;
     await run(

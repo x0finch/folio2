@@ -230,7 +230,7 @@ describe("cache: keys, shape, batching", () => {
     );
   });
 
-  it("batched read is one round trip: per-key lookups would turn the overview's 1 D1 call into N", async () => {
+  it("batched read is one round trip: per-key lookups would turn the overview's 1 database call into N", async () => {
     const h = setup();
     const before = h.cache.reads;
     await h.run(readPlatforms(h.cache, ["evm:1", "solana", "bitcoin"]));

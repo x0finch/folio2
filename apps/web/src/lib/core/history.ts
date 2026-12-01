@@ -1,5 +1,5 @@
-// Chart algorithms run in the browser: the Worker has 10ms CPU per request and the raw points are
-// small, so the server only reads and ships them.
+// Chart algorithms run in the browser: the raw points are small, so the server only reads and ships
+// them and the request stays fast.
 
 export interface SnapshotTotalRow {
   accountId: string;

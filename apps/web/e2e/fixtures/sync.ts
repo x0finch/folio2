@@ -95,7 +95,7 @@ export async function addBinanceAccount(page: Page, label: string) {
 
 /**
  * Blocks the background sync after account creation, only for creating many accounts at once.
- * Why: add-account-modal's handleDone does `void syncAccount(...)`; that server fn only queues and returns, but each call still enqueues a `sync-account` plus price / rate / platform jobs to the runner, and the runner is serial (one DO, one alarm per job),
+ * Why: add-account-modal's handleDone does `void syncAccount(...)`; that server fn only queues and returns, but each call still enqueues a `sync-account` plus price / rate / platform jobs to the runner, and the runner is serial (one worker, one job at a time),
  * so eight accounts in a row put dozens of jobs ahead of the round under test. Creating accounts isn't under test, and blocking leaves these accounts with no snapshot before the round under test, so assertions are cleaner.
  * Distinguished by request body, not URL (the server fn address carries a compile-time hash): `syncAccount`'s input is only accountId while `createAccount` carries connectorId/label/values.
  */
@@ -148,7 +148,7 @@ export async function clickSyncPill(page: Page) {
 }
 
 /**
- * The runner is serial (one DO, one alarm per job) and the sync job may queue behind price / rate jobs; those hit the fake CoinGecko and return instantly, but the CoinGecko client's own rate gate
+ * The runner is serial (one worker, one job at a time) and the sync job may queue behind price / rate jobs; those hit the fake CoinGecko and return instantly, but the CoinGecko client's own rate gate
  * (a few calls per minute without a key) still spaces each call by about 6 seconds, so the sync job waits ten-odd seconds for its turn in a round.
  */
 const UPSTREAM_HIT_TIMEOUT_MS = 45_000;

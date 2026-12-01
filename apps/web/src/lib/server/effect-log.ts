@@ -1,5 +1,5 @@
 import { getLogger } from "@logtape/logtape";
-import { Context, Effect, Layer, Logger, LogLevel, References } from "effect";
+import { Effect, Layer, Logger, LogLevel, References } from "effect";
 
 // Effect logs -> LogTape. A single forwarder only: the category travels with the log via
 // `logCategory(...)` (default `oracle`) instead of a second logger per area.
@@ -32,10 +32,3 @@ export const logTapeLogger: Layer.Layer<never> = Layer.mergeAll(
   Layer.succeed(References.CurrentLoggers, loggers),
   Layer.succeed(References.MinimumLogLevel, "All"),
 );
-
-/** `logTapeLogger` without a Layer (~3-7 ms CPU on a cold isolate); `effect-log.test.ts` checks both paths produce the same output. */
-export const withLogTapeLogger = <R>(context: Context.Context<R>): Context.Context<R> =>
-  context.pipe(
-    Context.add(References.CurrentLoggers, loggers),
-    Context.add(References.MinimumLogLevel, "All"),
-  );

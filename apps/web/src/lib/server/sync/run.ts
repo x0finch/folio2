@@ -10,8 +10,8 @@ import { startAccountRound } from "./round";
 import { isSyncableAccount, type SyncRoundView, syncRoundView } from "./status";
 
 // Syncs one account by queueing it into a round and returning immediately. Only the non-network
-// steps run here, inside the request's 10ms CPU: find the account, short-circuit known skips,
-// queue.
+// steps run in the request (find the account, short-circuit known skips, queue); the worker fetches
+// with its retries.
 export const SyncAccountInput = z.object({ accountId: z.string().min(1) });
 
 /** `queued: false`: the outcome was known without queueing (manual, missing creds, archived). */

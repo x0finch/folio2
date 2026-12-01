@@ -7,11 +7,11 @@ import { Effect, Layer, Option, Tracer } from "effect";
 // self-hosted single-user deploy doesn't have. Cross-request aggregation and flame graphs are
 // out of scope; swapping this tracer for an OTLP one later needs no change in traced code.
 //
-// Installed only when LOG_LEVEL is debug. Building the tree costs CPU on every request (free
-// plan: 10 ms) and is discarded at the default level. The gate asks LogTape itself, so it can't
-// disagree with the level parsed in entry/log.ts.
+// Installed only when LOG_LEVEL is debug. Building the tree costs work on every request and is
+// discarded at the default level. The gate asks LogTape itself, so it can't disagree with the
+// level parsed in entry/log.ts.
 //
-// Not `Effect.withTracerEnabled(false)`: measured no CPU saving (Effect's `addSpanStackTrace`
+// Not `Effect.withTracerEnabled(false)`: measured no saving (Effect's `addSpanStackTrace`
 // runs regardless of the switch), and no-op spans cut the parent chain, so `Cause.pretty` loses
 // the handler name that `requireAuth`'s fallback log relies on.
 const log = getLogger(["folio", "web", "trace"]);

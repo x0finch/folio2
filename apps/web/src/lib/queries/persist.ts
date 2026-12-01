@@ -28,8 +28,7 @@ import {
 import { REFRESH_MAP } from "./refresh";
 
 // Query cache persisted to IndexedDB (`@tanstack/query-persist-client-core` + `idb-keyval`): a reopened page paints from
-// the last data and asks only the version number (`data-version.ts`), cutting cold-open server fn calls on the free
-// plan's daily request budget. Not `query-async-storage-persister`: it stores JSON strings and the cache holds Maps
+// the last data and asks only the version number (`data-version.ts`), cutting cold-open server fn calls. Not `query-async-storage-persister`: it stores JSON strings and the cache holds Maps
 // (the enrichment dictionary), which IndexedDB's structured clone keeps.
 // Security: the API returns no credentials (`listAccounts` only exposes safeView), so only that is stored. Lock and
 // sign-out clear the store and stop writing; sign-out is broadcast to other tabs, and writes re-check the owner so no

@@ -137,8 +137,8 @@ test.describe("sync round", () => {
 
   // The case above shows a round already started isn't cut off; this goes further: it keeps picking up new jobs after the page closes. The account count is
   // deliberately SYNC_CONCURRENCY + 2: even with SYNC_CONCURRENCY running at once, at least two queued ones at close time haven't sent a single upstream request,
-  // and they still produce snapshots, showing the server drains queued work rather than stopping at what's in hand. The runner is single-threaded (one alarm,
-  // one job), so even more are "not yet up" and "<= concurrency cap" below still holds; the cost is a slower round, hence the relaxed wait cap. Unit tests can't
+  // and they still produce snapshots, showing the server drains queued work rather than stopping at what's in hand. The worker is single-threaded (one job
+  // at a time), so even more are "not yet up" and "<= concurrency cap" below still holds; the cost is a slower round, hence the relaxed wait cap. Unit tests can't
   // replace this: it needs the property to hold under a real disconnect. The constant comes from @folio/sync, not hard-coded, so a changed cap changes this case too
   // instead of quietly degrading into "all 8 concurrent" (which would test nothing).
   const ACCOUNT_COUNT = SYNC_CONCURRENCY + 2;

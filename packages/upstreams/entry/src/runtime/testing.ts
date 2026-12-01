@@ -3,8 +3,7 @@ import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
 import { TestClock } from "effect/testing";
 import { type RateLimitScope, RateLimitScopeOverride } from "./ratelimit";
 
-// Shared test wiring for the clients. Not `@effect/vitest`: it needs vitest 5, and the Workers
-// test pool still needs vitest 4.
+// Shared test wiring for the clients.
 
 export interface Seen {
   readonly request: HttpClientRequestLike;
@@ -70,7 +69,7 @@ export const jsonResponse = (body: unknown, init?: ResponseInit): Response =>
     ...init,
   });
 
-// Fake outbound + rate-limit scope + `TestClock`. Defaults to `memory`: the `isolated` cursor is
+// Fake outbound + rate-limit scope + `TestClock`. Defaults to `memory`: the `process` cursor is
 // module-level per key, so tests would leak quota into each other. Pass `"none"` for files that
 // fire many requests: once the burst is spent, `memory` waits on a `TestClock` that never moves.
 export const testLayer = (stub: HttpStub, gate: RateLimitScope = "memory") =>

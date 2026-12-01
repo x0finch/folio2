@@ -20,9 +20,9 @@ import type { SyncAccountJob } from "@/lib/server/jobs/message";
 import { type Enqueued, enqueue } from "@/lib/server/jobs/queue";
 import { hourlyUserJobs } from "@/lib/server/jobs/schedule";
 import { scopedMembership } from "@/lib/server/portfolio/scope";
-import { enqueueForUser, forUser, forUserDb, type UserJobs } from "@/lib/server/runtime";
+import { enqueueForUser, forUser, type UserJobs } from "@/lib/server/runtime";
 import { serverFn } from "@/lib/server/server-fn";
-import { makeSyncServices } from "./deps";
+import { makeSyncServicesLayer } from "./deps";
 import { isSyncableAccount, type SyncRoundView, syncRoundView } from "./status";
 
 // Server-side truth of a sync round: who's in it, what counts as alive, and how it reads.
@@ -314,8 +314,8 @@ const abandonClaims = (
   }).pipe(Effect.catchCause(() => Effect.void));
 
 /**
- * Cron, per user: one round per portfolio; only opens rounds and enqueues, no network (running
- * everything in the cron invocation exceeded CPU). Each account belongs to exactly one portfolio,
+ * Cron, per user: one round per portfolio; only opens rounds and enqueues, no network, so the tick
+ * stays short and each account syncs and retries as its own job. Each account belongs to exactly one portfolio,
  * so each settle writes one key. Empty rounds finish immediately; failures abandon claims first.
  */
 const fanOutUserRounds = (userId: string): Effect.Effect<Enqueued[], Error> =>
@@ -358,7 +358,7 @@ const fanOutUserRounds = (userId: string): Effect.Effect<Enqueued[], Error> =>
     });
     const batch = yield* claimAndQueue.pipe(Effect.tapCause(() => abandonClaims(toQueue)));
     return batch;
-  }).pipe((work) => forUserDb(userId, work));
+  }).pipe((work) => forUser(userId, work));
 
 /** Cron pass tally; sync outcomes aren't known yet. */
 export interface FanOutResult {
@@ -366,8 +366,6 @@ export interface FanOutResult {
   accounts: number;
   failed: number;
   jobs: number;
-  /** Lower bound on runner alarms (one per job; retries add more). */
-  alarms: number;
 }
 
 /**
@@ -402,7 +400,6 @@ export const fanOutAllUsers = (
       accounts: per.reduce((n, p) => n + p.accounts, 0),
       failed: per.reduce((n, p) => n + p.failed, 0),
       jobs: per.reduce((n, p) => n + p.jobs, 0),
-      alarms: per.reduce((n, p) => n + p.jobs, 0),
     })),
   );
 
@@ -466,9 +463,9 @@ export const syncQueuedAccount = (job: SyncAccountJob): Effect.Effect<void, Erro
     }
     // Renew before each run: retries have no settles in between, so the round would expire first.
     yield* db.syncRounds.touch({ ...slotOf(job), ttlMs: ROUND_HEARTBEAT_MS });
-    // Context instead of a Layer, and no Stream, to save per-message setup cost.
-    const services = yield* makeSyncServices({ only: new Set([job.accountId]) });
-    const result = yield* Sweep.syncOne(job.userId, job.accountId).pipe(Effect.provide(services));
+    const result = yield* Sweep.syncOne(job.userId, job.accountId).pipe(
+      Effect.provide(makeSyncServicesLayer({ only: new Set([job.accountId]) })),
+    );
     yield* settleQueued(
       job,
       Option.match(result, {

@@ -11,8 +11,7 @@ export const PRO_HOST = "pro";
 export const HEADER_DEMO = "x-cg-demo-api-key";
 export const HEADER_PRO = "x-cg-pro-api-key";
 // Deliberately neutral: a UA naming the project would tie "who is watching" to a person and group
-// self-hosted instances. It cannot be omitted: Workers' fetch sends none and CGK's Cloudflare WAF
-// answers 403.
+// self-hosted instances. It cannot be omitted: CGK's WAF answers 403 without one.
 export const USER_AGENT = "Mozilla/5.0";
 
 // https://docs.coingecko.com/docs/common-errors-rate-limit: demo 100 calls/min; keyless is per

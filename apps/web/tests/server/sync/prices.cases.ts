@@ -14,9 +14,6 @@ import { freshUser } from "../_kit/user";
 // The queue's `prices` job, where held-token prices are fetched: batches of 100, at most 1000 ids per message.
 // Outbound is counted on real fetches (the CoinGecko adapter really does the batching), not on fake upstream method calls.
 
-/** Free-plan cap on external subrequests per invocation; one message = one invocation. */
-const FREE_PLAN_SUBREQUESTS = 50;
-
 describe("jobs/prices", () => {
   const USER = "h-jobs-prices";
 
@@ -110,7 +107,6 @@ describe("jobs/prices", () => {
 
     expect(state).toEqual({ acked: true, retried: false });
     expect(count(outbound.calls, "/simple/price")).toBe(3);
-    expect(outbound.calls.length).toBeLessThanOrEqual(FREE_PLAN_SUBREQUESTS);
     expect(sent).toEqual([]);
     const priced = await call(
       USER,
@@ -125,7 +121,7 @@ describe("jobs/prices", () => {
     expect(count(again.calls, "/simple/price")).toBe(0);
   });
 
-  it("over one message's budget -> refreshes the first 1000 itself, enqueues the rest in chunks; each message <= 50 calls", async () => {
+  it("more than one message's ids -> refreshes the first 1000 itself, enqueues the rest in chunks", async () => {
     const n = PRICES_IDS_PER_MESSAGE + 200;
     const tokenIds = await hold(n);
     const first = pricedUpstream();
@@ -133,7 +129,6 @@ describe("jobs/prices", () => {
     const { sent } = await consume({ kind: "prices", userId: USER });
 
     expect(count(first.calls, "/simple/price")).toBe(PRICES_IDS_PER_MESSAGE / 100);
-    expect(first.calls.length).toBeLessThanOrEqual(FREE_PLAN_SUBREQUESTS);
     expect(sent).toHaveLength(1);
     const [follow] = sent;
     if (follow?.job.kind !== "prices" || !follow.job.tokenIds) throw new Error("no follow-up");
@@ -154,11 +149,10 @@ describe("jobs/prices", () => {
     // Building 1200 coin rows + snapshots takes seconds; the code under test isn't slow.
   }, 30_000);
 
-  // The cases above never fail upstream, so the budget derivation's "x attempts" is never exercised. This one makes every call
-  // use up its retries: first measure with an always-down upstream how many attempts the adapter makes (how many times one URL is hit),
-  // then fail each URL's first (N - 1) attempts and succeed on the Nth. 1000 coins -> (10 + 10) x N calls; if the adapter's attempt
-  // count is raised this goes over 50 and fails, instead of staying green like a happy-path-only test.
-  it("worst case (every call uses up its retries) -> one message still <= 50 calls", async () => {
+  // The cases above never fail upstream. This one makes every call use up its retries: first measure with an always-down upstream
+  // how many attempts the adapter makes (how many times one URL is hit), then fail each URL's first (N - 1) attempts and succeed on
+  // the Nth. 1000 coins -> (10 + 10) x N calls, and no more: retries stay per batch.
+  it("worst case (every call uses up its retries) -> one message makes (10 + 10) x attempts calls", async () => {
     await hold(PRICES_IDS_PER_MESSAGE);
 
     const down = pricedUpstream({ failFirst: Number.POSITIVE_INFINITY });
@@ -175,7 +169,6 @@ describe("jobs/prices", () => {
     const batches = PRICES_IDS_PER_MESSAGE / 100;
     expect(count(flaky.calls, "/simple/price")).toBe(batches * attempts);
     expect(count(flaky.calls, "/coins/markets")).toBe(batches * attempts);
-    expect(flaky.calls.length).toBeLessThanOrEqual(FREE_PLAN_SUBREQUESTS);
     // Building 1000 coin rows + a real wait for each call's backoff (from 250ms).
   }, 60_000);
 
@@ -186,7 +179,7 @@ describe("jobs/prices", () => {
     expect(outbound.calls).toEqual([]);
   });
 
-  it("a chunk over budget is rejected at decode (can't run to 50+ calls)", () => {
+  it("a chunk over the per-message cap is rejected at decode", () => {
     const ids = (k: number) => Array.from({ length: k }, (_, i) => `t${i}`);
     const body = (k: number) => ({ kind: "prices", userId: USER, tokenIds: ids(k) });
     expect(Result.isSuccess(decodeJob(body(PRICES_IDS_PER_MESSAGE)))).toBe(true);

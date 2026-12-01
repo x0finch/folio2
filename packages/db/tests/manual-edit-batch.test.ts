@@ -4,7 +4,7 @@ import { tokens as tokensTable } from "../src/schema";
 import { user } from "../src/schema/auth";
 import { db, forDomain, forOracle } from "./harness";
 
-// Manual ledger editing and batch commit (`activityOwner` / `updateActivity` / `commitBatch`): edits overwrite only given fields; others' activity reads as NotFound and stays untouched; a batch lands whole in commit order, and one foreign token aborts the whole batch. Real D1 via the production ticket path (`./effect`).
+// Manual ledger editing and batch commit (`activityOwner` / `updateActivity` / `commitBatch`): edits overwrite only given fields; others' activity reads as NotFound and stays untouched; a batch lands whole in commit order, and one foreign token aborts the whole batch. A real database via the production ticket path (`./effect`).
 
 const manualOf = forDomain((db) => db.manual);
 const accounts = forDomain((db) => db.accounts);

@@ -29,7 +29,7 @@ const heldTokenIdsOf = (
     return refreshableTokenIds(userDisplayBalances(snapshotRows, manualBalances));
   });
 
-/** Refreshes stale or missing prices / meta in one id batch. Callers keep the batch within one message's budget (`PRICES_IDS_PER_MESSAGE`). A failure to warm is logged loudly. */
+/** Refreshes stale or missing prices / meta in one id batch of at most `PRICES_IDS_PER_MESSAGE`. A failure to warm is logged loudly. */
 const refreshPricesOf = (
   ids: readonly string[],
 ): Effect.Effect<RefreshStaleReport, never, Oracle | DbRequest> =>
@@ -43,7 +43,7 @@ const refreshPricesOf = (
       }),
   );
 
-/** Splits by budget; empty input gives one empty chunk (the planning message still "refreshes", with no network). */
+/** Splits into message-sized chunks; empty input gives one empty chunk (the planning message still "refreshes", with no network). */
 const chunkTokenIds = (
   ids: readonly string[],
   size: number = PRICES_IDS_PER_MESSAGE,

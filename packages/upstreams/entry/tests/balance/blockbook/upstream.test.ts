@@ -216,7 +216,7 @@ describe("request shape", () => {
     expect(stub.calls[0].request.url.href).toBe(`https://node.test/api/v2/address/${ADDR}`);
   });
 
-  it("sends a deliberately neutral User-Agent (Workers send none and the WAF answers 403)", async () => {
+  it("sends a deliberately neutral User-Agent (the WAF answers 403 without one)", async () => {
     stub = httpStub(() => json(XPUB_BODY));
     await run(blockbookBalance.fetchBalances(ctx({ addressOrXpub: ZPUB84 })));
     expect(stub.calls[0].request.headers["user-agent"]).toBe(USER_AGENT);

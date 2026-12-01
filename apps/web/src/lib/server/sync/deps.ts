@@ -116,11 +116,7 @@ interface SyncScope {
   only: ReadonlySet<string>;
 }
 
-/**
- * Built as a Context, not a Layer: merging five layers cost several ms per `sync-account` message,
- * a big share of a 10ms budget. `makeSyncServicesLayer` wraps the same wiring.
- */
-export const makeSyncServices = (
+const makeSyncServices = (
   scope?: SyncScope,
 ): Effect.Effect<
   Context.Context<SyncServices>,
@@ -211,6 +207,7 @@ export const makeSyncServices = (
     );
   });
 
+/** `@folio/sync`'s services for one user's round, closed over that round's database request. */
 export const makeSyncServicesLayer = (
   scope?: SyncScope,
 ): Layer.Layer<SyncServices, never, Database | OracleServices | DbRequest> =>

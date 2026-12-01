@@ -2,8 +2,8 @@ import { Note } from "@folio/connectors-basic";
 import type { BalanceRawRow, SnapshotRawRow } from "@folio/db";
 import type { AccountSnapshotEntry, BalanceView } from "./portfolio";
 
-// Raw database rows (positional tuples, unparsed JSON): parsing and validation happen in the browser
-// because the Worker only has 10ms CPU per request.
+// Raw database rows (positional tuples, unparsed JSON): parsing and validation happen in the browser,
+// so the server does no per-row work on the hottest read.
 export interface SnapshotsWire {
   snapshots: SnapshotRawRow[];
   balances: BalanceRawRow[];
