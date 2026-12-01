@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-pool-workers";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 // D1 tests run in workerd via @cloudflare/vitest-pool-workers; migrations are applied in the setup file.
 export default defineConfig(async () => {
@@ -15,6 +15,8 @@ export default defineConfig(async () => {
     ],
     test: {
       setupFiles: ["./tests/apply-migrations.ts"],
+      // The Postgres suite has its own project (tests/pg/vitest.config.ts) and runs on Node.
+      exclude: [...configDefaults.exclude, "tests/pg/**"],
     },
   };
 });

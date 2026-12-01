@@ -30,6 +30,7 @@ const EXCLUDE = [
   "**/tests/**",
   "**/*.test.{ts,tsx}",
   "**/*.d.ts",
+  "**/*.md", // docs kept next to the source they explain; the instrumenter would try to parse them
   // Vendored beUI / shadcn components, not our code.
   "packages/ui/src/components/**",
   "**/routeTree.gen.ts", // TanStack Router generated

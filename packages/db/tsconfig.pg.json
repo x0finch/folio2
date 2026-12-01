@@ -1,0 +1,8 @@
+{
+  // The Postgres tree runs on Node (postgres.js, PGlite in tests), so it gets node globals instead of the Workers ones.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"]
+  },
+  "include": ["src/pg", "tests/pg", "scripts/pg-data-version-triggers.ts", "drizzle-pg.config.ts"]
+}
