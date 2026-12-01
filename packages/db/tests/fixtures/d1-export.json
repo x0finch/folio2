@@ -1,0 +1,214 @@
+{
+  "tokens": [
+    {
+      "id": "token-0",
+      "symbol": "BTC",
+      "name": "Bitcoin",
+      "logo": "https://l/btc.png",
+      "providerLogo": null,
+      "marketCapRank": 1,
+      "refs": [
+        { "namer": "bitcoin", "localName": "native" },
+        { "namer": "coingecko", "localName": "issued:bitcoin" }
+      ]
+    },
+    {
+      "id": "token-1",
+      "symbol": "USDC",
+      "name": "USD Coin",
+      "logo": null,
+      "providerLogo": "https://p/usdc.png",
+      "marketCapRank": 7,
+      "refs": [
+        { "namer": "coingecko", "localName": "issued:usd-coin" },
+        { "namer": "evm:1", "localName": "contract:0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48" }
+      ]
+    },
+    {
+      "id": "token-2",
+      "symbol": "usdc",
+      "name": "lower-case twin",
+      "logo": null,
+      "providerLogo": null,
+      "marketCapRank": null,
+      "refs": [
+        { "namer": "solana", "localName": "contract:EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" }
+      ]
+    },
+    {
+      "id": "token-3",
+      "symbol": "ßtake",
+      "name": "Ünïcödé “quoted” 币 🚀",
+      "logo": null,
+      "providerLogo": null,
+      "marketCapRank": null,
+      "refs": [{ "namer": "manual", "localName": "custom:ßtake Ünïcödé" }]
+    }
+  ],
+  "accounts": [
+    {
+      "id": "account-0",
+      "connectorId": "evm",
+      "platform": "evm:1",
+      "label": "Main wallet",
+      "archivedAt": null,
+      "creds": "{\"address\":\"0xAbC0000000000000000000000000000000000001\"}"
+    },
+    {
+      "id": "account-1",
+      "connectorId": "binance",
+      "platform": null,
+      "label": "binance — Спот",
+      "archivedAt": 1750259200000,
+      "creds": "{\"zeta\":\"last key first\",\"alpha\":\"semi_****\"}"
+    },
+    {
+      "id": "account-2",
+      "connectorId": "manual",
+      "platform": null,
+      "label": "éclair",
+      "archivedAt": null,
+      "creds": null
+    }
+  ],
+  "snapshots": [
+    {
+      "accountId": "account-0",
+      "takenAt": 1750000000000,
+      "totalUsd": 0.30000000000000004,
+      "note": "[{\"title\":\"Wallet\",\"icon\":\"info\",\"content\":[{\"label\":\"gas\",\"value\":0.000021,\"unit\":\"ETH\"}]}]",
+      "balances": [
+        {
+          "tokenId": "token-0",
+          "amount": 1e-8,
+          "usdValue": 0.00067891,
+          "kind": "spot",
+          "selfPrice": null,
+          "platform": "evm:1",
+          "metaJson": null,
+          "note": null
+        },
+        {
+          "tokenId": "token-1",
+          "amount": 123456789.12345679,
+          "usdValue": 123456789.01234567,
+          "kind": "defi",
+          "selfPrice": 0.9998,
+          "platform": "evm:1",
+          "metaJson": "{\"protocol\":\"aave\",\"z\":1,\"a\":{\"nested\":[1,2,null]}}",
+          "note": "{\"title\":\"Supplied\",\"content\":\"APY 3.1%\"}"
+        }
+      ]
+    },
+    {
+      "accountId": "account-0",
+      "takenAt": 1750086400001,
+      "totalUsd": 1e21,
+      "note": null,
+      "balances": [
+        {
+          "tokenId": "token-2",
+          "amount": 5e-324,
+          "usdValue": 1.7976931348623157e308,
+          "kind": "spot",
+          "selfPrice": null,
+          "platform": null,
+          "metaJson": null,
+          "note": null
+        },
+        {
+          "tokenId": "token-3",
+          "amount": -2.5,
+          "usdValue": 0,
+          "kind": "perp_position",
+          "selfPrice": null,
+          "platform": null,
+          "metaJson": "{\"coin\":\"ßtake\"}",
+          "note": null
+        }
+      ]
+    },
+    {
+      "accountId": "account-1",
+      "takenAt": 1750000000000,
+      "totalUsd": 0,
+      "note": null,
+      "balances": []
+    },
+    {
+      "accountId": "account-1",
+      "takenAt": 1750000000001,
+      "totalUsd": 42.42,
+      "note": "[{\"title\":\"失败\",\"icon\":\"error\",\"content\":\"partial: 1 of 2 wallets\"}]",
+      "balances": [
+        {
+          "tokenId": "token-0",
+          "amount": 0.5,
+          "usdValue": 42.42,
+          "kind": "perp_equity",
+          "selfPrice": null,
+          "platform": null,
+          "metaJson": null,
+          "note": null
+        }
+      ]
+    }
+  ],
+  "activities": [
+    {
+      "accountId": "account-2",
+      "tokenId": "token-0",
+      "kind": "set",
+      "amount": 2,
+      "price": 30000.5,
+      "fee": null,
+      "occurredAt": 1715440000000,
+      "memo": null,
+      "createdAt": 1715440000007
+    },
+    {
+      "accountId": "account-2",
+      "tokenId": "token-0",
+      "kind": "add",
+      "amount": 0.1,
+      "price": null,
+      "fee": null,
+      "occurredAt": 1750000000000,
+      "memo": null,
+      "createdAt": 1750000000001
+    },
+    {
+      "accountId": "account-2",
+      "tokenId": "token-0",
+      "kind": "add",
+      "amount": 0.1,
+      "price": null,
+      "fee": null,
+      "occurredAt": 1750000000000,
+      "memo": null,
+      "createdAt": 1750000000002
+    },
+    {
+      "accountId": "account-0",
+      "tokenId": "token-1",
+      "kind": "add",
+      "amount": 1000000000000000,
+      "price": null,
+      "fee": 1.5,
+      "occurredAt": 1750000000005,
+      "memo": "memo with 'quotes', \"double\", \\ and 🚀\nsecond line",
+      "createdAt": 1750000000005
+    },
+    {
+      "accountId": "account-2",
+      "tokenId": "token-3",
+      "kind": "reduce",
+      "amount": 0.3333333333333333,
+      "price": 0,
+      "fee": 0.07,
+      "occurredAt": 1750000000005,
+      "memo": "",
+      "createdAt": 1750000000006
+    }
+  ]
+}

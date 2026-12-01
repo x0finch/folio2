@@ -12,6 +12,7 @@
       "!**/routeTree.gen.ts",
       "!**/worker-configuration.d.ts",
       "!packages/db/drizzle",
+      "!packages/db/drizzle-pg",
       "!packages/upstreams/entry/vendor",
       "!packages/ui/src/components",
       "!packages/ui/src/lib/tick-sound.ts",

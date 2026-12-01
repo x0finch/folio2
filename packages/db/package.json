@@ -5,13 +5,18 @@
   "type": "module",
   "sideEffects": false,
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./pg": "./src/pg/index.ts",
+    "./pg/migrate": "./src/pg/migrate.ts",
+    "./pg/pglite": "./src/pg/pglite.ts"
   },
   "scripts": {
-    "test": "vitest run",
-    "typecheck": "tsc --noEmit && tsc -p tsconfig.node.json --noEmit",
+    "test": "vitest run && vitest run --root tests/pg",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.node.json --noEmit && tsc -p tsconfig.pg.json --noEmit",
     "db:generate": "drizzle-kit generate",
-    "db:triggers": "node scripts/data-version-triggers.ts"
+    "db:triggers": "node scripts/data-version-triggers.ts",
+    "pg:generate": "drizzle-kit generate --config drizzle-pg.config.ts",
+    "pg:triggers": "node scripts/pg-data-version-triggers.ts"
   },
   "dependencies": {
     "@cloudflare/workers-types": "catalog:",
@@ -20,10 +25,12 @@
     "@folio/oracle-basic": "workspace:*",
     "@folio/oracle-ref": "workspace:*",
     "better-auth": "catalog:",
-    "drizzle-orm": "^0.45.2"
+    "drizzle-orm": "^0.45.2",
+    "postgres": "^4.2.0"
   },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "catalog:",
+    "@electric-sql/pglite": "^0.6.1",
     "@types/node": "catalog:",
     "drizzle-kit": "^0.31.10",
     "effect": "catalog:",

@@ -10,7 +10,8 @@
       "ignoreDependencies": ["tailwindcss"]
     },
     "packages/db": {
-      "ignoreDependencies": ["cloudflare", "wrangler"]
+      "ignoreDependencies": ["cloudflare", "wrangler"],
+      "drizzle": { "config": ["drizzle.config.ts", "drizzle-pg.config.ts"] }
     },
     "packages/upstreams/entry": {
       "entry": ["vendor/rabby/regenerate.mjs"]
