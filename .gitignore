@@ -2,6 +2,8 @@ node_modules/
 dist/
 .output/
 .vinxi/
+# Local state left by the old Cloudflare tooling
+.wrangler/
 # Local in-process Postgres (DATABASE_URL=pglite://.data/…)
 .data/
 *.log
