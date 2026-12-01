@@ -32,6 +32,32 @@ The app applies database migrations itself before it starts listening. `GET /api
 
 Point the reverse proxy at port 3000 (or `FOLIO_PORT`) and open `BETTER_AUTH_URL`. The first account you sign up is an ordinary user; there is no admin.
 
+## Fly.io, deployed from the `release` branch
+
+The repository deploys itself to Fly.io: every push to `release` builds the image on Fly's builder and replaces the running machine (`.github/workflows/fly.yml`, config in `fly.toml`). It runs as **one** machine that never sleeps, because the job worker, the schedules and every user's assistant live in that process.
+
+One-time setup, with [`flyctl`](https://fly.io/docs/flyctl/install/) logged in:
+
+1. Create the app: `fly apps create <app>`.
+2. Create a Postgres 16+ database (Fly Managed Postgres in the same region, or any provider) and note its connection URL.
+3. Set the runtime secrets on the app:
+
+   ```sh
+   fly secrets set -a <app> \
+     DATABASE_URL='postgres://…' \
+     BETTER_AUTH_URL=https://<app>.fly.dev \
+     BETTER_AUTH_SECRET="$(openssl rand -base64 48)" \
+     SECRETS_KEY="$(openssl rand -base64 32)"
+   ```
+
+   Add the optional provider keys (`COINSTATS_API_KEY`, …) the same way. Keep a copy of `SECRETS_KEY`. `CLIENT_IP_HEADER` is already set in `fly.toml`.
+4. In the GitHub repository settings: the secret `FLY_API_TOKEN` (from `fly tokens create deploy -a <app>`) and the variable `FLY_APP` (the app name); optionally `FLY_APP_URL` for the link shown on each deploy.
+5. Create the branch: `git push origin main:release`. The first deploy starts.
+
+Afterwards, to release what is on `main`: `git push origin main:release`, or open a pull request from `main` into `release` and merge it. Protect `release` so only those two paths reach it. The app migrates the database on start; a failed health check (`/api/health`) leaves the previous machine running.
+
+A custom domain: `fly certs add -a <app> folio.example.com`, point DNS as it says, then set `BETTER_AUTH_URL` to the new origin (passkeys are bound to it).
+
 ## Every setting
 
 `.env.example` lists every key with a comment. Beyond the four above:

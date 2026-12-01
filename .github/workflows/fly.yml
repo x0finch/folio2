@@ -1,0 +1,41 @@
+name: Deploy to Fly.io
+
+# Pushing to `release` deploys it. Promote what is on main with:
+#   git push origin main:release
+# Needs the repository secret FLY_API_TOKEN (`fly tokens create deploy`) and the repository
+# variable FLY_APP (the Fly app's name). Runtime secrets live in Fly, not here; see apps/web/DEPLOY.md.
+on:
+  push:
+    branches: [release]
+  workflow_dispatch:
+
+# One deploy at a time, and never cancel one halfway: a machine replaced mid-deploy can leave the
+# old and new versions running side by side.
+concurrency:
+  group: fly-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: production
+      url: ${{ vars.FLY_APP_URL }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: superfly/flyctl-actions/setup-flyctl@1.6
+
+      # --remote-only: Fly's builder builds the Dockerfile, so the runner needs no Docker.
+      # --ha=false: exactly one machine; the job worker and the assistants must not run twice.
+      - name: Deploy
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+          FLY_APP: ${{ vars.FLY_APP }}
+        run: |
+          if [ -z "$FLY_APP" ]; then echo "::error::Set the repository variable FLY_APP"; exit 1; fi
+          flyctl deploy --app "$FLY_APP" --remote-only --ha=false \
+            --build-arg APP_VERSION="release-${GITHUB_SHA::7}"
