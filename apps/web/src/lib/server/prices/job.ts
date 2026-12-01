@@ -29,19 +29,27 @@ const heldTokenIdsOf = (
     return refreshableTokenIds(userDisplayBalances(snapshotRows, manualBalances));
   });
 
-/** Refreshes stale or missing prices / meta in one id batch of at most `PRICES_IDS_PER_MESSAGE`. A failure to warm is logged loudly. */
+/**
+ * Refreshes stale or missing prices / meta in one id batch of at most `PRICES_IDS_PER_MESSAGE`. A failure to warm is logged loudly.
+ * Price refreshes don't bump the data version, but a held token's first price does: until then its holding shows $0.
+ */
 const refreshPricesOf = (
   ids: readonly string[],
-): Effect.Effect<RefreshStaleReport, never, Oracle | DbRequest> =>
-  Effect.tap(
-    Effect.flatMap(Oracle, (o) => o.tokens.refreshStale(ids)),
-    (report) =>
-      Effect.sync(() => {
-        const meta = { ids: ids.length, ...report };
-        if (report.degraded) log.warn("held prices partially refreshed", meta);
-        else log.debug("held prices refreshed", meta);
-      }),
-  );
+): Effect.Effect<RefreshStaleReport, never, Oracle | Database | DbRequest> =>
+  Effect.gen(function* () {
+    const { tokens } = yield* Oracle;
+    const pricedBefore = yield* tokens.pricesOf(ids);
+    const unpriced = ids.filter((id) => !pricedBefore.has(id));
+    const report = yield* tokens.refreshStale(ids);
+    const meta = { ids: ids.length, ...report };
+    if (report.degraded) log.warn("held prices partially refreshed", meta);
+    else log.debug("held prices refreshed", meta);
+    if (unpriced.length > 0 && report.prices > 0) {
+      const firstPriced = yield* tokens.pricesOf(unpriced);
+      if (firstPriced.size > 0) yield* (yield* Database).dataVersion.bump();
+    }
+    return report;
+  });
 
 /** Splits into message-sized chunks; empty input gives one empty chunk (the planning message still "refreshes", with no network). */
 const chunkTokenIds = (
