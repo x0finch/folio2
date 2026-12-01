@@ -7,9 +7,9 @@ import { POLL_INTERVAL } from "./constants";
 import { syncKeys } from "./keys";
 import { syncRoundQuery } from "./sync-round";
 
-// `syncAccount` only enqueues the account into its portfolio's round (doing the work inline would
-// blow the 10ms CPU budget), so the result is read back from that round. The outcome shape matches
-// the old inline result, so callers' toast branches are unchanged.
+// `syncAccount` only enqueues the account into its portfolio's round (the worker fetches with its
+// retries; the request returns at once), so the result is read back from that round. Known skips
+// come back directly in the same outcome shape.
 
 export type AccountSyncOutcome = Extract<SyncAccountStart, { queued: false }>["result"];
 

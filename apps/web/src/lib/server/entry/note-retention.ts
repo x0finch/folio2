@@ -2,7 +2,7 @@ import { Database } from "@folio/db";
 import { getLogger } from "@logtape/logtape";
 import { Clock, Effect } from "effect";
 import type { PruneNotesJob } from "@/lib/server/jobs/message";
-import { forUserDb } from "@/lib/server/runtime";
+import { forUser } from "@/lib/server/runtime";
 
 // Display-note retention: notes rarely change but each sync rewrites them (a note-bearing snapshot row is 25x larger).
 // The UI reads only each account's latest note; history notes are read only by export, so old ones are pruned (one
@@ -17,7 +17,7 @@ const DAY_MS = 86_400_000;
  * enqueued. Failures (defects only) go to queue redelivery. Logs carry counts only.
  */
 export const runPruneNotesJob = (job: PruneNotesJob): Effect.Effect<void, Error> =>
-  forUserDb(
+  forUser(
     job.userId,
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;

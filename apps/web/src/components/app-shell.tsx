@@ -161,8 +161,8 @@ export function AppShell({
   );
 }
 
-// The only thing the server renders. Zero props, hooks and queries: the free tier allows 10ms
-// of CPU per request, and the HTML is cacheable, so it must never contain user identity.
+// The only thing the server renders, prerendered once and served to everyone. Zero props, hooks and
+// queries: it must never contain user identity.
 // Shares the SHELL_* boxes with AppShell so the swap doesn't shift layout.
 export function AppShellSkeleton({ note }: { note?: ReactNode }) {
   return (

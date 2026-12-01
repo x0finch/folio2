@@ -4,20 +4,20 @@ import type { UpstreamError } from "@folio/upstream-basic";
 import { Clock, Effect, Option, Result, Schema } from "effect";
 import { logDegraded } from "./tokens/swr";
 
-// Backfills historical daily prices; shared by token `fillDaily` and fiat `fx.fillDaily`. One queue message gets one egress budget (`maxCalls`).
+// Backfills historical daily prices; shared by token `fillDaily` and fiat `fx.fillDaily`. One queue message spends at most `maxCalls` requests.
 // Only past days are filled: today is read from the live price caches, and persisting an intraday price
 // into `token_daily_prices` would freeze it as an "immutable past day".
 // The attempted range is stored in the per-user cache (`daily-cover:<target>` as `{ lo, hi }` day buckets, closed interval),
 // because upstream may have no point for some days and checking the table alone would refetch them hourly. The range
 // stays contiguous: forward (after `hi` to yesterday) ascending, backward (before `lo` to first activity) descending,
-// advancing that end after each window, so a spent budget or failed window resumes where it stopped.
+// advancing that end after each window, so a run that hit `maxCalls` or a failed window resumes where it stopped.
 // Windows already fully in the table (other users) count as attempted without egress.
-// Concurrent messages for one target are possible (queue `max_concurrency` > 1, at-least-once redelivery); the final write
+// Two runs for one target may overlap (a targeted refill next to the hourly one, at-least-once redelivery); the final write
 // is a union (`mergeCoverage`) of the freshly re-read stored range and this run's, so a slower writer cannot shrink it.
 // The remaining read-write gap only costs a few re-planned windows. A failed window stops this run for that target and
 // does not advance the range; a permanently failing window is retried each run, but the forward part is filled first so it never blocks yesterday.
 
-/** Outcome of one fill, for budget accounting and deciding on follow-up messages. */
+/** Outcome of one fill, for counting calls and deciding on follow-up messages. */
 export interface DailyFillReport {
   /** Upstream requests spent this run, counted worst case (excludes adapter retries). */
   readonly calls: number;

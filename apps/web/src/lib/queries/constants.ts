@@ -124,8 +124,8 @@ export const RETRY = {
 } as const;
 
 /**
- * Never on the server: setting a function overrides query-core's server default of 0, and the
- * Worker has 10ms CPU per request. Never for redirects or 404s (control flow). Everything else
+ * Never on the server: setting a function overrides query-core's server default of 0, and a request
+ * must not be dragged out by retries. Never for redirects or 404s (control flow). Everything else
  * retries: server fn failures arrive as a generic Error, so 500 and 400 look alike.
  * `RETRY.forever` is for shell data and auth: without it there's no shell to draw.
  */

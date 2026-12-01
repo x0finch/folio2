@@ -115,7 +115,7 @@ export interface TokenOption {
 
 // Snapshot balances ∪ manual synthesized balances. Enrichment and price refresh must consume the
 // same set (otherwise stale manual rows never get refreshed), so both go through here. Takes raw
-// tuples: refresh only needs four columns, and mapping/parsing every row costs Worker CPU.
+// tuples: refresh only needs four columns, so mapping/parsing every row would be wasted work.
 export function userDisplayBalances(
   snapshotRows: readonly BalanceRawRow[],
   manualBalances: BalanceLike[],

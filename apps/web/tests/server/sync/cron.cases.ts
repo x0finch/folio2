@@ -8,7 +8,7 @@ import { blockOutbound, type Outbound } from "../_kit/outbound";
 import { call } from "../_kit/run";
 import { freshUser } from "../_kit/user";
 
-// cron opens rounds per portfolio and only opens + enqueues, never runs (the real sync is one account per queue-consumer invocation).
+// cron opens rounds per portfolio and only opens + enqueues, never runs (the real sync is one account per queued job).
 // This pins the shape of opening a round and that this step makes no upstream calls.
 
 describe("sync/cron(fan-out)", () => {
@@ -114,13 +114,12 @@ describe("sync/cron(fan-out)", () => {
       accounts: 2,
       failed: 0,
       jobs: 2 + 5,
-      alarms: 2 + 5,
     });
     // The round is open and not closed out: closing out is the last consumer's job.
     expect(mine?.finishedAt).toBeNull();
   });
 
-  // The whole point: cron's single invocation no longer touches the upstream.
+  // The whole point: a cron tick never touches the upstream.
   it("fan-out makes no upstream calls", async () => {
     await db(USER).portfolios.ensureDefault();
     await cex("a");

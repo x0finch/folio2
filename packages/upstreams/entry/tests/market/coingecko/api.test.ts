@@ -70,7 +70,7 @@ describe("tiers: the key decides base, headers and quota", () => {
     expect(h[HEADER_DEMO]).toBeUndefined();
   });
 
-  it("must send a User-Agent (CGK's WAF answers 403 without one; Workers sends none)", async () => {
+  it("must send a User-Agent (CGK's WAF answers 403 without one)", async () => {
     const http = stub(() => json([]));
     await withCall(http, assetPlatforms);
     expect(http.calls[0].request.headers["user-agent"]).toBe(USER_AGENT);

@@ -45,7 +45,7 @@ export type PruneNotesJob = typeof PruneNotesJob.Type;
 
 /**
  * Refresh a user's held-token prices. Without `tokenIds` it plans: computes ids at run time,
- * refreshes the first chunk and enqueues the rest. `isMaxLength` enforces the budget at decode time.
+ * refreshes the first chunk and enqueues the rest. `isMaxLength` caps a chunk at decode time.
  */
 export const PricesJob = Schema.Struct({
   kind: Schema.Literal("prices"),
@@ -58,8 +58,8 @@ export type PricesJob = typeof PricesJob.Type;
 
 /**
  * Backfill daily prices / fx for manual accounts. Without `tokenIds`: all charted tokens; with
- * them: a targeted refill or a follow-up after the budget ran out. The budget is counted in calls
- * by the consumer, so `isMaxLength` only caps the body.
+ * them: a targeted refill or a follow-up for what one message left. Work is counted in calls by the
+ * consumer, so `isMaxLength` only caps the body.
  */
 export const DailyPricesJob = Schema.Struct({
   kind: Schema.Literal("daily-prices"),

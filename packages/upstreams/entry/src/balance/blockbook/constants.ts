@@ -11,7 +11,7 @@ export const BLOCKBOOK_BASES = [
 export const BLOCKBOOK_API_BASE_OVERRIDE = "BLOCKBOOK_API_BASE";
 
 // Requests carry an xpub (a whole wallet's watch key), so the UA must not name the project and tie
-// watchers to a person. It can't be omitted either: Workers send none and the nodes' WAF answers 403.
+// watchers to a person. It can't be omitted either: the nodes' WAF answers 403 without one.
 export const USER_AGENT = "Mozilla/5.0";
 
 // Server-side derivation with per-address totals, used addresses only.

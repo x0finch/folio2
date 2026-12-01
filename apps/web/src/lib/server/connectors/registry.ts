@@ -170,7 +170,3 @@ export class ConnectorRegistry extends Context.Service<ConnectorRegistry>()(
 ) {
   static readonly layer = Layer.effect(this, this.make);
 }
-
-/** The same ticket as a Context built without Layer, for `runtime.ts`'s hand-assembled runtime. */
-export const connectorRegistryContext = (): Context.Context<ConnectorRegistry> =>
-  Context.make(ConnectorRegistry, ConnectorRegistry.of(makeRegistry()));

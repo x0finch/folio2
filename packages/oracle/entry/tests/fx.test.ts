@@ -126,7 +126,7 @@ describe("warm: write", () => {
     expect(h.fxUpstream.fetches).toBe(1);
   });
 
-  it("writes back in one batch: a dozen currencies is one D1 call, not a dozen round trips", async () => {
+  it("writes back in one batch: a dozen currencies is one database call, not a dozen round trips", async () => {
     const h = setup(Object.fromEntries(SUPPORTED_CURRENCIES.map((c, i) => [c.code, i + 1])));
     await h.run(withFx((fx) => fx.warm()));
     expect(h.cache.writes).toBe(1);
@@ -218,7 +218,7 @@ describe("cache: keys, shape, batching", () => {
     );
   });
 
-  it("one batched write: per-key round trips would turn 1 D1 call into N", async () => {
+  it("one batched write: per-key round trips would turn 1 database call into N", async () => {
     const h = setup();
     await h.run(
       writeFx(h.cache, [

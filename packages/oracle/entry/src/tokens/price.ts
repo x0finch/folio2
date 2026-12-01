@@ -11,7 +11,7 @@ import { degradeTo } from "./swr";
 //   `pricesOf`                    takes token_id: price store only, zero network (one read per batch)
 //   `priceByRef` / `pricesByRefs` takes tokenRef: fetched live, no row created, no cache written
 // Upstream refresh lives only in `./stale`'s `refreshStale` (batches of 100, hourly `prices` job); sync revaluation must not
-// call upstream per holding or it exceeds the free plan's 50 subrequests.
+// call upstream per holding, or every sync would spend the shared rate limit.
 // The ref tier cannot merge into the id tier: while picking a token no row exists yet (mint creates it on submit), so there is no token_id to write a price to.
 // Two homes of current price are accepted: held tokens in the price store (for valuation), the picker list in the warm blob; they may differ by minutes.
 

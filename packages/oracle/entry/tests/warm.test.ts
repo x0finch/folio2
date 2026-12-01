@@ -151,7 +151,7 @@ describe("background warm: refreshes only when the catalogue is old", () => {
     );
   });
 
-  it("background refresh fails: serves the old blob, no throw (it runs in waitUntil and must not break sync wrap-up)", async () => {
+  it("background refresh fails: serves the old blob, no throw (it runs after the response and must not break sync wrap-up)", async () => {
     const h = setup([coin("bitcoin", "BTC", 1)]);
     await h.run(
       Effect.gen(function* () {

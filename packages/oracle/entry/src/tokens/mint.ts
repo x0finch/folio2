@@ -187,8 +187,7 @@ export function makeMinting(deps: MintDeps): TokenMinting {
         // converging through the store's upsert-then-read idempotency (`TokenStore.create`).
         for (const [ref, seed] of byRef) {
           const hit = hits.get(ref);
-          // Rows already recognised are taken on the spot (same criterion as `mintOne`'s first line) without a `Effect.gen` per row,
-          // which is not free within the 10ms budget at dozens of rows per sync.
+          // Rows already recognised are taken on the spot (same criterion as `mintOne`'s first line).
           out.set(ref, hit?.linked ? hit.tokenId : yield* mintOne(ref, seed, hit));
         }
         return out;

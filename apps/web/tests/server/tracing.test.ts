@@ -50,7 +50,7 @@ describe("span tree", () => {
   });
 });
 
-// The switch follows `LOG_LEVEL` (free plan 10ms CPU): `withSpanTree` asks LogTape whether debug lands,
+// The switch follows `LOG_LEVEL`: `withSpanTree` asks LogTape whether debug lands,
 // so LogTape's threshold drives it, same as production (`configureLogging` resolves `lowestLevel`).
 describe("span tree is installed only at debug", () => {
   const captured: LogRecord[] = [];

@@ -66,7 +66,7 @@ describe("shouldRetry", () => {
     });
   });
 
-  it("on the server never retries, so a 10ms request is not dragged out for half a minute", () => {
+  it("on the server never retries, so a server request is not dragged out for half a minute", () => {
     expect(shouldRetry(0, new Error("boom"), RETRY.forever)).toBe(false);
   });
 

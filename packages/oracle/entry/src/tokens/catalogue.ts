@@ -38,7 +38,7 @@ export const refreshWarmCatalogue = (
 ): Effect.Effect<readonly WarmRow[], never, DbRequest> =>
   warmBlob(cache, upstream, topN, (blob, now) => now - blob.asOf > WARM_TTL_MS);
 
-/** Cheap freshness check on the blob's own `asOf` without decoding the 1000 rows (decode cost ~16ms of the 10ms budget). Same criterion as `refreshWarmCatalogue`; not fresh / missing / malformed gives `none` and takes the full path. A blob with fresh `asOf` but bad rows lingers until expiry; row readers decode fully and heal. Count is deduped by ref. */
+/** Cheap freshness check on the blob's own `asOf` without decoding the 1000 rows. Same criterion as `refreshWarmCatalogue`; not fresh / missing / malformed gives `none` and takes the full path. A blob with fresh `asOf` but bad rows lingers until expiry; row readers decode fully and heal. Count is deduped by ref. */
 const freshCatalogueSize = (
   cache: CacheStore,
   now: number,

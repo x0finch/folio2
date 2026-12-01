@@ -8,7 +8,7 @@ import { TokenService } from "./tokens";
 import { CandidateSource } from "./tokens/candidates";
 
 // Assembly of the per-user reference layer from three domain services (tokens / fx / platforms). Methods carry `DbRequest`
-// in `R`, so an effect without a user does not compile; the services are built once per isolate and capture only tickets
+// in `R`, so an effect without a user does not compile; the services are built once per process and capture only tickets
 // and upstreams, nothing request- or user-specific.
 
 /**

@@ -1,7 +1,7 @@
 // Also the issuer in `tokenRef.issued(...)`.
 export const ID = "okx";
 export const OKX_API_BASE = "https://www.okx.com";
-// A proxy for when OKX refuses the Workers egress region; may embed a proxy key, never log it.
+// A proxy for when OKX refuses the server's egress region; may embed a proxy key, never log it.
 export const OKX_API_BASE_OVERRIDE = "OKX_API_BASE";
 
 export const BALANCE_PATH = "/api/v5/account/balance"; // trading account (carries eqUsd)

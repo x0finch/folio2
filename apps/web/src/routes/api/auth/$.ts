@@ -1,10 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { getAuth } from "@/lib/server/session/auth";
 
-// Lazy import: the passkey-enabled auth instance is heavy, so it loads with the first /api/auth request.
-const handle = async (request: Request) => {
-  const { getAuth } = await import("@/lib/server/session/auth");
-  return getAuth().handler(request);
-};
+const handle = (request: Request) => getAuth().handler(request);
 
 export const Route = createFileRoute("/api/auth/$")({
   server: {

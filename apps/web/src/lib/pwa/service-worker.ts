@@ -37,8 +37,8 @@ function setAvailable(version: string | null): void {
 }
 
 /**
- * The unique query param busts the Cloudflare edge cache: `cache: "no-store"` only skips the
- * browser cache, and the edge caches the unhashed /sw.js, so updates would never be detected.
+ * The unique query param busts any cache in front (a CDN or proxy): `cache: "no-store"` only skips
+ * the browser cache, and a shared cache may hold the unhashed /sw.js, so updates would go unseen.
  */
 async function fetchDeployedVersion(): Promise<string | null> {
   try {

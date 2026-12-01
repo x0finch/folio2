@@ -36,8 +36,8 @@ import { prefetchPage } from "./_authed/-pages";
 
 // Redirect to /login is UX only; data security is enforced by each authed server fn.
 export const Route = createFileRoute("/_authed")({
-  // No SSR for the signed-in tree: the free plan gives 10ms CPU per request, while server-rendering
-  // these pages runs ~26 queries (~3s). Must be `false`, not 'data-only' (which still runs loaders
+  // No SSR for the signed-in tree: server-rendering these pages runs ~26 queries (~3s) before the
+  // first byte. Must be `false`, not 'data-only' (which still runs loaders
   // on the server). Inherited by the whole subtree, beforeLoad included.
   ssr: false,
   // Same component as the static shell's ClientOnly fallback, so the first frame doesn't flicker.

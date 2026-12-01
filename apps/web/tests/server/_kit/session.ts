@@ -1,4 +1,4 @@
-import { getSessionAuth } from "@/lib/server/session/session-auth";
+import { getAuth } from "@/lib/server/session/auth";
 import { sql } from "./database";
 
 // Route handlers authenticate via better-auth `getSession` with no swappable service, so sign up a
@@ -15,7 +15,7 @@ export interface SignedIn {
 /** Deletes any prior user with the same email (cascading their data), signs up, returns the cookie. */
 export const signUp = async (email: string): Promise<SignedIn> => {
   await sql('DELETE FROM "user" WHERE email = ?', email);
-  const res = await getSessionAuth().handler(
+  const res = await getAuth().handler(
     new Request(`${ORIGIN}/api/auth/sign-up/email`, {
       method: "POST",
       headers: { origin: ORIGIN, "content-type": "application/json" },

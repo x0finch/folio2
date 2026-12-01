@@ -1,5 +1,5 @@
-import { type DbClient, databaseTickets, GlobalDatabase, provideDbClient } from "@folio/db";
-import { type Context, Effect } from "effect";
+import { type DbClient, GlobalDatabase, provideDbClient } from "@folio/db";
+import { Effect } from "effect";
 import { DEAD_JOB_RETENTION_MS } from "@/lib/server/jobs/constants";
 import type { JobQueue } from "@/lib/server/jobs/queue";
 import { databaseConnection } from "./database";
@@ -13,18 +13,15 @@ export const connectWorker = (wake: () => void): void => {
   wakeWorker = wake;
 };
 
-let tickets: Context.Context<GlobalDatabase> | undefined;
-
 const onLedger = <A>(
   op: (jobs: GlobalDatabase["Service"]["jobs"]) => Effect.Effect<A, never, DbClient>,
 ): Effect.Effect<A> =>
-  Effect.suspend(() => {
-    tickets ??= databaseTickets();
-    return Effect.flatMap(GlobalDatabase, (db) => op(db.jobs)).pipe(
+  Effect.suspend(() =>
+    Effect.flatMap(GlobalDatabase, (db) => op(db.jobs)).pipe(
       provideDbClient(databaseConnection()),
-      Effect.provide(tickets),
-    );
-  });
+      Effect.provide(GlobalDatabase.layer),
+    ),
+  );
 
 // Failures are defects: a cron that couldn't enqueue should fail loudly. One statement per batch.
 export const runnerQueue: JobQueue["Service"] = {

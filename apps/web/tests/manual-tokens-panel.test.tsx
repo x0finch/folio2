@@ -40,7 +40,7 @@ vi.mock("@/lib/server/manual-tokens", () => ({
   getManualAccount: s.getManualAccount,
   removeManualToken: s.removeManualToken,
 }));
-// The query module still imports these server fns; stub them to keep the Worker runtime out.
+// The query module still imports these server fns; stub them to keep the server runtime out.
 vi.mock("@/lib/server/accounts", () => ({ getAccountHistory: vi.fn(), listAccounts: vi.fn() }));
 vi.mock("@/lib/server/holdings", () => ({ getTokenValueHistory: vi.fn() }));
 vi.mock("@/lib/server/manual-activities", () => ({

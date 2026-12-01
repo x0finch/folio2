@@ -18,7 +18,7 @@ function downsampleManualRows(
   ).map((p) => ({ takenAt: p.t, totalUsd: p.total }));
 }
 
-export const loadAccountHistory = (input: {
+const loadAccountHistory = (input: {
   accountId: string;
   since?: number;
   connectorId?: string;

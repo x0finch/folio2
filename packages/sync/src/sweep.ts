@@ -35,7 +35,7 @@ export const syncUser = (userId: string): Effect.Effect<SyncResult, SyncDepError
     Effect.map((results) => ({ results })),
   );
 
-// Syncs a single account (one queue message each) without the Stream machinery, which costs real CPU in a 10ms budget. `none` if the account isn't listed.
+// Syncs a single account (one queue message each). `none` if the account isn't listed.
 export const syncOne = (
   userId: string,
   accountId: string,

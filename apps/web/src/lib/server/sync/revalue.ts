@@ -7,8 +7,8 @@ import { Effect, Option } from "effect";
 // Values balances before a snapshot is written.
 // - Non-mark-to-market kinds capture a selfPrice (price ?? value/amount); mark-to-market never do.
 // - `mode` picks self-first (default) or source-first; with neither price the provider value stays.
-// - Source prices come from one batched read of the price table, never upstream: per-holding
-//   fetches blew the 50-subrequest budget. The table may be an hour old; display re-prices anyway.
+// - Source prices come from one batched read of the price table, never upstream: the `prices` job
+//   owns market-data calls. The table may be an hour old; display re-prices anyway.
 // - Identity comes from `idByRef` (minted in the previous step), not resolved again here.
 // - Fiat (`fiat/issued:<CODE>`) is amount × fx rate, recomputed each time; no rate → keep value.
 export const revalue = (

@@ -14,7 +14,7 @@ import {
 // The NDJSON export stream; the route only authenticates and runs it once. Lives here so the pagination boundaries
 // are testable (tests/server/export-stream.test.ts).
 
-// Snapshots per page: with inArray (<= 50 ids) for balances, well under D1's 100 bound-parameter limit.
+// Snapshots per page: keeps each page's balance query (inArray of <= 50 ids) and buffered rows small.
 const SNAPSHOT_PAGE = 50;
 
 const encoder = new TextEncoder();

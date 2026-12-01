@@ -1,7 +1,7 @@
 // Also the issuer in `tokenRef.issued(...)`.
 export const ID = "bybit";
 export const BYBIT_API_BASE = "https://api.bybit.com";
-// A proxy for when Bybit refuses the Workers egress region; may embed a proxy key, never log it.
+// A proxy for when Bybit refuses the server's egress region; may embed a proxy key, never log it.
 export const BYBIT_API_BASE_OVERRIDE = "BYBIT_API_BASE";
 
 export const WALLET_BALANCE_PATH = "/v5/account/wallet-balance"; // unified account (UTA)

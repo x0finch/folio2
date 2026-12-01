@@ -32,7 +32,6 @@ export {
   RateLimitScopeOverride,
 } from "./runtime/ratelimit";
 export { maybe } from "./runtime/schema";
-export { SLOT_URL_PREFIX, type SlotCache, SlotCacheOverride } from "./runtime/slot-cursor";
 export {
   type StaleTolerantCache,
   type StaleTolerantCacheOptions,

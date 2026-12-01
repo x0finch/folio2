@@ -4,10 +4,7 @@ import { Effect, Result } from "effect";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { handleCreateAccountAndRefill } from "@/lib/server/accounts/create";
 import { handleGetAccountHistory } from "@/lib/server/accounts/history";
-import {
-  DAILY_PRICES_CALLS_PER_MESSAGE,
-  DAILY_PRICES_UPSTREAM_CALLS,
-} from "@/lib/server/jobs/constants";
+import { DAILY_PRICES_CALLS_PER_MESSAGE } from "@/lib/server/jobs/constants";
 import { consumeMessage, type JobMessage } from "@/lib/server/jobs/consume";
 import { decodeJob, type Job } from "@/lib/server/jobs/message";
 import { type Enqueued, JobQueue } from "@/lib/server/jobs/queue";
@@ -25,11 +22,9 @@ import { freshUser } from "../_kit/user";
 import { oracleDbFor } from "../db-effect";
 import { ticketOf } from "../ticket";
 
-// The queue's `daily-prices` job, where the manual history curve's daily prices are fetched: one message within budget; the three
+// The queue's `daily-prices` job, where the manual history curve's daily prices are fetched: each message bounded; the three
 // chart-reading endpoints only read the table. Outbound is counted on real fetches (the CoinGecko adapter really sends range requests).
 
-/** Free-plan cap on external subrequests per invocation; one message = one invocation. */
-const FREE_PLAN_SUBREQUESTS = 50;
 const YEARS_3 = 3 * 365;
 
 describe("jobs/daily-prices", () => {
@@ -174,18 +169,14 @@ describe("jobs/daily-prices", () => {
     expect(sent).toEqual([]);
   });
 
-  it("three-year backfill -> several messages relay, each within budget; rerun after completion makes zero outbound", async () => {
+  it("three-year backfill -> several messages relay, each bounded; rerun after completion makes zero outbound", async () => {
     const { account } = await manualAccount(YEARS_3);
 
     const perMessage = await drain({ kind: "daily-prices", userId: USER });
 
     // 3 coins x 3 windows + EUR 3 windows x 2 (two legs) = 15 calls > one message's 8 -> at least two messages.
     expect(perMessage.length).toBeGreaterThanOrEqual(2);
-    for (const n of perMessage) {
-      expect(n).toBeLessThanOrEqual(DAILY_PRICES_UPSTREAM_CALLS);
-      expect(n).toBeLessThanOrEqual(FREE_PLAN_SUBREQUESTS);
-    }
-    expect(perMessage[0]).toBeLessThanOrEqual(DAILY_PRICES_CALLS_PER_MESSAGE);
+    for (const n of perMessage) expect(n).toBeLessThanOrEqual(DAILY_PRICES_CALLS_PER_MESSAGE);
 
     // The table has prices (coins) / rates (EUR = BTC USD / BTC EUR = 100 / 80) for every day from the first activity to yesterday.
     const holdings = await db(USER).manual.listHoldings(account.id, "coingecko");
@@ -216,12 +207,12 @@ describe("jobs/daily-prices", () => {
     expect(sent).toEqual([]);
   });
 
-  // Other cases' upstream succeeds at once, so the "per call x attempts" half of the derivation is never reached. This one measures with an
-  // always-down upstream how many attempts the adapter makes (N, how many times one URL is hit), then fails each URL's first (N - 1)
-  // attempts: one message spends all `DAILY_PRICES_CALLS_PER_MESSAGE` windows, each tried N times, and must still be <= 50.
-  it("worst case (every window uses up its retries) -> one message still <= 50 calls", async () => {
+  // Other cases' upstream succeeds at once. This one measures with an always-down upstream how many attempts the adapter makes
+  // (N, how many times one URL is hit), then fails each URL's first (N - 1) attempts: one message spends all
+  // `DAILY_PRICES_CALLS_PER_MESSAGE` windows, each tried N times, and nothing more.
+  it("worst case (every window uses up its retries) -> one message makes windows x attempts calls", async () => {
     // Four coins only this case uses (the daily price table is global and a full window in it means no outbound, so common coins would measure others' fills).
-    // 4 coins x 3 windows = 12 windows > one message's 8 -> the budget is certainly spent.
+    // 4 coins x 3 windows = 12 windows > one message's 8 -> the message certainly runs out.
     await manualAccount(YEARS_3, { coins: ["wa1x", "wb2x", "wc3x", "wd4x"], cash: false });
 
     const down = rangeUpstream({ fail: true });
@@ -233,10 +224,8 @@ describe("jobs/daily-prices", () => {
     const flaky = rangeUpstream({ failFirst: attempts - 1 });
     const { state, sent } = await consume({ kind: "daily-prices", userId: USER });
     expect(state).toEqual({ acked: true, retried: false });
-    expect(sent.length).toBeGreaterThan(0); // three years don't fit in one message -> the budget was really spent
+    expect(sent.length).toBeGreaterThan(0); // three years don't fit in one message
     expect(rangeCalls(flaky.calls)).toBe(DAILY_PRICES_CALLS_PER_MESSAGE * attempts);
-    expect(flaky.calls.length).toBeLessThanOrEqual(DAILY_PRICES_UPSTREAM_CALLS);
-    expect(flaky.calls.length).toBeLessThanOrEqual(FREE_PLAN_SUBREQUESTS);
   }, 60_000);
 
   it("the three chart-reading endpoints make no outbound call for manual accounts (filled or not)", async () => {

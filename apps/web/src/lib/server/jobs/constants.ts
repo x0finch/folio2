@@ -1,5 +1,3 @@
-import { DEFAULT_TOP_N } from "@folio/oracle-basic";
-
 /** Retries after the first run. Once exhausted the runner buries the job (the row stays, marked dead). */
 export const JOB_MAX_RETRIES = 3;
 
@@ -48,38 +46,17 @@ export const WORKER_SHUTDOWN_GRACE_MS = 20_000;
  */
 export const AFTER_SYNC_DELAY_SECONDS = 120;
 
-// Copied from the CoinGecko adapter (RETRY_ATTEMPTS, MARKETS_PER_PAGE); the app doesn't know it.
-// Recompute the budgets below if they change.
-const UPSTREAM_ATTEMPTS = 2;
-const CATALOGUE_ROWS_PER_PAGE = 250;
+// Big price work is split across messages: the worker runs one job at a time, so one user's long
+// refresh or backfill must not hold up everyone's sync, and a message retries only its own share.
 
-/**
- * Worst-case upstream calls per reference job, all well under the free plan's 50 subrequests:
- * fx and platforms are one call each, catalogue is ⌈1000 / 250⌉ pages; defi-logos and
- * prune-notes make none. Each is × 2 attempts.
- */
-export const REFERENCE_JOB_UPSTREAM_CALLS = {
-  fx: 1 * UPSTREAM_ATTEMPTS,
-  platforms: 1 * UPSTREAM_ATTEMPTS,
-  catalogue: Math.ceil(DEFAULT_TOP_N / CATALOGUE_ROWS_PER_PAGE) * UPSTREAM_ATTEMPTS,
-  "defi-logos": 0,
-  "prune-notes": 0,
-} as const;
-
-/**
- * Derived from the 50-subrequest budget: two endpoints, 100 ids per request, 2 attempts each →
- * 1000 ids cost at most (10 + 10) × 2 = 40 calls.
- */
+/** Ids per `prices` message: ten batches of 100 per endpoint. */
 export const PRICES_IDS_PER_MESSAGE = 1000;
 
 /**
- * Range requests per `daily-prices` message (each ≤ 365 days, × 2 attempts = 16 calls). The 10ms
- * CPU limit binds before the subrequest budget: parsing and writing ~3k daily rows. Untested
- * conservative guess; leftovers go to a follow-up message. Fiat windows count as 2 calls.
+ * Range requests (each ≤ 365 days) per `daily-prices` message; fiat windows count as 2. A multi-year
+ * backfill relays the rest to a follow-up message.
  */
 export const DAILY_PRICES_CALLS_PER_MESSAGE = 8;
 
-/** Message-body cap only; the upstream budget is set above. */
+/** Message-body cap only; the work per message is bounded above. */
 export const DAILY_PRICES_IDS_PER_MESSAGE = 1000;
-
-export const DAILY_PRICES_UPSTREAM_CALLS = DAILY_PRICES_CALLS_PER_MESSAGE * UPSTREAM_ATTEMPTS;
