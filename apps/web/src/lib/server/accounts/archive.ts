@@ -7,7 +7,7 @@ import { serverFn } from "@/lib/server/server-fn";
 const log = getLogger(["folio", "web", "accounts"]);
 
 // Archiving seals a manual account: snapshot it from the ledger first, then set the flag.
-// D1 has no cross-store transaction; this order's worst case is a harmless orphan snapshot,
+// The two writes are separate store operations; this order's worst case is a harmless orphan snapshot,
 // the reverse's is an archived account with nothing to show.
 export const ArchiveAccountInput = z.object({
   accountId: z.string().min(1),

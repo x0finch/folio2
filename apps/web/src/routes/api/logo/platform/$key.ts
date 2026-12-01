@@ -10,11 +10,11 @@ export const Route = createFileRoute("/api/logo/platform/$key")({
     handlers: {
       GET: async ({ params, request }: { params: { key: string }; request: Request }) => {
         const cm = connectorPlatformMeta(params.key);
-        if (cm) return serveLogo(async () => cm.logo, "platform", params.key);
+        if (cm) return serveLogo(async () => cm.logo);
 
         const userId = await userIdOf(request);
         if (!userId) {
-          return serveLogo(async () => undefined, "platform", params.key, { private: true });
+          return serveLogo(async () => undefined, { private: true });
         }
         return runForUser(userId, platformLogo(params.key));
       },

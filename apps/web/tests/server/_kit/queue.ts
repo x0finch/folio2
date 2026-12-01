@@ -3,8 +3,8 @@ import { consumeMessage } from "@/lib/server/jobs/consume";
 import type { SyncAccountJob } from "@/lib/server/jobs/message";
 import { type Enqueued, JobQueue } from "@/lib/server/jobs/queue";
 
-// The test Worker has no queue binding, so enqueued messages are collected in an array (fake
-// `JobQueue`) and handed to the real `consumeMessage`.
+// No worker runs in tests: enqueued messages are collected in an array (fake `JobQueue`) and
+// handed to the real `consumeMessage`.
 
 export const captureQueue = () => {
   const sent: Enqueued[] = [];

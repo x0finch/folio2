@@ -1,13 +1,11 @@
-import { env } from "cloudflare:test";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
-import { getDb } from "../src/connect";
 import { user } from "../src/schema/auth";
-import { forDomain } from "./effect";
+import { db, forDomain, rows } from "./harness";
 
 // Snapshots from sync collapse per clock hour: for one account, only the last in an hour is kept.
 //
-// Needs real D1: the delete-then-insert batch atomicity and ON DELETE CASCADE removing balance rows can't be proven on a fake db.
+// Needs a real database: the delete-then-insert atomicity and ON DELETE CASCADE removing balance rows can't be proven on a fake db.
 const snapshotsOf = forDomain((db) => db.snapshots);
 const accountsOf = forDomain((db) => db.accounts);
 
@@ -17,9 +15,8 @@ const HOUR = 3_600_000;
 // A top-of-hour instant (1_800_000_000_000 isn't one, so take the start of its hour) to make same/different hour explicit.
 const H0 = Math.floor(1_800_000_000_000 / HOUR) * HOUR;
 
-// pool-workers doesn't isolate storage per test: delete the user row (cascades accounts/snapshots/...) and re-insert.
+// Tests in a file share one database: delete the user row (cascades accounts/snapshots/...) and re-insert.
 async function resetUser(userId: string): Promise<void> {
-  const db = getDb(env);
   await db.delete(user).where(eq(user.id, userId));
   await db.insert(user).values({
     id: userId,
@@ -63,11 +60,12 @@ const write = (
     { collapseSameHour: collapse },
   );
 
-const count = async (sql: string): Promise<number> =>
-  (await env.DB.prepare(sql).first<{ n: number }>())?.n ?? 0;
+const count = async (table: string, where = "true"): Promise<number> =>
+  (await rows<{ n: number }>(sql.raw(`select count(*)::int as n from ${table} where ${where}`)))[0]
+    ?.n ?? 0;
 
-const snapshotRows = () => count("SELECT COUNT(*) AS n FROM snapshots");
-const balanceRows = () => count("SELECT COUNT(*) AS n FROM snapshot_balances");
+const snapshotRows = () => count("snapshots");
+const balanceRows = () => count("snapshot_balances");
 
 describe("hour collapse", () => {
   it("writing again within the same hour leaves only the later one", async () => {

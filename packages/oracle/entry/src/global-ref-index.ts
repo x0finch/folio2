@@ -5,8 +5,7 @@ import { Clock, Context, Effect, Layer, type Option } from "effect";
 
 // Maintenance facade for the global ref-index table. Not part of `oracleLayer`: it has no user, so the caller provides
 // just this layer and the two ports.
-// Runs in a Node script (GitHub Actions) over the D1 REST API, not in a Worker: the 2.6 MB fetch and tens of thousands of
-// row diffs exceed the free plan's 10 ms CPU.
+// Runs as its own background job: a 2.6 MB fetch and tens of thousands of row diffs.
 // Errors are surfaced, not degraded: there is no local stale value, and the caller must know the run was wasted.
 
 // Service shape is derived from the `effect` return value; `.Default` is its layer.

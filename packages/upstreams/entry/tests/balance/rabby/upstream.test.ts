@@ -25,7 +25,7 @@ const SIGNATURE_HEADERS = [
   "X-Version",
 ];
 
-// The real signer needs wasm (Workers only); this records what it was asked to sign.
+// Stands in for the real signer and records what it was asked to sign.
 function fakeSigner() {
   const signed: Array<{ method: string; path: string; params: Record<string, unknown> }> = [];
   const sign: SignRequest = (method, path, params) => {

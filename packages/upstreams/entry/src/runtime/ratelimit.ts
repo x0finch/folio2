@@ -76,9 +76,9 @@ const memoryCursor = (): Cursor => {
 // `effect/persistence/RateLimiter`: each grant pushes the cursor one spacing, the cursor never
 // trails `now`, so idle time refills the burst. The Cache API holds one value with no atomic
 // read-modify-write, hence a single cursor rather than a counter. Smooths peaks, not strict:
-// strict limiting on Workers needs a Durable Object; 429 + retry covers the leak.
-// The isolated cursor is keyed and shared across `make` calls, not scoped: on Workers each request
-// is its own run, so scoped state would reset per request.
+// strict limiting would need an atomic store; 429 + retry covers the leak.
+// The cursor is keyed and shared across `make` calls, not scoped: each request builds its own
+// layers, so scoped state would reset per request.
 const unsupported = (what: string) =>
   Effect.die(new Error(`rate limit store: ${what} is not supported`));
 

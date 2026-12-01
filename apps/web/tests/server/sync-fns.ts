@@ -8,7 +8,7 @@ import { makeSyncServicesLayer } from "@/lib/server/sync/deps";
 import { runReferenceJob } from "@/lib/server/sync/reference";
 
 // Only balance fetching is swapped (the one step that goes out to the network); accounts, snapshots,
-// token minting and revaluation use the real wiring and real D1.
+// token minting and revaluation use the real wiring and a real database.
 
 export interface SyncJob {
   account: AccountSafe;

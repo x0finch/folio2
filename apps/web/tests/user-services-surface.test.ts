@@ -65,7 +65,7 @@ describe("user material exists only at the assembly point", () => {
     expect(src).toMatch(/^export type \{ UserJobs \};$/m);
   });
 
-  it("in app source, only runtime.ts mentions `CurrentUser` (incl. `provideCurrentUser`, the Tag key), `provideDbClient` or the `UserJobs` Tag key", () => {
+  it("in app source, only runtime.ts mentions `CurrentUser` (incl. `provideCurrentUser`, the Tag key) or the `UserJobs` Tag key; `provideDbClient` also appears where the ownerless job ledger is written", () => {
     const src = join(__dirname, "../src");
     const walk = (dir: string): string[] =>
       readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
@@ -75,9 +75,16 @@ describe("user material exists only at the assembly point", () => {
             ? [join(dir, e.name)]
             : [],
       );
-    const offenders = walk(src)
-      .filter((f) => /CurrentUser|provideDbClient|web\/UserJobs/.test(readFileSync(f, "utf8")))
-      .map((f) => relative(src, f));
-    expect(offenders).toEqual(["lib/server/runtime.ts"]);
+    const mentioning = (pattern: RegExp) =>
+      walk(src)
+        .filter((f) => pattern.test(readFileSync(f, "utf8")))
+        .map((f) => relative(src, f))
+        .sort();
+    expect(mentioning(/CurrentUser|web\/UserJobs/)).toEqual(["lib/server/runtime.ts"]);
+    // The queue's producer side can't go through runtime.ts (which imports the queue); it reaches `GlobalDatabase.jobs` only.
+    expect(mentioning(/provideDbClient/)).toEqual([
+      "lib/server/platform/job-queue.ts",
+      "lib/server/runtime.ts",
+    ]);
   });
 });

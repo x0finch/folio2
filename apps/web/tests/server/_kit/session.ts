@@ -1,18 +1,11 @@
-import { env } from "cloudflare:test";
 import { getSessionAuth } from "@/lib/server/session/session-auth";
+import { sql } from "./database";
 
 // Route handlers authenticate via better-auth `getSession` with no swappable service, so sign up a
-// real user and use its Set-Cookie. The test Worker only binds DB, so the auth env vars (a fake,
-// test-only secret) are set before the lazy instance is first built. Goes through `.handler(Request)`
-// because `api.signUpEmail` makes `tanstackStartCookies` import a request context absent here.
+// real user and use its Set-Cookie. Goes through `.handler(Request)` because `api.signUpEmail` makes
+// `tanstackStartCookies` import a request context absent here.
 
 const ORIGIN = "http://localhost:3000";
-
-const ensureAuthEnv = () => {
-  const e = env as unknown as Record<string, string | undefined>;
-  e.BETTER_AUTH_URL ??= ORIGIN;
-  e.BETTER_AUTH_SECRET ??= "test-only-better-auth-secret-0123456789abcdef";
-};
 
 export interface SignedIn {
   readonly userId: string;
@@ -21,8 +14,7 @@ export interface SignedIn {
 
 /** Deletes any prior user with the same email (cascading their data), signs up, returns the cookie. */
 export const signUp = async (email: string): Promise<SignedIn> => {
-  ensureAuthEnv();
-  await env.DB.prepare("DELETE FROM user WHERE email = ?").bind(email).run();
+  await sql('DELETE FROM "user" WHERE email = ?', email);
   const res = await getSessionAuth().handler(
     new Request(`${ORIGIN}/api/auth/sign-up/email`, {
       method: "POST",
@@ -40,8 +32,9 @@ export const signUp = async (email: string): Promise<SignedIn> => {
 };
 
 export const appRequest = (path: string, init: RequestInit = {}, as?: SignedIn): Request => {
-  ensureAuthEnv();
   const headers = new Headers(init.headers);
   if (as) headers.set("cookie", as.cookie);
-  return new Request(`${ORIGIN}${path}`, { ...init, headers });
+  // Node requires `duplex` to send a streamed body.
+  const streamed = init.body instanceof ReadableStream ? { duplex: "half" } : {};
+  return new Request(`${ORIGIN}${path}`, { ...init, ...streamed, headers });
 };

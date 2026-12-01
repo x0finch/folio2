@@ -1,9 +1,7 @@
-import { env } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
-import { getDb } from "../src/connect";
 import { user } from "../src/schema/auth";
-import { forDomain, forOracle } from "./effect";
+import { db, forDomain, forOracle } from "./harness";
 
 const manualOf = forDomain((db) => db.manual);
 
@@ -14,7 +12,6 @@ const USER_A = "user-a";
 const USER_B = "user-b";
 
 async function resetUser(userId: string): Promise<void> {
-  const db = getDb(env);
   await db.delete(user).where(eq(user.id, userId));
   await db.insert(user).values({
     id: userId,

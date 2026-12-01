@@ -1,10 +1,8 @@
-import { env } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
-import { getDb } from "../src/connect";
 // In-package tests may use the package-private handle: the userId to user FK is enforced, so business rows need a user row first.
 import { user } from "../src/schema/auth";
-import { forDomain, forGlobal } from "./effect"; // white-box in-package tests: the public surface exports only the aggregate tickets (see encapsulation.test)
+import { db, forDomain, forGlobal } from "./harness"; // white-box in-package tests: the public surface exports only the aggregate tickets (see encapsulation.test)
 
 const snapshotsOf = forDomain((db) => db.snapshots);
 
@@ -15,9 +13,8 @@ const globalAccounts = forGlobal((db) => db.accounts);
 const USER_A = "user-a";
 const USER_B = "user-b";
 
-// pool-workers doesn't isolate storage per test: before each test, delete the user row (cascades accounts/portfolios/snapshots/...) and insert a clean one (satisfies the userId FK).
+// Tests in a file share one database: before each test, delete the user row (cascades accounts/portfolios/snapshots/...) and insert a clean one (satisfies the userId FK).
 async function resetUser(userId: string): Promise<void> {
-  const db = getDb(env);
   await db.delete(user).where(eq(user.id, userId));
   await db.insert(user).values({
     id: userId,
@@ -383,14 +380,14 @@ describe("snapshots", () => {
     expect(latest[0]!.note).toEqual(accountNote);
   });
 
-  it("writes many balances by chunking under D1's bound-parameter limit", async () => {
+  it("writes more balances than one INSERT carries, in one snapshot", async () => {
     const acc = await accounts(USER_A).create({
       connectorId: "evm",
       label: "Big wallet",
       creds: "x",
     });
-    // 60 balances x several columns = hundreds of bound params, far above D1's 100 per statement: must chunk, or "too many SQL variables".
-    const balances = Array.from({ length: 60 }, (_, i) => ({
+    // 10 bind parameters per row: a few thousand holdings in one statement would pass Postgres' 65,535 cap, so the write chunks.
+    const balances = Array.from({ length: 1_050 }, (_, i) => ({
       tokenId: `tk-${i}`,
       amount: i,
       usdValue: i * 2,
@@ -401,7 +398,7 @@ describe("snapshots", () => {
 
     const latest = await snapshotsOf(USER_A).latest();
     expect(latest).toHaveLength(1);
-    expect(latest[0]!.balances).toHaveLength(60); // all written in chunks, none lost
+    expect(latest[0]!.balances).toHaveLength(1_050); // all written in chunks, none lost
   });
 
   it("returns only the latest snapshot per account, with its balances", async () => {

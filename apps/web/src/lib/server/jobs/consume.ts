@@ -3,6 +3,7 @@ import { Cause, Effect, Exit, Result } from "effect";
 import { runPruneNotesJob } from "@/lib/server/entry/note-retention";
 import { runDailyPricesJob } from "@/lib/server/prices/daily";
 import { runPricesJob } from "@/lib/server/prices/job";
+import { runRefIndexJob } from "@/lib/server/sync/ref-index";
 import { runReferenceJob } from "@/lib/server/sync/reference";
 import { giveUpQueuedAccount, syncQueuedAccount } from "@/lib/server/sync/round";
 import { isFinalAttempt } from "./constants";
@@ -24,6 +25,8 @@ const runJob = (job: Job): Effect.Effect<void, Error> => {
       return runReferenceJob(job);
     case "prune-notes":
       return runPruneNotesJob(job);
+    case "ref-index":
+      return runRefIndexJob;
   }
 };
 
@@ -42,6 +45,7 @@ const giveUp = (job: Job, reason: string): Effect.Effect<void, Error> => {
     case "catalogue":
     case "defi-logos":
     case "prune-notes":
+    case "ref-index":
       return Effect.void;
   }
 };
@@ -84,7 +88,7 @@ export const consumeMessage = (
     const exit = yield* Effect.exit(run(job));
     const meta = { kind: job.kind, messageId: message.id, attempts: message.attempts };
     if (Exit.isSuccess(exit)) {
-      // One line per job with its kind: Workers Logs can't otherwise attribute CPU to a job kind.
+      // One line per job with its kind, so the log shows what the worker spent its time on.
       log.info("job done", meta);
       message.ack();
       return;
@@ -118,7 +122,7 @@ const settleGiveUp = (
   );
 
 /**
- * Give up without running: the final attempt never finished (DO evicted mid-run), and rerunning
+ * Give up without running: the final attempt never finished (the process died mid-run), and rerunning
  * would likely end the same way. Never fails.
  */
 export const abandonMessage = (

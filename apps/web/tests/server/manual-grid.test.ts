@@ -1,9 +1,10 @@
-import { env } from "cloudflare:test";
 import { FIAT_NAMER, tokenTicket } from "@folio/oracle-basic";
 import { tokenRef } from "@folio/oracle-ref";
 import { beforeEach, describe, expect, it } from "vitest";
 import { buildAccountValueHistory } from "@/lib/core/history";
 import { NAMER } from "@/lib/server/oracle";
+import { sql } from "./_kit/database";
+import { freshUser } from "./_kit/user";
 import { dbFor, oracleDbFor } from "./db-effect";
 import {
   addManualActivities,
@@ -15,10 +16,10 @@ import {
 } from "./manual-fns";
 import { ticketOf } from "./ticket";
 
-// Server integration: manual value history computed on read over a regular daily grid. Real D1 (Miniflare). Network-free: structural
+// Server integration: manual value history computed on read over a regular daily grid. A real database. Network-free: structural
 // cases use tokens with no identifier (no oracle priceSeries fetch; price comes from the ledger (2) / unitPrice (3)); oracle-history
 // cases (1) pre-seed token_daily_prices and pass `now` (priceSeries' real-today check skips today's bucket, so past buckets all hit cache).
-// beforeEach resets (the pool doesn't isolate per-test storage).
+// beforeEach resets (tests in a file share one database).
 const USER = "user-manual-grid";
 const DAY = 86_400_000;
 const B0 = 18518; // a UTC day index around 2020-08
@@ -57,14 +58,8 @@ async function seedDaily(
 }
 
 async function resetUser(): Promise<void> {
-  await env.DB.prepare("DELETE FROM user WHERE id = ?").bind(USER).run();
-  await env.DB.prepare("DELETE FROM token_daily_prices").run();
-  const now = Date.now();
-  await env.DB.prepare(
-    "INSERT INTO user (id, name, email, email_verified, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-  )
-    .bind(USER, USER, `${USER}@example.com`, 0, now, now)
-    .run();
+  await sql("DELETE FROM token_daily_prices");
+  await freshUser(USER);
 }
 beforeEach(resetUser);
 
@@ -162,7 +157,7 @@ describe("loadManualAccountSeries (grid)", () => {
 
   // Regression: the drawer switches to a time window (since after the only activity); sampling by trade time left no points in the
   // window and the account looked empty. The grid fills every day, so points after since still reflect the stock folded from earlier
-  // activity. Composes loadManualAccountSeries (real D1 grid) + window filter + buildAccountValueHistory like getAccountHistory does;
+  // activity. Composes loadManualAccountSeries (a real database grid) + window filter + buildAccountValueHistory like getAccountHistory does;
   // the window step lives in `loadAccountHistory` (the interface's upper bound), written the same way here.
   it("since window start later than the only activity -> window still shows the stock (non-empty), not dropped", async () => {
     const acc = await emptyAccount();
@@ -306,9 +301,7 @@ describe("loadManualHistoryRows (grid)", () => {
     ]);
     await dbFor(USER).accounts.setArchived(archived.id, true);
     // Move the sealing moment to D0 (same day as the activity) while the caller wants a curve three days past D0.
-    await env.DB.prepare("UPDATE accounts SET archived_at = ? WHERE id = ?")
-      .bind(D0, archived.id)
-      .run();
+    await sql("UPDATE accounts SET archived_at = ? WHERE id = ?", D0, archived.id);
     const rows = await loadManualHistoryRows(
       USER,
       await dbFor(USER).accounts.list(),

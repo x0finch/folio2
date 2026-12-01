@@ -2,29 +2,25 @@ import { and, asc, eq, gte, inArray, sql } from "drizzle-orm";
 import type { Drizzle } from "../connect";
 import { accountDailyTotals, accounts, snapshots } from "../schema";
 
-// Daily rollup of snapshot totals. Long-window charts read this instead of raw snapshots: turning
-// thousands of D1 rows into JS objects blew the free tier's 10ms CPU budget.
+// Daily rollup of snapshot totals. Long-window charts read this instead of raw snapshots, so their
+// cost follows the number of days, not the number of syncs.
 
 const DAY_MS = 86_400_000;
 
-/** Same day split as the migration backfill (`CAST(taken_at / 86400000 AS INTEGER) * 86400000`). */
 export const utcDay = (t: number): number => Math.floor(t / DAY_MS) * DAY_MS;
 
 const TARGET = [accountDailyTotals.accountId, accountDailyTotals.day];
 
-// In UPDATE SET, a bare column name is the old row; `excluded.` is the new value.
-const MIN_WINS = sql.raw(
-  "excluded.min_usd < min_usd OR (excluded.min_usd = min_usd AND excluded.min_at < min_at)",
-);
-const MAX_WINS = sql.raw(
-  "excluded.max_usd > max_usd OR (excluded.max_usd = max_usd AND excluded.max_at < max_at)",
-);
+// In DO UPDATE, `old.` is the stored row and `excluded.` the proposed one; a bare column name is
+// ambiguous between the two in Postgres.
+const old = accountDailyTotals;
+const MIN_WINS = sql`excluded.min_usd < ${old.minUsd} OR (excluded.min_usd = ${old.minUsd} AND excluded.min_at < ${old.minAt})`;
+const MAX_WINS = sql`excluded.max_usd > ${old.maxUsd} OR (excluded.max_usd = ${old.maxUsd} AND excluded.max_at < ${old.maxAt})`;
 
 /**
  * Incremental merge for writes that never delete snapshots, so extremes can only grow.
- * Ties: open = earliest, close = latest, min/max = earliest at that value (matches the backfill and
- * `recomputeDailyTotal`). Built with drizzle's insert, not raw `db.run(sql)`: drizzle 0.45 raw
- * queries have no prepared statement and break inside a D1 batch.
+ * Ties: open = earliest, close = latest, min/max = earliest at that value (matches
+ * `recomputeDailyTotal`).
  */
 export const upsertDailyTotal = (
   db: Drizzle,
@@ -49,22 +45,22 @@ export const upsertDailyTotal = (
     .onConflictDoUpdate({
       target: TARGET,
       set: {
-        openUsd: sql`CASE WHEN excluded.open_at < open_at THEN excluded.open_usd ELSE open_usd END`,
-        openAt: sql`MIN(open_at, excluded.open_at)`,
-        minUsd: sql`CASE WHEN ${MIN_WINS} THEN excluded.min_usd ELSE min_usd END`,
-        minAt: sql`CASE WHEN ${MIN_WINS} THEN excluded.min_at ELSE min_at END`,
-        maxUsd: sql`CASE WHEN ${MAX_WINS} THEN excluded.max_usd ELSE max_usd END`,
-        maxAt: sql`CASE WHEN ${MAX_WINS} THEN excluded.max_at ELSE max_at END`,
-        closeUsd: sql`CASE WHEN excluded.close_at >= close_at THEN excluded.close_usd ELSE close_usd END`,
-        closeAt: sql`MAX(close_at, excluded.close_at)`,
+        openUsd: sql`CASE WHEN excluded.open_at < ${old.openAt} THEN excluded.open_usd ELSE ${old.openUsd} END`,
+        openAt: sql`LEAST(${old.openAt}, excluded.open_at)`,
+        minUsd: sql`CASE WHEN ${MIN_WINS} THEN excluded.min_usd ELSE ${old.minUsd} END`,
+        minAt: sql`CASE WHEN ${MIN_WINS} THEN excluded.min_at ELSE ${old.minAt} END`,
+        maxUsd: sql`CASE WHEN ${MAX_WINS} THEN excluded.max_usd ELSE ${old.maxUsd} END`,
+        maxAt: sql`CASE WHEN ${MAX_WINS} THEN excluded.max_at ELSE ${old.maxAt} END`,
+        closeUsd: sql`CASE WHEN excluded.close_at >= ${old.closeAt} THEN excluded.close_usd ELSE ${old.closeUsd} END`,
+        closeAt: sql`GREATEST(${old.closeAt}, excluded.close_at)`,
       },
     });
 
 /**
  * Full-day recompute for writes that delete snapshots (`collapseSameHour`), where a removed row may
- * have been the day's extreme. Must run in the same batch after the snapshot insert: a D1 batch runs
- * in order, so the subqueries see the final rows. The day always has a row, so a NULL here hits NOT
- * NULL and rolls back the batch rather than storing a bad rollup.
+ * have been the day's extreme. Must run in the same transaction after the snapshot insert, so the
+ * subqueries see the final rows. The day always has a row, so a NULL here hits NOT NULL and rolls
+ * the transaction back rather than storing a bad rollup.
  */
 export const recomputeDailyTotal = (db: Drizzle, accountId: string, day: number) => {
   const pick = (col: "total_usd" | "taken_at", order: string) => sql`(
@@ -72,10 +68,10 @@ export const recomputeDailyTotal = (db: Drizzle, accountId: string, day: number)
     WHERE account_id = ${accountId} AND taken_at >= ${day} AND taken_at < ${day + DAY_MS}
     ORDER BY ${sql.raw(order)} LIMIT 1
   )`;
-  const FIRST = "taken_at ASC, rowid ASC";
-  const LAST = "taken_at DESC, rowid DESC";
-  const LOWEST = "total_usd ASC, taken_at ASC, rowid ASC";
-  const HIGHEST = "total_usd DESC, taken_at ASC, rowid ASC";
+  const FIRST = "taken_at ASC, seq ASC";
+  const LAST = "taken_at DESC, seq DESC";
+  const LOWEST = "total_usd ASC, taken_at ASC, seq ASC";
+  const HIGHEST = "total_usd DESC, taken_at ASC, seq ASC";
   return db
     .insert(accountDailyTotals)
     .values({
@@ -105,7 +101,7 @@ export const recomputeDailyTotal = (db: Drizzle, accountId: string, day: number)
     });
 };
 
-// `day` lets SQLite range-scan the PK; `close_at` carries the semantics (a partial first day counts
+// `day` lets the planner range-scan the PK; `close_at` carries the semantics (a partial first day counts
 // only if its close is inside the window).
 const windowConds = (since?: number) =>
   since == null

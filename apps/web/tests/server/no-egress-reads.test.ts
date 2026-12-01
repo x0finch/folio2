@@ -75,7 +75,7 @@ const COLD_CACHE_FILL: Record<string, string> = {
 /** Cannot run here (no Effect runtime, no upstream to reach); reasons are explicit, not missing coverage. */
 const NOT_RUN_HERE: Record<string, string> = {
   getSession:
-    "better-auth reads the session (cookie + D1) and needs a real request's headers; no outbound path. Covered by the require-auth cases.",
+    "better-auth reads the session (cookie + database) and needs a real request's headers; no outbound path. Covered by the require-auth cases.",
   listConnectors: "inline in connectors/index.ts, reads only the static ConnectorRegistry.catalog.",
   getConnectorCredentialSpecs:
     "inline in connectors/index.ts, reads only the static ConnectorRegistry.specs.",

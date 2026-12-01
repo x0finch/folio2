@@ -151,7 +151,7 @@ describe("jobs/prices", () => {
       Effect.flatMap(Oracle, (o) => o.tokens.pricesOf(tokenIds)),
     );
     expect(priced.size).toBe(n);
-    // Building 1200 coin rows + snapshots in workerd's D1 takes seconds; the code under test isn't slow.
+    // Building 1200 coin rows + snapshots takes seconds; the code under test isn't slow.
   }, 30_000);
 
   // The cases above never fail upstream, so the budget derivation's "x attempts" is never exercised. This one makes every call

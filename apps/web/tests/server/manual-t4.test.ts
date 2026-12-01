@@ -1,8 +1,8 @@
-import { env } from "cloudflare:test";
 import { FIAT_NAMER, tokenTicket } from "@folio/oracle-basic";
 import { tokenRef } from "@folio/oracle-ref";
 import { beforeEach, describe, expect, it } from "vitest";
 import { buildOwnedOptions } from "@/components/token-search";
+import { freshUser } from "./_kit/user";
 import { dbFor } from "./db-effect";
 import {
   addManualActivities,
@@ -13,18 +13,12 @@ import {
 import { ticketOf } from "./ticket";
 
 // Drawer read path loadManualAccountDetail (token definitions + folded amount + all activities) and fee persistence round-trip.
-// Real D1 (Miniflare); storage not isolated per test, so beforeEach resets. The opening set uses Date.now(); later activities use a far-future LATER to sort after it.
+// A real database; storage not isolated per test, so beforeEach resets. The opening set uses Date.now(); later activities use a far-future LATER to sort after it.
 const USER = "user-manual-t4";
 const LATER = 4_000_000_000_000;
 
 async function resetUser(): Promise<void> {
-  await env.DB.prepare("DELETE FROM user WHERE id = ?").bind(USER).run();
-  const now = Date.now();
-  await env.DB.prepare(
-    "INSERT INTO user (id, name, email, email_verified, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-  )
-    .bind(USER, USER, `${USER}@example.com`, 0, now, now)
-    .run();
+  await freshUser(USER);
 }
 beforeEach(resetUser);
 

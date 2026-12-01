@@ -38,7 +38,7 @@ export async function upstream(request: APIRequestContext): Promise<UpstreamStat
 /**
  * Adds a Binance account through the UI (fake key, hits the local fake server).
  * Through the UI rather than calling the server function directly: the server fn's call address is a compile-time artifact (with a hash id), so building it in a test would pin a build-dependent internal detail; "add account" is a user action with a UI anyway, so clicking through also covers the create flow.
- * Note: after creation add-account-modal runs a background `syncAccount` itself (its handleDone); it only queues the account into a round and enqueues a background job, with the real sync run by the local (Miniflare) runner DO,
+ * Note: after creation add-account-modal runs a background `syncAccount` itself (its handleDone); it only queues the account into a round and enqueues a background job, with the real sync run by the server's job worker,
  * so an account may get a snapshot at any time after this returns. Tests measuring "the round started by this click" must wait that one out first.
  */
 export async function addBinanceAccount(page: Page, label: string) {
@@ -87,7 +87,7 @@ export async function addBinanceAccount(page: Page, label: string) {
     const rejected = (await failure.count()) > 0 ? await failure.first().textContent() : null;
     expect(
       rejected,
-      `account creation rejected: ${rejected} -- if it's binance auth failed, the app isn't pointed at the fake server; start the server with CLOUDFLARE_ENV=test (see playwright.config.ts)`,
+      `account creation rejected: ${rejected} -- if it's binance auth failed, the app isn't pointed at the fake server; start it with playwright.config.ts's SERVER_ENV`,
     ).toBeNull();
     await expect(row).toHaveCount(1, { timeout: 1_000 });
   }).toPass({ timeout: 25_000 });

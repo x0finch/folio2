@@ -1,23 +1,118 @@
-import { env } from "cloudflare:workers";
+import { Result, Schema } from "effect";
 
-/** Every deployment value the app reads by its own name; the single list of them. */
-interface AppConfig {
-  readonly BETTER_AUTH_SECRET: string;
-  readonly BETTER_AUTH_URL: string;
-  readonly SECRETS_KEY: string;
-  /** Preview env only: comma-separated extra trusted origins (wildcards allowed). */
-  readonly PREVIEW_TRUSTED_ORIGINS?: string;
-  readonly LOG_LEVEL?: string;
-  readonly LOG_PRETTY?: string;
-}
+// The process environment, read by name. Each key has a schema and a description of a valid value,
+// which is all a failure ever prints: values here are secrets or contain them.
 
-/** Read per call, never cached: values can differ per deployment and tests rewrite them. */
-export const config = <K extends keyof AppConfig>(key: K): AppConfig[K] =>
-  (env as unknown as AppConfig)[key];
+const Text = Schema.String;
+
+const DatabaseUrl = Schema.String.check(
+  Schema.makeFilter((url: string) => /^(postgres(ql)?|pglite):\/\/.+/.test(url)),
+);
+
+const HttpUrl = Schema.String.check(
+  Schema.makeFilter((url: string) => URL.canParse(url) && /^https?:$/.test(new URL(url).protocol)),
+);
+
+const AUTH_SECRET_MIN_CHARS = 32;
+const SECRETS_KEY_BYTES = 32;
+
+const Base64Key = Schema.String.check(
+  Schema.makeFilter(
+    (key: string) =>
+      /^[A-Za-z0-9+/]+={0,2}$/.test(key) && Buffer.from(key, "base64").length === SECRETS_KEY_BYTES,
+  ),
+);
+
+const intBetween = (minimum: number, maximum: number) =>
+  Schema.FiniteFromString.check(Schema.isInt(), Schema.isBetween({ minimum, maximum }));
+
+const REQUIRED = {
+  DATABASE_URL: {
+    schema: DatabaseUrl,
+    expects: "postgres://user:password@host:5432/database (pglite://<dir> outside production)",
+  },
+  BETTER_AUTH_SECRET: {
+    schema: Text.check(Schema.isMinLength(AUTH_SECRET_MIN_CHARS)),
+    expects: `at least ${AUTH_SECRET_MIN_CHARS} characters`,
+  },
+  BETTER_AUTH_URL: {
+    schema: HttpUrl,
+    expects: "the public origin, e.g. https://folio.example.com",
+  },
+  SECRETS_KEY: { schema: Base64Key, expects: `base64 of ${SECRETS_KEY_BYTES} random bytes` },
+} as const;
+
+const OPTIONAL = {
+  DATABASE_POOL_MAX: { schema: intBetween(1, 100), expects: "an integer from 1 to 100" },
+  PORT: { schema: intBetween(1, 65_535), expects: "a port number" },
+  HOST: { schema: Text, expects: "an address to listen on" },
+  /** Comma-separated extra origins better-auth trusts (wildcards allowed), for a deployment reached under more than one. */
+  TRUSTED_ORIGINS: { schema: Text, expects: "comma-separated origins" },
+  /** Header the reverse proxy sets to the client's address (e.g. x-real-ip); without it sign-in rate limits are shared by everyone. */
+  CLIENT_IP_HEADER: { schema: Text, expects: "a header name, e.g. x-real-ip" },
+  /** Comma-separated proxy addresses or CIDR ranges trusted when walking x-forwarded-for. */
+  TRUSTED_PROXIES: { schema: Text, expects: "comma-separated addresses or CIDR ranges" },
+  /** Comma-separated hostnames whose private addresses user-supplied destinations may reach. */
+  OUTBOUND_ALLOW_PRIVATE_HOSTS: { schema: Text, expects: "comma-separated hostnames" },
+  LOG_LEVEL: { schema: Text, expects: "trace | debug | info | warning | error | fatal" },
+  LOG_PRETTY: { schema: Text, expects: "true or false" },
+  NODE_ENV: { schema: Text, expects: "production | development | test" },
+} as const;
+
+const KEYS = { ...REQUIRED, ...OPTIONAL };
+
+type RequiredKey = keyof typeof REQUIRED;
+type ConfigKey = keyof typeof KEYS;
+type ValueOf<K extends ConfigKey> = (typeof KEYS)[K]["schema"]["Type"];
+type AppConfig = { [K in ConfigKey]: K extends RequiredKey ? ValueOf<K> : ValueOf<K> | undefined };
+
+const isRequired = (key: ConfigKey): key is RequiredKey => key in REQUIRED;
+
+type Read<K extends ConfigKey> =
+  | { readonly ok: true; readonly value: AppConfig[K] }
+  | { readonly ok: false; readonly problem: string };
+
+// An empty value is unset: `KEY=` is how an env file leaves a key blank.
+const read = <K extends ConfigKey>(key: K, env: NodeJS.ProcessEnv): Read<K> => {
+  const raw = env[key]?.trim();
+  const { schema, expects } = KEYS[key];
+  if (!raw) {
+    return isRequired(key)
+      ? { ok: false, problem: `missing (${expects})` }
+      : { ok: true, value: undefined as AppConfig[K] };
+  }
+  const decoded = Schema.decodeUnknownResult(schema as Schema.Codec<AppConfig[K], unknown>)(raw);
+  return Result.isSuccess(decoded)
+    ? { ok: true, value: decoded.success }
+    : { ok: false, problem: `malformed (${expects})` };
+};
+
+/** Read per call: tests rewrite the environment. Throws on a value start-up validation would have refused. */
+export const config = <K extends ConfigKey>(key: K): AppConfig[K] => {
+  const result = read(key, process.env);
+  if (!result.ok) throw new Error(`config: ${key} ${result.problem}`);
+  return result.value;
+};
+
+export const isPgliteUrl = (url: string): boolean => url.startsWith("pglite://");
+
+/** Start-up check of every key at once. Throws one error naming each bad key and what it should hold, never a value. */
+export const validateConfig = (env: NodeJS.ProcessEnv = process.env): void => {
+  const problems = (Object.keys(KEYS) as ConfigKey[]).flatMap((key) => {
+    const result = read(key, env);
+    return result.ok ? [] : [`${key}: ${result.problem}`];
+  });
+  const url = read("DATABASE_URL", env);
+  if (url.ok && isPgliteUrl(url.value) && env.NODE_ENV === "production") {
+    problems.push("DATABASE_URL: pglite:// is for development and tests, not NODE_ENV=production");
+  }
+  if (problems.length > 0) {
+    throw new Error(`Invalid configuration:\n${problems.map((p) => `  ${p}`).join("\n")}`);
+  }
+};
 
 /**
  * Deployment keys whose names are declared elsewhere: by upstreams (`defineUpstream` `keys`) and
  * connector providers (`creds`). Callers look up only the names those declare.
  */
-export const upstreamKeys = (): Readonly<Record<string, string | undefined>> =>
-  env as unknown as Readonly<Record<string, string | undefined>>;
+export const upstreamKeys = (): Readonly<Record<string, string | undefined>> => process.env;

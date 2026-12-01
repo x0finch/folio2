@@ -19,7 +19,8 @@ export type Tag = InferSelectModel<typeof tags>;
 
 export type TabPin = InferSelectModel<typeof tabPins>;
 
-export type Snapshot = InferSelectModel<typeof snapshots>;
+// `seq` is the package-private write order, not part of a snapshot.
+export type Snapshot = Omit<InferSelectModel<typeof snapshots>, "seq">;
 export type SnapshotBalance = InferSelectModel<typeof snapshotBalances>;
 
 export type UserSettings = InferSelectModel<typeof userSettings>;

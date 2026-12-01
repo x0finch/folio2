@@ -7,7 +7,7 @@ import { make as makeRateLimit, type RateLimit } from "./ratelimit";
 
 // What a quota is metered on, which decides who shares the bucket:
 //   key        — one deployment API key (all users share it),
-//   egress     — the Workers egress IP (keyless public endpoints),
+//   egress     — the deployment's egress IP (keyless public endpoints),
 //   deployment — the whole deployment regardless of key or IP (e.g. a signature the upstream meters).
 type LimitScope = "key" | "egress" | "deployment";
 
@@ -45,6 +45,9 @@ export interface UpstreamSpec<K extends string = string, O extends string = neve
   readonly rateLimitedStatuses?: readonly number[];
   readonly refuseRedirects?: boolean;
   readonly maxBodyBytes?: number;
+  // For an upstream whose host the user names: private addresses are refused at connect time,
+  // except for the hostnames listed in this optional key.
+  readonly guardAddresses?: { readonly allowKey: O };
 }
 
 interface Host {
@@ -181,6 +184,7 @@ export function defineUpstream<const K extends string = never, const O extends s
           rateLimitedStatuses: spec.rateLimitedStatuses,
           refuseRedirects: spec.refuseRedirects,
           maxBodyBytes: spec.maxBodyBytes,
+          guardAddresses: spec.guardAddresses && { allowHosts: keys[spec.guardAddresses.allowKey] },
         });
       const limits = new Map<string, RateLimit | undefined>();
       for (const name of Object.keys(spec.limits ?? {})) {

@@ -1,17 +1,16 @@
-import { env } from "cloudflare:test";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { Enqueued } from "@/lib/server/jobs/queue";
+import { beforeEach, describe, expect, it } from "vitest";
 import { Route as ExportRoute } from "@/routes/api/export";
 import { Route as ImportRoute } from "@/routes/api/import";
 import { Route as SyncRoute } from "@/routes/api/sync";
 import { db } from "./_kit/db";
+import { clearJobs, queuedJobs } from "./_kit/ledger";
 import { appRequest, type SignedIn, signUp } from "./_kit/session";
 
 // HTTP contract of the `/api/export`, `/api/import`, `/api/sync` route handlers (not server fns): no login -> 401 and nothing happens;
 // identity comes only from the session cookie (real better-auth session, see `_kit/session.ts`) and data is isolated per user;
 // import outcomes map to 200 / 400 / 500 and an exported file imports into another user's empty DB;
-// sync opens a round, hands jobs to the runner and returns the round's current state, with repeat POSTs not stacking a second round.
-// The runner Durable Object has no binding in the test Worker, so a fake binding collects the jobs (this Worker's egress, like the fake fetch).
+// sync opens a round, writes its jobs to the `jobs` table and returns the round's current state, with repeat POSTs not stacking a second round.
+// No worker runs here, so the jobs stay in the table to be looked at.
 
 type Handler = (ctx: { request: Request }) => Promise<Response>;
 const handler = (route: unknown, method: "GET" | "POST"): Handler =>
@@ -23,22 +22,7 @@ const exportGet = handler(ExportRoute, "GET");
 const importPost = handler(ImportRoute, "POST");
 const syncPost = handler(SyncRoute, "POST");
 
-// -- fake runner binding --
-let sent: Enqueued[] = [];
-const runnerEnv = env as unknown as { JOB_RUNNER?: unknown };
-beforeEach(() => {
-  sent = [];
-  runnerEnv.JOB_RUNNER = {
-    idFromName: (name: string) => name,
-    get: () => ({
-      enqueue: async (batch: Enqueued[]) => void sent.push(...batch),
-      poke: async () => {},
-    }),
-  };
-});
-afterEach(() => {
-  delete runnerEnv.JOB_RUNNER;
-});
+beforeEach(clearJobs);
 
 const ndjson = (records: unknown[]) => records.map((r) => `${JSON.stringify(r)}\n`).join("");
 
@@ -79,7 +63,7 @@ describe("not logged in", () => {
     ]);
 
     expect(res.map((r) => r.status)).toEqual([401, 401, 401]);
-    expect(sent).toEqual([]);
+    expect(await queuedJobs()).toEqual([]);
   });
 
   it("a forged cookie doesn't count as logged in", async () => {
@@ -231,9 +215,9 @@ describe("POST /api/sync", () => {
     };
     expect(view.state).toBe("running");
     expect(view.statuses).toEqual({ [wallet.id]: "pending" });
-    const syncJobs = sent.filter((m) => m.job.kind === "sync-account");
+    const syncJobs = (await queuedJobs()).filter((job) => job.kind === "sync-account");
     expect(syncJobs).toHaveLength(1);
-    expect(syncJobs[0]?.job).toMatchObject({ userId: alice.userId, accountId: wallet.id });
+    expect(syncJobs[0]).toMatchObject({ userId: alice.userId, accountId: wallet.id });
   });
 
   it("clicking again while the round is still running -> returns that round as is, no second batch of jobs", async () => {
@@ -241,7 +225,7 @@ describe("POST /api/sync", () => {
     const first = await syncPost({
       request: appRequest("/api/sync", { method: "POST", body: "{}" }, alice),
     });
-    const before = sent.length;
+    const before = (await queuedJobs()).length;
 
     const second = await syncPost({
       request: appRequest("/api/sync", { method: "POST", body: "{}" }, alice),
@@ -250,6 +234,6 @@ describe("POST /api/sync", () => {
     expect(second.status).toBe(200);
     const [a, b] = (await Promise.all([first.json(), second.json()])) as { roundId: string }[];
     expect(b?.roundId).toBe(a?.roundId);
-    expect(sent.length).toBe(before);
+    expect((await queuedJobs()).length).toBe(before);
   });
 });

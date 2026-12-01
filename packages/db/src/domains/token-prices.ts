@@ -9,8 +9,8 @@ import { tokenDailyPrices, tokenRefs, tokens } from "../schema";
 // daily history lives in the global `token_daily_prices`, keyed by tokenRef: past days never
 // change, so it's kept forever with no TTL.
 
-// 3 bind params per row x 30 = 90, under D1's ~100-parameter limit.
-const DAILY_ROWS_PER_STATEMENT = 30;
+// 3 bind parameters per row against Postgres' cap of 65,535 per statement; a backfill is ~365 rows, an "all time" one a few thousand.
+const DAILY_ROWS_PER_STATEMENT = 5_000;
 
 export const makeUserTokenPriceStore =
   (namer: string) => (client: DbClient["Service"], userId: string) => {
@@ -42,7 +42,6 @@ export const makeUserTokenPriceStore =
       Effect.gen(function* () {
         const out = new Map<number, number>();
         if (dayBuckets.length === 0) return out;
-        // 1 fixed bind + up to 90 day buckets per chunk, under D1's ~100-parameter limit.
         const parts = chunk([...new Set(dayBuckets)]).filter((p) => p.length > 0);
         const batches = yield* Effect.forEach(parts, (part) =>
           client.query((db) =>
@@ -61,31 +60,30 @@ export const makeUserTokenPriceStore =
         return out;
       });
 
-    // Multi-row INSERT: a backfill window is ~365 rows, and one statement per row would eat much of the
-    // free tier's 10ms CPU. Several statements go in one batch (one round trip, atomic).
+    // Multi-row upserts in one transaction, so a backfill lands whole. A day given twice keeps its
+    // last price: Postgres rejects an upsert that touches the same row twice in one statement.
     const writeDaily = (
       ref: string,
       prices: readonly { dayBucket: number; unitPrice: number }[],
-    ): Effect.Effect<void> =>
-      client.batch((db) =>
-        chunk(prices, DAILY_ROWS_PER_STATEMENT)
-          .filter((part) => part.length > 0)
-          .map((part) =>
-            db
-              .insert(tokenDailyPrices)
-              .values(
-                part.map((p) => ({
-                  tokenRef: ref,
-                  dayBucket: p.dayBucket,
-                  unitPrice: p.unitPrice,
-                })),
-              )
-              .onConflictDoUpdate({
-                target: [tokenDailyPrices.tokenRef, tokenDailyPrices.dayBucket],
-                set: { unitPrice: sql`excluded.unit_price` },
-              }),
-          ),
-      );
+    ): Effect.Effect<void> => {
+      const byDay = new Map(prices.map((p) => [p.dayBucket, p.unitPrice]));
+      const rows = Array.from(byDay, ([dayBucket, unitPrice]) => ({
+        tokenRef: ref,
+        dayBucket,
+        unitPrice,
+      }));
+      return client.transaction(async (tx) => {
+        for (const part of chunk(rows, DAILY_ROWS_PER_STATEMENT)) {
+          await tx
+            .insert(tokenDailyPrices)
+            .values(part)
+            .onConflictDoUpdate({
+              target: [tokenDailyPrices.tokenRef, tokenDailyPrices.dayBucket],
+              set: { unitPrice: sql`excluded.unit_price` },
+            });
+        }
+      });
+    };
 
     return {
       /** Tokens without a price are absent; expired prices are still returned. */
@@ -156,10 +154,10 @@ export const makeUserTokenPriceStore =
           return out;
         }),
 
-      // One statement for the whole batch via a single JSON bind and `UPDATE ... FROM json_each(?)`:
-      // per-row statements cost too much Worker CPU. Missing marketCapRank keeps the stored value
-      // (the price feed has no rank). Duplicate ids are deduped keeping the last, since
-      // `UPDATE ... FROM` picks an undefined row on multiple matches.
+      // One statement for the whole batch via a single JSON bind and `UPDATE ... FROM`: one round
+      // trip however many tokens are priced. Missing marketCapRank keeps the stored value (the price
+      // feed has no rank). Duplicate ids are deduped keeping the last, since `UPDATE ... FROM` picks
+      // an arbitrary row on multiple matches.
       put: (prices: readonly TokenPriceWrite[], ttlMs: number): Effect.Effect<void> =>
         Effect.gen(function* () {
           if (prices.length === 0) return;
@@ -176,15 +174,16 @@ export const makeUserTokenPriceStore =
             })),
           );
           yield* client.query((db) =>
-            db.run(sql`
+            db.execute(sql`
             update ${tokens} set
-              unit_price = j.value ->> '$.p',
-              change_24h = j.value ->> '$.c',
-              market_cap_rank = coalesce(j.value ->> '$.r', ${tokens}.market_cap_rank),
-              price_as_of = j.value ->> '$.a',
+              unit_price = j.p,
+              change_24h = j.c,
+              market_cap_rank = coalesce(j.r, ${tokens.marketCapRank}),
+              price_as_of = j.a,
               price_expires_at = ${priceExpiresAt}
-            from json_each(${rows}) as j
-            where ${tokens}.user_id = ${userId} and ${tokens}.id = j.value ->> '$.id'`),
+            from jsonb_to_recordset(${rows}::jsonb)
+              as j(id text, p double precision, c double precision, r integer, a bigint)
+            where ${tokens.userId} = ${userId} and ${tokens.id} = j.id`),
           );
         }),
 

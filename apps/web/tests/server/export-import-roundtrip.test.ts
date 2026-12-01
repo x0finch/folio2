@@ -1,4 +1,3 @@
-import { env } from "cloudflare:test";
 import type { ConnectorId } from "@folio/connectors";
 import { Effect } from "effect";
 import { beforeEach, describe, expect, it } from "vitest";
@@ -12,23 +11,18 @@ import {
   tokenRecord,
 } from "@/lib/server/io/export";
 import { createImporter, type ImportDeps, parseImportLine } from "@/lib/server/io/import";
+import { freshUser } from "./_kit/user";
 import { dbFor } from "./db-effect";
 
 // Core acceptance: an exported file imports alone into an empty DB with total assets and history curves matching the source.
-// Real wire path: export -> ndjsonLine text -> parseImportLine -> single-pass import into a fresh user. Real D1 (Miniflare);
+// Real wire path: export -> ndjsonLine text -> parseImportLine -> single-pass import into a fresh user. A real database;
 // storage not isolated per test, so beforeEach resets both users.
 
 const SRC = "user-export-src";
 const DST = "user-import-dst";
 
 async function resetUser(userId: string): Promise<void> {
-  await env.DB.prepare("DELETE FROM user WHERE id = ?").bind(userId).run();
-  const now = Date.now();
-  await env.DB.prepare(
-    "INSERT INTO user (id, name, email, email_verified, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-  )
-    .bind(userId, userId, `${userId}@example.com`, 0, now, now)
-    .run();
+  await freshUser(userId);
 }
 
 beforeEach(async () => {

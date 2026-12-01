@@ -1,3 +1,0 @@
-# The SW script must not be edge-cached, or users get stuck on an old SW / shell.
-/sw.js
-  Cache-Control: no-cache

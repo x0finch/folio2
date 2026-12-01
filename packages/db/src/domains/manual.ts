@@ -1,5 +1,5 @@
 import { formatTokenRef, type TokenRef } from "@folio/oracle-ref";
-import { and, asc, eq, getTableColumns, type InferSelectModel, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, getTableColumns, type InferSelectModel, inArray, min } from "drizzle-orm";
 import { Effect } from "effect";
 import type { DbClient } from "../client";
 import { NotFound } from "../errors";
@@ -90,7 +90,6 @@ export const makeManualStore = (client: DbClient["Service"], userId: string) => 
               id: tokens.id,
               symbol: tokens.symbol,
               localName: tokenRefs.localName,
-              since: sql<number>`min(${manualActivity.occurredAt})`,
             })
             .from(manualActivity)
             .innerJoin(tokens, eq(manualActivity.tokenId, tokens.id))
@@ -104,7 +103,7 @@ export const makeManualStore = (client: DbClient["Service"], userId: string) => 
             )
             .where(and(eq(manualActivity.accountId, accountId), eq(tokens.userId, userId)))
             .groupBy(tokens.id, tokens.symbol, tokens.selfPrice, tokenRefs.localName)
-            .orderBy(asc(sql`min(${manualActivity.occurredAt})`)),
+            .orderBy(asc(min(manualActivity.occurredAt))),
         );
         return rows.map((r) => ({
           id: r.id,
@@ -247,7 +246,7 @@ export const makeManualStore = (client: DbClient["Service"], userId: string) => 
       }),
 
     // Atomic. Token gate is "owned by the user", not "already held by this account": a newly declared
-    // holding has no activity until this batch inserts it. createdAt = now + i keeps submit order
+    // holding has no activity until this plan inserts it. createdAt = now + i keeps submit order
     // after existing rows with the same occurredAt.
     commitBatch: (plan: ManualBatchPlan): Effect.Effect<void, NotFound> =>
       Effect.gen(function* () {
@@ -268,28 +267,28 @@ export const makeManualStore = (client: DbClient["Service"], userId: string) => 
           }
         }
         const now = Date.now();
-        yield* client.batch((db) => [
-          ...plan.declare.map((t) =>
-            db
+        const rows = plan.activities.map((a, i) => ({
+          id: crypto.randomUUID(),
+          accountId: plan.accountId,
+          tokenId: a.tokenId,
+          kind: a.kind,
+          amount: a.amount,
+          price: a.price ?? null,
+          fee: a.fee ?? null,
+          occurredAt: a.occurredAt,
+          memo: a.memo ?? null,
+          createdAt: now + i,
+        }));
+        if (plan.declare.length === 0 && rows.length === 0) return;
+        yield* client.transaction(async (tx) => {
+          for (const t of plan.declare) {
+            await tx
               .update(tokens)
               .set({ symbol: t.symbol })
-              .where(and(eq(tokens.id, t.id), eq(tokens.userId, userId))),
-          ),
-          ...plan.activities.map((a, i) =>
-            db.insert(manualActivity).values({
-              id: crypto.randomUUID(),
-              accountId: plan.accountId,
-              tokenId: a.tokenId,
-              kind: a.kind,
-              amount: a.amount,
-              price: a.price ?? null,
-              fee: a.fee ?? null,
-              occurredAt: a.occurredAt,
-              memo: a.memo ?? null,
-              createdAt: now + i,
-            }),
-          ),
-        ]);
+              .where(and(eq(tokens.id, t.id), eq(tokens.userId, userId)));
+          }
+          if (rows.length > 0) await tx.insert(manualActivity).values(rows);
+        });
       }),
   };
 };

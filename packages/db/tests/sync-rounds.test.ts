@@ -1,13 +1,12 @@
-import { env } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { Option } from "effect";
 import { beforeEach, describe, expect, it } from "vitest";
-import { getDb } from "../src/connect";
 import type { SyncRoundRecord } from "../src/domains/sync-rounds";
+import { userCache } from "../src/schema";
 import { user } from "../src/schema/auth";
-import { forDomain, NOW } from "./effect";
+import { db, forDomain, NOW } from "./harness";
 
-// Runs against real D1: correctness lives in SQL (conditional upsert `WHERE`, `json_set` paths, a mismatched round id falling through).
+// Runs against a real database: correctness lives in SQL (conditional upsert `WHERE`, JSON edits in place, a mismatched round id falling through).
 
 const rounds = forDomain((db) => db.syncRounds);
 
@@ -19,15 +18,13 @@ const RETENTION = 7 * 24 * 60 * 60 * 1000;
 
 /** Writes a raw value straight onto the key; a "bad value blocks opening a round" case can only be built by bypassing the store. */
 async function seedRawValue(userId: string, v: string, expiresAt: number): Promise<void> {
-  await env.DB.prepare(
-    "INSERT INTO user_cache (user_id, k, v, expires_at) VALUES (?, ?, ?, ?) ON CONFLICT(user_id, k) DO UPDATE SET v = excluded.v, expires_at = excluded.expires_at",
-  )
-    .bind(userId, `sync-round:${PF}`, v, expiresAt)
-    .run();
+  await db
+    .insert(userCache)
+    .values({ userId, k: `sync-round:${PF}`, v, expiresAt })
+    .onConflictDoUpdate({ target: [userCache.userId, userCache.k], set: { v, expiresAt } });
 }
 
 async function resetUser(userId: string): Promise<void> {
-  const db = getDb(env);
   await db.delete(user).where(eq(user.id, userId));
   await db.insert(user).values({
     id: userId,
@@ -459,5 +456,93 @@ describe("enlist into a live round (enlist)", () => {
     });
     expect(Option.isNone(await enlist(NOW + 3, "acc-3"))).toBe(true);
     expect((await read(USER_A)).accounts["acc-3"]).toBeUndefined();
+  });
+});
+
+// The app walks `round.accounts` in key order (first pending label, failure list), so in-place edits must keep the order the round was opened with; values with quotes, backslashes and non-ASCII text must survive being rewritten in SQL.
+describe("edits keep the document intact", () => {
+  const ROSTER = [
+    { id: "zz-last-by-name", label: 'Kraken "pro" \\ 交易所' },
+    { id: "b", label: "Binance" },
+    { id: "aaa-first-by-name", label: "Wallet 🚀" },
+  ];
+
+  it("settle, enlist and finish leave accounts in roster order with new ones appended, labels untouched", async () => {
+    const r = rounds(USER_A);
+    await r.open({ portfolioId: PF, roundId: "r1", trigger: "cron", accounts: ROSTER, ttlMs: TTL });
+    await r.settle({
+      portfolioId: PF,
+      roundId: "r1",
+      accountId: "b",
+      status: "failed",
+      error: 'upstream said: {"code": 429, "msg": "slow \\ down"}',
+      ttlMs: TTL,
+    });
+    await r.enlist({
+      portfolioId: PF,
+      roundId: "r1",
+      account: { id: "m-new", label: "New 'one'" },
+      ttlMs: TTL,
+    });
+    await r.settle({
+      portfolioId: PF,
+      roundId: "r1",
+      accountId: "zz-last-by-name",
+      status: "synced",
+      ttlMs: TTL,
+    });
+    await r.finish({
+      portfolioId: PF,
+      roundId: "r1",
+      error: "round failed",
+      retentionMs: RETENTION,
+    });
+
+    const round = await read(USER_A);
+    expect(Object.keys(round.accounts)).toEqual([
+      "zz-last-by-name",
+      "b",
+      "aaa-first-by-name",
+      "m-new",
+    ]);
+    expect(round).toEqual({
+      roundId: "r1",
+      portfolioId: PF,
+      trigger: "cron",
+      startedAt: NOW,
+      finishedAt: NOW,
+      error: "round failed",
+      accounts: {
+        "zz-last-by-name": { label: ROSTER[0].label, status: "synced" },
+        b: {
+          label: "Binance",
+          status: "failed",
+          error: 'upstream said: {"code": 429, "msg": "slow \\ down"}',
+        },
+        "aaa-first-by-name": { label: "Wallet 🚀", status: "pending" },
+        "m-new": { label: "New 'one'", status: "pending" },
+      },
+      expiresAt: NOW + RETENTION,
+    });
+  });
+
+  it("an account id is a value, not a path: dots, quotes and brackets address exactly that key", async () => {
+    const odd = [
+      { id: 'a.b"c[0]', label: "odd" },
+      { id: "a", label: "plain" },
+    ];
+    const r = rounds(USER_A);
+    await r.open({ portfolioId: PF, roundId: "r1", trigger: "manual", accounts: odd, ttlMs: TTL });
+    await r.settle({
+      portfolioId: PF,
+      roundId: "r1",
+      accountId: 'a.b"c[0]',
+      status: "synced",
+      ttlMs: TTL,
+    });
+    expect((await read(USER_A)).accounts).toEqual({
+      'a.b"c[0]': { label: "odd", status: "synced" },
+      a: { label: "plain", status: "pending" },
+    });
   });
 });

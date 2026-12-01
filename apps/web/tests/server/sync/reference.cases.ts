@@ -1,4 +1,3 @@
-import { env } from "cloudflare:test";
 import type { Balance } from "@folio/connectors-basic";
 import { SUPPORTED_CURRENCIES } from "@folio/oracle-basic";
 import { Effect, Option } from "effect";
@@ -12,6 +11,7 @@ import { handleGetCurrencyPreference } from "@/lib/server/preferences/currency";
 import { runEffect } from "@/lib/server/runtime";
 import { revalue } from "@/lib/server/sync/revalue";
 import { handleListFiatOptions } from "@/lib/server/tokens/list-fiat-options";
+import { sql } from "../_kit/database";
 import { db } from "../_kit/db";
 import { blockOutbound, json, stubOutbound } from "../_kit/outbound";
 import { call } from "../_kit/run";
@@ -67,9 +67,7 @@ describe("jobs/reference", () => {
 
   // Push the rates' expiry stamp into the past ("not warmed for a long time").
   const expireFx = () =>
-    env.DB.prepare("UPDATE user_cache SET expires_at = 1 WHERE user_id = ? AND k LIKE 'fx:%'")
-      .bind(USER)
-      .run();
+    sql("UPDATE user_cache SET expires_at = 1 WHERE user_id = ? AND k LIKE 'fx:%'", USER);
 
   beforeEach(async () => {
     blockOutbound();
@@ -162,11 +160,8 @@ describe("jobs/reference", () => {
 
   describe("prune-notes", () => {
     const noteOf = async (snapshotId: string) =>
-      (
-        await env.DB.prepare("SELECT note FROM snapshots WHERE id = ?")
-          .bind(snapshotId)
-          .first<{ note: string | null }>()
-      )?.note ?? null;
+      (await sql<{ note: string | null }>("SELECT note FROM snapshots WHERE id = ?", snapshotId))[0]
+        ?.note ?? null;
 
     const withNote = (accountId: string, takenAt: number) =>
       db(USER).snapshots.write(accountId, {
@@ -197,7 +192,7 @@ describe("jobs/reference", () => {
   });
 
   describe("the daily cron's enqueue", () => {
-    it("one prune-notes + one catalogue per user, not delayed; no upstream calls", async () => {
+    it("one ref-index for the deployment, one prune-notes + one catalogue per user, not delayed; no upstream calls", async () => {
       const outbound = blockOutbound();
       const sent: Enqueued[] = [];
       const result = await Effect.runPromise(
@@ -209,12 +204,13 @@ describe("jobs/reference", () => {
         ),
       );
       expect(sent).toEqual([
+        { job: { kind: "ref-index" } },
         { job: { kind: "prune-notes", userId: "u1" } },
         { job: { kind: "catalogue", userId: "u1" } },
         { job: { kind: "prune-notes", userId: "u2" } },
         { job: { kind: "catalogue", userId: "u2" } },
       ]);
-      expect(result).toEqual({ jobs: 4 });
+      expect(result).toEqual({ jobs: 5 });
       expect(outbound.calls).toEqual([]);
     });
   });

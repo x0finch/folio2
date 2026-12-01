@@ -1,0 +1,14 @@
+**/node_modules
+**/dist
+**/coverage
+**/test-results
+**/playwright-report
+.git
+.github
+.claude
+.scratch
+.vscode
+.env
+.env.*
+!.env.example
+**/*.log

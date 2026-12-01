@@ -8,7 +8,7 @@ import { degradeTo } from "./tokens/swr";
 
 // Platform (chain + venue) names and logos. `resolve` reads (zero network, soft expiry); `warm` writes (fetch only when expired).
 // This module owns "what a platform displays as": `resolve` always returns a displayable name, whether uncached,
-// unlisted upstream, or expired. Reads and writes use the cache's batch ops to avoid N D1 round trips.
+// unlisted upstream, or expired. Reads and writes use the cache's batch ops to avoid N database round trips.
 const cap = (s: string): string => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s);
 
 // Fallback display name from the key alone: `evm:<id>` as is; otherwise the part after the colon capitalised (`manual` becomes "Manual").

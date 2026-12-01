@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import { Context, Effect, Layer } from "effect";
 import { DbClient } from "./client";
 import { CurrentUser } from "./current-user";
@@ -5,6 +6,7 @@ import { makeAccountStore, makeGlobalAccountStore } from "./domains/accounts";
 import { makeUserCacheStore } from "./domains/cache";
 import { makeDataVersionStore } from "./domains/data-version";
 import { makeGlobalRefIndexStore } from "./domains/global-ref-index";
+import { makeJobStore, makeScheduleStore } from "./domains/jobs";
 import { makeManualStore } from "./domains/manual";
 import { makePortfolioStore } from "./domains/portfolios";
 import { makeSettingsStore } from "./domains/settings";
@@ -16,7 +18,7 @@ import { makeUserTokenPriceStore } from "./domains/token-prices";
 import { makeUserTokenStore } from "./domains/tokens";
 import { makeTransferStore } from "./domains/transfer";
 
-/** The per-request pair: who (`CurrentUser`) and the D1 handle (`DbClient`), supplied only by the assembly point via the provide* combinators. */
+/** The per-request pair: who (`CurrentUser`) and the connection (`DbClient`), supplied only by the assembly point via the provide* combinators. */
 export type DbRequest = CurrentUser | DbClient;
 
 type EffectMethod = (...args: never[]) => Effect.Effect<unknown, unknown, unknown>;
@@ -30,7 +32,7 @@ type PerCall<S, R> = {
 
 /**
  * The only place that reads `CurrentUser` / `DbClient`. Each ticket method binds both at call time from the fiber context,
- * so the ticket itself is request-free and built once per isolate. Binding is a few closures, so no caching.
+ * so the ticket itself is request-free and built once per process. Binding is a few closures, so no caching.
  * Method names come from binding a placeholder once; domain functions must not touch the connection at top level.
  * Spans: key + method gives `accounts.create`, with `captureStackTrace: false` because the call site is always this line.
  */
@@ -56,14 +58,24 @@ const bindPerCall =
 
 const unbound = DbClient.of({
   query: () => Effect.die(new Error("db: an op ran against the placeholder client")),
-  batch: () => Effect.die(new Error("db: an op ran against the placeholder client")),
+  transaction: () => Effect.die(new Error("db: an op ran against the placeholder client")),
+});
+
+// Several ops assume a user's writes don't interleave (one snapshot per account per hour; "clear the default, then set it"). Under READ COMMITTED two transactions would, so a user's transactions queue on an advisory lock, released at commit or rollback.
+const oneAtATimePerUser = (client: DbClient["Service"], userId: string): DbClient["Service"] => ({
+  query: client.query,
+  transaction: (run) =>
+    client.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${userId}, 0))`);
+      return run(tx);
+    }),
 });
 
 const perUser = bindPerCall(
-  Effect.map(
-    Effect.context<DbRequest>(),
-    (ctx) => [Context.get(ctx, DbClient), Context.get(ctx, CurrentUser)] as const,
-  ),
+  Effect.map(Effect.context<DbRequest>(), (ctx) => {
+    const userId = Context.get(ctx, CurrentUser);
+    return [oneAtATimePerUser(Context.get(ctx, DbClient), userId), userId] as const;
+  }),
   [unbound, ""] as const,
 );
 
@@ -102,6 +114,8 @@ const globalOps = () =>
   ownerless({
     refIndex: makeGlobalRefIndexStore,
     accounts: makeGlobalAccountStore,
+    jobs: makeJobStore,
+    schedules: makeScheduleStore,
   });
 
 export class GlobalDatabase extends Context.Service<GlobalDatabase>()("db/GlobalDatabase", {
@@ -110,7 +124,7 @@ export class GlobalDatabase extends Context.Service<GlobalDatabase>()("db/Global
   static readonly layer = Layer.effect(this, this.make);
 }
 
-/** The two tickets built as a plain context, skipping Layer machinery (~20ms CPU on a cold isolate) for cron / queue entry points. */
+/** The two tickets built as a plain context, for entry points that have no layer graph to build (cron, queues). */
 export const databaseTickets = (): Context.Context<Database | GlobalDatabase> =>
   Context.make(Database, Database.of(databaseOps())).pipe(
     Context.add(GlobalDatabase, GlobalDatabase.of(globalOps())),

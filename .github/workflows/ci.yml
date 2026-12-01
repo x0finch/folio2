@@ -9,35 +9,21 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
-# Two jobs: everything that needs no browser, and e2e. Read this before splitting
-# the first one again — it used to be split, and the reason has expired.
-#
-# Everything here is CPU-bound compilation on a 2-core runner, so spreading it
-# over machines is the only lever on wall clock, and Actions bills each job
-# rounded UP to the whole minute, so that lever costs money. Back when these were
-# the only two jobs, buying the extra minute was worth it:
-#
-#   one job                                   145–159s  →  3 billed minutes
-#   checks | web-tests, balanced (~75s | ~90s)    ~90s  →  4 billed minutes
-#
-# Then e2e arrived and it is the long pole, so whether the rest finishes in 90s or
-# 150s changes the wall clock a PR actually waits by nothing — the extra minute
-# bought nothing, and a duplicate checkout+install came with it. Merged back.
-#
-# Measured after merging, on the same run:
-#
-#   checks (merged)  2m31s      e2e  2m36s      wall clock 2m36s
-#
-# **The margin is thin** — 5 seconds — because caching the Chromium download took
-# e2e from ~3m50s down to ~2m36s. So the condition to revisit is close: if e2e
-# gets any faster, or this job any slower, splitting this one in two starts buying
-# wall clock again (at the cost of a billed minute, since Actions rounds each job
-# up). Re-measure before deciding; don't split on the grounds that it "looks big".
-#
-# Step order is cheapest-first, so a red PR fails as early as it can.
+# Three jobs, because they need different machines: `checks` needs a Postgres server, `e2e` a
+# browser and a running app, `image` a Docker daemon. Actions bills each job rounded up to the
+# minute, so don't split further without measuring. Step order is cheapest-first.
 jobs:
   checks:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: folio
+          POSTGRES_PASSWORD: folio
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U folio" --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
       - uses: actions/checkout@v7
 
@@ -58,14 +44,31 @@ jobs:
       # The catalog convention isn't enforced by pnpm; this step enforces it (cheap, reads only package.json).
       - run: pnpm check:catalog
       - run: pnpm build
-      # Runs the same three passes as `pnpm test` with istanbul instrumentation and merges them into one repo-wide line coverage; below 80% fails. Details in scripts/coverage.mjs.
+
+      # Everything else runs on in-process PGlite. It is single-connection, so the database package
+      # runs once more on a real server: that is where concurrent writers can actually collide.
+      - name: Database tests on a real Postgres server
+        env:
+          FOLIO_TEST_POSTGRES_URL: postgres://folio:folio@localhost:5432/postgres
+        run: pnpm --filter @folio/db test
+
+      # Every test pass with istanbul instrumentation, merged into one repo-wide line coverage; below 80% fails. Details in scripts/coverage.mjs.
       - run: pnpm coverage --min 80
 
-  # Stays its own job, and earns its own minute: it needs a browser and a real server, neither of
-  # which the job above wants, and it is the only one that can't run on a 2-core box in under a
-  # minute anyway. Runs the WebAuthn ceremonies that mocks structurally cannot cover.
+  # Its own job: it needs a browser and the real built server, and runs the WebAuthn ceremonies
+  # that mocks structurally cannot cover.
   e2e:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: folio
+          POSTGRES_PASSWORD: folio
+          POSTGRES_DB: folio_e2e
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U folio" --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
       - uses: actions/checkout@v7
 
@@ -78,52 +81,30 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      # Chromium is ~130MB and every run was re-downloading it. Keyed on the lockfile, so a
-      # Playwright bump invalidates it. The install step below stays unconditional on purpose: with
-      # a warm cache it just prints "already installed" and costs a second, and that beats a cache
-      # hit that turns out to be missing the browser and failing the whole job.
+      # Chromium is ~130MB; keyed on the lockfile so a Playwright bump invalidates it. The install
+      # step stays unconditional: with a warm cache it costs a second, and beats a cache hit that
+      # turns out to be missing the browser.
       - uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
 
-      # Browser only — `--with-deps` also apt-installs system libs, and ubuntu-latest already has
-      # what headless chromium needs.
+      # Browser only — ubuntu-latest already has what headless chromium needs.
       - run: pnpm --filter @folio/web exec playwright install chromium
 
-      # No step writes .dev.vars here on purpose. The suite runs with CLOUDFLARE_ENV=test (see
-      # playwright.config.ts), and when .dev.vars.<env> exists the Cloudflare plugin loads *only*
-      # that file — so the committed apps/web/.dev.vars.test is the whole environment, on CI and
-      # locally alike. One place to look, and the values are the same ones a developer runs against.
-      # It replaced a hand-written heredoc whose SECRETS_KEY was not actually valid (24 bytes after
-      # base64-decoding, not 32) — harmless while nothing encrypted anything, and a landmine the
-      # moment a test added an account.
+      # playwright.config.ts starts the production build (`node server.mjs`) when CI is set, so the
+      # build has to exist first: against `vite dev` on-demand compilation pushes ceremonies past
+      # their timeouts.
+      - run: pnpm --filter @folio/web build
 
-      # Fresh runner → empty local D1. The tests sign up their own users, so the auth tables have
-      # to exist before the first request. This targets wrangler's `test` env, which points at its
-      # own local database (see apps/web/wrangler.jsonc): e2e signs up users and writes snapshots
-      # every run, and none of that belongs in whatever database a developer runs `pnpm dev`
-      # against. On a fresh runner it makes no difference; locally it keeps the two apart.
-      - run: pnpm --filter @folio/web db:migrate:e2e
-
-      # playwright.config.ts serves the built worker via `vite preview` when CI is set, so the build
-      # has to exist first. This is not a nicety: on the first attempt the suite ran against `vite
-      # dev` and took 9.6 minutes, with 13 tests failing purely because on-demand compilation pushed
-      # every ceremony past its timeout. Against the build it's ~30s.
-      #
-      # CLOUDFLARE_ENV here, not just on the preview command: the plugin bakes the selected
-      # .dev.vars.<env> into dist/server/.dev.vars at *build* time (generateBundle), and that baked
-      # file is what preview reads. Build without it and preview comes up with no secrets at all.
-      - run: CLOUDFLARE_ENV=test pnpm --filter @folio/web build
-
+      # The same Postgres the image uses in production, not the PGlite default; the app migrates it.
       - run: pnpm --filter @folio/web test:e2e
+        env:
+          E2E_DATABASE_URL: postgres://folio:folio@localhost:5432/folio_e2e
 
       # A test that fails then passes on retry is reported as green, with one line of `1 flaky` in a
-      # summary nobody opens — so "this test isn't stable" quietly disappears. It happened twice
-      # while building this suite, both times a real race in the tests. Retries stay (they tell you
-      # whether a test fails always or only sometimes, which points at different causes), but a
-      # retried pass still turns the job red so someone has to look. The trace upload below fires on
-      # failure, so the diagnosis is attached either way.
+      # summary nobody opens. Retries stay (they tell you whether a test fails always or only
+      # sometimes), but a retried pass still turns the job red so someone has to look.
       - name: Flaky counts as failure
         if: always()
         working-directory: apps/web
@@ -148,3 +129,47 @@ jobs:
             apps/web/playwright-report/
             apps/web/test-results/
           retention-days: 7
+
+  # The image is what users run, so it is built and started the way DEPLOY.md says: compose,
+  # with the bundled Postgres, until the health check answers and a sign-up goes through.
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          load: true
+          tags: ghcr.io/x0finch/folio2:ci
+          build-args: APP_VERSION=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Start with compose
+        env:
+          FOLIO_VERSION: ci
+        run: |
+          {
+            echo "POSTGRES_PASSWORD=$(openssl rand -hex 16)"
+            echo "BETTER_AUTH_URL=http://localhost:3000"
+            echo "BETTER_AUTH_SECRET=$(openssl rand -base64 48)"
+            echo "SECRETS_KEY=$(openssl rand -base64 32)"
+          } > .env
+          docker compose up -d --no-build --wait --wait-timeout 180
+
+      - name: Smoke test
+        run: |
+          curl -fsS http://localhost:3000/api/health
+          curl -fsS -o /dev/null http://localhost:3000/
+          curl -fsS -o /dev/null \
+            -H 'content-type: application/json' -H 'origin: http://localhost:3000' \
+            -d '{"email":"smoke@folio.test","password":"smoke-password-1234","name":"Smoke"}' \
+            http://localhost:3000/api/auth/sign-up/email
+
+      - name: Logs
+        if: always()
+        run: docker compose logs --no-color

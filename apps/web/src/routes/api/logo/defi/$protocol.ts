@@ -10,7 +10,7 @@ export const Route = createFileRoute("/api/logo/defi/$protocol")({
       GET: async ({ params, request }: { params: { protocol: string }; request: Request }) => {
         const userId = await userIdOf(request);
         if (!userId) {
-          return serveLogo(async () => undefined, "defi", params.protocol, { private: true });
+          return serveLogo(async () => undefined, { private: true });
         }
         return runForUser(userId, defiLogo(params.protocol));
       },

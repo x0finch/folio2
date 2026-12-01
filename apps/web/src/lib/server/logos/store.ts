@@ -20,7 +20,7 @@ export const readDefiLogo = (
     ),
   );
 
-// Batch write-back (per-key round trips would turn one D1 call into N); the first logo per protocol wins.
+// Batch write-back (per-key round trips would turn one database call into N); the first logo per protocol wins.
 // No negative caching: a miss means none.
 export const recordDefiLogos = (
   entries: readonly { protocol: string; logo: string }[],

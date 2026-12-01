@@ -1,21 +1,16 @@
-import { env } from "cloudflare:test";
 import type { SnapshotWithBalances } from "@folio/db";
 import { beforeEach, describe, expect, it } from "vitest";
+import { sql } from "./_kit/database";
+import { freshUser } from "./_kit/user";
 import { dbFor } from "./db-effect";
 import { createManualAccount, injectManualSnapshots, manualBalancesForWarm } from "./manual-fns";
 import { ticketOf } from "./ticket";
 
-// Server-side integration: manual accounts write no snapshots and their current value is synthesized from creds. Real D1 (Miniflare); storage is not isolated per test, so beforeEach resets.
+// Server-side integration: manual accounts write no snapshots and their current value is synthesized from creds. A real database; storage is not isolated per test, so beforeEach resets.
 const USER = "user-manual-t2";
 
 async function resetUser(): Promise<void> {
-  await env.DB.prepare("DELETE FROM user WHERE id = ?").bind(USER).run();
-  const now = Date.now();
-  await env.DB.prepare(
-    "INSERT INTO user (id, name, email, email_verified, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-  )
-    .bind(USER, USER, `${USER}@example.com`, 0, now, now)
-    .run();
+  await freshUser(USER);
 }
 
 beforeEach(resetUser);
@@ -23,15 +18,15 @@ beforeEach(resetUser);
 // Which upstream coin a synthesized balance maps to is read back via its token_id from token_refs' coingecko namer: `issued:<coinId>` if a coin was picked, else null.
 async function coingeckoRefOf(tokenId: string | null | undefined): Promise<string | null> {
   if (!tokenId) return null;
-  const row = await env.DB.prepare(
+  const [row] = await sql<{ n: string }>(
     "SELECT local_name AS n FROM token_refs WHERE user_id = ? AND namer = 'coingecko' AND token_id = ?",
-  )
-    .bind(USER, tokenId)
-    .first<{ n: string }>();
+    USER,
+    tokenId,
+  );
   return row?.n ?? null;
 }
 
-describe("injectManualSnapshots (D1 round-trip)", () => {
+describe("injectManualSnapshots (database round-trip)", () => {
   it("injects a synthesized current item for a manual account (cold cache -> falls back to unitPrice)", async () => {
     const account = await createManualAccount(
       USER,
@@ -57,17 +52,20 @@ describe("injectManualSnapshots (D1 round-trip)", () => {
   // Seeds a market price for an already-minted per-user token (coingecko ref `issued:<coinId>`), as after a
   // sync's `prices` job; the read path's enrich takes it from the user's `tokens` row (cache-only, no network).
   async function warmUserPrice(coinId: string, unitPrice: number): Promise<void> {
-    const row = await env.DB.prepare(
+    const [row] = await sql<{ token_id: string }>(
       "SELECT token_id FROM token_refs WHERE user_id = ? AND namer = 'coingecko' AND local_name = ?",
-    )
-      .bind(USER, `issued:${coinId}`)
-      .first<{ token_id: string }>();
+      USER,
+      `issued:${coinId}`,
+    );
     if (!row) throw new Error(`no minted token for coingecko/issued:${coinId}`);
-    await env.DB.prepare(
+    await sql(
       "UPDATE tokens SET unit_price = ?, price_as_of = ?, price_expires_at = ? WHERE user_id = ? AND id = ?",
-    )
-      .bind(unitPrice, 1, 4_000_000_000_000, USER, row.token_id)
-      .run();
+      unitPrice,
+      1,
+      4_000_000_000_000,
+      USER,
+      row.token_id,
+    );
   }
 
   // A hand-typed symbol must never pick up someone else's price: a token with no picked coin has an empty

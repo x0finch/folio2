@@ -1,10 +1,10 @@
-import { env } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
-import { getDb } from "../src/connect";
 import { HISTORY_SAMPLED_BUCKETS } from "../src/domains/history-minmax";
+import { snapshots } from "../src/schema";
 import { user } from "../src/schema/auth";
-import { forDomain } from "./effect";
+import { db, forDomain } from "./harness";
+import { rebuildDailyTotals } from "./seed";
 
 const snapshotsOf = forDomain((db) => db.snapshots);
 const accounts = forDomain((db) => db.accounts);
@@ -46,7 +46,6 @@ function trueValueAt(
 }
 
 async function resetUser(userId: string): Promise<void> {
-  const db = getDb(env);
   await db.delete(user).where(eq(user.id, userId));
   await db.insert(user).values({
     id: userId,
@@ -74,17 +73,17 @@ async function seedManySnapshots(
   }
 }
 
-// One snapshot per day seeded via SQL (hundreds of rows; `write` is too slow), then the migration's backfill fills the daily rollup, like production.
+// One snapshot per day seeded directly (hundreds of rows; `write` is too slow), then the daily rollup is rebuilt from them.
 async function seedDaily(accountId: string, startAt: number, values: number[]) {
-  const stmt = env.DB.prepare(
-    "INSERT INTO snapshots (id, account_id, taken_at, total_usd) VALUES (?, ?, ?, ?)",
+  await db.insert(snapshots).values(
+    values.map((v, i) => ({
+      id: `${accountId}-${i}`,
+      accountId,
+      takenAt: startAt + i * DAY,
+      totalUsd: v,
+    })),
   );
-  await env.DB.batch(
-    values.map((v, i) => stmt.bind(`${accountId}-${i}`, accountId, startAt + i * DAY, v)),
-  );
-  const migration = env.TEST_MIGRATIONS.find((m) => m.name.includes("account_daily_totals"));
-  const backfill = migration?.queries.find((q) => q.includes("INSERT OR REPLACE"));
-  await env.DB.prepare(backfill as string).run();
+  await rebuildDailyTotals();
 }
 
 beforeEach(async () => {
@@ -283,7 +282,7 @@ describe("history sampled", () => {
     }
   }, 60_000);
 
-  // Invariant (seeded random portfolios, real D1): account count, span, offsets, crashes, window and bucket count all vary. Per round: rows per account <= 3 x buckets + 1; every rebuilt point is a real portfolio value; ascending; first/last and global min/max in the window are present. Integer values so summation order can't look like a bug.
+  // Invariant (seeded random portfolios, real database): account count, span, offsets, crashes, window and bucket count all vary. Per round: rows per account <= 3 x buckets + 1; every rebuilt point is a real portfolio value; ascending; first/last and global min/max in the window are present. Integer values so summation order can't look like a bug.
   it("random portfolios: every point real, first/last and extremes present, bounded rows", async () => {
     let seed = 2024;
     const rand = () => {

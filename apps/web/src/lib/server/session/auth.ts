@@ -5,8 +5,8 @@ import { config } from "@/lib/server/platform/config";
 import { sharedAuthOptions } from "./auth-options";
 import { derivePasskeyRp } from "./passkey-rp";
 
-// Full instance (login, signup, passkey ceremonies), imported on demand by the `/api/auth/*` route only: a static
-// import would put the passkey code (asn1 / WebAuthn) back into every cold request (tests/auth-split.test.ts).
+// Full instance (login, signup, passkey ceremonies), imported on demand by the `/api/auth/*` route only, so the
+// passkey code (asn1 / WebAuthn) loads with the first auth request, not at start-up (tests/auth-split.test.ts).
 
 function createAuth() {
   // WebAuthn RP derives from BETTER_AUTH_URL (rpID = host), so credentials registered on localhost don't work

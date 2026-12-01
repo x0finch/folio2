@@ -91,7 +91,7 @@ export const world: World = emptyWorld();
 
 const json = (body: unknown) => new Response(JSON.stringify(body));
 
-// Snapshot wire shape: the D1 row as a positional tuple.
+// Snapshot wire shape: the database row as a positional tuple.
 const toWire = (snaps: FakeSnapshot[]) => ({
   snapshots: snaps.map((s) => [s.accountId, s.takenAt, s.totalUsd, null]),
   balances: snaps.flatMap((s) =>

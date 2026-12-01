@@ -5,16 +5,17 @@ import { balanceUpstream } from "../../runtime/balance";
 import { type Call, defineUpstream } from "../../runtime/define";
 import { fetchRows, type Incomplete } from "./api";
 import { CustomConfig, configNeeds, hostOfOrigin, hostProblem } from "./config";
-import { ID, MAX_BODY_BYTES, MAX_PAGES, OWN_ORIGIN } from "./constants";
+import { ALLOW_PRIVATE_HOSTS, ID, MAX_BODY_BYTES, MAX_PAGES, OWN_ORIGIN } from "./constants";
 import { parseRows } from "./parse";
 
 const custom = defineUpstream({
   id: ID,
   label: "Custom source",
-  optionalKeys: [OWN_ORIGIN],
-  publicKeys: [OWN_ORIGIN],
+  optionalKeys: [OWN_ORIGIN, ALLOW_PRIVATE_HOSTS],
+  publicKeys: [OWN_ORIGIN, ALLOW_PRIVATE_HOSTS],
   headers: () => ({ accept: "application/json" }),
   refuseRedirects: true,
+  guardAddresses: { allowKey: ALLOW_PRIVATE_HOSTS },
   maxBodyBytes: MAX_BODY_BYTES,
 });
 
@@ -28,12 +29,14 @@ type Account = typeof Account.Type;
 const refused = (cause: string) =>
   new UpstreamRefusedError({ upstream: ID, where: "(config)", cause });
 
-// Once per isolate: the setting is deployment-wide, so one line says it all.
+type CustomKey = typeof OWN_ORIGIN | typeof ALLOW_PRIVATE_HOSTS;
+
+// Once per process: the setting is deployment-wide, so one line says it all.
 let originWarned = false;
 
 // Checked on every call, not only when saved: a config stored before a rule existed, or one that
 // only now points at this deployment, must still never be fetched.
-const checkTarget = (call: Call<never, typeof OWN_ORIGIN>, { config, address }: Account) =>
+const checkTarget = (call: Call<never, CustomKey>, { config, address }: Account) =>
   Effect.gen(function* () {
     // Without a usable origin the own-domain rule can't run; the other host rules still do.
     if (!hostOfOrigin(call.keys[OWN_ORIGIN]) && !originWarned) {
@@ -45,7 +48,7 @@ const checkTarget = (call: Call<never, typeof OWN_ORIGIN>, { config, address }: 
     return yield* checkRules(call, { config, address });
   });
 
-const checkRules = (call: Call<never, typeof OWN_ORIGIN>, { config, address }: Account) => {
+const checkRules = (call: Call<never, CustomKey>, { config, address }: Account) => {
   const problem = hostProblem(config.host, hostOfOrigin(call.keys[OWN_ORIGIN]));
   if (problem) return Effect.fail(refused(`host: ${problem}`));
   const wantsAddress = configNeeds(config).address;

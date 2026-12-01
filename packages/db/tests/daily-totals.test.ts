@@ -1,15 +1,11 @@
-import { env } from "cloudflare:test";
-import { eq } from "drizzle-orm";
-import { Effect } from "effect";
+import { asc, eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
-import { provideDbClient } from "../src/client";
-import { getDb } from "../src/connect";
-import { provideCurrentUser } from "../src/current-user";
-import { Database, type DbRequest } from "../src/database";
+import { accountDailyTotals, accounts, snapshots } from "../src/schema";
 import { user } from "../src/schema/auth";
-import { forDomain } from "./effect";
+import { canReadPlans, db, forDomain, planOf, rows, rowsRead, statementsOf } from "./harness";
+import { rebuildDailyTotals, seedSnapshots } from "./seed";
 
-// Daily rollup: maintained in the same batch as snapshots, backfilled by the migration, and read by long windows instead of scanning snapshots. Needs real D1: batch ordering (later statements see earlier writes), SQLite upsert `excluded`, and window-function backfill.
+// Daily rollup: maintained in the same transaction as snapshots and read by long windows instead of scanning snapshots. Needs a real database: statement ordering inside the transaction (the recompute sees the rows just written), upsert `excluded`, and the tie-break on write order.
 
 const snapshotsOf = forDomain((db) => db.snapshots);
 const accountsOf = forDomain((db) => db.accounts);
@@ -34,7 +30,6 @@ interface DailyRow {
 }
 
 async function resetUser(userId: string): Promise<void> {
-  const db = getDb(env);
   await db.delete(user).where(eq(user.id, userId));
   await db.insert(user).values({
     id: userId,
@@ -67,24 +62,37 @@ const write = (accountId: string, takenAt: number, totalUsd: number, collapse = 
   );
 
 /** All of this user's rollup rows, sorted by (account, day). */
-async function dailyRows(): Promise<DailyRow[]> {
-  const { results } = await env.DB.prepare(
-    `SELECT d.* FROM account_daily_totals d JOIN accounts a ON a.id = d.account_id
-     WHERE a.user_id = ? ORDER BY d.account_id, d.day`,
-  )
-    .bind(USER)
-    .all<DailyRow>();
-  return results;
-}
+const dailyRows = (): Promise<DailyRow[]> =>
+  db
+    .select({
+      account_id: accountDailyTotals.accountId,
+      day: accountDailyTotals.day,
+      open_usd: accountDailyTotals.openUsd,
+      open_at: accountDailyTotals.openAt,
+      min_usd: accountDailyTotals.minUsd,
+      min_at: accountDailyTotals.minAt,
+      max_usd: accountDailyTotals.maxUsd,
+      max_at: accountDailyTotals.maxAt,
+      close_usd: accountDailyTotals.closeUsd,
+      close_at: accountDailyTotals.closeAt,
+    })
+    .from(accountDailyTotals)
+    .innerJoin(accounts, eq(accounts.id, accountDailyTotals.accountId))
+    .where(eq(accounts.userId, USER))
+    .orderBy(asc(sql`${accountDailyTotals.accountId} collate "C"`), asc(accountDailyTotals.day));
 
-/** Reference: computed directly from snapshots by definition (a third implementation, independent of the write side and the backfill). */
+/** Reference: computed directly from snapshots by definition (a third implementation, independent of the write side and the SQL rebuild). */
 async function expectedFromSnapshots(): Promise<DailyRow[]> {
-  const { results } = await env.DB.prepare(
-    `SELECT s.account_id, s.taken_at, s.total_usd, s.rowid AS rid FROM snapshots s
-     JOIN accounts a ON a.id = s.account_id WHERE a.user_id = ?`,
-  )
-    .bind(USER)
-    .all<{ account_id: string; taken_at: number; total_usd: number; rid: number }>();
+  const results = await db
+    .select({
+      account_id: snapshots.accountId,
+      taken_at: snapshots.takenAt,
+      total_usd: snapshots.totalUsd,
+      rid: snapshots.seq,
+    })
+    .from(snapshots)
+    .innerJoin(accounts, eq(accounts.id, snapshots.accountId))
+    .where(eq(accounts.userId, USER));
   const groups = new Map<string, typeof results>();
   for (const r of results) {
     const key = `${r.account_id}|${Math.floor(r.taken_at / DAY) * DAY}`;
@@ -115,7 +123,10 @@ async function expectedFromSnapshots(): Promise<DailyRow[]> {
       close_at: last.taken_at,
     });
   }
-  return out.sort((a, b) => a.account_id.localeCompare(b.account_id) || a.day - b.day);
+  return out.sort(
+    (a, b) =>
+      (a.account_id < b.account_id ? -1 : a.account_id > b.account_id ? 1 : 0) || a.day - b.day,
+  );
 }
 
 describe("maintained on snapshot write", () => {
@@ -202,8 +213,8 @@ describe("maintained on snapshot write", () => {
   });
 });
 
-describe("migration backfill", () => {
-  it("rows recomputed by the backfill statement match the write side's maintained rows verbatim", async () => {
+describe("the rollup against a from-scratch computation", () => {
+  it("appends, collapses, ties and day changes: maintained rows match both independent rebuilds verbatim", async () => {
     const a = await account("a");
     const b = await account("b");
     // A mix: append + collapse, out of order, equal-value ties, across days, same-instant ties.
@@ -219,130 +230,50 @@ describe("migration backfill", () => {
     const maintained = await dailyRows();
     expect(maintained).toEqual(await expectedFromSnapshots());
 
-    // Takes the real backfill statement from the migration file (not a copy, which would drift).
-    const migration = env.TEST_MIGRATIONS.find((m) => m.name.includes("account_daily_totals"));
-    const backfill = migration?.queries.find((q) => q.includes("INSERT OR REPLACE"));
-    expect(backfill).toBeDefined();
-
-    await env.DB.prepare(
-      "DELETE FROM account_daily_totals WHERE account_id IN (SELECT id FROM accounts WHERE user_id = ?)",
-    )
-      .bind(USER)
-      .run();
-    expect(await dailyRows()).toHaveLength(0);
-    await env.DB.prepare(backfill as string).run();
-
+    await rebuildDailyTotals();
     expect(await dailyRows()).toEqual(maintained);
   }, 30_000);
 });
 
-interface Recorded {
-  sql: string;
-  params: unknown[];
-}
-
-// Pass-through D1 binding recording each statement (as in snapshot-latest-rows-read.test.ts).
-function recordingD1(db: D1Database, log: Recorded[]): D1Database {
-  const passthrough = <T extends object>(target: T, key: string | symbol): unknown => {
-    const v = Reflect.get(target, key);
-    return typeof v === "function" ? v.bind(target) : v;
-  };
-  return new Proxy(db, {
-    get(target, key) {
-      if (key !== "prepare") return passthrough(target, key);
-      return (sql: string) => {
-        const entry: Recorded = { sql, params: [] };
-        log.push(entry);
-        const stmt = target.prepare(sql);
-        return new Proxy(stmt, {
-          get(s, k) {
-            if (k !== "bind") return passthrough(s, k);
-            return (...params: unknown[]) => {
-              entry.params = params;
-              return s.bind(...params);
-            };
-          },
-        });
-      };
-    },
-  });
-}
-
-async function recorded<A>(
-  pick: (s: Database["Service"]["snapshots"]) => Effect.Effect<A, unknown, DbRequest>,
-): Promise<{ result: A; statements: Recorded[] }> {
-  const statements: Recorded[] = [];
-  const result = await Effect.runPromise(
-    Effect.flatMap(Database, (db) => pick(db.snapshots)).pipe(
-      Effect.provide(Database.layer),
-      provideCurrentUser(USER),
-      provideDbClient({ DB: recordingD1(env.DB, statements) }),
-      Effect.orDie,
-    ),
-  );
-  return { result, statements };
-}
-
-async function rowsRead(stmts: Recorded[]): Promise<number> {
-  let n = 0;
-  for (const s of stmts) {
-    const { meta } = await env.DB.prepare(s.sql)
-      .bind(...s.params)
-      .all();
-    n += meta.rows_read;
-  }
-  return n;
-}
-
-async function plan(stmts: Recorded[]): Promise<string[]> {
-  const out: string[] = [];
-  for (const s of stmts) {
-    const { results } = await env.DB.prepare(`EXPLAIN QUERY PLAN ${s.sql}`)
-      .bind(...s.params)
-      .all<{ detail: string }>();
-    out.push(...results.map((r) => r.detail));
-  }
-  return out;
-}
-
-// Hourly snapshots seeded via SQL (thousands of rows; `write` is too slow), then the backfill fills the rollup, like the production migration.
+// Hourly snapshots seeded via SQL (thousands of rows; `write` is too slow), then the rollup is rebuilt from them.
 async function seedHourly(accountIds: string[], fromHour: number, toHour: number): Promise<void> {
-  for (const id of accountIds) {
-    await env.DB.prepare(
-      `INSERT INTO snapshots (id, account_id, taken_at, total_usd)
-       WITH RECURSIVE n(i) AS (SELECT ? UNION ALL SELECT i + 1 FROM n WHERE i + 1 < ?)
-       SELECT ? || '-' || n.i, ?, ? + n.i * ?, 1000 + (n.i * 7919) % 500 FROM n`,
-    )
-      .bind(fromHour, toHour, id, id, D0, HOUR)
-      .run();
-  }
-  const migration = env.TEST_MIGRATIONS.find((m) => m.name.includes("account_daily_totals"));
-  const backfill = migration?.queries.find((q) => q.includes("INSERT OR REPLACE"));
-  await env.DB.prepare(backfill as string).run();
+  await seedSnapshots({
+    accountIds,
+    from: fromHour,
+    to: toHour,
+    start: D0,
+    stepMs: HOUR,
+    totalUsd: "1000 + (n.i * 7919) % 500",
+  });
+  await rebuildDailyTotals();
+  await rows(sql`analyze`);
 }
 
-describe("long windows read the rollup, not snapshots", () => {
+describe.skipIf(!canReadPlans)("long windows read the rollup, not snapshots", () => {
   const ACCOUNTS = 3;
   const WINDOW_DAYS = 30;
 
-  it("30-day window: history 60 to 400 days, rows read unchanged; no full snapshot scan in the statements", async () => {
+  it("30-day window: history 60 to 400 days, snapshot rows read unchanged; no statement scans the snapshot table", async () => {
     const ids: string[] = [];
     for (let i = 0; i < ACCOUNTS; i++) ids.push(await account(`A${i}`));
 
     const measure = async (historyDays: number) => {
       const now = D0 + historyDays * DAY;
       const since = now - WINDOW_DAYS * DAY;
-      const portfolio = await recorded((s) => s.listDailyTotals(ids, since));
-      const sampled = await recorded((s) => s.listSampledTotals(ids, since));
-      const single = await recorded((s) => s.listDailyTotalsByAccount(ids[0], since));
-      const singleSampled = await recorded((s) => s.listSampledTotalsByAccount(ids[0], since));
-      const all = { portfolio, sampled, single, singleSampled };
-      // Measure reads here: the window has only a lower bound, so after seeding more history the "small" set wouldn't be the same window.
-      const reads = {} as Record<keyof typeof all, number>;
+      const all = {
+        portfolio: await statementsOf(() => snapshotsOf(USER).listDailyTotals(ids, since)),
+        sampled: await statementsOf(() => snapshotsOf(USER).listSampledTotals(ids, since)),
+        single: await statementsOf(() => snapshotsOf(USER).listDailyTotalsByAccount(ids[0], since)),
+        singleSampled: await statementsOf(() =>
+          snapshotsOf(USER).listSampledTotalsByAccount(ids[0], since),
+        ),
+      };
+      // Measure here: the window has only a lower bound, so after seeding more history the "small" set wouldn't be the same window.
+      const plans = {} as Record<keyof typeof all, Awaited<ReturnType<typeof planOf>>>;
       for (const k of Object.keys(all) as (keyof typeof all)[]) {
-        reads[k] = await rowsRead(all[k].statements);
+        plans[k] = (await Promise.all(all[k].statements.map(planOf))).flat();
       }
-      return { ...all, reads };
+      return { ...all, plans };
     };
 
     await seedHourly(ids, 0, 60 * 24);
@@ -351,17 +282,17 @@ describe("long windows read the rollup, not snapshots", () => {
     const large = await measure(400);
 
     for (const k of ["portfolio", "sampled", "single", "singleSampled"] as const) {
-      expect(large.reads[k]).toBe(small.reads[k]);
-      const details = await plan(large[k].statements);
-      // The snapshot table may only be point-looked-up by (account_id, taken_at) index (carry-in), never SCANned.
-      expect(details.some((d) => /^SCAN (snapshots|s)\b/.test(d))).toBe(false);
+      expect(rowsRead(large.plans[k], "snapshots")).toBe(rowsRead(small.plans[k], "snapshots"));
+      // The snapshot table may only be point-looked-up through its (account_id, taken_at, seq) index (carry-in), never scanned.
+      const onSnapshots = large.plans[k].filter((n) => n["Relation Name"] === "snapshots");
+      expect(onSnapshots.map((n) => n["Node Type"])).not.toContain("Seq Scan");
     }
+    // Carry-in is one snapshot row per account, however long the history.
+    expect(rowsRead(large.plans.portfolio, "snapshots")).toBe(ACCOUNTS);
     // Portfolio daily line: at most 1 row per account per day plus one carry-in row.
     expect(large.portfolio.result.length).toBeLessThanOrEqual(ACCOUNTS * (WINDOW_DAYS + 2));
     // Single-account daily line: at most 4 points per day.
     expect(large.single.result.length).toBeLessThanOrEqual(4 * (WINDOW_DAYS + 1));
-    // For a 30-day window over 400 days of history, reads are far below the hourly snapshot count.
-    expect(large.reads.portfolio).toBeLessThan(ACCOUNTS * WINDOW_DAYS * 24);
   }, 120_000);
 });
 

@@ -1,11 +1,12 @@
-import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { floorToHour } from "@/lib/core/portfolio";
+import { sql } from "./_kit/database";
 import { readAccountHoldingsView } from "./_kit/run";
+import { freshUser } from "./_kit/user";
 import { dbFor } from "./db-effect";
 import { addManualActivities } from "./manual-fns";
 
-// Archiving seals: the per-account breakdown must include archived accounts, showing the sealed-moment value. Needs real D1 because it
+// Archiving seals: the per-account breakdown must include archived accounts, showing the sealed-moment value. Needs a real database because it
 // spans accounts, snapshots, manual synthetic injection and enrichment, which only shows across layers. Outbound is stubbed to throw
 // (prices come from snapshots and the local reference layer). Same-fidelity cases live in `portfolio/account-holdings.test.ts` and
 // `portfolio/gain.test.ts`; what stays here is cross-chain gain apportionment and manual/synced accounts sharing a token_id.
@@ -14,13 +15,7 @@ const USER = "user-account-holdings";
 let outbound: string[] = [];
 
 beforeEach(async () => {
-  await env.DB.prepare("DELETE FROM user WHERE id = ?").bind(USER).run();
-  const now = Date.now();
-  await env.DB.prepare(
-    "INSERT INTO user (id, name, email, email_verified, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-  )
-    .bind(USER, USER, `${USER}@example.com`, 0, now, now)
-    .run();
+  await freshUser(USER);
   outbound = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
     outbound.push(String(input));
@@ -65,9 +60,12 @@ describe("live repricing: account page and home use the same basis", () => {
   // Account page (list + drawer) must not take the snapshot-frozen totalUsd / usdValue, which show stale prices and a flat $0 24h change.
   // Active accounts now go row by row through `liveValue` (same basis as home's `deriveLiveAccountTotals`); marked-to-market rows use the reference layer's live price.
   const seedPrice = (tokenId: string, unitPrice: number) =>
-    env.DB.prepare("UPDATE tokens SET unit_price = ?, price_as_of = ? WHERE id = ?")
-      .bind(unitPrice, Date.now(), tokenId)
-      .run();
+    sql(
+      "UPDATE tokens SET unit_price = ?, price_as_of = ? WHERE id = ?",
+      unitPrice,
+      Date.now(),
+      tokenId,
+    );
 
   it("active accounts reprice from the reference layer's live price, not the last sync's frozen value", async () => {
     const btc = await dbFor(USER).transfer.importToken({ symbol: "BTC", name: "Bitcoin" }, [
@@ -131,7 +129,7 @@ describe("live repricing: account page and home use the same basis", () => {
 });
 
 describe("account row 24h gain", () => {
-  // Same assembly as token rows, but lines accumulate per account rather than per coin. Real D1 since it spans accounts, snapshot
+  // Same assembly as token rows, but lines accumulate per account rather than per coin. A real database since it spans accounts, snapshot
   // history and enrichment; in particular "archived accounts get undefined (shouldn't have one), not null (can't compute)" only shows end to end.
 
   const withHistory = async (label: string, address: string, then: number, nowValue: number) => {

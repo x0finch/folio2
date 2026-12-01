@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { Clock, Effect, Option } from "effect";
 import { chunk, type DbClient } from "../client";
 import type { Drizzle } from "../connect";
@@ -20,50 +20,22 @@ export interface CacheEntry {
   stale: boolean;
 }
 
-/** Values are serialized once up front, since batching is by byte size. */
-interface Row {
-  key: string;
-  v: string;
-  expiresAt: number;
-}
-
-const rowOf = (w: CacheWrite, now: number): Row => ({
-  key: w.key,
-  v: JSON.stringify(w.value),
-  expiresAt: now + w.ttlMs,
-});
-
 // Shared by `put` and `putMany` so both write identical rows.
-const upsert = (db: Drizzle, userId: string, { key, v, expiresAt }: Row) =>
+const upsert = (db: Drizzle, userId: string, writes: readonly CacheWrite[], now: number) =>
   db
     .insert(userCache)
-    .values({ userId, k: key, v, expiresAt })
-    .onConflictDoUpdate({ target: [userCache.userId, userCache.k], set: { v, expiresAt } });
-
-// Cheap safeguard for large values. The number is a deliberately low guess: the real D1 batch
-// limit can't be measured locally (Miniflare isn't D1).
-const BATCH_BYTES = 512 * 1024;
-
-// A row over budget goes in its own batch (D1 rejects it if it must). Splitting loses
-// atomicity, which is fine here: keys are independent SWR entries, so a half-written run breaks no
-// invariant and the next warm-up converges.
-const byBytes = (rows: readonly Row[]): Row[][] => {
-  const parts: Row[][] = [];
-  let part: Row[] = [];
-  let bytes = 0;
-  for (const row of rows) {
-    const size = row.v.length + row.key.length;
-    if (part.length > 0 && bytes + size > BATCH_BYTES) {
-      parts.push(part);
-      part = [];
-      bytes = 0;
-    }
-    part.push(row);
-    bytes += size;
-  }
-  if (part.length > 0) parts.push(part);
-  return parts;
-};
+    .values(
+      writes.map((w) => ({
+        userId,
+        k: w.key,
+        v: JSON.stringify(w.value),
+        expiresAt: now + w.ttlMs,
+      })),
+    )
+    .onConflictDoUpdate({
+      target: [userCache.userId, userCache.k],
+      set: { v: sql`excluded.v`, expiresAt: sql`excluded.expires_at` },
+    });
 
 export const makeUserCacheStore = (client: DbClient["Service"], userId: string) => {
   // A corrupt value is treated as a miss: the next access refetches it instead of crashing the page.
@@ -95,7 +67,6 @@ export const makeUserCacheStore = (client: DbClient["Service"], userId: string) 
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
         const out = new Map<string, CacheEntry>();
-        // Chunked (`IN` list is bound by D1's parameter limit), run sequentially.
         const parts = chunk([...new Set(keys)]).filter((p) => p.length > 0);
         const batches = yield* Effect.forEach(parts, (part) =>
           client.query((db) =>
@@ -117,17 +88,17 @@ export const makeUserCacheStore = (client: DbClient["Service"], userId: string) 
     put: (key: string, value: unknown, ttlMs: number): Effect.Effect<void> =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
-        yield* client.query((db) => upsert(db, userId, rowOf({ key, value, ttlMs }, now)));
+        yield* client.query((db) => upsert(db, userId, [{ key, value, ttlMs }], now));
       }),
 
-    /** One D1 batch (its only atomic multi-write), split sequentially only above `BATCH_BYTES`. */
+    /** One statement, so atomic. A key given twice keeps its last write. */
     putMany: (writes: readonly CacheWrite[]): Effect.Effect<void> =>
       Effect.gen(function* () {
+        // Postgres rejects an upsert that touches the same row twice in one statement.
+        const last = [...new Map(writes.map((w) => [w.key, w])).values()];
+        if (last.length === 0) return;
         const now = yield* Clock.currentTimeMillis;
-        const parts = byBytes(writes.map((w) => rowOf(w, now)));
-        yield* Effect.forEach(parts, (part) =>
-          client.batch((db) => part.map((row) => upsert(db, userId, row))),
-        );
+        yield* client.query((db) => upsert(db, userId, last, now));
       }),
   };
 };

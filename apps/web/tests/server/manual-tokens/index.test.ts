@@ -1,4 +1,4 @@
-// Each vitest file re-evaluates the whole app import graph in workerd (~9s/file) and this pool has
-// no shared module graph, so cases live in per-handler `.cases.ts` files aggregated here.
+// Each vitest file gets its own database and re-evaluates the app's import graph, so the lever is fewer files:
+// cases live one `.cases.ts` per handler and are pulled in here; each file's hooks are scoped to its own describe.
 import "./get-account.cases";
 import "./remove.cases";

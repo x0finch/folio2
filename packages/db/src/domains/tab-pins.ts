@@ -121,14 +121,16 @@ export const makeTabPinStore = (client: DbClient["Service"], userId: string) => 
 
     /** Pins missing from the list keep their order; an empty list is a no-op. */
     reorder: (orderedIds: string[]): Effect.Effect<void> =>
-      client.batch((db) =>
-        orderedIds.map((id, i) =>
-          db
-            .update(tabPins)
-            .set({ sortOrder: i })
-            .where(and(eq(tabPins.id, id), eq(tabPins.userId, userId))),
-        ),
-      ),
+      orderedIds.length === 0
+        ? Effect.void
+        : client.transaction(async (tx) => {
+            for (const [i, id] of orderedIds.entries()) {
+              await tx
+                .update(tabPins)
+                .set({ sortOrder: i })
+                .where(and(eq(tabPins.id, id), eq(tabPins.userId, userId)));
+            }
+          }),
 
     /**
      * Cleanup when archiving an account, so unarchiving doesn't bring back an over-limit tab.

@@ -1,22 +1,19 @@
-import { env } from "cloudflare:test";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
-import { getDb } from "../src/connect";
 import { user } from "../src/schema/auth";
-import { forDomain } from "./effect";
+import { db, forDomain, rejection, rows } from "./harness";
 
 const transferOf = forDomain((db) => db.transfer);
 
 const accounts = forDomain((db) => db.accounts);
 const portfolios = forDomain((db) => db.portfolios);
 
-// Runs on real D1: unique constraints, partial indexes, cascades and batches all take effect. Storage isn't isolated per test, so beforeEach resets users (cascade clears portfolios/portfolio_accounts).
+// Runs on a real database: unique constraints, partial indexes, cascades and transactions all take effect. Storage isn't isolated per test, so beforeEach resets users (cascade clears portfolios/portfolio_accounts).
 
 const USER_A = "user-a";
 const USER_B = "user-b";
 
 async function resetUser(userId: string, name = userId): Promise<void> {
-  const db = getDb(env);
   await db.delete(user).where(eq(user.id, userId));
   await db.insert(user).values({
     id: userId,
@@ -57,13 +54,13 @@ describe("ensureDefaultPortfolio", () => {
   it("partial unique index: one user can have only one default Portfolio", async () => {
     const p = await portfolios(USER_A).ensureDefault();
     // Manually inserting a second default hits portfolios_user_default_uidx.
-    await expect(
-      env.DB.prepare(
-        "INSERT INTO portfolios (id, user_id, name, is_default, sort_order, created_at) VALUES (?, ?, ?, 1, 0, 0)",
-      )
-        .bind("dup-pf", USER_A, "Dup")
-        .run(),
-    ).rejects.toThrow();
+    expect(
+      await rejection(
+        rows(
+          sql`insert into portfolios (id, user_id, name, is_default, sort_order, created_at) values ('dup-pf', ${USER_A}, 'Dup', true, 0, 0)`,
+        ),
+      ),
+    ).toContain("portfolios_user_default_uidx");
     expect(p.isDefault).toBe(true);
   });
 });
@@ -85,19 +82,17 @@ describe("account to portfolio membership (exactly one row per account)", () => 
     const loose = await accounts(USER_A).create({ connectorId: "manual", label: "L", creds: "x" });
     await accounts(USER_B).create({ connectorId: "manual", label: "B", creds: "x" });
     const pf = await portfolios(USER_A).ensureDefault();
-    await env.DB.prepare("DELETE FROM portfolio_accounts WHERE account_id = ?")
-      .bind(loose.id)
-      .run();
+    await rows(sql`delete from portfolio_accounts where account_id = ${loose.id}`);
 
-    const rows = await accounts(USER_A).listWithPortfolio();
-    expect(rows.map((r) => [r.id, r.portfolioId]).sort()).toEqual(
+    const listed = await accounts(USER_A).listWithPortfolio();
+    expect(listed.map((r) => [r.id, r.portfolioId]).sort()).toEqual(
       [
         [acc.id, pf.id],
         [loose.id, null],
       ].sort(),
     );
     // Safe columns: no creds.
-    expect(rows.every((r) => !("creds" in r))).toBe(true);
+    expect(listed.every((r) => !("creds" in r))).toBe(true);
   });
 
   it("importAccount (new branch) also joins the default Portfolio", async () => {
@@ -147,11 +142,14 @@ describe("account to portfolio membership (exactly one row per account)", () => 
       creds: "x",
     });
     // Manually inserting another membership (different portfolio_id) hits portfolio_accounts_account_uidx.
-    await expect(
-      env.DB.prepare("INSERT INTO portfolio_accounts (portfolio_id, account_id) VALUES (?, ?)")
-        .bind("other-pf", acc.id)
-        .run(),
-    ).rejects.toThrow();
+    const other = await portfolios(USER_A).create({ name: "Other" });
+    expect(
+      await rejection(
+        rows(
+          sql`insert into portfolio_accounts (portfolio_id, account_id) values (${other.id}, ${acc.id})`,
+        ),
+      ),
+    ).toContain("portfolio_accounts_account_uidx");
   });
 });
 

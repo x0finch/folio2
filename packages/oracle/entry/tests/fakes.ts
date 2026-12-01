@@ -1,13 +1,18 @@
 import type {
   CacheEntry,
   CacheStore,
-  DbEnv,
   DbRequest,
   GlobalRefIndexStore,
   TokenPriceStore,
   TokenStore,
 } from "@folio/db";
-import { DatabaseForOracle, GlobalDatabase, provideCurrentUser, provideDbClient } from "@folio/db";
+import {
+  connectPostgres,
+  DatabaseForOracle,
+  GlobalDatabase,
+  provideCurrentUser,
+  provideDbClient,
+} from "@folio/db";
 import type {
   PlatformMeta,
   ProviderTokenSeed,
@@ -109,7 +114,7 @@ function fakeTokenStore(seed: TokenInfo[] = [], namer = "src"): FakeTokenStore {
           symbol: s.symbol,
           name: s.name ?? s.symbol,
           providerLogo: s.providerLogo,
-          // Counts as "due for refresh" at creation: this info is the connector's, upstream has not overwritten it yet (as in the D1 implementation).
+          // Counts as "due for refresh" at creation: this info is the connector's, upstream has not overwritten it yet (as in the real implementation).
           infoStale: true,
         });
         for (const ref of newRefs) refs.set(ref, id);
@@ -388,7 +393,7 @@ function fakeCacheStore(): FakeCacheStore {
         entries.set(key, { value, expiresAt: now + ttlMs });
       }),
 
-    // One batch: the real implementation is one D1 `batch()`, so writes goes up by one.
+    // One batch: the real implementation is one transaction, so writes goes up by one.
     putMany: (batch) =>
       Effect.map(Clock.currentTimeMillis, (now) => {
         if (batch.length === 0) return;
@@ -569,8 +574,8 @@ export interface HarnessOpts {
 
 // The "this request" in the harness. Fake stores do not bucket by user, so it is just a name.
 const HARNESS_USER = "harness-user";
-// Fake stores never touch D1; this connection only satisfies the types, and a real query would blow up in `drizzle` at once.
-const unreachableD1 = { DB: {} } as DbEnv;
+// Fake stores never query; the pool connects lazily, so this address is never dialled and only satisfies the types.
+const unreachableDb = connectPostgres("postgres://unreachable.invalid/none");
 
 export function harness(opts: HarnessOpts = {}): Harness {
   const namer = opts.namer ?? "src";
@@ -649,7 +654,7 @@ export function harness(opts: HarnessOpts = {}): Harness {
           // The two parts of a request, same as production's assembly point. Fake stores read neither; supplied because the layer's
           // `R` truthfully says "needs a request" and omitting them fails to compile.
           provideCurrentUser(HARNESS_USER),
-          provideDbClient(unreachableD1),
+          provideDbClient(unreachableDb),
           Effect.provide(logger),
           Effect.provide(TestClock.layer()),
         ),

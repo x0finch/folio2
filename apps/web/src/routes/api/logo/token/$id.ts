@@ -10,7 +10,7 @@ export const Route = createFileRoute("/api/logo/token/$id")({
       GET: async ({ params, request }: { params: { id: string }; request: Request }) => {
         const userId = await userIdOf(request);
         if (!userId) {
-          return serveLogo(async () => undefined, "token", params.id, { private: true });
+          return serveLogo(async () => undefined, { private: true });
         }
         return runForUser(userId, tokenLogo(params.id));
       },

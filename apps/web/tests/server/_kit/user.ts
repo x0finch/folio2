@@ -1,16 +1,15 @@
-import { env } from "cloudflare:test";
+import { sql } from "./database";
 
-// Reset by deleting the `user` row: every per-user table cascades from it (D1 enforces FKs), so no
-// per-table list can go stale. The workers pool doesn't isolate storage per test, so each file uses
-// its own userId prefix and resets in `beforeEach`.
+// Reset by deleting the `user` row: every per-user table cascades from it, so no per-table list can
+// go stale. Tests in one file share a database, so each file resets its users in `beforeEach`.
 export const freshUser = async (userId: string): Promise<string> => {
-  await env.DB.prepare("DELETE FROM user WHERE id = ?").bind(userId).run();
-  const now = Date.now();
-  await env.DB.prepare(
-    "INSERT INTO user (id, name, email, email_verified, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-  )
-    .bind(userId, userId, `${userId}@example.test`, 0, now, now)
-    .run();
+  await sql('DELETE FROM "user" WHERE id = ?', userId);
+  await sql(
+    'INSERT INTO "user" (id, name, email, email_verified, created_at, updated_at) VALUES (?, ?, ?, false, now(), now())',
+    userId,
+    userId,
+    `${userId}@example.test`,
+  );
   return userId;
 };
 

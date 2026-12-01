@@ -2,9 +2,9 @@ import { betterAuth } from "better-auth";
 import { tanstackStartCookies } from "better-auth/tanstack-start";
 import { sharedAuthOptions } from "./auth-options";
 
-// Session-only instance used by `requireAuth`, authed route handlers and `getSession`. Not the full instance:
-// importing its passkey plugin costs ~12 ms CPU on the first request of every cold isolate (free plan: 10 ms),
-// and session checks don't need it. Shares `sharedAuthOptions()` so both sign sessions identically; singletons are built once per isolate.
+// Session-only instance used by `requireAuth`, authed route handlers and `getSession`: session checks don't need the
+// passkey plugin, so only `/api/auth/*` loads it. Shares `sharedAuthOptions()` so both sign sessions identically;
+// singletons are built once per process.
 function createSessionAuth() {
   return betterAuth({
     ...sharedAuthOptions(),

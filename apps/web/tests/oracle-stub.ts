@@ -1,4 +1,4 @@
-import { type DbEnv, type DbRequest, provideCurrentUser, provideDbClient } from "@folio/db";
+import { connectPostgres, type DbRequest, provideCurrentUser, provideDbClient } from "@folio/db";
 import { Oracle } from "@folio/oracle";
 import { Effect, Layer, Option } from "effect";
 import { TestClock } from "effect/testing";
@@ -55,12 +55,15 @@ const oracleStubLayer = (stub: OracleStub = {}) =>
     } as Oracle["Service"]),
   );
 
+// A connection nothing answers on. Opening is lazy, so it costs nothing until a query is sent.
+const nowhere = connectPostgres("postgres://stub@127.0.0.1:1/none");
+
 /**
- * Provides the per-request user + DB client the types require. The stub reads neither; the client
- * is an empty object, so a query reaching it blows up in drizzle, exposing a missing stub method.
+ * Provides the per-request user + DB client the types require. The stub reads neither; a query
+ * reaching the client fails to connect, exposing a missing stub method.
  */
 export const stubRequest = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
-  effect.pipe(provideCurrentUser("stub-user"), provideDbClient({ DB: {} } as DbEnv));
+  effect.pipe(provideCurrentUser("stub-user"), provideDbClient(nowhere));
 
 // Runs an effect that uses the oracle and returns a Promise.
 export const runWithOracle = <A, E>(

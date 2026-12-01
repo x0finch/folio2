@@ -1,4 +1,3 @@
-import { env } from "cloudflare:test";
 import { type ConnectorId, registry as connectorRegistry } from "@folio/connectors";
 import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
@@ -109,7 +108,7 @@ describe("custom source", () => {
 
   it("the probe refuses the deployment's own domain", async () => {
     const outbound = blockOutbound();
-    const e = env as unknown as Record<string, string | undefined>;
+    const e = process.env;
     const before = e.BETTER_AUTH_URL;
     e.BETTER_AUTH_URL = "https://folio.example.com";
     try {

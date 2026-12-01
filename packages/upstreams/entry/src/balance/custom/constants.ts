@@ -4,6 +4,9 @@ export const ID = "custom";
 // The deployment's public origin; requests to it (or its subdomains) would loop back into the app.
 export const OWN_ORIGIN = "BETTER_AUTH_URL";
 
+// Deployment setting: hostnames whose private addresses a source may reach (a service on the same network).
+export const ALLOW_PRIVATE_HOSTS = "OUTBOUND_ALLOW_PRIVATE_HOSTS";
+
 // User-defined sources are unvetted: a few pages and a bounded body keep one account from eating a
 // sync job's time and memory.
 export const MAX_PAGES = 5;
@@ -23,12 +26,10 @@ export const MAX_REF_PART_LENGTH = 128; // chain and contract values
 // Names that only resolve inside a private network.
 export const PRIVATE_SUFFIXES = ["localhost", "local", "internal", "arpa"] as const;
 
-// Public wildcard DNS that answers with any IP written into the name (`127.0.0.1.nip.io`). Other
-// names resolving to private addresses are left to Workers' egress, which can't reach them.
+// Public wildcard DNS that answers with any IP written into the name (`127.0.0.1.nip.io`): refused by
+// name so the config form can say why. Any other name resolving to a private address is refused when
+// the connection is made (`runtime/outbound-guard.ts`).
 export const IP_ECHO_DOMAINS = ["nip.io", "sslip.io", "xip.io", "localtest.me", "lvh.me"] as const;
-
-// Where a Worker deployment answers besides its own domain; a source there could be this app.
-export const PLATFORM_ALIAS_DOMAINS = ["workers.dev", "pages.dev"] as const;
 
 // Headers the key may not ride in: they steer routing, sessions or proxies, not authentication.
 export const FORBIDDEN_HEADERS = new Set([

@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, type SQL, sql } from "drizzle-orm";
 import { Clock, Effect, Option } from "effect";
 import type { DbClient } from "../client";
 import { userCache } from "../schema";
@@ -6,8 +6,9 @@ import { userCache } from "../schema";
 // Sync round state, kept server-side so cron rounds are visible and survive reloads. One
 // `user_cache` key per portfolio holding the latest round.
 // The heartbeat is the `expires_at` column: unfinished and expired = interrupted (the app decides).
-// Every write is a single statement conditioned on the round id: D1 has no interactive transactions,
-// so a stale worker's writes to a newer round simply match nothing.
+// Every write is a single statement conditioned on the round id, so a stale worker's writes to a
+// newer round simply match nothing, and no write holds a transaction open between a read and its
+// update.
 
 export type SyncRoundTrigger = "manual" | "cron";
 
@@ -91,10 +92,29 @@ const keyOf = (portfolioId: string) => `sync-round:${portfolioId}`;
 
 type StoredRound = Omit<SyncRoundRecord, "expiresAt">;
 
-// `json_extract` errors on malformed JSON, which would wedge this portfolio's sync forever; `iif`
-// turns a bad value into "no round" so the next open overwrites it. Don't rewrite as
-// `json_valid(v) AND ...`: SQLite doesn't guarantee AND/OR evaluation order.
-const asJson = sql`iif(json_valid(${userCache.v}), ${userCache.v}, '{}')`;
+// The value is edited in SQL as `json`, not `jsonb`: `json` keeps object keys in the order they were
+// written, and the app shows a round's accounts in that (roster) order. `jsonb` would sort them.
+
+// Casting a malformed value raises, which would wedge this portfolio's sync forever; fold it to "no
+// round" so the next open overwrites it. `CASE` (unlike `AND`) guarantees the cast runs only on
+// valid input.
+const doc = sql`(case when pg_input_is_valid(${userCache.v}, 'json') then ${userCache.v}::json else '{}'::json end)`;
+
+const jsonText = (value: string) => sql`to_json(${value}::text)`;
+
+/**
+ * `object` with `key` set to `value` (both `json`): replaced in place, appended when absent, every
+ * other key kept in its position.
+ */
+const jsonSet = (object: SQL, key: SQL, value: SQL): SQL => sql`(
+  select json_object_agg(e.key, e.value order by e.ord)
+  from (
+    select o.key, case when o.key = ${key} then ${value} else o.value end as value, o.ord
+    from json_each(${object}) with ordinality as o(key, value, ord)
+    union all
+    select ${key}, ${value}, null where (${object}) -> ${key} is null
+  ) e
+)`;
 
 const decode = (row: { v: string; expiresAt: number }): SyncRoundRecord | undefined => {
   try {
@@ -111,7 +131,14 @@ export const makeSyncRoundStore = (client: DbClient["Service"], userId: string) 
     and(eq(userCache.userId, userId), eq(userCache.k, keyOf(portfolioId)));
 
   // Every write is conditioned on this, so a racing stale writer becomes a no-op.
-  const sameRound = (roundId: string) => sql`json_extract(${asJson}, '$.roundId') = ${roundId}`;
+  const sameRound = (roundId: string) => sql`${doc} ->> 'roundId' = ${roundId}`;
+  // `->>` turns a JSON null into SQL NULL, so this is "absent or null".
+  const unfinished = sql`${doc} ->> 'finishedAt' is null`;
+
+  const finished = (now: number, error: string | undefined): SQL => {
+    const stamped = jsonSet(doc, sql`'finishedAt'`, sql`to_json(${now}::bigint)`);
+    return error === undefined ? stamped : jsonSet(stamped, sql`'error'`, jsonText(error));
+  };
 
   const read = (portfolioId: string): Effect.Effect<Option.Option<SyncRoundRecord>> =>
     Effect.gen(function* () {
@@ -156,7 +183,7 @@ export const makeSyncRoundStore = (client: DbClient["Service"], userId: string) 
               // Overwrite unless the row holds a live round: finished, expired, or not a round at all
               // (bad JSON folds to '{}', so roundId is null; otherwise a bad value wedges opening).
               // `<=` because `expiresAt` means "alive until this instant", same as the cache.
-              setWhere: sql`json_extract(${asJson}, '$.finishedAt') is not null or ${userCache.expiresAt} <= ${now} or json_extract(${asJson}, '$.roundId') is null`,
+              setWhere: sql`${doc} ->> 'finishedAt' is not null or ${userCache.expiresAt} <= ${now} or ${doc} ->> 'roundId' is null`,
             })
             .returning({ v: userCache.v, expiresAt: userCache.expiresAt }),
         );
@@ -184,22 +211,24 @@ export const makeSyncRoundStore = (client: DbClient["Service"], userId: string) 
     settle: (input: SettleSyncRoundInput): Effect.Effect<void> =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
-        // Let SQLite quote the key rather than hand-rolling the escaping.
-        const path = sql`'$.accounts.' || json_quote(${input.accountId})`;
-        const next =
+        const id = sql`${input.accountId}::text`;
+        const accounts = sql`${doc} -> 'accounts'`;
+        const settled = jsonSet(sql`${accounts} -> ${id}`, sql`'status'`, jsonText(input.status));
+        const account =
           input.error === undefined
-            ? sql`json_set(${userCache.v}, ${path} || '.status', ${input.status})`
-            : sql`json_set(${userCache.v}, ${path} || '.status', ${input.status}, ${path} || '.error', ${input.error})`;
+            ? settled
+            : jsonSet(settled, sql`'error'`, jsonText(input.error));
+        const next = jsonSet(doc, sql`'accounts'`, jsonSet(accounts, id, account));
         yield* client.query((db) =>
           db
             .update(userCache)
-            .set({ v: next, expiresAt: now + input.ttlMs })
+            .set({ v: sql`${next}::text`, expiresAt: now + input.ttlMs })
             .where(
               and(
                 mine(input.portfolioId),
                 sameRound(input.roundId),
-                sql`json_extract(${asJson}, '$.finishedAt') is null`,
-                sql`json_extract(${asJson}, ${path} || '.status') = 'pending'`,
+                unfinished,
+                sql`${accounts} -> ${id} ->> 'status' = 'pending'`,
               ),
             ),
         );
@@ -214,19 +243,24 @@ export const makeSyncRoundStore = (client: DbClient["Service"], userId: string) 
     enlist: (input: EnlistSyncRoundInput): Effect.Effect<Option.Option<SyncRoundRecord>> =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
-        const path = sql`'$.accounts.' || json_quote(${input.account.id})`;
+        const pending = sql`json_build_object('label', ${input.account.label}::text, 'status', 'pending')`;
+        const accounts = jsonSet(
+          sql`${doc} -> 'accounts'`,
+          sql`${input.account.id}::text`,
+          pending,
+        );
         const rows = yield* client.query((db) =>
           db
             .update(userCache)
             .set({
-              v: sql`json_set(${userCache.v}, ${path}, json_object('label', ${input.account.label}, 'status', 'pending'))`,
+              v: sql`${jsonSet(doc, sql`'accounts'`, accounts)}::text`,
               expiresAt: now + input.ttlMs,
             })
             .where(
               and(
                 mine(input.portfolioId),
                 sameRound(input.roundId),
-                sql`json_extract(${asJson}, '$.finishedAt') is null`,
+                unfinished,
                 sql`${userCache.expiresAt} > ${now}`,
               ),
             )
@@ -246,27 +280,20 @@ export const makeSyncRoundStore = (client: DbClient["Service"], userId: string) 
           db
             .update(userCache)
             .set({ expiresAt: now + input.ttlMs })
-            .where(
-              and(
-                mine(input.portfolioId),
-                sameRound(input.roundId),
-                sql`json_extract(${asJson}, '$.finishedAt') is null`,
-              ),
-            ),
+            .where(and(mine(input.portfolioId), sameRound(input.roundId), unfinished)),
         );
       }),
 
     finish: (input: FinishSyncRoundInput): Effect.Effect<void> =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
-        const next =
-          input.error === undefined
-            ? sql`json_set(${userCache.v}, '$.finishedAt', ${now})`
-            : sql`json_set(${userCache.v}, '$.finishedAt', ${now}, '$.error', ${input.error})`;
         yield* client.query((db) =>
           db
             .update(userCache)
-            .set({ v: next, expiresAt: now + input.retentionMs })
+            .set({
+              v: sql`${finished(now, input.error)}::text`,
+              expiresAt: now + input.retentionMs,
+            })
             .where(and(mine(input.portfolioId), sameRound(input.roundId))),
         );
       }),
@@ -284,18 +311,15 @@ export const makeSyncRoundStore = (client: DbClient["Service"], userId: string) 
           db
             .update(userCache)
             .set({
-              v:
-                input.error === undefined
-                  ? sql`json_set(${userCache.v}, '$.finishedAt', ${now})`
-                  : sql`json_set(${userCache.v}, '$.finishedAt', ${now}, '$.error', ${input.error})`,
+              v: sql`${finished(now, input.error)}::text`,
               expiresAt: now + input.retentionMs,
             })
             .where(
               and(
                 mine(input.portfolioId),
                 sameRound(input.roundId),
-                sql`json_extract(${asJson}, '$.finishedAt') is null`,
-                sql`not exists (select 1 from json_each(${asJson}, '$.accounts') where json_extract(value, '$.status') = 'pending')`,
+                unfinished,
+                sql`not exists (select 1 from json_each(${doc} -> 'accounts') as a(id, state) where a.state ->> 'status' = 'pending')`,
               ),
             )
             .returning({ v: userCache.v, expiresAt: userCache.expiresAt }),

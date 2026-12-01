@@ -1,19 +1,37 @@
 import { defineConfig, devices } from "@playwright/test";
 import { FAKE_BINANCE_URL } from "./e2e/fixtures/sync";
 
-// Port 3100, not 3000: keeps e2e apart from the daily dev server, which hits a different database
-// (e2e runs with `CLOUDFLARE_ENV=test`) and would be reused locally against the real Binance.
+// Port 3100, not 3000: keeps e2e apart from the daily dev server, which has its own database and
+// would be reused locally against the real Binance.
 const PORT = 3100;
-// https: `.dev.vars.test` sets BETTER_AUTH_URL to https://localhost:3100 and vite.config.ts derives
-// its cert (HTTP/2) from it. Port and scheme must match that file exactly: expectedOrigin is the full origin.
-const BASE_URL = `https://localhost:${PORT}`;
+// Plain http: WebAuthn treats http://localhost as a secure context, and TLS is the reverse
+// proxy's job in production. BETTER_AUTH_URL below must be this origin exactly: expectedOrigin is the full origin.
+const BASE_URL = `http://localhost:${PORT}`;
+
+// What the server under test runs with. Every value is fake, and nothing is read from `.env`, so
+// real credentials never reach e2e.
+const SERVER_ENV = {
+  PORT: String(PORT),
+  // A fresh in-process database per run; CI points this at its Postgres service instead.
+  DATABASE_URL: process.env.E2E_DATABASE_URL ?? "pglite://memory",
+  BETTER_AUTH_URL: BASE_URL,
+  BETTER_AUTH_SECRET: "e2e-fake-auth-secret-000000000000",
+  // 32-byte base64 key (decodes to "e2e-fake-secrets-key-32-bytes!!!").
+  SECRETS_KEY: "ZTJlLWZha2Utc2VjcmV0cy1rZXktMzItYnl0ZXMhISE=",
+  LOG_LEVEL: "warning",
+  // All Binance hosts and CoinGecko go to the local fake server (e2e/fixtures/binance-server.mjs);
+  // otherwise the price job hits the real network and blocks the one-at-a-time job worker.
+  BINANCE_API_BASE: FAKE_BINANCE_URL,
+  BINANCE_FAPI_BASE: FAKE_BINANCE_URL,
+  BINANCE_DAPI_BASE: FAKE_BINANCE_URL,
+  COINGECKO_API_BASE: `${FAKE_BINANCE_URL}/coingecko/api/v3`,
+};
 
 // E2E covers what unit tests can't: WebAuthn ceremonies are judged by the browser and
 // authenticator, so they run against a CDP virtual authenticator. Chromium only (CDP WebAuthn domain).
 export default defineConfig({
   testDir: "./e2e",
-  // Serial: one server + one SQLite (D1) means parallel runs just contend for the write lock
-  // (measured: 4 workers was slower and flaked).
+  // Serial: one server and one job worker; parallel specs would wait on each other's sync jobs.
   workers: 1,
   fullyParallel: false,
   forbidOnly: !!process.env.CI,
@@ -23,12 +41,12 @@ export default defineConfig({
   reporter: process.env.CI
     ? [["github"], ["json", { outputFile: "playwright-report/results.json" }]]
     : "list",
-  // Default 5s is too short: the dev server compiles on demand and better-auth queues on the D1 write lock.
+  // Default 5s is too short for a sync round that goes through the job worker.
   expect: { timeout: 15_000 },
   use: {
     baseURL: BASE_URL,
-    // Self-signed cert: the equivalent of clicking through the browser warning.
-    ignoreHTTPSErrors: true,
+    // The suite is about the app, not the PWA shell: a worker taking control reloads the page under a test.
+    serviceWorkers: "block",
     trace: "retain-on-failure",
     // Fail fast when a ceremony hangs instead of waiting the default 30s.
     actionTimeout: 15_000,
@@ -37,7 +55,6 @@ export default defineConfig({
   webServer: [
     {
       // Fake Binance: an offline, always-succeeding, controllable upstream for the sync flow.
-      // Port 3099 sits outside both vite port ranges.
       command: "node e2e/fixtures/binance-server.mjs",
       url: `${FAKE_BINANCE_URL}/ping`,
       reuseExistingServer: !process.env.CI,
@@ -45,19 +62,13 @@ export default defineConfig({
       stderr: "pipe",
     },
     {
-      // CI runs the build output (the dev server compiles per route on a 2-core runner and times
-      // out ceremonies); locally it runs the dev server. `.dev.vars.test`'s BETTER_AUTH_URL must
-      // match PORT. `CLOUDFLARE_ENV=test` makes @cloudflare/vite-plugin pick `env.test` and load
-      // only `.dev.vars.test`; an env var suffices since the plugin reads `loadEnv(mode, root,
-      // ["CLOUDFLARE_"])`, while `--mode test` would make the build non-production. CI's build step
-      // needs it too: `.dev.vars` is baked into `dist/.dev.vars` at build.
-      command: process.env.CI
-        ? `CLOUDFLARE_ENV=test pnpm preview --port ${PORT}`
-        : `CLOUDFLARE_ENV=test pnpm dev --port ${PORT}`,
-      url: `${BASE_URL}/login`,
-      // The health probe needs its own flag, separate from `use.ignoreHTTPSErrors`.
-      ignoreHTTPSErrors: true,
-      // Reuse a running server locally; port 3100 only ever hosts the `CLOUDFLARE_ENV=test` server.
+      // The production build of the real server, the same `server.mjs` the container runs. CI
+      // builds in its own step; locally the build is part of starting.
+      command: process.env.CI ? "node server.mjs" : "pnpm build && node server.mjs",
+      env: SERVER_ENV,
+      // Up only once migrations have run and the database answers.
+      url: `${BASE_URL}/api/health`,
+      // Reuse a running server locally; port 3100 only ever hosts the e2e server.
       reuseExistingServer: !process.env.CI,
       timeout: 120_000,
       stdout: "pipe",

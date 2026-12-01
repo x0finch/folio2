@@ -12,7 +12,7 @@ import { injectManualPrevSnapshots, injectManualSnapshots } from "@/lib/server/m
 import { serverFn } from "@/lib/server/server-fn";
 import { scopedMembership } from "./scope";
 
-// Per-account snapshots for a portfolio at a point in time. Raw D1 rows only (no enrich, no parsing):
+// Per-account snapshots for a portfolio at a point in time. Raw database rows only (no enrich, no parsing):
 // the browser parses (`@/lib/core/snapshot-wire`) and merges live prices. Manual accounts are synthesized at `at`.
 export const SnapshotsInput = z.object({
   portfolioId: z.string().optional(),

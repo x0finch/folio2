@@ -18,9 +18,11 @@
     "@folio/oracle-basic": "workspace:*",
     "@folio/oracle-ref": "workspace:*",
     "@folio/upstream-basic": "workspace:*",
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "undici": "^6.21.0"
   },
   "devDependencies": {
+    "@types/node": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }

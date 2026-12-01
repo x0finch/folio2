@@ -1,25 +1,21 @@
-import { env } from "cloudflare:test";
 import { FIAT_NAMER, tokenTicket } from "@folio/oracle-basic";
 import { tokenRef } from "@folio/oracle-ref";
 import { beforeEach, describe, expect, it } from "vitest";
 import { deriveAmount } from "@/lib/core/manual";
 import { NAMER } from "@/lib/server/oracle";
+import { sql } from "./_kit/database";
+import { freshUser } from "./_kit/user";
 import { dbFor } from "./db-effect";
 import { createAccountFor, createManualAccount } from "./manual-fns";
 import { ticketOf } from "./ticket";
 
-// Real D1 integration for manual account creation (server orchestration jsdom unit tests can't reach). Storage isn't
+// A real database integration for manual account creation (server orchestration jsdom unit tests can't reach). Storage isn't
 // isolated per test, so beforeEach resets (deleting the user cascades accounts/tokens/activities).
 const USER = "user-manual-it";
 
 async function resetUser(): Promise<void> {
-  await env.DB.prepare("DELETE FROM user WHERE id = ?").bind(USER).run(); // cascade → accounts/tokens → activity
-  const now = Date.now();
-  await env.DB.prepare(
-    "INSERT INTO user (id, name, email, email_verified, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-  )
-    .bind(USER, USER, `${USER}@example.com`, 0, now, now)
-    .run();
+  await sql('DELETE FROM "user" WHERE id = ?', USER); // cascade → accounts/tokens → activity
+  await freshUser(USER);
 }
 
 beforeEach(resetUser);
@@ -42,7 +38,7 @@ async function credsOf(accountId: string): Promise<Record<string, unknown>> {
   return JSON.parse(raw ?? "{}");
 }
 
-describe("createManualAccount (D1 round-trip)", () => {
+describe("createManualAccount (database round-trip)", () => {
   it("pick coin -> records declaration -> one opening set activity", async () => {
     const tokens = JSON.stringify([
       { symbol: "BTC", unitPrice: "64000", ticket: ticketOf("bitcoin"), amount: "0.5" },

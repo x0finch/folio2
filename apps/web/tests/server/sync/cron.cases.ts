@@ -1,8 +1,8 @@
-import { env } from "cloudflare:test";
 import { Effect, Option } from "effect";
 import { beforeEach, describe, expect, it } from "vitest";
 import { type Enqueued, JobQueue } from "@/lib/server/jobs/queue";
 import { fanOutAllUsers, openSyncRound } from "@/lib/server/sync/round";
+import { sql } from "../_kit/database";
 import { db } from "../_kit/db";
 import { blockOutbound, type Outbound } from "../_kit/outbound";
 import { call } from "../_kit/run";
@@ -209,8 +209,8 @@ describe("sync/cron(fan-out)", () => {
     expect(theirs?.finishedAt).toBeNull();
   });
 
-  // Blew up before enqueueing: when opening the later portfolio's round hits a D1 error, rounds already opened mustn't sit pending 120s and read as a
-  // reasonless "interrupted"; same wrap-up as an enqueue failure. A trigger that blocks only that portfolio simulates the D1 failure.
+  // Blew up before enqueueing: when opening the later portfolio's round hits a database error, rounds already opened mustn't sit pending 120s and read as a
+  // reasonless "interrupted"; same wrap-up as an enqueue failure. A trigger that blocks only that portfolio simulates the database failure.
   it("a later portfolio's round blows up on open -> earlier opened rounds close out with a message; this user counts as failed", async () => {
     await db(USER).portfolios.ensureDefault();
     const watch = await db(USER).portfolios.create({ name: "Watchlist" });
@@ -220,15 +220,18 @@ describe("sync/cron(fan-out)", () => {
     const order = (await db(USER).portfolios.list()).map((p) => p.id);
     const [first, last] = [order[0], order[order.length - 1]];
     if (!first || !last || first === last) throw new Error("need two portfolios");
-    await env.DB.prepare(
-      `CREATE TRIGGER fail_open_last BEFORE INSERT ON user_cache WHEN NEW.k LIKE '%${last}%'
-       BEGIN SELECT RAISE(ABORT, 'd1 down'); END`,
-    ).run();
+    await sql(
+      "CREATE FUNCTION fail_open_last() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'database down'; END $$ LANGUAGE plpgsql",
+    );
+    await sql(
+      `CREATE TRIGGER fail_open_last BEFORE INSERT ON user_cache FOR EACH ROW WHEN (NEW.k LIKE '%${last}%') EXECUTE FUNCTION fail_open_last()`,
+    );
     try {
       const result = await fanOut();
       expect(result).toMatchObject({ users: 1, failed: 1, jobs: 0 });
     } finally {
-      await env.DB.prepare("DROP TRIGGER fail_open_last").run();
+      await sql("DROP TRIGGER fail_open_last ON user_cache");
+      await sql("DROP FUNCTION fail_open_last()");
     }
 
     expect(sent).toEqual([]);

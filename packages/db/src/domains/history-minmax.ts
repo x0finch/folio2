@@ -1,11 +1,14 @@
 import { type SQL, sql } from "drizzle-orm";
-import type { Drizzle } from "../connect";
+import { type Drizzle, rowsOf } from "../connect";
 import { accountDailyTotals, accounts, snapshots } from "../schema";
 import { expandDayPoints, queryDailyCloses } from "./daily-totals";
 
-// Long-window (1y / all) chart data: capped in SQL, which D1 runs outside the Worker's CPU budget;
-// reconstruction and min-max downsampling happen in the browser. Buckets are relative to the
-// window, so "1 year" and "all 5 years" return the same number of rows.
+// Long-window (1y / all) chart data: capped in SQL so the row count sent to the browser doesn't
+// grow with history; reconstruction and min-max downsampling happen in the browser. Buckets are
+// relative to the window, so "1 year" and "all 5 years" return the same number of rows.
+//
+// These queries go through `execute`, which skips drizzle's column decoders: postgres.js hands a
+// `bigint` back as a string, hence the explicit `Number(...)`.
 
 /**
  * Per bucket keep the lowest / highest / last moment (plus the first overall) -> at most
@@ -28,7 +31,13 @@ export interface HistoryMinMaxAccountRow extends HistoryMinMaxRow {
   accountId: string;
 }
 
-type RawAccountPoint = { account_id: string; total_usd: number | null };
+// Latest snapshot of account `owner` strictly before `since`; `seq` makes the later write win a same-millisecond tie.
+const lastTotalBefore = (owner: SQL, since: number) => sql`(
+  SELECT s.total_usd FROM ${snapshots} s
+  WHERE s.account_id = ${owner} AND s.taken_at < ${since}
+  ORDER BY s.taken_at DESC, s.seq DESC
+  LIMIT 1
+)`;
 
 // Carry-in: each account's last snapshot before `since`, stamped at `since`. Without it an account
 // that stopped syncing has no rows in the window, so the curve sits too low and jumps at the live
@@ -48,18 +57,14 @@ export async function queryCarryInTotals(
           accountIds.map((id) => sql`${id}`),
           sql`, `,
         )})`;
-  const rows = await db.all<RawAccountPoint>(sql`
-    SELECT
-      a.id AS account_id,
-      (
-        SELECT s.total_usd FROM ${snapshots} s
-        WHERE s.account_id = a.id AND s.taken_at < ${since}
-        ORDER BY s.taken_at DESC, s.rowid DESC
-        LIMIT 1
-      ) AS total_usd
+  const rows = await rowsOf<{ account_id: string; total_usd: number | null }>(
+    db,
+    sql`
+    SELECT a.id AS account_id, ${lastTotalBefore(sql`a.id`, since)} AS total_usd
     FROM ${accounts} a
     WHERE a.user_id = ${userId} ${accountFilter}
-  `);
+  `,
+  );
   return rows.flatMap((r) =>
     r.total_usd == null ? [] : [{ accountId: r.account_id, takenAt: since, totalUsd: r.total_usd }],
   );
@@ -74,8 +79,8 @@ const windowSql = (since?: number) =>
 /**
  * Extremum-preserving, capped sampling shared by portfolio and per-token curves.
  *
- * `pointsCtes` must define a CTE `p(account_id, t, v, ord)`: step observations per account; `ord`
- * breaks same-time ties (carry-in 0, real row 1, so the real row wins).
+ * `pointsCtes` must define a CTE `p(account_id, t, v, ord)`: step observations per account, `t` a
+ * `bigint`; `ord` breaks same-time ties (carry-in 0, real row 1, so the real row wins).
  *
  * Candidates are picked on the portfolio timeline, not per account: account extremes don't coincide,
  * so combining per-account lows would invent values. For each candidate moment every account emits
@@ -89,7 +94,11 @@ export async function querySampledSteps(
   pointsCtes: SQL,
   buckets: number,
 ): Promise<HistoryMinMaxAccountRow[]> {
-  const rows = await db.values<[string, number, number]>(sql`
+  // All-bigint arithmetic, so `/` truncates and the quotient is the bucket index.
+  const bucket = sql`(tot.t - bounds.lo) * ${buckets}::bigint / bounds.span`;
+  const rows = await rowsOf<{ account_id: string; k: number | string; v: number }>(
+    db,
+    sql`
     WITH ${pointsCtes},
     ev AS (
       SELECT account_id, t, v,
@@ -106,12 +115,9 @@ export async function querySampledSteps(
         ROW_NUMBER() OVER w_last AS r_last
       FROM tot, bounds
       WINDOW
-        w_min AS (PARTITION BY CAST((tot.t - bounds.lo) * ${buckets} / bounds.span AS INTEGER)
-          ORDER BY tot.total, tot.t),
-        w_max AS (PARTITION BY CAST((tot.t - bounds.lo) * ${buckets} / bounds.span AS INTEGER)
-          ORDER BY tot.total DESC, tot.t),
-        w_last AS (PARTITION BY CAST((tot.t - bounds.lo) * ${buckets} / bounds.span AS INTEGER)
-          ORDER BY tot.t DESC)
+        w_min AS (PARTITION BY ${bucket} ORDER BY tot.total, tot.t),
+        w_max AS (PARTITION BY ${bucket} ORDER BY tot.total DESC, tot.t),
+        w_last AS (PARTITION BY ${bucket} ORDER BY tot.t DESC)
     ),
     marked AS (
       SELECT t,
@@ -123,8 +129,9 @@ export async function querySampledSteps(
     FROM ev JOIN marked ON marked.t = ev.t
     WHERE marked.k IS NOT NULL AND (ev.next_t IS NULL OR marked.k < ev.next_t)
     ORDER BY marked.k
-  `);
-  return rows.map(([accountId, takenAt, totalUsd]) => ({ accountId, takenAt, totalUsd }));
+  `,
+  );
+  return rows.map((r) => ({ accountId: r.account_id, takenAt: Number(r.k), totalUsd: r.v }));
 }
 
 /**
@@ -145,18 +152,13 @@ export async function querySampledTotalsInScope(
       ? sql``
       : sql`
       UNION ALL
-      SELECT c.account_id, ${since}, c.v, 0 FROM (
-        SELECT scope.id AS account_id, (
-          SELECT s.total_usd FROM ${snapshots} s
-          WHERE s.account_id = scope.id AND s.taken_at < ${since}
-          ORDER BY s.taken_at DESC, s.rowid DESC
-          LIMIT 1
-        ) AS v
+      SELECT c.account_id, ${since}::bigint, c.v, 0 FROM (
+        SELECT scope.id AS account_id, ${lastTotalBefore(sql`scope.id`, since)} AS v
         FROM scope
       ) c WHERE c.v IS NOT NULL`;
   const inScope =
     accountIds.length === 0
-      ? sql`0`
+      ? sql`false`
       : sql`a.id IN (${sql.join(
           accountIds.map((id) => sql`${id}`),
           sql`, `,
@@ -171,7 +173,7 @@ export async function querySampledTotalsInScope(
     p AS (
       SELECT t.account_id, t.close_at AS t, t.close_usd AS v, 1 AS ord
       FROM ${accountDailyTotals} t JOIN scope ON scope.id = t.account_id
-      WHERE 1 = 1${windowSql(since)}${carryIn}${extraStepsSql(extra)}
+      WHERE true${windowSql(since)}${carryIn}${extraStepsSql(extra)}
     )`,
     buckets,
   );
@@ -180,8 +182,9 @@ export async function querySampledTotalsInScope(
 /**
  * Steps from outside the tables (manual accounts, computed by the app) must join the same timeline,
  * or candidates miss their changes and the browser combines values from different moments.
- * One JSON bind parameter per account expanded with `json_each`: D1 allows only 100 bind parameters
- * per statement. Repeated values are dropped, since steps don't change anything there.
+ * One JSON bind parameter per account, expanded in SQL: a year of steps for a handful of accounts
+ * would otherwise spend thousands of the statement's bind parameters. Repeated values are dropped,
+ * since steps don't change anything there.
  */
 function extraStepsSql(extra: readonly HistoryMinMaxAccountRow[]): SQL {
   const byAccount = new Map<string, [number, number][]>();
@@ -194,11 +197,21 @@ function extraStepsSql(extra: readonly HistoryMinMaxAccountRow[]): SQL {
     [...byAccount].map(
       ([accountId, steps]) => sql`
       UNION ALL
-      SELECT ${accountId}, CAST(json_extract(j.value, '$[0]') AS INTEGER),
-        json_extract(j.value, '$[1]'), 1
-      FROM json_each(${JSON.stringify(steps)}) j`,
+      SELECT ${accountId}::text, (j.step ->> 0)::bigint, (j.step ->> 1)::double precision, 1
+      FROM jsonb_array_elements(${JSON.stringify(steps)}::jsonb) AS j(step)`,
     ),
   );
+}
+
+interface SampledDay {
+  open_at: number | string;
+  open_usd: number;
+  min_at: number | string;
+  min_usd: number;
+  max_at: number | string;
+  max_usd: number;
+  close_at: number | string;
+  close_usd: number;
 }
 
 /**
@@ -214,24 +227,23 @@ export async function querySampledPointsByAccount(
 ): Promise<HistoryMinMaxRow[]> {
   const inWindow = (col: string) =>
     since == null ? sql`` : sql`CASE WHEN ${sql.raw(col)} >= ${since} THEN 0 ELSE 1 END, `;
-  const rows = await db.values<
-    [number, number, number, number, number, number, number, number, number]
-  >(
+  const rows = await rowsOf<SampledDay>(
+    db,
     sql`
     WITH d AS (
       SELECT t.* FROM ${accountDailyTotals} t
       WHERE t.account_id = ${accountId}${windowSql(since)}
     ),
-    bounds AS (SELECT MIN(day) AS lo, MAX(day) - MIN(day) + ${DAY_MS} AS span FROM d),
+    bounds AS (SELECT MIN(day) AS lo, MAX(day) - MIN(day) + ${DAY_MS}::bigint AS span FROM d),
     b AS (
-      SELECT d.*, CAST((d.day - bounds.lo) * ${buckets} / bounds.span AS INTEGER) AS bucket
+      SELECT d.*, (d.day - bounds.lo) * ${buckets}::bigint / bounds.span AS bucket
       FROM d, bounds
     )
     SELECT DISTINCT
-      FIRST_VALUE(open_at) OVER w_open, FIRST_VALUE(open_usd) OVER w_open,
-      FIRST_VALUE(min_at) OVER w_min, FIRST_VALUE(min_usd) OVER w_min,
-      FIRST_VALUE(max_at) OVER w_max, FIRST_VALUE(max_usd) OVER w_max,
-      FIRST_VALUE(close_at) OVER w_close, FIRST_VALUE(close_usd) OVER w_close,
+      FIRST_VALUE(open_at) OVER w_open AS open_at, FIRST_VALUE(open_usd) OVER w_open AS open_usd,
+      FIRST_VALUE(min_at) OVER w_min AS min_at, FIRST_VALUE(min_usd) OVER w_min AS min_usd,
+      FIRST_VALUE(max_at) OVER w_max AS max_at, FIRST_VALUE(max_usd) OVER w_max AS max_usd,
+      FIRST_VALUE(close_at) OVER w_close AS close_at, FIRST_VALUE(close_usd) OVER w_close AS close_usd,
       bucket
     FROM b
     WINDOW
@@ -243,15 +255,15 @@ export async function querySampledPointsByAccount(
   `,
   );
   return expandDayPoints(
-    rows.map(([openAt, openUsd, minAt, minUsd, maxAt, maxUsd, closeAt, closeUsd]) => ({
-      openAt,
-      openUsd,
-      minAt,
-      minUsd,
-      maxAt,
-      maxUsd,
-      closeAt,
-      closeUsd,
+    rows.map((r) => ({
+      openAt: Number(r.open_at),
+      openUsd: r.open_usd,
+      minAt: Number(r.min_at),
+      minUsd: r.min_usd,
+      maxAt: Number(r.max_at),
+      maxUsd: r.max_usd,
+      closeAt: Number(r.close_at),
+      closeUsd: r.close_usd,
     })),
     since,
   );

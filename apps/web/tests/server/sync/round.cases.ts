@@ -14,7 +14,7 @@ import { captureQueue, consumeJob } from "../_kit/queue";
 import { call } from "../_kit/run";
 import { freshUser } from "../_kit/user";
 
-// Opening / reading a round, against real D1: correctness hinges on which accounts enter the round and on both sides computing the
+// Opening / reading a round, against a real database: correctness hinges on which accounts enter the round and on both sides computing the
 // same key, which need real account rows and portfolio membership.
 
 describe("sync/round", () => {

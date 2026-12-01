@@ -9,7 +9,7 @@ import { assertAccountOwned, assertPortfolioOwned } from "./ownership";
 
 // Portfolio: a named set of accounts; every account belongs to exactly one.
 
-// `<user name>'s`, falling back to `My Portfolio`. Must match the seed SQL in migration 0003.
+// `<user name>'s`, falling back to `My Portfolio`.
 const PORTFOLIO_NAME_SUFFIX = "'s";
 const PORTFOLIO_FALLBACK_NAME = "My Portfolio";
 function defaultPortfolioName(userName: string | null | undefined): string {
@@ -32,7 +32,7 @@ async function nameTaken(
       and(
         eq(portfolios.userId, userId),
         // Must match the index expression exactly, or a name passing here collides on insert.
-        sql`lower(trim(${portfolios.name})) = lower(trim(${name}))`,
+        sql`lower(btrim(${portfolios.name}) collate "C") = lower(btrim(${name}) collate "C")`,
       ),
     );
   return rows.some((r) => r.id !== exceptId);
@@ -169,11 +169,11 @@ export const makePortfolioStore = (client: DbClient["Service"], userId: string) 
             .where(eq(portfolioAccounts.accountId, accountId)),
         );
         if (current[0]?.portfolioId === portfolioId) return;
-        yield* client.batch((db) => [
-          db.delete(portfolioAccounts).where(eq(portfolioAccounts.accountId, accountId)),
-          db.insert(portfolioAccounts).values({ portfolioId, accountId }),
-          db.delete(accountTags).where(eq(accountTags.accountId, accountId)),
-        ]);
+        yield* client.transaction(async (tx) => {
+          await tx.delete(portfolioAccounts).where(eq(portfolioAccounts.accountId, accountId));
+          await tx.insert(portfolioAccounts).values({ portfolioId, accountId });
+          await tx.delete(accountTags).where(eq(accountTags.accountId, accountId));
+        });
       }),
 
     // Renaming to its own current name (case/space changes) doesn't count as taken.
@@ -191,20 +191,21 @@ export const makePortfolioStore = (client: DbClient["Service"], userId: string) 
         );
       }),
 
-    // Clear then set in one batch, so the partial unique index never sees two defaults.
+    // Clear then set in one transaction: the partial unique index is checked per statement, so the
+    // order matters, and a failure in between must not leave the user without a default.
     setDefault: (portfolioId: string): Effect.Effect<void, NotFound> =>
       Effect.gen(function* () {
         yield* assertPortfolioOwned(client, userId, portfolioId);
-        yield* client.batch((db) => [
-          db
+        yield* client.transaction(async (tx) => {
+          await tx
             .update(portfolios)
             .set({ isDefault: false })
-            .where(and(eq(portfolios.userId, userId), eq(portfolios.isDefault, true))),
-          db
+            .where(and(eq(portfolios.userId, userId), eq(portfolios.isDefault, true)));
+          await tx
             .update(portfolios)
             .set({ isDefault: true })
-            .where(and(eq(portfolios.id, portfolioId), eq(portfolios.userId, userId))),
-        ]);
+            .where(and(eq(portfolios.id, portfolioId), eq(portfolios.userId, userId)));
+        });
       }),
 
     // Members move back to the default portfolio. Both rejections are typed failures: a stale page
@@ -228,15 +229,15 @@ export const makePortfolioStore = (client: DbClient["Service"], userId: string) 
           );
         }
         const def = yield* ensureDefault(client, userId);
-        yield* client.batch((db) => [
-          db
+        yield* client.transaction(async (tx) => {
+          await tx
             .update(portfolioAccounts)
             .set({ portfolioId: def.id })
-            .where(eq(portfolioAccounts.portfolioId, portfolioId)),
-          db
+            .where(eq(portfolioAccounts.portfolioId, portfolioId));
+          await tx
             .delete(portfolios)
-            .where(and(eq(portfolios.id, portfolioId), eq(portfolios.userId, userId))),
-        ]);
+            .where(and(eq(portfolios.id, portfolioId), eq(portfolios.userId, userId)));
+        });
       }),
   };
 };

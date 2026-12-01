@@ -1,12 +1,6 @@
-// Type declarations for the two vendor/ files. Kept in src and referenced by sign.ts's triple-slash directive on purpose: internal packages are not
-// built and consumers compile this package's source directly, so their tsc program needs these ambient declarations,
-// which only apply when the file is in the program. Without it, their typecheck reports Cannot find module the vendored rabby_sign.wasm.
-
-// The Workers runtime (via wrangler / @cloudflare/vite-plugin) resolves `.wasm` to a WebAssembly.Module compiled at build time, not a URL or bytes; see vendor/rabby/regenerate.mjs.
-declare module "*.wasm" {
-  const wasmModule: WebAssembly.Module;
-  export default wasmModule;
-}
+// Type declaration for the vendored bundle. Kept in src and referenced by sign.ts's triple-slash directive on purpose: internal packages are not
+// built and consumers compile this package's source directly, so their tsc program needs this ambient declaration,
+// which only applies when the file is in the program.
 
 // The patched upstream signing package (an obfuscated artifact with no usable types). Declares only the two functions we call: the fewer, the sooner an upstream shape change shows at compile time.
 declare module "*/sign-patched.cjs" {
