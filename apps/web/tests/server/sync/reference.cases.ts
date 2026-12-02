@@ -185,7 +185,7 @@ describe("jobs/reference", () => {
   });
 
   describe("the daily schedule's enqueue", () => {
-    it("one ref-index for the deployment, one prune-notes + one catalogue per user, not delayed; no upstream calls", async () => {
+    it("one ref-index for the deployment, one prune-notes + one catalogue per user; no upstream calls", async () => {
       const outbound = blockOutbound();
       const { sent, provide } = captureQueue();
       const result = await Effect.runPromise(provide(fanOutDaily(["u1", "u2"])));

@@ -233,17 +233,15 @@ describe("jobs/daily-prices", () => {
 
   it("after adding an activity -> enqueues one targeted `daily-prices` carrying this account's coin ids", async () => {
     const { account, queue } = await manualAccount(3);
-    const daily = queue.sent.filter((m) => m.job.kind === dailyPricesJob.kind);
+    const daily = bodiesOf(dailyPricesJob, queue.sent);
     expect(daily).toHaveLength(1);
-    const [msg] = daily;
-    const [body] = bodiesOf(dailyPricesJob, queue.sent);
-    if (!msg || !body) throw new Error("no daily-prices job");
+    const [body] = daily;
+    if (!body) throw new Error("no daily-prices job");
     const activities = await db(USER).manual.listActivityByAccount(account.id);
     const ids = [...new Set(activities.map((a) => a.tokenId))].sort();
     expect([...(body.tokenIds ?? [])].sort()).toEqual(ids);
     expect(ids).toHaveLength(4);
     expect(body.userId).toBe(USER);
-    expect(msg.delayMs).toBeUndefined();
   });
 
   it("after editing an activity / creating a manual account also enqueues; an oversell rejection doesn't", async () => {

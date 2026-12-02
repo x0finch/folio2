@@ -3,13 +3,13 @@ import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 import { runForUser } from "@/lib/server/runtime";
 import { requireUserId } from "@/lib/server/session/route-auth";
-import { startSyncRound } from "@/lib/server/sync/round";
+import { startSyncRound } from "@/lib/server/sync/round-start";
 import { syncRoundView } from "@/lib/server/sync/status";
 
 const log = getLogger(["folio", "web", "sync"]);
 
-// Opens the round and enqueues one job per account, then returns; progress is polled. No upstream
-// calls here: the worker makes them, one account at a time, with its own retries.
+// Opens the round together with the job that runs it, then returns; progress is polled. No upstream
+// calls here: the worker makes them, a few accounts at a time, with their own retries.
 // Opening is idempotent, so a repeated POST returns the running round instead of a second one.
 //
 // Malformed bodies fall back to defaults rather than 400: it's a button/page-entry action.

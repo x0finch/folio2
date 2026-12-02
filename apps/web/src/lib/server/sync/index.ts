@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { runEffect } from "@/lib/server/runtime";
 import { requireAuth } from "@/lib/server/session/require-auth";
-import { GetSyncRoundInput, handleGetSyncRound } from "./round";
+import { GetSyncRoundInput, handleGetSyncRound } from "./get-round";
 import { handleSyncAccount, SyncAccountInput } from "./run";
 
 // Doesn't sync inline: queues the account into a round and returns; the client polls the round.

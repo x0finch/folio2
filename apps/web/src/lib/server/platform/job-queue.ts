@@ -22,16 +22,14 @@ const onLedger = <A>(
     ),
   );
 
+const wake = Effect.sync(() => wakeWorker());
+
 // Failures are defects: a scheduled run that couldn't enqueue should fail loudly. One statement per batch.
 export const runnerQueue: JobQueue["Service"] = {
   send: (batch) =>
     onLedger((jobs) => {
       const now = Date.now();
-      return jobs.add(
-        batch.map((j) => ({
-          body: JSON.stringify(j.job),
-          runAt: now + (j.delayMs ?? 0),
-        })),
-      );
-    }).pipe(Effect.tap(() => Effect.sync(() => wakeWorker()))),
+      return jobs.add(batch.map((j) => ({ body: JSON.stringify(j.job), runAt: now })));
+    }).pipe(Effect.tap(() => wake)),
+  wake,
 };

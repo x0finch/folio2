@@ -13,16 +13,16 @@ interface JobBody {
 
 export interface Enqueued {
   readonly job: JobBody;
-  /** Earliest start, counted from the enqueue; see `AFTER_SYNC_DELAY_MS`. */
-  readonly delayMs?: number;
 }
 
 /** One job for `enqueue`, its payload checked against the definition. */
 export const jobOf = <K extends string, P extends object>(
   definition: JobDefinition<K, P>,
   payload: NoInfer<P>,
-  options: { readonly delayMs?: number } = {},
-): Enqueued => ({ job: { kind: definition.kind, ...payload }, ...options });
+): Enqueued => ({ job: { kind: definition.kind, ...payload } });
+
+/** The text a job is stored as, for database ops that insert jobs inside their own transaction. */
+export const bodyOf = (enqueued: Enqueued): string => JSON.stringify(enqueued.job);
 
 /**
  * Optional service: production falls back to the platform's ledger; tests provide a fake that
@@ -32,6 +32,8 @@ export class JobQueue extends Context.Service<
   JobQueue,
   {
     readonly send: (batch: readonly Enqueued[]) => Effect.Effect<void>;
+    /** Jobs were committed some other way (inside a database op's transaction): look now. */
+    readonly wake: Effect.Effect<void>;
   }
 >()("web/JobQueue") {}
 
@@ -43,3 +45,6 @@ const port = Effect.map(
 /** Empty batches don't touch the ledger. */
 export const enqueue = (batch: readonly Enqueued[]): Effect.Effect<void> =>
   batch.length === 0 ? Effect.void : Effect.flatMap(port, (queue) => queue.send(batch));
+
+/** Call after the commit: the worker would otherwise find those jobs only at its next poll. */
+export const wakeWorker: Effect.Effect<void> = Effect.flatMap(port, (queue) => queue.wake);

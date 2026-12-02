@@ -1,14 +1,15 @@
 import { and, eq, type SQL, sql } from "drizzle-orm";
 import { Clock, Effect, Option } from "effect";
 import type { DbClient } from "../client";
-import { userCache } from "../schema";
+import type { Drizzle } from "../connect";
+import { jobs, userCache } from "../schema";
 
 // Sync round state, kept server-side so cron rounds are visible and survive reloads. One
 // `user_cache` key per portfolio holding the latest round.
 // The heartbeat is the `expires_at` column: unfinished and expired = interrupted (the app decides).
-// Every write is a single statement conditioned on the round id, so a stale worker's writes to a
-// newer round simply match nothing, and no write holds a transaction open between a read and its
-// update.
+// Every edit is a single statement conditioned on the round id, so a stale job's writes to a newer
+// round simply match nothing. Ops that start or end work also insert the jobs that follow from it
+// in the same transaction, so a round is never open without the job that runs it.
 
 export type SyncRoundTrigger = "manual" | "cron";
 
@@ -49,12 +50,29 @@ export type OpenSyncRoundResult =
   | { opened: true; round: SyncRoundRecord }
   | { opened: false; round: SyncRoundRecord | null };
 
+/** `skipped` enters a round already settled: an auto round not refetching a fresh account. */
+export interface SyncRoundEntry {
+  id: string;
+  label: string;
+  status?: "skipped";
+}
+
 export interface OpenSyncRoundInput {
   portfolioId: string;
   roundId: string;
   trigger: SyncRoundTrigger;
-  accounts: readonly { id: string; label: string }[];
+  accounts: readonly SyncRoundEntry[];
   /** Heartbeat length, chosen by the app: how long without a heartbeat counts as dead is sync policy. */
+  ttlMs: number;
+  /** A round with nothing pending opens already finished, kept this long. */
+  retentionMs: number;
+  /** Job bodies inserted, due now, in the same transaction, and only if this call opened the round. */
+  jobs: readonly string[];
+}
+
+export interface ResumeSyncRoundInput {
+  portfolioId: string;
+  roundId: string;
   ttlMs: number;
 }
 
@@ -70,22 +88,24 @@ export interface SettleSyncRoundInput {
 export interface EnlistSyncRoundInput {
   portfolioId: string;
   roundId: string;
-  account: { id: string; label: string };
+  accounts: readonly SyncRoundEntry[];
   ttlMs: number;
-}
-
-export interface TouchSyncRoundInput {
-  portfolioId: string;
-  roundId: string;
-  ttlMs: number;
+  /** Inserted in the same transaction, only if the accounts were enlisted. */
+  jobs: readonly string[];
 }
 
 export interface FinishSyncRoundInput {
   portfolioId: string;
   roundId: string;
-  error?: string;
   /** Longer retention after finishing; the next round overwrites the key anyway. */
   retentionMs: number;
+  /** Inserted in the same transaction, only if this call finished the round. */
+  jobs: readonly string[];
+}
+
+export interface AbandonSyncRoundInput extends FinishSyncRoundInput {
+  /** Recorded on every account still pending. */
+  error: string;
 }
 
 const keyOf = (portfolioId: string) => `sync-round:${portfolioId}`;
@@ -116,6 +136,26 @@ const jsonSet = (object: SQL, key: SQL, value: SQL): SQL => sql`(
   ) e
 )`;
 
+/** `jsonSet` for every key of `patch`: existing keys replaced in place, new ones appended in patch order. */
+const jsonMerge = (object: SQL, patch: SQL): SQL => sql`(
+  select coalesce(json_object_agg(e.key, e.value order by e.grp, e.ord), '{}'::json)
+  from (
+    select o.key, coalesce(p.value, o.value) as value, 0 as grp, o.ord
+    from json_each(${object}) with ordinality as o(key, value, ord)
+    left join json_each(${patch}) as p(key, value) on p.key = o.key
+    union all
+    select n.key, n.value, 1, n.ord
+    from json_each(${patch}) with ordinality as n(key, value, ord)
+    where (${object}) -> n.key is null
+  ) e
+)`;
+
+const entriesOf = (accounts: readonly SyncRoundEntry[]): Record<string, SyncRoundAccount> => {
+  const out: Record<string, SyncRoundAccount> = {};
+  for (const a of accounts) out[a.id] = { label: a.label, status: a.status ?? "pending" };
+  return out;
+};
+
 const decode = (row: { v: string; expiresAt: number }): SyncRoundRecord | undefined => {
   try {
     const parsed = JSON.parse(row.v) as StoredRound;
@@ -126,6 +166,13 @@ const decode = (row: { v: string; expiresAt: number }): SyncRoundRecord | undefi
   }
 };
 
+const returned = { v: userCache.v, expiresAt: userCache.expiresAt };
+
+const insertJobs = async (tx: Drizzle, bodies: readonly string[], now: number): Promise<void> => {
+  if (bodies.length === 0) return;
+  await tx.insert(jobs).values(bodies.map((body) => ({ body, runAt: now })));
+};
+
 export const makeSyncRoundStore = (client: DbClient["Service"], userId: string) => {
   const mine = (portfolioId: string) =>
     and(eq(userCache.userId, userId), eq(userCache.k, keyOf(portfolioId)));
@@ -134,23 +181,35 @@ export const makeSyncRoundStore = (client: DbClient["Service"], userId: string) 
   const sameRound = (roundId: string) => sql`${doc} ->> 'roundId' = ${roundId}`;
   // `->>` turns a JSON null into SQL NULL, so this is "absent or null".
   const unfinished = sql`${doc} ->> 'finishedAt' is null`;
+  const nonePending = (accounts: SQL) =>
+    sql`not exists (select 1 from json_each(${accounts}) as a(id, state) where a.state ->> 'status' = 'pending')`;
 
-  const finished = (now: number, error: string | undefined): SQL => {
-    const stamped = jsonSet(doc, sql`'finishedAt'`, sql`to_json(${now}::bigint)`);
-    return error === undefined ? stamped : jsonSet(stamped, sql`'error'`, jsonText(error));
-  };
+  const finished = (object: SQL, now: number): SQL =>
+    jsonSet(object, sql`'finishedAt'`, sql`to_json(${now}::bigint)`);
 
   const read = (portfolioId: string): Effect.Effect<Option.Option<SyncRoundRecord>> =>
     Effect.gen(function* () {
       const rows = yield* client.query((db) =>
-        db
-          .select({ v: userCache.v, expiresAt: userCache.expiresAt })
-          .from(userCache)
-          .where(mine(portfolioId)),
+        db.select(returned).from(userCache).where(mine(portfolioId)),
       );
       const row = rows[0];
       return Option.fromNullishOr(row ? decode(row) : undefined);
     });
+
+  /** One conditional UPDATE, plus `bodies` inserted in the same transaction when it matched. */
+  const updateThenEnqueue = (
+    now: number,
+    bodies: readonly string[],
+    update: (tx: Drizzle) => PromiseLike<{ v: string; expiresAt: number }[]>,
+  ): Effect.Effect<Option.Option<SyncRoundRecord>> =>
+    Effect.map(
+      client.transaction(async (tx) => {
+        const rows = await update(tx);
+        if (rows[0]) await insertJobs(tx, bodies, now);
+        return rows;
+      }),
+      (rows) => Option.fromNullishOr(rows[0] ? decode(rows[0]) : undefined),
+    );
 
   return {
     /**
@@ -160,21 +219,21 @@ export const makeSyncRoundStore = (client: DbClient["Service"], userId: string) 
     open: (input: OpenSyncRoundInput): Effect.Effect<OpenSyncRoundResult> =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
-        const accounts: Record<string, SyncRoundAccount> = {};
-        for (const a of input.accounts) accounts[a.id] = { label: a.label, status: "pending" };
+        const accounts = entriesOf(input.accounts);
+        const settled = Object.values(accounts).every((a) => a.status !== "pending");
         const fresh: StoredRound = {
           roundId: input.roundId,
           portfolioId: input.portfolioId,
           trigger: input.trigger,
           startedAt: now,
-          finishedAt: null,
+          finishedAt: settled ? now : null,
           accounts,
         };
         const v = JSON.stringify(fresh);
-        const expiresAt = now + input.ttlMs;
+        const expiresAt = now + (settled ? input.retentionMs : input.ttlMs);
 
-        const won = yield* client.query((db) =>
-          db
+        const won = yield* updateThenEnqueue(now, input.jobs, (tx) =>
+          tx
             .insert(userCache)
             .values({ userId, k: keyOf(input.portfolioId), v, expiresAt })
             .onConflictDoUpdate({
@@ -185,10 +244,9 @@ export const makeSyncRoundStore = (client: DbClient["Service"], userId: string) 
               // `<=` because `expiresAt` means "alive until this instant", same as the cache.
               setWhere: sql`${doc} ->> 'finishedAt' is not null or ${userCache.expiresAt} <= ${now} or ${doc} ->> 'roundId' is null`,
             })
-            .returning({ v: userCache.v, expiresAt: userCache.expiresAt }),
+            .returning(returned),
         );
-        const mineNow = won[0] ? decode(won[0]) : undefined;
-        if (mineNow) return { round: mineNow, opened: true } as const;
+        if (Option.isSome(won)) return { round: won.value, opened: true } as const;
 
         const existing = yield* read(input.portfolioId);
         return Option.match(existing, {
@@ -203,10 +261,26 @@ export const makeSyncRoundStore = (client: DbClient["Service"], userId: string) 
     get: read,
 
     /**
+     * The round a job is about to work on, its heartbeat renewed; none once it is finished or replaced.
+     * An expired round resumes too: its job was only late, and the round reads running again.
+     */
+    resume: (input: ResumeSyncRoundInput): Effect.Effect<Option.Option<SyncRoundRecord>> =>
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis;
+        const rows = yield* client.query((db) =>
+          db
+            .update(userCache)
+            .set({ expiresAt: now + input.ttlMs })
+            .where(and(mine(input.portfolioId), sameRound(input.roundId), unfinished))
+            .returning(returned),
+        );
+        return Option.fromNullishOr(rows[0] ? decode(rows[0]) : undefined);
+      }),
+
+    /**
      * Records an account's outcome and extends the heartbeat. Only `pending -> final`: unknown
-     * account ids don't grow the denominator, and of two concurrent messages for one account
-     * (at-least-once redelivery) the first wins. Finished rounds are untouched, so a late settle
-     * can't shrink the retention back to the heartbeat TTL.
+     * account ids don't grow the denominator, and of two runs settling one account the first wins.
+     * Finished rounds are untouched, so a late settle can't shrink the retention back to the TTL.
      */
     settle: (input: SettleSyncRoundInput): Effect.Effect<void> =>
       Effect.gen(function* () {
@@ -235,22 +309,17 @@ export const makeSyncRoundStore = (client: DbClient["Service"], userId: string) 
       }),
 
     /**
-     * Adds an account to a live round as `pending` and extends the heartbeat. Used when a single-
-     * account sync hits a running round that lacks the account or already settled it, so its result
-     * lands in the same round. A non-live round -> none, and the caller opens a new one.
-     * Re-enlisting a pending account at worst enqueues a message the consumer skips.
+     * Adds accounts to a live round (pending unless given a status) and extends the heartbeat. An
+     * account already in it is reset, so a single-account sync of a settled account runs it again.
+     * A non-live round -> none, nothing written, and the caller opens a new one.
      */
     enlist: (input: EnlistSyncRoundInput): Effect.Effect<Option.Option<SyncRoundRecord>> =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
-        const pending = sql`json_build_object('label', ${input.account.label}::text, 'status', 'pending')`;
-        const accounts = jsonSet(
-          sql`${doc} -> 'accounts'`,
-          sql`${input.account.id}::text`,
-          pending,
-        );
-        const rows = yield* client.query((db) =>
-          db
+        const patch = JSON.stringify(entriesOf(input.accounts));
+        const accounts = jsonMerge(sql`${doc} -> 'accounts'`, sql`${patch}::json`);
+        return yield* updateThenEnqueue(now, input.jobs, (tx) =>
+          tx
             .update(userCache)
             .set({
               v: sql`${jsonSet(doc, sql`'accounts'`, accounts)}::text`,
@@ -264,67 +333,54 @@ export const makeSyncRoundStore = (client: DbClient["Service"], userId: string) 
                 sql`${userCache.expiresAt} > ${now}`,
               ),
             )
-            .returning({ v: userCache.v, expiresAt: userCache.expiresAt }),
-        );
-        return Option.fromNullishOr(rows[0] ? decode(rows[0]) : undefined);
-      }),
-
-    /**
-     * Heartbeat only: rounds queued behind the concurrency gate get no settles, so they need a
-     * keepalive. Finished rounds aren't extended, so a late touch can't undo the retention.
-     */
-    touch: (input: TouchSyncRoundInput): Effect.Effect<void> =>
-      Effect.gen(function* () {
-        const now = yield* Clock.currentTimeMillis;
-        yield* client.query((db) =>
-          db
-            .update(userCache)
-            .set({ expiresAt: now + input.ttlMs })
-            .where(and(mine(input.portfolioId), sameRound(input.roundId), unfinished)),
-        );
-      }),
-
-    finish: (input: FinishSyncRoundInput): Effect.Effect<void> =>
-      Effect.gen(function* () {
-        const now = yield* Clock.currentTimeMillis;
-        yield* client.query((db) =>
-          db
-            .update(userCache)
-            .set({
-              v: sql`${finished(now, input.error)}::text`,
-              expiresAt: now + input.retentionMs,
-            })
-            .where(and(mine(input.portfolioId), sameRound(input.roundId))),
+            .returning(returned),
         );
       }),
 
     /**
-     * Last one to settle finishes the round (one queue message per account, no single task runs it
-     * end to end). One conditional UPDATE: of two concurrent callers only one wins, and the last
-     * settler always sees zero pending. Read-then-write would lose both guarantees.
-     * Returns the finished round to the winner, none otherwise.
+     * Finishes the round once nothing is pending. One conditional UPDATE: of two concurrent callers
+     * only one wins, and read-then-write would lose that. Returns the finished round to the winner.
      */
     finishIfSettled: (input: FinishSyncRoundInput): Effect.Effect<Option.Option<SyncRoundRecord>> =>
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
-        const rows = yield* client.query((db) =>
-          db
+        return yield* updateThenEnqueue(now, input.jobs, (tx) =>
+          tx
             .update(userCache)
-            .set({
-              v: sql`${finished(now, input.error)}::text`,
-              expiresAt: now + input.retentionMs,
-            })
+            .set({ v: sql`${finished(doc, now)}::text`, expiresAt: now + input.retentionMs })
             .where(
               and(
                 mine(input.portfolioId),
                 sameRound(input.roundId),
                 unfinished,
-                sql`not exists (select 1 from json_each(${doc} -> 'accounts') as a(id, state) where a.state ->> 'status' = 'pending')`,
+                nonePending(sql`${doc} -> 'accounts'`),
               ),
             )
-            .returning({ v: userCache.v, expiresAt: userCache.expiresAt }),
+            .returning(returned),
         );
-        return Option.fromNullishOr(rows[0] ? decode(rows[0]) : undefined);
+      }),
+
+    /** Records every pending account as failed with `error` and finishes the round, in one statement. */
+    abandon: (input: AbandonSyncRoundInput): Effect.Effect<Option.Option<SyncRoundRecord>> =>
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis;
+        const failed = jsonSet(
+          jsonSet(sql`a.value`, sql`'status'`, sql`'"failed"'::json`),
+          sql`'error'`,
+          jsonText(input.error),
+        );
+        const accounts = sql`(
+          select coalesce(json_object_agg(a.key, case when a.value ->> 'status' = 'pending' then ${failed} else a.value end order by a.ord), '{}'::json)
+          from json_each(${doc} -> 'accounts') with ordinality as a(key, value, ord)
+        )`;
+        const next = finished(jsonSet(doc, sql`'accounts'`, accounts), now);
+        return yield* updateThenEnqueue(now, input.jobs, (tx) =>
+          tx
+            .update(userCache)
+            .set({ v: sql`${next}::text`, expiresAt: now + input.retentionMs })
+            .where(and(mine(input.portfolioId), sameRound(input.roundId), unfinished))
+            .returning(returned),
+        );
       }),
   };
 };

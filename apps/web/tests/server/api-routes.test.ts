@@ -296,7 +296,7 @@ describe("POST /api/sync", () => {
       creds: JSON.stringify({ address: "0xabc" }),
     });
 
-  it("opens a round: returns the round's current state (uncacheable), one sync job per own account", async () => {
+  it("opens a round: returns the round's current state (uncacheable), one sync-round job for it", async () => {
     const wallet = await seedWallet(alice);
     await seedWallet(bob);
 
@@ -308,15 +308,22 @@ describe("POST /api/sync", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toBe("no-store");
     const view = (await res.json()) as {
+      roundId: string;
       state: string;
       total: number;
       statuses: Record<string, string>;
     };
     expect(view.state).toBe("running");
     expect(view.statuses).toEqual({ [wallet.id]: "pending" });
-    const syncJobs = (await queuedJobs()).filter((job) => job.kind === "sync-account");
-    expect(syncJobs).toHaveLength(1);
-    expect(syncJobs[0]).toMatchObject({ userId: alice.userId, accountId: wallet.id });
+    const syncJobs = (await queuedJobs()).filter((job) => job.kind === "sync-round");
+    expect(syncJobs).toEqual([
+      {
+        kind: "sync-round",
+        userId: alice.userId,
+        portfolioId: expect.any(String),
+        roundId: view.roundId,
+      },
+    ]);
   });
 
   it("clicking again while the round is still running -> returns that round as is, no second batch of jobs", async () => {

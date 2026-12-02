@@ -1,8 +1,8 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { Option } from "effect";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { SyncRoundRecord } from "../src/domains/sync-rounds";
-import { userCache } from "../src/schema";
+import { jobs, userCache } from "../src/schema";
 import { user } from "../src/schema/auth";
 import { db, forDomain, NOW } from "./harness";
 
@@ -37,6 +37,7 @@ async function resetUser(userId: string): Promise<void> {
 }
 
 beforeEach(async () => {
+  await db.delete(jobs);
   await resetUser(USER_A);
   await resetUser(USER_B);
 });
@@ -51,7 +52,7 @@ const open = async (
   userId: string,
   roundId: string,
   nowMs = NOW,
-  over: { portfolioId?: string; trigger?: "manual" | "cron" } = {},
+  over: { portfolioId?: string; trigger?: "manual" | "cron"; jobs?: string[] } = {},
 ) => {
   const out = await rounds(userId, nowMs).open({
     portfolioId: over.portfolioId ?? PF,
@@ -59,10 +60,25 @@ const open = async (
     trigger: over.trigger ?? "manual",
     accounts: ACCOUNTS,
     ttlMs: TTL,
+    retentionMs: RETENTION,
+    jobs: over.jobs ?? [],
   });
   if (out.round == null) throw new Error("open returned no round — the row vanished mid-test?");
   return { opened: out.opened, round: out.round };
 };
+
+/** Ends a round regardless of what is pending (the give-up path), so cases can stage a finished round. */
+const finish = (userId: string, at: number, roundId = "r1") =>
+  rounds(userId, at).abandon({
+    portfolioId: PF,
+    roundId,
+    error: "given up",
+    retentionMs: RETENTION,
+    jobs: [],
+  });
+
+const queued = async () =>
+  await db.select({ body: jobs.body, runAt: jobs.runAt }).from(jobs).orderBy(jobs.id);
 
 const read = async (userId: string, nowMs = NOW, portfolioId = PF): Promise<SyncRoundRecord> => {
   const got = await rounds(userId, nowMs).get(portfolioId);
@@ -105,11 +121,7 @@ describe("open round", () => {
 
   it("a finished previous round is replaced by a new one", async () => {
     await open(USER_A, "r1");
-    await rounds(USER_A, NOW + 1).finish({
-      portfolioId: PF,
-      roundId: "r1",
-      retentionMs: RETENTION,
-    });
+    await finish(USER_A, NOW + 1);
 
     const { round, opened } = await open(USER_A, "r2", NOW + 2);
     expect(opened).toBe(true);
@@ -146,6 +158,70 @@ describe("open round", () => {
     await open(USER_B, "r2");
     expect((await read(USER_A)).roundId).toBe("r1");
     expect((await read(USER_B)).roundId).toBe("r2");
+  });
+});
+
+describe("open round with its jobs (one transaction)", () => {
+  it("opening inserts its jobs, due now", async () => {
+    await open(USER_A, "r1", NOW, { jobs: ["run r1"] });
+    expect(await queued()).toEqual([{ body: "run r1", runAt: NOW }]);
+  });
+
+  it("losing to a live round inserts nothing", async () => {
+    await open(USER_A, "r1", NOW, { jobs: ["run r1"] });
+    const { opened } = await open(USER_A, "r2", NOW + 1, { jobs: ["run r2"] });
+    expect(opened).toBe(false);
+    expect((await queued()).map((j) => j.body)).toEqual(["run r1"]);
+  });
+
+  // The outbox guarantee: a round never exists without the job that runs it.
+  it("a failing job insert rolls the round back", async () => {
+    await db.execute(
+      sql.raw(
+        "CREATE FUNCTION refuse_job() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'jobs down'; END $$ LANGUAGE plpgsql",
+      ),
+    );
+    await db.execute(
+      sql.raw(
+        "CREATE TRIGGER refuse_job BEFORE INSERT ON jobs FOR EACH ROW EXECUTE FUNCTION refuse_job()",
+      ),
+    );
+    try {
+      await expect(open(USER_A, "r1", NOW, { jobs: ["run r1"] })).rejects.toThrow();
+    } finally {
+      await db.execute(sql.raw("DROP TRIGGER refuse_job ON jobs"));
+      await db.execute(sql.raw("DROP FUNCTION refuse_job()"));
+    }
+    expect(Option.isNone(await rounds(USER_A).get(PF))).toBe(true);
+  });
+
+  it("nothing pending (every account skipped) -> opens already finished, kept for the retention", async () => {
+    const out = await rounds(USER_A, NOW).open({
+      portfolioId: PF,
+      roundId: "r1",
+      trigger: "manual",
+      accounts: [{ id: "acc-1", label: "Fresh", status: "skipped" }],
+      ttlMs: TTL,
+      retentionMs: RETENTION,
+      jobs: [],
+    });
+    expect(out.opened).toBe(true);
+    expect(out.round?.finishedAt).toBe(NOW);
+    expect(out.round?.expiresAt).toBe(NOW + RETENTION);
+    expect(out.round?.accounts).toEqual({ "acc-1": { label: "Fresh", status: "skipped" } });
+  });
+
+  it("an empty roster also opens finished", async () => {
+    const out = await rounds(USER_A, NOW).open({
+      portfolioId: PF,
+      roundId: "r1",
+      trigger: "cron",
+      accounts: [],
+      ttlMs: TTL,
+      retentionMs: RETENTION,
+      jobs: [],
+    });
+    expect(out.round?.finishedAt).toBe(NOW);
   });
 });
 
@@ -257,11 +333,7 @@ describe("per-account result", () => {
   // Finishing writes the final report with a 7-day retention; a late settle that still matched would alter it and reset retention to 120s.
   it("a finished round: settle is a no-op, report and retention untouched", async () => {
     await open(USER_A, "r1");
-    await rounds(USER_A, NOW + 1).finish({
-      portfolioId: PF,
-      roundId: "r1",
-      retentionMs: RETENTION,
-    });
+    await finish(USER_A, NOW + 1);
     await rounds(USER_A, NOW + 2).settle({
       portfolioId: PF,
       roundId: "r1",
@@ -271,79 +343,117 @@ describe("per-account result", () => {
       ttlMs: TTL,
     });
     const round = await read(USER_A);
-    expect(round.accounts["acc-1"]?.status).toBe("pending");
+    expect(round.accounts["acc-1"]).toEqual({
+      label: "Binance spot",
+      status: "failed",
+      error: "given up",
+    });
     expect(round.expiresAt).toBe(NOW + 1 + RETENTION);
   });
 });
 
-describe("heartbeat renewal (touch)", () => {
-  // A keepalive renews it while the round lives; a queued round has no settles and would be mistaken for dead and overwritten.
-  it("renews to now + ttl", async () => {
+describe("resume (a job picks the round up)", () => {
+  it("returns the round and renews the heartbeat to now + ttl", async () => {
     await open(USER_A, "r1");
-    await rounds(USER_A, NOW + 60_000).touch({ portfolioId: PF, roundId: "r1", ttlMs: TTL });
+    const got = await rounds(USER_A, NOW + 60_000).resume({
+      portfolioId: PF,
+      roundId: "r1",
+      ttlMs: TTL,
+    });
+    expect(Option.getOrNull(got)?.expiresAt).toBe(NOW + 60_000 + TTL);
     expect((await read(USER_A)).expiresAt).toBe(NOW + 60_000 + TTL);
   });
 
-  it("a mismatched round id is a no-op", async () => {
+  // A job that ran late still owns its round: it reads running again instead of staying interrupted.
+  it("an expired but unfinished round resumes", async () => {
     await open(USER_A, "r1");
-    await rounds(USER_A, NOW + 60_000).touch({ portfolioId: PF, roundId: "STALE", ttlMs: TTL });
+    const got = await rounds(USER_A, NOW + TTL + 5).resume({
+      portfolioId: PF,
+      roundId: "r1",
+      ttlMs: TTL,
+    });
+    expect(Option.getOrNull(got)?.expiresAt).toBe(NOW + TTL + 5 + TTL);
+  });
+
+  it("a mismatched round id is none and writes nothing", async () => {
+    await open(USER_A, "r1");
+    const got = await rounds(USER_A, NOW + 60_000).resume({
+      portfolioId: PF,
+      roundId: "STALE",
+      ttlMs: TTL,
+    });
+    expect(Option.isNone(got)).toBe(true);
     expect((await read(USER_A)).expiresAt).toBe(NOW + TTL);
   });
 
-  // Keepalive and finish race: a late touch must not shorten the 7-day retention back to 120s.
-  it("a finished round is not renewed: retention isn't shortened by a late heartbeat", async () => {
+  // A job running after its round finished must not shorten the 7-day retention back to the TTL.
+  it("a finished round is none and its retention is untouched", async () => {
     await open(USER_A, "r1");
-    await rounds(USER_A, NOW + 1).finish({
+    await finish(USER_A, NOW + 1);
+    const got = await rounds(USER_A, NOW + 2).resume({
       portfolioId: PF,
       roundId: "r1",
-      retentionMs: RETENTION,
+      ttlMs: TTL,
     });
-    await rounds(USER_A, NOW + 2).touch({ portfolioId: PF, roundId: "r1", ttlMs: TTL });
+    expect(Option.isNone(got)).toBe(true);
     expect((await read(USER_A)).expiresAt).toBe(NOW + 1 + RETENTION);
   });
 });
 
-describe("finish", () => {
-  it("sets finishedAt and extends retention", async () => {
+describe("abandon (give-up)", () => {
+  it("records every pending account failed with the reason, keeps settled ones, finishes with retention", async () => {
     await open(USER_A, "r1");
-    await rounds(USER_A, NOW + 9).finish({
+    await rounds(USER_A, NOW + 1).settle({
       portfolioId: PF,
       roundId: "r1",
+      accountId: "acc-1",
+      status: "synced",
+      ttlMs: TTL,
+    });
+    const got = await rounds(USER_A, NOW + 9).abandon({
+      portfolioId: PF,
+      roundId: "r1",
+      error: "failed 4 times: db down",
       retentionMs: RETENTION,
+      jobs: ['{"kind":"prices"}'],
     });
 
+    expect(Option.getOrNull(got)?.finishedAt).toBe(NOW + 9);
     const round = await read(USER_A);
-    expect(round.finishedAt).toBe(NOW + 9);
+    expect(round.accounts).toEqual({
+      "acc-1": { label: "Binance spot", status: "synced" },
+      "acc-2": { label: "Kraken", status: "failed", error: "failed 4 times: db down" },
+    });
     expect(round.expiresAt).toBe(NOW + 9 + RETENTION);
+    expect(await queued()).toEqual([{ body: '{"kind":"prices"}', runAt: NOW + 9 }]);
   });
 
-  // A whole-round failure (listing accounts / creds) has no per-account result, so the message goes on the header.
-  it("a whole-round failure message sits on the header, not in the per-account detail", async () => {
+  it("a mismatched or finished round is none, nothing written, no job inserted", async () => {
     await open(USER_A, "r1");
-    await rounds(USER_A, NOW + 9).finish({
-      portfolioId: PF,
-      roundId: "r1",
-      error: "account store exploded",
-      retentionMs: RETENTION,
-    });
-
-    const round = await read(USER_A);
-    expect(round.error).toBe("account store exploded");
-    expect(round.accounts["acc-1"]?.status).toBe("pending");
-  });
-
-  it("a mismatched round id is a no-op", async () => {
-    await open(USER_A, "r1");
-    await rounds(USER_A, NOW + 9).finish({
+    const stale = await rounds(USER_A, NOW + 9).abandon({
       portfolioId: PF,
       roundId: "STALE",
+      error: "x",
       retentionMs: RETENTION,
+      jobs: ["follow-up"],
     });
+    expect(Option.isNone(stale)).toBe(true);
     expect((await read(USER_A)).finishedAt).toBeNull();
+    await finish(USER_A, NOW + 10);
+    const again = await rounds(USER_A, NOW + 11).abandon({
+      portfolioId: PF,
+      roundId: "r1",
+      error: "x",
+      retentionMs: RETENTION,
+      jobs: ["follow-up"],
+    });
+    expect(Option.isNone(again)).toBe(true);
+    expect((await read(USER_A)).finishedAt).toBe(NOW + 10);
+    expect(await queued()).toEqual([]);
   });
 });
 
-// Queue path: one message per account and no task runs start to finish, so the last settler finishes the round.
+// The round's job finishes the round once nothing is pending, inserting the follow-up jobs with it.
 describe("finish when settled (finishIfSettled)", () => {
   const settle = (accountId: string, at: number) =>
     rounds(USER_A, at).settle({
@@ -353,8 +463,13 @@ describe("finish when settled (finishIfSettled)", () => {
       status: "synced",
       ttlMs: TTL,
     });
-  const finishIfSettled = (at: number, roundId = "r1") =>
-    rounds(USER_A, at).finishIfSettled({ portfolioId: PF, roundId, retentionMs: RETENTION });
+  const finishIfSettled = (at: number, roundId = "r1", followUps: string[] = []) =>
+    rounds(USER_A, at).finishIfSettled({
+      portfolioId: PF,
+      roundId,
+      retentionMs: RETENTION,
+      jobs: followUps,
+    });
 
   it("does not finish while any account is pending", async () => {
     await open(USER_A, "r1");
@@ -363,11 +478,22 @@ describe("finish when settled (finishIfSettled)", () => {
     expect((await read(USER_A)).finishedAt).toBeNull();
   });
 
-  it("the last settler finishes the round, extends retention, and returns the finished round", async () => {
+  it("does not insert its follow-up jobs while the round stays open", async () => {
+    await open(USER_A, "r1");
+    await settle("acc-1", NOW + 1);
+    await finishIfSettled(NOW + 2, "r1", ["follow-up"]);
+    expect(await queued()).toEqual([]);
+  });
+
+  it("the last settler finishes the round, extends retention, inserts its follow-ups due now", async () => {
     await open(USER_A, "r1");
     await settle("acc-1", NOW + 1);
     await settle("acc-2", NOW + 2);
-    const got = await finishIfSettled(NOW + 3);
+    const got = await finishIfSettled(NOW + 3, "r1", ["a", "b"]);
+    expect(await queued()).toEqual([
+      { body: "a", runAt: NOW + 3 },
+      { body: "b", runAt: NOW + 3 },
+    ]);
     expect(Option.getOrNull(got)?.finishedAt).toBe(NOW + 3);
     const round = await read(USER_A);
     expect(round.finishedAt).toBe(NOW + 3);
@@ -379,9 +505,10 @@ describe("finish when settled (finishIfSettled)", () => {
     await open(USER_A, "r1");
     await settle("acc-1", NOW + 1);
     await settle("acc-2", NOW + 2);
-    await finishIfSettled(NOW + 3);
-    expect(Option.isNone(await finishIfSettled(NOW + 4))).toBe(true);
+    await finishIfSettled(NOW + 3, "r1", ["once"]);
+    expect(Option.isNone(await finishIfSettled(NOW + 4, "r1", ["twice"]))).toBe(true);
     expect((await read(USER_A)).finishedAt).toBe(NOW + 3);
+    expect((await queued()).map((j) => j.body)).toEqual(["once"]);
   });
 
   it("a mismatched round id is a no-op", async () => {
@@ -394,12 +521,13 @@ describe("finish when settled (finishIfSettled)", () => {
 });
 
 describe("enlist into a live round (enlist)", () => {
-  const enlist = (at: number, id: string, roundId = "r1") =>
+  const enlist = (at: number, id: string, roundId = "r1", followUps: string[] = []) =>
     rounds(USER_A, at).enlist({
       portfolioId: PF,
       roundId,
-      account: { id, label: `label ${id}` },
+      accounts: [{ id, label: `label ${id}` }],
       ttlMs: TTL,
+      jobs: followUps,
     });
 
   it("an account not on the list is added as pending and renews the heartbeat; finishIfSettled waits for it", async () => {
@@ -424,6 +552,7 @@ describe("enlist into a live round (enlist)", () => {
       portfolioId: PF,
       roundId: "r1",
       retentionMs: RETENTION,
+      jobs: [],
     });
     expect(Option.isNone(fin)).toBe(true);
   });
@@ -445,17 +574,43 @@ describe("enlist into a live round (enlist)", () => {
     });
   });
 
-  it("finished / expired / mismatched round id: no-op, nothing written", async () => {
+  it("finished / expired / mismatched round id: no-op, nothing written, no job inserted", async () => {
     await open(USER_A, "r1");
-    expect(Option.isNone(await enlist(NOW + 1, "acc-3", "STALE"))).toBe(true);
-    expect(Option.isNone(await enlist(NOW + TTL, "acc-3"))).toBe(true);
-    await rounds(USER_A, NOW + 2).finish({
+    expect(Option.isNone(await enlist(NOW + 1, "acc-3", "STALE", ["job"]))).toBe(true);
+    expect(Option.isNone(await enlist(NOW + TTL, "acc-3", "r1", ["job"]))).toBe(true);
+    await finish(USER_A, NOW + 2);
+    expect(Option.isNone(await enlist(NOW + 3, "acc-3", "r1", ["job"]))).toBe(true);
+    expect((await read(USER_A)).accounts["acc-3"]).toBeUndefined();
+    expect(await queued()).toEqual([]);
+  });
+
+  it("several accounts at once, one already there reset in place, a skipped one kept skipped; its job inserted", async () => {
+    await open(USER_A, "r1");
+    await rounds(USER_A, NOW + 1).settle({
       portfolioId: PF,
       roundId: "r1",
-      retentionMs: RETENTION,
+      accountId: "acc-1",
+      status: "synced",
+      ttlMs: TTL,
     });
-    expect(Option.isNone(await enlist(NOW + 3, "acc-3"))).toBe(true);
-    expect((await read(USER_A)).accounts["acc-3"]).toBeUndefined();
+    const got = await rounds(USER_A, NOW + 2).enlist({
+      portfolioId: PF,
+      roundId: "r1",
+      accounts: [
+        { id: "acc-4", label: "four" },
+        { id: "acc-1", label: "one again" },
+        { id: "acc-3", label: "fresh", status: "skipped" },
+      ],
+      ttlMs: TTL,
+      jobs: ["run-round"],
+    });
+    expect(Object.entries(Option.getOrThrow(got).accounts)).toEqual([
+      ["acc-1", { label: "one again", status: "pending" }],
+      ["acc-2", { label: "Kraken", status: "pending" }],
+      ["acc-4", { label: "four", status: "pending" }],
+      ["acc-3", { label: "fresh", status: "skipped" }],
+    ]);
+    expect(await queued()).toEqual([{ body: "run-round", runAt: NOW + 2 }]);
   });
 });
 
@@ -467,9 +622,17 @@ describe("edits keep the document intact", () => {
     { id: "aaa-first-by-name", label: "Wallet 🚀" },
   ];
 
-  it("settle, enlist and finish leave accounts in roster order with new ones appended, labels untouched", async () => {
+  it("settle, enlist and abandon leave accounts in roster order with new ones appended, labels untouched", async () => {
     const r = rounds(USER_A);
-    await r.open({ portfolioId: PF, roundId: "r1", trigger: "cron", accounts: ROSTER, ttlMs: TTL });
+    await r.open({
+      portfolioId: PF,
+      roundId: "r1",
+      trigger: "cron",
+      accounts: ROSTER,
+      ttlMs: TTL,
+      retentionMs: RETENTION,
+      jobs: [],
+    });
     await r.settle({
       portfolioId: PF,
       roundId: "r1",
@@ -481,8 +644,9 @@ describe("edits keep the document intact", () => {
     await r.enlist({
       portfolioId: PF,
       roundId: "r1",
-      account: { id: "m-new", label: "New 'one'" },
+      accounts: [{ id: "m-new", label: "New 'one'" }],
       ttlMs: TTL,
+      jobs: [],
     });
     await r.settle({
       portfolioId: PF,
@@ -491,11 +655,12 @@ describe("edits keep the document intact", () => {
       status: "synced",
       ttlMs: TTL,
     });
-    await r.finish({
+    await r.abandon({
       portfolioId: PF,
       roundId: "r1",
-      error: "round failed",
+      error: 'given up: "quoted"',
       retentionMs: RETENTION,
+      jobs: [],
     });
 
     const round = await read(USER_A);
@@ -511,7 +676,6 @@ describe("edits keep the document intact", () => {
       trigger: "cron",
       startedAt: NOW,
       finishedAt: NOW,
-      error: "round failed",
       accounts: {
         "zz-last-by-name": { label: ROSTER[0].label, status: "synced" },
         b: {
@@ -519,8 +683,12 @@ describe("edits keep the document intact", () => {
           status: "failed",
           error: 'upstream said: {"code": 429, "msg": "slow \\ down"}',
         },
-        "aaa-first-by-name": { label: "Wallet 🚀", status: "pending" },
-        "m-new": { label: "New 'one'", status: "pending" },
+        "aaa-first-by-name": {
+          label: "Wallet 🚀",
+          status: "failed",
+          error: 'given up: "quoted"',
+        },
+        "m-new": { label: "New 'one'", status: "failed", error: 'given up: "quoted"' },
       },
       expiresAt: NOW + RETENTION,
     });
@@ -532,7 +700,15 @@ describe("edits keep the document intact", () => {
       { id: "a", label: "plain" },
     ];
     const r = rounds(USER_A);
-    await r.open({ portfolioId: PF, roundId: "r1", trigger: "manual", accounts: odd, ttlMs: TTL });
+    await r.open({
+      portfolioId: PF,
+      roundId: "r1",
+      trigger: "manual",
+      accounts: odd,
+      ttlMs: TTL,
+      retentionMs: RETENTION,
+      jobs: [],
+    });
     await r.settle({
       portfolioId: PF,
       roundId: "r1",

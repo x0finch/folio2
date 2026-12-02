@@ -4,9 +4,9 @@ import { Clock, Effect } from "effect";
 import { z } from "zod";
 import { isManual } from "@/lib/core/manual";
 import { ConnectorRegistry } from "@/lib/server/connectors/registry";
-import { isComplete, publicValues, readStoredCreds } from "@/lib/server/creds";
+import { credsComplete, readStoredCreds } from "@/lib/server/creds";
 import { serverFn } from "@/lib/server/server-fn";
-import { startAccountRound } from "./round";
+import { startAccountRound } from "./round-start";
 import { isSyncableAccount, type SyncRoundView, syncRoundView } from "./status";
 
 // Syncs one account by queueing it into a round and returning immediately. Only the non-network
@@ -42,8 +42,7 @@ export const handleSyncAccount = serverFn("syncAccount")(function* (
   const connectors = yield* ConnectorRegistry;
   const specs = connectors.specs[account.connectorId] ?? [];
   const stored = readStoredCreds(yield* accounts.getRawCreds(account.id)) ?? {};
-  const needed = connectors.neededCreds(account.connectorId, publicValues(specs, stored));
-  if (!isComplete(specs, stored, needed)) {
+  if (!credsComplete(specs, stored, (pub) => connectors.neededCreds(account.connectorId, pub))) {
     return done({
       accountId: account.id,
       ok: false,

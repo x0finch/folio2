@@ -41,6 +41,7 @@ vi.mock("@/lib/server/platform/job-queue", () => ({
         if (ledger.failEnqueue) throw new Error("ledger unreachable");
         ledger.sent.push(...batch);
       }),
+    wake: Effect.void,
   },
 }));
 
@@ -88,14 +89,17 @@ describe("scheduled runs", () => {
     expect(sent().filter((m) => m.job.kind === "ref-index")).toHaveLength(1);
   });
 
-  it("sweep: one sync-account per account plus per-user price / reference jobs", async () => {
+  it("sweep: one sync-round per portfolio with accounts, committed in the table with its round", async () => {
+    await sql("DELETE FROM jobs");
     const out = await settle(runSchedule("sweep"));
 
     expect(out.status).toBe("fulfilled");
-    const kinds = jobsFor(USER);
-    expect(kinds.filter((k) => k === "sync-account")).toHaveLength(1);
-    expect(kinds).toContain("prices");
-    expect(kinds).not.toContain("prune-notes");
+    const stored = await sql<{ body: string }>("SELECT body FROM jobs ORDER BY id");
+    expect(stored.map((r) => JSON.parse(r.body))).toEqual([
+      expect.objectContaining({ kind: "sync-round", userId: USER }),
+    ]);
+    // Follow-ups come with the round's finish, so nothing for this user went through the queue.
+    expect(jobsFor(USER)).toEqual([]);
   });
 
   it("enqueue failure -> the run rejects, so the tick stays unrecorded", async () => {

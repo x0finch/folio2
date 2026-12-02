@@ -65,6 +65,7 @@ export type {
   OpenSyncRoundResult,
   SyncRoundAccount,
   SyncRoundAccountStatus,
+  SyncRoundEntry,
   SyncRoundRecord,
   SyncRoundTrigger,
 } from "./domains/sync-rounds";

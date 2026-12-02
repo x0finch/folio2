@@ -15,7 +15,7 @@ import type { JsonResponse } from "@/lib/core/json-response";
 import { ConnectorRegistry } from "./connectors/registry";
 import { logCategory, logTapeLogger } from "./effect-log";
 import { type AppError, toClientError, toError, withPrettyCause } from "./errors";
-import { type Enqueued, enqueue } from "./jobs/queue";
+import { bodyOf, type Enqueued, enqueue } from "./jobs/queue";
 import { oracleServices } from "./oracle";
 import { assistantHost, wakeAssistant } from "./platform/assistant";
 import { databaseConnection } from "./platform/database";
@@ -103,7 +103,11 @@ export type UserServices =
  */
 class UserJobs extends Context.Service<
   UserJobs,
-  { readonly enqueue: (build: (userId: string) => readonly Enqueued[]) => Effect.Effect<void> }
+  {
+    readonly enqueue: (build: (userId: string) => readonly Enqueued[]) => Effect.Effect<void>;
+    /** Stored bodies, for a database op that inserts them inside its own transaction. */
+    readonly bodies: (build: (userId: string) => readonly Enqueued[]) => readonly string[];
+  }
 >()("web/UserJobs") {}
 
 export type { UserJobs };
@@ -138,6 +142,11 @@ export const enqueueForUser = (
   build: (userId: string) => readonly Enqueued[],
 ): Effect.Effect<void, never, UserJobs> => Effect.flatMap(UserJobs, (jobs) => jobs.enqueue(build));
 
+export const jobBodiesForUser = (
+  build: (userId: string) => readonly Enqueued[],
+): Effect.Effect<readonly string[], never, UserJobs> =>
+  Effect.map(UserJobs, (jobs) => jobs.bodies(build));
+
 // The connection is looked up when the effect runs: module-level effects (a schedule's user listing) are
 // built before the database is open.
 const withDatabase = <A, E, R>(
@@ -153,7 +162,10 @@ const asUser =
   (userId: string) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(
-      Effect.provideService(UserJobs, { enqueue: (build) => enqueue(build(userId)) }),
+      Effect.provideService(UserJobs, {
+        enqueue: (build) => enqueue(build(userId)),
+        bodies: (build) => build(userId).map(bodyOf),
+      }),
       Effect.provideService(UserAssistant, {
         bot: Effect.suspend(() => assistantHost().bot(userId)),
         wake: Effect.sync(() => wakeAssistant(userId)),

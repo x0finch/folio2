@@ -6,7 +6,7 @@ import { type Enqueued, enqueue, jobOf } from "@/lib/server/jobs/queue";
 import { dailyUserJobs } from "@/lib/server/jobs/user-jobs";
 import { withGlobalDb } from "@/lib/server/runtime";
 import { refIndexJob } from "@/lib/server/sync/ref-index";
-import { fanOutAllUsers } from "@/lib/server/sync/round";
+import { fanOutAllUsers } from "@/lib/server/sync/round-start";
 import type { ScheduleTiming } from "./ticks";
 
 // The recurring runs, in UTC. Each only enqueues or does one bounded statement, no network: the

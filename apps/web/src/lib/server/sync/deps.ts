@@ -22,13 +22,13 @@ import {
 import type { UpstreamError, UpstreamNeeds } from "@folio/upstream-basic";
 import { FolioHttpClient } from "@folio/upstreams";
 import { Context, Effect, Layer } from "effect";
-import { isComplete, openCreds, publicValues, toInputSpec } from "@/lib/server/creds";
+import { credsComplete, openCreds, toInputSpec } from "@/lib/server/creds";
 import { config, upstreamKeys } from "@/lib/server/platform/config";
 import { revalue } from "./revalue";
 import { isSyncableAccount } from "./status";
 
 // Server-only (reads the platform config): reached from server fn handlers, which the client
-// bundle strips, and from the `sync-account` job.
+// bundle strips, and from the `sync-round` job.
 // Stays an Effect end to end: a Promise hop would cut the sync timeout/interrupt off from the
 // provider. Decrypt / validate failures are our own steps, never retried.
 const fetchViaConnector = (
@@ -40,8 +40,7 @@ const fetchViaConnector = (
 ): Effect.Effect<FetchOutcome, UpstreamError | SyncDepError, UpstreamNeeds> =>
   Effect.gen(function* () {
     const specs = manifest.account.creds.map(toInputSpec);
-    const needed = manifest.account.needs?.(publicValues(specs, stored)) ?? [];
-    if (!isComplete(specs, stored, needed))
+    if (!credsComplete(specs, stored, manifest.account.needs))
       return { status: "needs-credentials" } satisfies FetchOutcome;
     const plain = yield* Effect.tryPromise({
       try: () => openCreds(specs, stored, config("SECRETS_KEY")),
@@ -111,7 +110,7 @@ const asDep =
   <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A, E | SyncDepError> =>
     effect.pipe(Effect.catchDefect((cause) => Effect.fail(depError(step, cause))));
 
-/** `only`: restrict the round to these accounts (the queue consumer's single account). */
+/** `only`: restrict the sync to these accounts (the pending ones of the round being run). */
 interface SyncScope {
   only: ReadonlySet<string>;
 }
@@ -168,7 +167,7 @@ const makeSyncServices = (
           if (!manifest) {
             return Effect.fail(depError("resolveSource", `no connector for connectorId ${cid}`));
           }
-          // Per-user upstream concurrency is capped by the runner (one job at a time).
+          // Per-user upstream concurrency is capped by `SYNC_CONCURRENCY` in `@folio/sync`.
           return fetchViaConnector(cid, manifest, account, stored, seeds);
         },
       }),

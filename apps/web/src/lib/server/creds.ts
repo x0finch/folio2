@@ -101,11 +101,12 @@ export function missingCreds(
   return [...new Set(required)].filter((key) => stored[key] == null);
 }
 
-export const isComplete = (
+/** Whether a sync can run: every required field stored, plus the ones `needs` asks for given the public creds. */
+export const credsComplete = (
   specs: readonly InputSpec[],
   stored: Record<string, string>,
-  needed: readonly string[] = [],
-): boolean => missingCreds(specs, stored, needed).length === 0;
+  needs?: (publicCreds: Record<string, string>) => readonly string[],
+): boolean => missingCreds(specs, stored, needs?.(publicValues(specs, stored)) ?? []).length === 0;
 
 export function publicValues(
   specs: readonly InputSpec[],

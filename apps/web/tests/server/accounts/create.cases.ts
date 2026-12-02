@@ -131,7 +131,7 @@ describe("accounts/create", () => {
     });
 
     it("empty optional field → treated as unset, not sealed", async () => {
-      // A stored empty string would count as "filled" in `isComplete` and sync would use an empty key.
+      // A stored empty string would count as "filled" in `credsComplete` and sync would use an empty key.
       const { registry, validated } = await fakeRegistry();
 
       await callWithRegistry(

@@ -7,14 +7,25 @@ import {
   UpstreamRateLimitError,
   UpstreamUnavailableError,
 } from "@folio/upstream-basic";
-import { Duration, Effect, Fiber, type Layer, Option } from "effect";
+import { Deferred, Duration, Effect, Fiber, type Layer, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { describe, expect, it } from "vitest";
-import { depError, type FetchOutcome, Sweep, type SyncLogger, type SyncServices } from "../src";
+import {
+  depError,
+  type FetchOutcome,
+  Sweep,
+  SYNC_CONCURRENCY,
+  type SyncLogger,
+  type SyncServices,
+} from "../src";
 import { type FakeOptions, fakeServices } from "./fakes";
 
 const syncWith = (layer: Layer.Layer<SyncServices>, userId: string) =>
-  Sweep.syncUser(userId).pipe(Effect.provide(layer));
+  Sweep.syncUserStream(userId).pipe(
+    Stream.runCollect,
+    Effect.map((results) => ({ results })),
+    Effect.provide(layer),
+  );
 
 const runSync = (layer: Layer.Layer<SyncServices>, userId: string) =>
   Effect.runPromise(syncWith(layer, userId));
@@ -77,6 +88,18 @@ describe("syncUser: fetch balances then write snapshot", () => {
     expect(writes).toHaveLength(1);
     expect(writes[0].input).toMatchObject({ totalUsd: 32000 });
     expect(writes[0].input.balances).toHaveLength(1);
+  });
+
+  it("the snapshot is stamped with the Effect clock, so hour bucketing follows the injected time", async () => {
+    const { layer, writes } = makeServices([account({ id: "a1" })], {
+      fetch: () => Effect.succeed(ok([bal("BTC", 1)])),
+    });
+    const at = Date.UTC(2026, 0, 2, 3, 59, 59);
+    await Effect.gen(function* () {
+      yield* TestClock.setTime(at);
+      yield* syncWith(layer, "u1");
+    }).pipe(Effect.provide(TestClock.layer()), Effect.runPromise);
+    expect(writes.map((w) => w.input.takenAt)).toEqual([at]);
   });
 
   it("an empty balance list (real liquidation) still writes an empty snapshot with zero total", async () => {
@@ -163,41 +186,6 @@ describe("syncUser: missing credentials skip / failure isolation", () => {
     expect(byId.bad.error).toContain("boom");
     expect(writes).toHaveLength(1);
     expect(writes[0].accountId).toBe("good");
-  });
-});
-
-// The queue-consumer path (one message per account): must run the same `syncAccount` with the same creds as `syncUser`.
-describe("syncOne: syncs only the listed account", () => {
-  it("runs only the target, hands it its creds by id; other accounts are not fetched or written", async () => {
-    const seen: Array<{ id: string; stored: Record<string, string> }> = [];
-    const { layer, writes } = makeServices([account({ id: "x" }), account({ id: "y" })], {
-      rawCreds: [
-        { id: "x", creds: JSON.stringify({ k: "for-x" }) },
-        { id: "y", creds: JSON.stringify({ k: "for-y" }) },
-      ],
-      fetch: (acc, stored) => {
-        seen.push({ id: acc.id, stored });
-        return Effect.succeed(ok([bal("BTC", 5)]));
-      },
-    });
-    const result = await Effect.runPromise(Sweep.syncOne("u1", "y").pipe(Effect.provide(layer)));
-    expect(Option.getOrThrow(result)).toMatchObject({ accountId: "y", ok: true, totalUsd: 5 });
-    expect(seen).toEqual([{ id: "y", stored: { k: "for-y" } }]);
-    expect(writes.map((w) => w.accountId)).toEqual(["y"]);
-  });
-
-  it("an unlisted account gives none and fetches nothing", async () => {
-    let fetched = 0;
-    const { layer, writes } = makeServices([account({ id: "x" })], {
-      fetch: () => {
-        fetched++;
-        return Effect.succeed(ok([]));
-      },
-    });
-    const result = await Effect.runPromise(Sweep.syncOne("u1", "gone").pipe(Effect.provide(layer)));
-    expect(Option.isNone(result)).toBe(true);
-    expect(fetched).toBe(0);
-    expect(writes).toHaveLength(0);
   });
 });
 
@@ -379,26 +367,50 @@ describe("syncUser (Effect core): backoff retry (fetch only)", () => {
   });
 });
 
-describe("syncUser: bounded concurrency", () => {
-  it("in-flight accounts never exceed the concurrency limit and all accounts run", async () => {
+describe("syncUserStream: bounded concurrency", () => {
+  // Each fetch waits on its own latch, so "how many are in flight" is read at points the test chooses, never by timing.
+  it("at most SYNC_CONCURRENCY accounts in flight; each finished one lets exactly one more start", async () => {
+    const accounts = Array.from({ length: 10 }, (_, i) => account({ id: `a${i}` }));
+    const started: string[] = [];
     let inFlight = 0;
     let maxInFlight = 0;
-    const accounts = Array.from({ length: 10 }, (_, i) => account({ id: `a${i}` }));
-    const { layer, writes } = makeServices(accounts, {
-      fetch: () =>
-        Effect.promise(async () => {
-          inFlight++;
-          maxInFlight = Math.max(maxInFlight, inFlight);
-          await new Promise((r) => setTimeout(r, 5)); // force overlap
-          inFlight--;
-          return ok([]);
-        }),
-    });
-    const { results } = await runSync(layer, "u1");
-    expect(results).toHaveLength(10);
-    expect(results.every((r) => r.ok)).toBe(true);
-    expect(writes).toHaveLength(10);
-    expect(maxInFlight).toBe(6); // SYNC_CONCURRENCY; 10 accounts > 6 saturates the pool
+    const result = await Effect.gen(function* () {
+      const gates = new Map(
+        yield* Effect.forEach(accounts, (a) =>
+          Effect.map(Deferred.make<void>(), (gate) => [a.id, gate] as const),
+        ),
+      );
+      const { layer, writes } = makeServices(accounts, {
+        fetch: (acc) =>
+          Effect.gen(function* () {
+            started.push(acc.id);
+            inFlight++;
+            maxInFlight = Math.max(maxInFlight, inFlight);
+            yield* Deferred.await(gates.get(acc.id) as Deferred.Deferred<void>);
+            inFlight--;
+            return ok([]);
+          }),
+      });
+      const fiber = yield* Effect.forkChild(syncWith(layer, "u1"));
+      const settle = Effect.repeat(Effect.yieldNow, { times: 50 });
+      yield* settle;
+      const firstWave = [...started];
+      yield* Deferred.succeed(gates.get("a0") as Deferred.Deferred<void>, undefined);
+      yield* settle;
+      const afterOne = [...started];
+      for (const gate of gates.values()) yield* Deferred.succeed(gate, undefined);
+      const { results } = yield* Fiber.join(fiber);
+      return { firstWave, afterOne, results, writes };
+    }).pipe(Effect.runPromise);
+
+    const ids = accounts.map((a) => a.id);
+    expect(SYNC_CONCURRENCY).toBeLessThan(accounts.length);
+    expect(result.firstWave).toEqual(ids.slice(0, SYNC_CONCURRENCY));
+    expect(result.afterOne).toEqual(ids.slice(0, SYNC_CONCURRENCY + 1));
+    expect(maxInFlight).toBe(SYNC_CONCURRENCY);
+    expect(result.results).toHaveLength(10);
+    expect(result.results.every((r) => r.ok)).toBe(true);
+    expect(result.writes).toHaveLength(10);
   });
 });
 

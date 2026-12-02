@@ -1,21 +1,23 @@
 import { Effect, Option } from "effect";
 import { beforeEach, describe, expect, it } from "vitest";
-import { type Enqueued, JobQueue } from "@/lib/server/jobs/queue";
-import { fanOutAllUsers, openSyncRound, syncAccountJob } from "@/lib/server/sync/round";
+import { SYNC_ROUND_TTL_MS } from "@/lib/server/jobs/constants";
+import { ROUND_RETENTION_MS } from "@/lib/server/sync/round-policy";
+import { fanOutAllUsers, startSyncRound } from "@/lib/server/sync/round-start";
 import { sql } from "../_kit/database";
 import { db } from "../_kit/db";
+import { clearJobs } from "../_kit/ledger";
 import { blockOutbound, type Outbound } from "../_kit/outbound";
-import { bodiesOf } from "../_kit/queue";
+import { captureQueue, tableKinds, takeRoundJobs } from "../_kit/queue";
 import { call } from "../_kit/run";
 import { freshUser } from "../_kit/user";
 
-// The hourly sweep opens rounds per portfolio and only opens + enqueues, never runs (the real sync is one account per queued job).
-// This pins the shape of opening a round and that this step makes no upstream calls.
+// The hourly sweep opens rounds per portfolio, each with its one job, and never runs them. This pins
+// the shape of opening a round and that this step makes no upstream calls.
 
 describe("sync/sweep (fan-out)", () => {
   const USER = "h-sync-sweep";
   let outbound: Outbound;
-  let sent: Enqueued[];
+  let queue: ReturnType<typeof captureQueue>;
 
   const cex = (label: string) =>
     db(USER).accounts.create({
@@ -29,20 +31,23 @@ describe("sync/sweep (fan-out)", () => {
     return Option.getOrNull(got);
   };
 
-  const fanOut = () =>
-    Effect.runPromise(
-      fanOutAllUsers([USER]).pipe(
-        Effect.provideService(JobQueue, {
-          send: (batch) => Effect.sync(() => void sent.push(...batch)),
-        }),
-      ),
-    );
+  const fanOut = () => Effect.runPromise(queue.provide(fanOutAllUsers([USER])));
 
-  const syncJobs = () => bodiesOf(syncAccountJob, sent);
+  const openSingle = async (portfolioId: string, account: { id: string; label: string }) =>
+    db(USER).syncRounds.open({
+      portfolioId,
+      roundId: "single",
+      trigger: "manual",
+      accounts: [{ id: account.id, label: account.label }],
+      ttlMs: SYNC_ROUND_TTL_MS,
+      retentionMs: ROUND_RETENTION_MS,
+      jobs: [],
+    });
 
   beforeEach(async () => {
     outbound = blockOutbound();
-    sent = [];
+    queue = captureQueue();
+    await clearJobs();
     await freshUser(USER);
   });
 
@@ -64,10 +69,10 @@ describe("sync/sweep (fan-out)", () => {
     expect(other?.trigger).toBe("cron");
   });
 
-  it("one sync-account per account, pointing at its round; plus one set of reference-layer jobs per user", async () => {
+  it("one sync-round job per round, committed with it; follow-ups wait for the rounds to finish", async () => {
     const def = await db(USER).portfolios.ensureDefault();
     const watch = await db(USER).portfolios.create({ name: "Watchlist" });
-    const here = await cex("In default");
+    await cex("In default");
     const there = await cex("In watchlist");
     await db(USER).portfolios.assignAccount(there.id, watch.id);
 
@@ -75,48 +80,38 @@ describe("sync/sweep (fan-out)", () => {
 
     const mine = await roundOf(def.id);
     const other = await roundOf(watch.id);
-    expect(syncJobs().sort((a, b) => a.accountId.localeCompare(b.accountId))).toEqual(
+    const byPortfolio = (a: { portfolioId: string }, b: { portfolioId: string }) =>
+      a.portfolioId.localeCompare(b.portfolioId);
+    expect((await takeRoundJobs()).sort(byPortfolio)).toEqual(
       [
-        {
-          kind: "sync-account",
-          userId: USER,
-          portfolioId: def.id,
-          roundId: mine?.roundId,
-          accountId: here.id,
-        },
-        {
-          kind: "sync-account",
-          userId: USER,
-          portfolioId: watch.id,
-          roundId: other?.roundId,
-          accountId: there.id,
-        },
-      ].sort((a, b) => a.accountId.localeCompare(b.accountId)),
+        { kind: "sync-round", userId: USER, portfolioId: def.id, roundId: mine?.roundId },
+        { kind: "sync-round", userId: USER, portfolioId: watch.id, roundId: other?.roundId },
+      ].sort(byPortfolio),
     );
-    // The hourly set: one message each; the two that read snapshots are delayed; the two daily ones (note pruning / catalogue) aren't here.
-    const perUser = sent
-      .filter((m) => m.job.kind !== "sync-account")
-      .map((m) => [m.job.kind, m.delayMs !== undefined] as const);
-    expect(perUser).toEqual([
-      ["prices", false],
-      ["daily-prices", false],
-      ["fx", false],
-      ["platforms", true],
-      ["defi-logos", true],
-    ]);
-    // The two price jobs carry no ids: holdings are read when they run (ids are for the targeted ones enqueued by the write path).
-    expect(sent.filter((m) => m.job.kind === "prices" || m.job.kind === "daily-prices")).toEqual([
-      { job: { kind: "prices", userId: USER } },
-      { job: { kind: "daily-prices", userId: USER } },
-    ]);
-    expect(result).toEqual({
-      users: 1,
-      accounts: 2,
-      failed: 0,
-      jobs: 2 + 5,
-    });
-    // The round is open and not closed out: closing out is the last consumer's job.
+    expect(await tableKinds()).toEqual([]);
+    expect(queue.sent).toEqual([]);
+    expect(queue.wakes.count).toBe(2);
+    expect(result).toEqual({ users: 1, accounts: 2, failed: 0, jobs: 2 });
+    // The round is open and not closed out: closing out is its job's work.
     expect(mine?.finishedAt).toBeNull();
+  });
+
+  // Prices, fx and the rest are hourly for every user, synced accounts or not.
+  it("nothing to sync -> no round job, so the follow-ups are sent now", async () => {
+    await db(USER).portfolios.ensureDefault();
+    await db(USER).accounts.create({ connectorId: "manual", label: "Manual", creds: null });
+
+    const result = await fanOut();
+
+    expect(await takeRoundJobs()).toEqual([]);
+    expect(queue.sent.map((m) => m.job)).toEqual([
+      { kind: "prices", userId: USER },
+      { kind: "daily-prices", userId: USER },
+      { kind: "fx", userId: USER },
+      { kind: "platforms", userId: USER },
+      { kind: "defi-logos", userId: USER },
+    ]);
+    expect(result).toEqual({ users: 1, accounts: 0, failed: 0, jobs: 5 });
   });
 
   // The whole point: a sweep never touches the upstream.
@@ -125,40 +120,35 @@ describe("sync/sweep (fan-out)", () => {
     await cex("a");
     await cex("b");
     await fanOut();
-    expect(syncJobs()).toHaveLength(2);
+    expect(await takeRoundJobs()).toHaveLength(1);
     expect(outbound.calls).toEqual([]);
   });
 
-  // The user is manually syncing: opening a round is idempotent and returns that round as is, so the sweep must yield, or two waves of workers
-  // would hit the upstream for the same accounts.
-  it("live round still there -> the sweep doesn't barge in, doesn't enqueue that round's jobs", async () => {
+  // The user is syncing by hand: opening a round is idempotent and returns that round as is, so the
+  // sweep yields, or two runs would hit the upstream for the same accounts.
+  it("live round still there -> the sweep doesn't barge in, adds no job for it", async () => {
     const def = await db(USER).portfolios.ensureDefault();
     await cex("Binance spot");
-    const manualRound = await call(USER, openSyncRound({ trigger: "manual" }));
+    const manualRound = await call(USER, queue.provide(startSyncRound({ auto: false })));
     if (manualRound.round == null) throw new Error("manual open returned no round");
+    await clearJobs();
 
     await fanOut();
 
     const back = await roundOf(def.id);
     expect(back?.roundId).toBe(manualRound.round.roundId);
     expect(back?.trigger).toBe("manual");
-    expect(syncJobs()).toEqual([]);
+    expect(await takeRoundJobs()).toEqual([]);
   });
 
-  // A live round holds only one account (opened by adding an account / syncing from the detail sidebar): the sweep can't skip the whole portfolio,
-  // or the rest would miss this hour's snapshot. Pull the missing ones from the list into that round and enqueue only them; the one already there isn't re-enqueued.
-  it("a live round holds only one account -> pull the rest into that round and enqueue only them", async () => {
+  // A live round holds only one account (a sync from the detail sidebar): the sweep can't skip the
+  // whole portfolio, or the rest would miss this hour's snapshot. Pull the missing ones into that
+  // round with a job for it; the one already there isn't touched.
+  it("a live round holds only one account -> pull the rest into that round, one job for it", async () => {
     const def = await db(USER).portfolios.ensureDefault();
     const busy = await cex("Syncing alone");
     const other = await cex("The rest");
-    const single = await db(USER).syncRounds.open({
-      portfolioId: def.id,
-      roundId: "single",
-      trigger: "manual",
-      accounts: [{ id: busy.id, label: busy.label }],
-      ttlMs: 120_000,
-    });
-    expect(single.opened).toBe(true);
+    expect((await openSingle(def.id, busy)).opened).toBe(true);
 
     const result = await fanOut();
 
@@ -166,50 +156,13 @@ describe("sync/sweep (fan-out)", () => {
     expect(back?.roundId).toBe("single");
     expect(back?.accounts[other.id]?.status).toBe("pending");
     expect(back?.accounts[busy.id]?.status).toBe("pending");
-    expect(syncJobs().map((j) => [j.roundId, j.accountId])).toEqual([["single", other.id]]);
+    expect((await takeRoundJobs()).map((j) => j.roundId)).toEqual(["single"]);
     expect(result.accounts).toBe(1);
   });
 
-  // Enqueue blew up (queue missing / quota exhausted): a round opened mustn't sit pending for 120s and then read as a reasonless "interrupted";
-  // same policy as the manual path: close out with a message. Accounts pulled into someone else's round are recorded failed.
-  it("enqueue failure -> a round it opened closes out with a message, accounts pulled into another's round are recorded failed; this user counts as failed", async () => {
-    const def = await db(USER).portfolios.ensureDefault();
-    const watch = await db(USER).portfolios.create({ name: "Watchlist" });
-    const busy = await cex("Syncing alone");
-    const joined = await cex("Pulled in");
-    const there = await cex("In watchlist");
-    await db(USER).portfolios.assignAccount(there.id, watch.id);
-    await db(USER).syncRounds.open({
-      portfolioId: def.id,
-      roundId: "single",
-      trigger: "manual",
-      accounts: [{ id: busy.id, label: busy.label }],
-      ttlMs: 120_000,
-    });
-
-    const result = await Effect.runPromise(
-      fanOutAllUsers([USER]).pipe(
-        Effect.provideService(JobQueue, {
-          send: () => Effect.die(new Error("queue down")),
-        }),
-      ),
-    );
-
-    expect(result).toMatchObject({ users: 1, failed: 1, jobs: 0 });
-    const mine = await roundOf(watch.id);
-    expect(mine?.trigger).toBe("cron");
-    expect(mine?.finishedAt).not.toBeNull();
-    expect(mine?.error).toBeTruthy();
-    const theirs = await roundOf(def.id);
-    expect(theirs?.roundId).toBe("single");
-    expect(theirs?.accounts[joined.id]?.status).toBe("failed");
-    expect(theirs?.accounts[busy.id]?.status).toBe("pending");
-    expect(theirs?.finishedAt).toBeNull();
-  });
-
-  // Blew up before enqueueing: when opening the later portfolio's round hits a database error, rounds already opened mustn't sit pending 120s and read as a
-  // reasonless "interrupted"; same wrap-up as an enqueue failure. A trigger that blocks only that portfolio simulates the database failure.
-  it("a later portfolio's round blows up on open -> earlier opened rounds close out with a message; this user counts as failed", async () => {
+  // Rounds already opened keep their jobs (they were committed together), so nothing needs undoing;
+  // the failing portfolio leaves no round behind.
+  it("a later portfolio's round blows up on open -> earlier rounds keep their jobs, the failed one leaves no round; this user counts as failed", async () => {
     await db(USER).portfolios.ensureDefault();
     const watch = await db(USER).portfolios.create({ name: "Watchlist" });
     await cex("In default");
@@ -232,21 +185,20 @@ describe("sync/sweep (fan-out)", () => {
       await sql("DROP FUNCTION fail_open_last()");
     }
 
-    expect(sent).toEqual([]);
     const opened = await roundOf(first);
     expect(opened?.trigger).toBe("cron");
-    expect(opened?.finishedAt).not.toBeNull();
-    expect(opened?.error).toBeTruthy();
+    expect(opened?.finishedAt).toBeNull();
+    expect((await takeRoundJobs()).map((j) => j.roundId)).toEqual([opened?.roundId]);
     expect(await roundOf(last)).toBeNull();
   });
 
-  // A round that was opened must be closed out, an empty portfolio included: no message will close it and after 120s the panel would show a bare "interrupted".
-  it("an empty portfolio's round closes out on the spot, no message enqueued", async () => {
+  // A round opened over an empty portfolio is finished on the spot: no job would ever close it.
+  it("an empty portfolio's round closes out on the spot, no job", async () => {
     const def = await db(USER).portfolios.ensureDefault();
     await fanOut();
     const back = await roundOf(def.id);
     expect(back?.accounts).toEqual({});
     expect(back?.finishedAt).not.toBeNull();
-    expect(syncJobs()).toEqual([]);
+    expect(await takeRoundJobs()).toEqual([]);
   });
 });

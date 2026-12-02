@@ -12,7 +12,7 @@ vi.mock("@/lib/server/sync", () => ({ syncAccount, getSyncRound }));
 const { ACCOUNT_SYNC_TIMEOUT_MS, accountOutcomeIn, syncAccountAndWait } = await import(
   "@/lib/queries/account-sync"
 );
-const { JOB_DEFAULT_MAX_ATTEMPTS, jobRetryDelayMs, SYNC_RETRY_CHAIN_MS } = await import(
+const { JOB_DEFAULT_MAX_ATTEMPTS, SYNC_ROUND_TIMEOUT_MS, SYNC_ROUND_TTL_MS } = await import(
   "@/lib/server/jobs/constants"
 );
 const { syncKeys } = await import("@/lib/queries/keys");
@@ -163,13 +163,12 @@ describe("syncAccountAndWait", () => {
   });
 });
 
-// Consumers renew the heartbeat before each attempt, so the round stays running through the whole retry
-// chain; giving up earlier shows a generic failure while the server settles later. Must outlast the chain.
+// The round's job renews it on start and on every settle, so a live round never reads "interrupted";
+// the client's own deadline is only a backstop and must not cut a live round short.
 describe("ACCOUNT_SYNC_TIMEOUT_MS", () => {
-  it("outlasts the runner's worst-case retry chain (4 × 80s + backoff 30 + 60 + 120s + 3 × 10s slack = 560s)", () => {
-    expect(JOB_DEFAULT_MAX_ATTEMPTS).toBe(4);
-    expect([1, 2, 3].map(jobRetryDelayMs)).toEqual([30_000, 60_000, 120_000]);
-    expect(SYNC_RETRY_CHAIN_MS).toBe(560_000);
-    expect(ACCOUNT_SYNC_TIMEOUT_MS).toBeGreaterThan(SYNC_RETRY_CHAIN_MS);
+  it("the round TTL covers a run plus the longest backoff (360 + 120 + 10s), and the client waits out every attempt", () => {
+    expect(SYNC_ROUND_TTL_MS).toBe(490_000);
+    expect(SYNC_ROUND_TTL_MS).toBeGreaterThan(SYNC_ROUND_TIMEOUT_MS);
+    expect(ACCOUNT_SYNC_TIMEOUT_MS).toBeGreaterThan(JOB_DEFAULT_MAX_ATTEMPTS * SYNC_ROUND_TTL_MS);
   });
 });

@@ -8,28 +8,32 @@ const JOB_RETRY_BASE_DELAY_MS = 30_000;
 export const jobRetryDelayMs = (attempt: number): number =>
   JOB_RETRY_BASE_DELAY_MS * 2 ** (Math.max(attempt, 1) - 1);
 
-export const JOB_RETRY_MAX_DELAY_MS = jobRetryDelayMs(JOB_DEFAULT_MAX_ATTEMPTS - 1);
+const JOB_RETRY_MAX_DELAY_MS = jobRetryDelayMs(JOB_DEFAULT_MAX_ATTEMPTS - 1);
 
-/** One `sync-account` attempt: 3 upstream tries × 20s timeout + backoff ≈ 70s, plus 10s for the database. */
-export const SYNC_ATTEMPT_BUDGET_MS = 80_000;
+/** One account's sync: 3 upstream tries × 20s timeout + backoff ≈ 70s, plus 10s for the database. */
+export const SYNC_ACCOUNT_BUDGET_MS = 80_000;
 
 /** Delay between due time and actual start, excluding backlog (the worker runs one job at a time). */
-export const SCHEDULING_SLACK_MS = 10_000;
+const SCHEDULING_SLACK_MS = 10_000;
 
 /**
  * How long one attempt may run unless its definition says otherwise, and the lease every claim
- * starts with (the kind is known only once the body is read). Sized for `sync-account`, the bulk of
- * the jobs. The attempt is counted at claim time, so a process killed mid-run re-claims after the
+ * starts with (the kind is known only once the body is read): one upstream fetch with its retries
+ * and writes. The attempt is counted at claim time, so a process killed mid-run re-claims after the
  * lease, and an unfinished final attempt is buried instead of rerun.
  */
-export const JOB_DEFAULT_TIMEOUT_MS = SYNC_ATTEMPT_BUDGET_MS + SCHEDULING_SLACK_MS;
+export const JOB_DEFAULT_TIMEOUT_MS = SYNC_ACCOUNT_BUDGET_MS + SCHEDULING_SLACK_MS;
 
-/** Worst case from first run to final give-up: 4 × 80 + (30 + 60 + 120) + 3 × 10 = 560s. */
-export const SYNC_RETRY_CHAIN_MS =
-  JOB_DEFAULT_MAX_ATTEMPTS * SYNC_ATTEMPT_BUDGET_MS +
-  // Geometric sum of backoffs 1..n = base × (2^n − 1).
-  JOB_RETRY_BASE_DELAY_MS * (2 ** (JOB_DEFAULT_MAX_ATTEMPTS - 1) - 1) +
-  (JOB_DEFAULT_MAX_ATTEMPTS - 1) * SCHEDULING_SLACK_MS;
+/** One `sync-round` run; a round with more accounts than fit continues in a follow-up run. */
+export const SYNC_ROUND_TIMEOUT_MS = 6 * 60_000;
+
+/**
+ * A round nobody has renewed for this long reads "interrupted". Its job renews it on start and on
+ * every settle; the longest quiet stretch is a run that settles nothing, then the backoff before
+ * its retry.
+ */
+export const SYNC_ROUND_TTL_MS =
+  SYNC_ROUND_TIMEOUT_MS + JOB_RETRY_MAX_DELAY_MS + SCHEDULING_SLACK_MS;
 
 export const DEAD_JOB_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -38,12 +42,6 @@ export const WORKER_IDLE_POLL_MS = 30_000;
 
 /** How long shutdown lets a running job finish before interrupting it and releasing its claim. */
 export const WORKER_SHUTDOWN_GRACE_MS = 20_000;
-
-/**
- * Delay for jobs that read the latest snapshot (`platforms` / `defi-logos`) so they run after the
- * same user's `sync-account` lands. Best-effort cache warming, so lateness costs nothing.
- */
-export const AFTER_SYNC_DELAY_MS = 120_000;
 
 // Big price work is split across runs: the worker runs one job at a time, so one user's long
 // refresh or backfill must not hold up everyone's sync, and a retry repeats only its own share.

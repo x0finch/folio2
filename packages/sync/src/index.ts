@@ -1,4 +1,4 @@
-// Services are assembled per user by the caller (apps/web `sync/round.ts`); this package has no all-users layer.
+// Services are assembled per user by the caller (apps/web `sync/deps.ts`); this package has no all-users layer.
 
 export * as Account from "./account";
 export { SYNC_CONCURRENCY } from "./constants";
@@ -16,6 +16,5 @@ export type {
   AccountSyncResult,
   FetchOutcome,
   SyncLogger,
-  SyncResult,
   SyncSkipReason,
 } from "./types";

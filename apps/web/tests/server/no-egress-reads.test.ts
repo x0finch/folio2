@@ -30,7 +30,7 @@ import { handleGetDataStats } from "@/lib/server/settings/data-stats";
 import { handleGetDataVersion } from "@/lib/server/settings/data-version";
 import { handleGetProviderKeyStatus } from "@/lib/server/settings/provider-keys";
 import { handleGetValuationSettings } from "@/lib/server/settings/valuation";
-import { handleGetSyncRound } from "@/lib/server/sync/round";
+import { handleGetSyncRound } from "@/lib/server/sync/get-round";
 import { handleGetPortfolioTabPins } from "@/lib/server/tab-pins/read";
 import { handleListAccountTags } from "@/lib/server/tags/account-tags";
 import { handleListTags } from "@/lib/server/tags/list";
