@@ -26,6 +26,10 @@ const SERVER_ENV = {
   BINANCE_FAPI_BASE: FAKE_BINANCE_URL,
   BINANCE_DAPI_BASE: FAKE_BINANCE_URL,
   COINGECKO_API_BASE: `${FAKE_BINANCE_URL}/coingecko/api/v3`,
+  // Any pro key selects the pro tier's rate gate (keyless spaces calls ~6s apart, and the serial job
+  // worker queues sync behind them); the pro host honours the same base override, so calls still
+  // reach the fake server, which ignores the header.
+  COINGECKO_PRO_API_KEY: "e2e-fake-coingecko-pro-key",
   // The assistant's model provider: the fake Messages API (e2e/fixtures/anthropic-server.mjs).
   ANTHROPIC_BASE_URL: FAKE_ANTHROPIC_URL,
 };

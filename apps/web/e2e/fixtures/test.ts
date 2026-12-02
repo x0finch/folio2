@@ -5,8 +5,7 @@ import {
   type VirtualAuthenticator,
 } from "./authenticator";
 
-/** Parameter type for helper functions in specs (fixtures are only available inside test callbacks, so helpers take them explicitly). */
-export type AddAuth = (opts?: AuthenticatorOptions) => Promise<VirtualAuthenticator>;
+type AddAuth = (opts?: AuthenticatorOptions) => Promise<VirtualAuthenticator>;
 
 interface Fixtures {
   /**

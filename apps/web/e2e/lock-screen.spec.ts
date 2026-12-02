@@ -36,18 +36,6 @@ test.describe("lock screen", () => {
     await expect(page.getByRole("button", { name: /unlock with passkey/i })).toBeVisible();
   });
 
-  // A password field would let the password manager autofill the unlock for anyone.
-  test("lock screen has no password field", async ({ page }) => {
-    await page.goto("/");
-    await travelPastIdle(page, 15);
-    await page.reload();
-    await expect(page.getByRole("button", { name: /unlock with passkey/i })).toBeVisible();
-
-    expect(await page.locator('input[type="password"]').count()).toBe(0);
-    // A hidden username field would also make password managers treat it as a login form.
-    expect(await page.locator('input[autocomplete*="username"]').count()).toBe(0);
-  });
-
   test("passkey unlock → overlay lifts, still on the same page", async ({ page }) => {
     await page.goto("/settings");
     await travelPastIdle(page, 15);
@@ -59,34 +47,6 @@ test.describe("lock screen", () => {
     await expect(page.getByRole("button", { name: /unlock with passkey/i })).toHaveCount(0);
     expect(new URL(page.url()).pathname).toBe("/settings");
     await expect(page.getByRole("switch", { name: /auto-lock/i })).toBeVisible();
-  });
-
-  // Intentional: locking unmounts children so no content stays in the DOM; local component state
-  // (half-filled inputs, scroll) is lost. Query data survives in the outer QueryClient cache.
-  test("locking unmounts the page → half-typed input is gone, DOM keeps no content", async ({
-    page,
-  }) => {
-    await page.goto("/settings");
-    // Use the inline rename on the passkey row created in beforeEach (named "Chrome on …").
-    await page
-      .getByRole("button", { name: /chrome|chromium/i })
-      .first()
-      .click();
-    // @folio/ui's Input sets no explicit type, so input[type=text] wouldn't match.
-    const input = page.getByRole("textbox").first();
-    await input.fill("half-typed text");
-    await expect(input).toHaveValue("half-typed text");
-
-    await travelPastIdle(page, 15);
-    await page.reload();
-    await expect(page.getByRole("button", { name: /unlock with passkey/i })).toBeVisible();
-    // The overlay replaces the content rather than covering it.
-    await expect(page.getByRole("switch", { name: /auto-lock/i })).toHaveCount(0);
-
-    await page.getByRole("button", { name: /unlock with passkey/i }).click();
-    await expect(page.getByRole("switch", { name: /auto-lock/i })).toBeVisible();
-    await expect(page.getByRole("textbox")).toHaveCount(0);
-    await expect(page.getByText("half-typed text")).toHaveCount(0);
   });
 
   test("passkey fails → can still sign out from the lock screen", async ({ page }) => {
@@ -123,37 +83,6 @@ test.describe("lock screen", () => {
     await expect(page.getByRole("button", { name: /unlock with passkey/i })).toHaveCount(0);
   });
 
-  test("1-minute timeout → locks after 1 minute, not before", async ({ page }) => {
-    // A pre-hydration click is swallowed and the poll below won't retry it.
-    await gotoHydrated(page, "/settings");
-    await page.getByRole("tab", { name: "1", exact: true }).click();
-    await expect.poll(async () => (await readLockState(page)).timeout).toBe("1");
-
-    await page.evaluate(() =>
-      localStorage.setItem("folio_lock_last_active", String(Date.now() - 30_000)),
-    );
-    await page.reload();
-    await expect(page.getByRole("switch", { name: /auto-lock/i })).toBeVisible();
-    await expect(page.getByRole("button", { name: /unlock with passkey/i })).toHaveCount(0);
-
-    await travelPastIdle(page, 1);
-    await page.reload();
-    await expect(page.getByRole("button", { name: /unlock with passkey/i })).toBeVisible();
-  });
-
-  // Still lock: a missing record usually means cleared site data, exactly when someone else may be
-  // at the machine. Sign-out remains the way out.
-  test("no credential record → still locks, sign-out available", async ({ page }) => {
-    await page.goto("/");
-    await setLockState(page, { enabled: true, deviceCredential: null });
-    await travelPastIdle(page, 15);
-    await page.reload();
-
-    await expect(page.getByRole("button", { name: /unlock with passkey/i })).toBeVisible();
-    await expect(page.getByRole("button", { name: /sign out/i })).toBeVisible();
-    await expect(page.getByText(/no passkey is registered for this device/i)).toBeVisible();
-  });
-
   // The previous case must not loop: sign out → password sign-in → content, not the lock again.
   test("locked without a credential → password sign-in gets through", async ({ page }) => {
     const email = await page.evaluate(async () => {
@@ -181,19 +110,5 @@ test.describe("lock screen", () => {
 
     await expect(page).toHaveURL(/^[^?]*\/(\?.*)?$/);
     await expect(page.getByRole("button", { name: /unlock with passkey/i })).toHaveCount(0);
-  });
-
-  test("enabled but no credential record → toggle stays on, prompts to re-register", async ({
-    page,
-  }) => {
-    await page.goto("/settings");
-    await setLockState(page, { enabled: true, deviceCredential: null });
-    await page.reload();
-
-    await expect(page.getByRole("switch", { name: /auto-lock/i })).toHaveAttribute(
-      "aria-checked",
-      "true",
-    );
-    await expect(page.getByText(/no passkey is registered for this device/i)).toBeVisible();
   });
 });

@@ -10,27 +10,30 @@ const AUTHED_PATHS = ["/", "/accounts", "/insights", "/assistant", "/settings"] 
 const IS_MISMATCH = /Hydration failed|hydration-mismatch|did not match|React error #(418|423|425)/i;
 
 test.describe("signed out: gets the zero-data shell, then the browser routes to login", () => {
-  for (const path of AUTHED_PATHS) {
-    test(`${path} → 200 zero-data shell, not a redirect`, async ({ request }) => {
+  test("every authed path → 200 zero-data shell, not a redirect", async ({ request }) => {
+    for (const path of AUTHED_PATHS) {
       const res = await request.get(path, { maxRedirects: 0 });
-      expect(res.status()).toBe(200);
+      expect(res.status(), path).toBe(200);
       const html = await res.text();
-      expect(html).toContain('data-slot="skeleton"');
+      expect(html, path).toContain('data-slot="skeleton"');
       // The shell is path-independent: no page's content is baked in.
-      expect(html).not.toContain("Top today");
-    });
+      expect(html, path).not.toContain("Top today");
+    }
+  });
 
-    test(`${path} → browser lands on /login without hydration errors`, async ({ page }) => {
-      const errors: string[] = [];
-      page.on("pageerror", (e) => {
-        if (IS_MISMATCH.test(e.message)) errors.push(e.message.slice(0, 200));
-      });
+  test("every authed path → browser lands on /login without hydration errors", async ({ page }) => {
+    const errors: string[] = [];
+    page.on("pageerror", (e) => {
+      if (IS_MISMATCH.test(e.message)) errors.push(`${page.url()} :: ${e.message.slice(0, 200)}`);
+    });
+    for (const path of AUTHED_PATHS) {
+      // Only a full navigation hydrates.
       await page.goto(path);
       await expect(page).toHaveURL(/\/login$/);
       await expect(page.getByLabel(/email/i)).toBeVisible();
-      expect(errors).toEqual([]);
-    });
-  }
+    }
+    expect(errors).toEqual([]);
+  });
 
   // The shell is prerendered for `/` but hydrates /login; the root `ClientOnly` skeleton exists for this.
   test("/login hard load has no hydration errors", async ({ page }) => {
@@ -77,18 +80,23 @@ test.describe("signed in: the server only sends the skeleton shell", () => {
     }
   });
 
+  // The server never holds user data (above), so a signed-in cold load can only mismatch in the shell
+  // itself; each page is loaded cold, since only a full navigation hydrates.
   test("real shell and data appear in the browser, no hydration errors", async ({ page }) => {
     const errors: string[] = [];
-    page.on("pageerror", (e) => errors.push(e.message));
+    page.on("pageerror", (e) => errors.push(`${page.url()} :: ${e.message.slice(0, 200)}`));
 
     await signUpAndLogin(page);
     await dismissPasskeyPrompt(page);
     errors.length = 0;
 
-    await page.goto("/");
-    await expect(page.getByRole("link", { name: "Overview", exact: true })).toBeVisible();
+    for (const path of AUTHED_PATHS) {
+      await page.goto(path);
+      await expect(page.getByRole("link", { name: "Overview", exact: true })).toBeVisible();
+    }
     // The sync panel's "Sources" row needs syncStatus, so it proves data was fetched in the
     // browser. Attached, not visible: the popover keeps its content in the DOM while collapsed.
+    await page.goto("/");
     await expect(page.getByText("Sources", { exact: true })).toBeAttached();
 
     expect(errors).toEqual([]);

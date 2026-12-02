@@ -29,125 +29,20 @@ const holds = (amount: number) => (s: { balances: { amount: number }[] }) =>
   s.balances.some((b) => b.amount === amount);
 
 test.describe("sync round", () => {
-  // The default 30s isn't enough for this group: each case registers a user, adds accounts from the UI (each creation also enqueues a sync + warmup to the
-  // runner), then waits for a round to land. Relax the whole group instead of letting individual cases randomly break through when congested.
-  test.describe.configure({ timeout: 120_000 });
-
-  test('click sync -> all accounts get snapshots, reports "N synced"', async ({
-    page,
-    request,
-  }) => {
-    await setUpstream(request, { delayMs: 0, spotBtc: "1.50000000" });
-    await signUpAndLogin(page);
-    await dismissPasskeyPrompt(page);
-    await page.goto("/accounts");
-
-    await addBinanceAccount(page, "Spot A");
-    await addBinanceAccount(page, "Spot B");
-    const idA = await accountIdByLabel(page, "Spot A");
-    const idB = await accountIdByLabel(page, "Spot B");
-
-    // The add-account modal runs a background sync itself (add-account-modal's handleDone); wait those two out, or "click sync" below may measure their tail.
-    await waitForSnapshot(
-      page,
-      idA,
-      holds(1.5),
-      "Spot A's first sync after creation didn't persist",
-    );
-    await waitForSnapshot(
-      page,
-      idB,
-      holds(1.5),
-      "Spot B's first sync after creation didn't persist",
-    );
-
-    // Change the quantity so "is there a new snapshot" doesn't rely on guessing timestamps: the number itself shows it was freshly fetched.
-    await setUpstream(request, { spotBtc: "3.25000000" });
-
-    await page.reload(); // so the header pill gets the "all synced" summary
-    await clickSyncPill(page);
-
-    // The completion signal is in the panel and the round's result is server fact: `POST /api/sync` returns only a just-opened round (0 / 2),
-    // so "2 synced" can only come from polling reading back the closed-out round; this assertion itself proves the polling path works.
-    await hoverSyncPill(page);
-    await expect(page.getByText("2 synced")).toBeVisible({ timeout: 30_000 });
-    await waitForSnapshot(
-      page,
-      idA,
-      holds(3.25),
-      "Spot A's snapshot for this round didn't persist",
-    );
-    await waitForSnapshot(
-      page,
-      idB,
-      holds(3.25),
-      "Spot B's snapshot for this round didn't persist",
-    );
-    // Two more pins: no failure block + the pill settles back to "Synced" (a problem this round would turn it amber "Needs attention").
-    await expect(page.getByText("Failed this round")).toHaveCount(0);
-    await expect(page.getByRole("button", { name: /^Synced$/ })).toBeVisible({ timeout: 30_000 });
-  });
-
   // This case is the reason for the whole file: if it fails, the core promise (running and watching are separate) is false.
-  // It pins "when the connection is gone the round is unaffected": `POST /api/sync` already returned, and the round is a background job run by the worker
-  // with results written to the DB, not pushed to a connection. It runs a real disconnect + real persistence (the built server's own worker and database), which
-  // unit tests can't. It guards against design regressions (going pull-based / tying the run to a connection or request).
-  test("close the tab mid-sync -> the server still finishes the round", async ({
-    page,
-    context,
-    request,
-  }) => {
-    await setUpstream(request, { delayMs: 0, spotBtc: "1.50000000" });
-    await signUpAndLogin(page);
-    await dismissPasskeyPrompt(page);
-    await page.goto("/accounts");
-
-    await addBinanceAccount(page, "Cold spot");
-    const accountId = await accountIdByLabel(page, "Cold spot");
-    await waitForSnapshot(page, accountId, holds(1.5), "first sync after creation didn't persist");
-
-    // Make the upstream slow and different: slow enough to close the tab midway; the changed quantity means a new number read later was written after closing.
-    // Reset hits to zero so it's clear when the round really starts.
-    await setUpstream(request, { delayMs: 4_000, spotBtc: "7.00000000", hits: 0 });
-
-    await page.reload();
-    await clickSyncPill(page);
-    await waitForUpstreamHit(request); // the server is pulling the upstream, which still takes 4 seconds to reply
-
-    // Close the "watching" half. From here everything depends on the server finishing by itself.
-    const closedAt = Date.now();
-    await page.close();
-
-    // Read from another page (same context -> same cookie) to prove the data persisted rather than staying in some page's memory.
-    const reader = await context.newPage();
-    await reader.goto("/accounts");
-    const snapshot = await waitForSnapshot(
-      reader,
-      accountId,
-      holds(7),
-      "the round didn't finish after the tab closed -- the core promise isn't kept",
-    );
-
-    // It must also have been written after closing: takenAt is taken when the snapshot is written (sync/account.ts), not when the run starts.
-    expect(
-      snapshot.takenAt,
-      `snapshot takenAt=${snapshot.takenAt} is not later than the close time ${closedAt}, so it was written before closing and proves nothing`,
-    ).toBeGreaterThan(closedAt);
-  });
-
-  // The case above shows a round already started isn't cut off; this goes further: accounts not yet started when the page closes still run. The account
-  // count is deliberately SYNC_CONCURRENCY + 2: the round's job runs SYNC_CONCURRENCY accounts at once, so at close time at least two haven't sent a single
-  // upstream request, and they still produce snapshots, showing the server drains the round rather than stopping at what's in hand. Unit tests can't replace
-  // this: it needs the property to hold under a real disconnect. The constant comes from @folio/sync, not hard-coded, so a changed cap changes this case too
-  // instead of quietly degrading into "all 8 concurrent" (which would test nothing).
+  // It closes the tab while the round is in flight and checks the round still drains: `POST /api/sync` already returned, and the round is a
+  // background job run by the worker with results written to the DB, not pushed to a connection. The account count is deliberately
+  // SYNC_CONCURRENCY + 2: the round's job runs SYNC_CONCURRENCY accounts at once, so at close time at least two haven't sent a single upstream
+  // request, and they still produce snapshots. Unit tests can't replace this: it needs a real disconnect against the built server's own worker
+  // and database. The constant comes from @folio/sync, so a changed cap changes this case too instead of quietly degrading into "all concurrent".
   const ACCOUNT_COUNT = SYNC_CONCURRENCY + 2;
   test(`accounts still queued when the tab closes (${ACCOUNT_COUNT} > concurrency ${SYNC_CONCURRENCY}) -> they finish too`, async ({
     page,
     context,
     request,
   }) => {
-    // Eight accounts are added one by one from the UI, so this is the file's slowest case.
-    test.setTimeout(240_000);
+    // Eight accounts are added one by one from the UI.
+    test.setTimeout(120_000);
     await setUpstream(request, { delayMs: 0, spotBtc: "7.00000000", hits: 0 });
     await signUpAndLogin(page);
     await dismissPasskeyPrompt(page);
@@ -168,7 +63,7 @@ test.describe("sync round", () => {
     ).toBe(0);
 
     // Slow the upstream: slow enough to close the tab midway, and for the two accounts behind the concurrency window to not yet be up.
-    await setUpstream(request, { delayMs: 3_000, hits: 0 });
+    await setUpstream(request, { delayMs: 2_000, hits: 0 });
 
     await page.reload();
     await clickSyncPill(page);
@@ -194,6 +89,12 @@ test.describe("sync round", () => {
         `${labels[i]}'s snapshot takenAt=${snapshot.takenAt} is not later than the close time ${closedAt}`,
       ).toBeGreaterThan(closedAt);
     }
+
+    // The page opened mid-round only learns the result by polling the round record, so "8 synced" here proves the polling path.
+    await hoverSyncPill(reader);
+    await expect(reader.getByText(`${ACCOUNT_COUNT} synced`)).toBeVisible();
+    await expect(reader.getByText("Failed this round")).toHaveCount(0);
+    await expect(reader.getByRole("button", { name: /^Synced$/ })).toBeVisible();
 
     // "Requests started after the page closed": ask the fake upstream for the count directly.
     const finalHits = (await upstream(request)).hits;

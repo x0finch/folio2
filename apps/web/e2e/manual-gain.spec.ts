@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { dismissPasskeyPrompt, signUpAndLogin } from "./fixtures/app";
+import { addManualAccount, dismissPasskeyPrompt, signUpAndLogin } from "./fixtures/app";
 
 // The manual account drawer's Tokens tab is a third render path of `<TokenRowContent>`.
 // A dropped prop silently hides the delta row (looks like "feature absent"), and the chain
@@ -14,30 +14,7 @@ test.describe("manual account 24h gain", () => {
     await dismissPasskeyPrompt(page);
     await page.goto("/accounts");
 
-    // Retry until the modal opens: a click before hydration is silently dropped.
-    const scrim = page.getByRole("button", { name: "Close modal" });
-    await expect(async () => {
-      if ((await scrim.count()) === 0) {
-        await page.getByRole("button", { name: /add account/i }).click();
-      }
-      await expect(page.getByRole("button", { name: /Manual$/i })).toBeVisible({ timeout: 2_000 });
-    }).toPass({ timeout: 30_000 });
-
-    await page.getByRole("button", { name: /Manual$/i }).click();
-
-    // The token picker searches upstream; use plain text entry to stay offline.
-    await page.getByRole("button", { name: /enter a symbol manually/i }).click();
-    await page.locator("#m-token").fill("BTC");
-    await page.locator("#m-amount").fill("2");
-    await page.locator("#m-price").fill("50000");
-    await page.locator("#add-label").fill("E2E Manual");
-
-    // Submit with Enter: during the morph animation the full-screen scrim would catch a click.
-    await page.locator("#add-label").press("Enter");
-    await expect(scrim).toHaveCount(0, { timeout: 30_000 });
-
-    const row = page.getByRole("button").filter({ hasText: "E2E Manual" });
-    await expect(row).toBeVisible({ timeout: 30_000 });
+    const row = await addManualAccount(page, "E2E Manual");
     await row.click();
 
     // 2 × 50000

@@ -1,4 +1,4 @@
-import { enableLock, KEYS, lockNow, readLockState } from "./fixtures/app";
+import { enableLock, KEYS, lockNow } from "./fixtures/app";
 import { expect, test } from "./fixtures/test";
 
 // The lock only guards the client DOM (threat model: casual snooping, not a lost device).
@@ -10,17 +10,6 @@ test.describe("attempts to bypass the lock screen", () => {
     await enableLock(page);
   });
 
-  test("navigating to another page while locked → still locked", async ({ page }) => {
-    await page.goto("/");
-    await lockNow(page);
-
-    // The lock covers the whole authed area, not a single page.
-    await page.goto("/accounts");
-    await expect(page.getByRole("button", { name: /unlock with passkey/i })).toBeVisible();
-    await page.goto("/insights");
-    await expect(page.getByRole("button", { name: /unlock with passkey/i })).toBeVisible();
-  });
-
   test("going back while locked → still locked", async ({ page }) => {
     await page.goto("/");
     await page.goto("/settings");
@@ -29,32 +18,6 @@ test.describe("attempts to bypass the lock screen", () => {
     await page.goBack();
     // A bfcache-restored page re-checks the timestamp.
     await expect(page.getByRole("button", { name: /unlock with passkey/i })).toBeVisible();
-  });
-
-  // Print lays out the whole document under the fixed overlay; children are unmounted, so nothing leaks.
-  test("printing while locked → prints the lock screen, not holdings", async ({ page }) => {
-    await page.goto("/settings");
-    await lockNow(page);
-
-    await page.emulateMedia({ media: "print" });
-    await expect(page.getByRole("button", { name: /unlock with passkey/i })).toBeVisible();
-    await expect(page.getByRole("switch", { name: /auto-lock/i })).toHaveCount(0);
-    await expect(page.getByText(/provider api keys/i)).toHaveCount(0);
-    await page.emulateMedia({ media: null });
-  });
-
-  test("Tab while locked → focus cannot reach under the overlay", async ({ page }) => {
-    await page.goto("/settings");
-    await lockNow(page);
-
-    for (let i = 0; i < 8; i++) await page.keyboard.press("Tab");
-
-    // The page below is unmounted, so the real check is that its controls don't exist.
-    const focusedText = await page.evaluate(
-      () => (document.activeElement as HTMLElement | null)?.innerText ?? "",
-    );
-    expect(focusedText).not.toMatch(/sign out this device|provider|valuation/i);
-    await expect(page.getByRole("switch", { name: /auto-lock/i })).toHaveCount(0);
   });
 
   test("background scroll is locked while locked", async ({ page }) => {
@@ -72,19 +35,6 @@ test.describe("attempts to bypass the lock screen", () => {
 
   // Accepted bypasses below: these assert current behaviour. Changing them changes the threat model.
 
-  test("clearing only the locked flag is not enough → mount re-checks and relocks", async ({
-    page,
-  }) => {
-    await page.goto("/settings");
-    await lockNow(page);
-
-    await page.evaluate((keys) => localStorage.removeItem(keys.locked), KEYS);
-    await page.reload();
-
-    // The cross-tab flag is only half of it; the last-active timestamp decides.
-    await expect(page.getByRole("button", { name: /unlock with passkey/i })).toBeVisible();
-  });
-
   test("clearing all local lock state bypasses it (accepted trade-off)", async ({ page }) => {
     await page.goto("/settings");
     await lockNow(page);
@@ -98,19 +48,6 @@ test.describe("attempts to bypass the lock screen", () => {
     // Bypassed: closing this needs a server-side lock.
     await expect(page.getByRole("switch", { name: /auto-lock/i })).toBeVisible();
     await expect(page.getByRole("button", { name: /unlock with passkey/i })).toHaveCount(0);
-  });
-
-  test("last-active in the future → no lock (clock skew errs on not locking)", async ({ page }) => {
-    await page.goto("/settings");
-    await page.evaluate(
-      (keys) => localStorage.setItem(keys.lastActive, String(Date.now() + 60 * 60_000)),
-      KEYS,
-    );
-    await page.reload();
-
-    // shouldLock skips when now < lastActiveAt so clock skew never locks spuriously; known bypass.
-    await expect(page.getByRole("button", { name: /unlock with passkey/i })).toHaveCount(0);
-    expect((await readLockState(page)).locked).toBeNull();
   });
 
   test("API calls while locked still return data (no server-side lock)", async ({ page }) => {

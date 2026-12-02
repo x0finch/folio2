@@ -1,5 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
-import { dismissPasskeyPrompt, signUpAndLogin } from "./fixtures/app";
+import { addManualAccount, dismissPasskeyPrompt, signUpAndLogin } from "./fixtures/app";
 
 // The selected portfolio lives in the URL. This covers only what can come together in a browser: switching adds a param to the address, the header sync summary
 // follows, Back returns to the previous portfolio, refresh stays on it, a trip through settings keeps the param, in-page view changes don't enter the address, and switching
@@ -28,7 +28,7 @@ test.describe("portfolio selection in the URL", () => {
     const DEFAULT = `${user.name}'s`;
     await dismissPasskeyPrompt(page);
     await page.goto("/accounts");
-    await addManualAccount(page);
+    await addManualAccount(page, ACCOUNT);
     await addPortfolio(page, SECOND);
 
     // The selector appearing = the second portfolio was really created (it renders only with >=2 portfolios).
@@ -118,28 +118,6 @@ const sourceCount = (page: Page) =>
 async function switchTo(page: Page, name: string) {
   await page.getByRole("button", { name: "Portfolio", exact: true }).hover();
   await page.getByRole("button", { name, exact: true }).first().click();
-}
-
-/** Creates a manual account (offline, always succeeds). Steps and pitfalls match `manual-gain.spec.ts`, which comments each one. */
-async function addManualAccount(page: Page) {
-  const scrim = page.getByRole("button", { name: "Close modal" });
-  await expect(async () => {
-    if ((await scrim.count()) === 0) {
-      await page.getByRole("button", { name: /add account/i }).click();
-    }
-    await expect(page.getByRole("button", { name: /Manual$/i })).toBeVisible({ timeout: 2_000 });
-  }).toPass({ timeout: 30_000 });
-
-  await page.getByRole("button", { name: /Manual$/i }).click();
-  // The token picker searches over the network; switch to plain text input so e2e never touches the upstream.
-  await page.getByRole("button", { name: /enter a symbol manually/i }).click();
-  await page.locator("#m-token").fill("BTC");
-  await page.locator("#m-amount").fill("2");
-  await page.locator("#m-price").fill("50000");
-  await page.locator("#add-label").fill(ACCOUNT);
-  // Submit with Enter: the scrim is a full-screen close button and during the morph animation a click on the button gets caught by it.
-  await page.locator("#add-label").press("Enter");
-  await expect(scrim).toHaveCount(0, { timeout: 30_000 });
 }
 
 /**

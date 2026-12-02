@@ -147,10 +147,7 @@ export async function clickSyncPill(page: Page) {
   }).toPass({ timeout: 30_000 });
 }
 
-/**
- * The runner is serial (one worker, one job at a time) and the sync job may queue behind price / rate jobs; those hit the fake CoinGecko and return instantly, but the CoinGecko client's own rate gate
- * (a few calls per minute without a key) still spaces each call by about 6 seconds, so the sync job waits ten-odd seconds for its turn in a round.
- */
+// The runner is serial (one worker, one job at a time), so the sync job may queue behind price / rate jobs that call the fake CoinGecko.
 const UPSTREAM_HIT_TIMEOUT_MS = 45_000;
 
 /** Waits until the fake upstream really starts receiving requests, i.e. the server is working on this round. Use with `setUpstream(request, { hits: 0 })`. */
@@ -159,6 +156,8 @@ export async function waitForUpstreamHit(request: APIRequestContext) {
     .poll(async () => (await upstream(request)).hits, {
       message: "the fake upstream received no request at all -- the server didn't start this round",
       timeout: UPSTREAM_HIT_TIMEOUT_MS,
+      // Callers act (close the tab) while the round is in flight; the default back-off to 1s polls eats that window.
+      intervals: [100],
     })
     .toBeGreaterThan(0);
 }
