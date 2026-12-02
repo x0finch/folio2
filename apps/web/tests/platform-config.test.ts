@@ -33,6 +33,8 @@ describe("validateConfig", () => {
     expect(problemsOf({ ...valid, DATABASE_POOL_MAX: "20", PORT: "8080", HOST: "127.0.0.1" })).toBe(
       "",
     );
+    expect(problemsOf({ ...valid, DATABASE_PREPARE: "false" })).toBe("");
+    expect(problemsOf({ ...valid, DATABASE_PREPARE: "true" })).toBe("");
   });
 
   it("lists every missing required key at once, each with what it should hold", () => {
@@ -60,6 +62,7 @@ describe("validateConfig", () => {
     ["DATABASE_POOL_MAX", "ten"],
     ["DATABASE_POOL_MAX", "2.5"],
     ["PORT", "70000"],
+    ["DATABASE_PREPARE", "no"],
   ])("%s malformed (%s) is reported by name", (key, value) => {
     expect(problemsOf({ ...valid, [key]: value })).toMatch(
       new RegExp(`^ {2}${key}: malformed \\(`, "m"),
@@ -123,6 +126,8 @@ describe("openDatabase", () => {
   it("refuses PGlite when NODE_ENV=production, before loading it", async () => {
     vi.stubEnv("DATABASE_URL", "pglite://memory");
     vi.stubEnv("NODE_ENV", "production");
-    await expect(openDatabase()).rejects.toThrow("pglite:// is refused when NODE_ENV=production");
+    await expect(openDatabase()).rejects.toThrow(
+      "database: pglite:// is for development and tests, not NODE_ENV=production",
+    );
   });
 });

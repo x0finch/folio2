@@ -44,6 +44,8 @@ const REQUIRED = {
 
 const OPTIONAL = {
   DATABASE_POOL_MAX: { schema: intBetween(1, 100), expects: "an integer from 1 to 100" },
+  /** `false` behind a transaction-mode pooler (PgBouncer, Supavisor), which can't keep prepared statements. */
+  DATABASE_PREPARE: { schema: Schema.Literals(["true", "false"]), expects: "true or false" },
   PORT: { schema: intBetween(1, 65_535), expects: "a port number" },
   HOST: { schema: Text, expects: "an address to listen on" },
   /** Comma-separated extra origins better-auth trusts (wildcards allowed), for a deployment reached under more than one. */
@@ -106,7 +108,15 @@ export const config = <K extends ConfigKey>(key: K): AppConfig[K] => {
   return result.value;
 };
 
-export const isPgliteUrl = (url: string): boolean => url.startsWith("pglite://");
+export const PGLITE_PREFIX = "pglite://";
+
+export const isPgliteUrl = (url: string): boolean => url.startsWith(PGLITE_PREFIX);
+
+/** Why `url` may not be used under `nodeEnv`, or undefined: PGlite is for development and tests only. */
+export const pgliteRefusal = (url: string, nodeEnv: string | undefined): string | undefined =>
+  isPgliteUrl(url) && nodeEnv === "production"
+    ? "pglite:// is for development and tests, not NODE_ENV=production"
+    : undefined;
 
 /** Start-up check of every key at once. Throws one error naming each bad key and what it should hold, never a value. */
 export const validateConfig = (env: NodeJS.ProcessEnv = process.env): void => {
@@ -115,9 +125,8 @@ export const validateConfig = (env: NodeJS.ProcessEnv = process.env): void => {
     return result.ok ? [] : [`${key}: ${result.problem}`];
   });
   const url = read("DATABASE_URL", env);
-  if (url.ok && isPgliteUrl(url.value) && env.NODE_ENV === "production") {
-    problems.push("DATABASE_URL: pglite:// is for development and tests, not NODE_ENV=production");
-  }
+  const refusal = url.ok ? pgliteRefusal(url.value, env.NODE_ENV) : undefined;
+  if (refusal) problems.push(`DATABASE_URL: ${refusal}`);
   if (problems.length > 0) {
     throw new Error(`Invalid configuration:\n${problems.map((p) => `  ${p}`).join("\n")}`);
   }
