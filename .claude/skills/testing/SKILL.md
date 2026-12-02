@@ -9,6 +9,16 @@ A test exists to catch one specific break. Every test here costs CI time on ever
 that cannot catch a bug is a cost with no return. The hard rules stay in `CLAUDE.md` ("Tests");
 this is how to decide what to write.
 
+## Start from the promise
+
+`docs/functional-points.md` lists what the product promises, one row per promise that can break on
+its own, with the test that protects it. A test's job is to go red when one of those rows breaks.
+
+- New behaviour: add its rows there, with the test that protects each (`protected by`).
+- A test that maps to no row either protects a promise the inventory is missing (add the row) or
+  protects nothing a user or operator would notice (don't write it).
+- A row is verified by breaking the production line and watching its test go red, not by reading.
+
 ## Two questions before the test body
 
 **1. What production change makes this test fail, and is that change a bug?**
