@@ -886,7 +886,7 @@ export const floorToHour = (ms: number) => Math.floor(ms / 3_600_000) * 3_600_00
 type ConnectorCatalogEntry = { label: string; logo?: string };
 
 /** Venue keys come from the catalog; chain keys fall through to `platformMeta`. */
-export const connectorMetaForOverview = (
+const connectorMetaForOverview = (
   accounts: readonly { id: string; connectorId: string }[],
   snapshotsNow: readonly { accountId: string; balances: BalanceView[] }[],
   catalog: Readonly<Record<string, ConnectorCatalogEntry>>,

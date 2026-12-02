@@ -41,8 +41,8 @@ import { db } from "./_kit/db";
 import { blockOutbound, type Outbound } from "./_kit/outbound";
 import { call, callExit } from "./_kit/run";
 import { DAY, HOUR, seedAccount, seedSnapshot } from "./_kit/seed";
+import { ticketOf } from "./_kit/ticket";
 import { freshUser } from "./_kit/user";
-import { ticketOf } from "./ticket";
 
 // Read endpoints never go outbound: every GET server fn runs under a fetch that throws on any call and
 // must make none (reads stay fast and off the shared rate limits; they use local caches that cron and sync warm).
@@ -325,22 +325,6 @@ describe("GET server fns make no outbound calls", () => {
     expect(stale).toEqual([]);
   });
 
-  it("synced accounts only: not a single call", async () => {
-    const f = await seedSynced();
-    const { egress, failed } = await egressByCase(outbound, f);
-    expect(failed).toEqual([]);
-    const offenders = [...egress].filter(
-      ([name, urls]) => urls.length > 0 && !(name in COLD_CACHE_FILL),
-    );
-    expect(offenders).toEqual([]);
-    // Pinned in reverse: every cold-cache exemption must still go outbound; once one becomes cache-only, delete
-    // its exemption here instead of leaving a forgotten hole.
-    const stillFetching = Object.keys(COLD_CACHE_FILL).filter(
-      (n) => (egress.get(n)?.length ?? 0) > 0,
-    );
-    expect(stillFetching.sort()).toEqual(Object.keys(COLD_CACHE_FILL).sort());
-  }, 120_000);
-
   // Manual accounts: the 24h-ago end, portfolio curves 7d/30d/1y and the manual drawer curve are computed from the ledger x
   // the table's daily prices; gaps stay gaps (the queue's `daily-prices` job fills them), reads never go outbound.
   it("adding a manual account: still not a single call (historical daily prices are table-only)", async () => {
@@ -374,5 +358,11 @@ describe("GET server fns make no outbound calls", () => {
     for (const range of RANGES)
       expect(egress.has(`getAccountHistory(manual, ${range})`)).toBe(true);
     expect(egress.has("getManualAccount")).toBe(true);
+    // Pinned in reverse: every cold-cache exemption must still go outbound; once one becomes cache-only, delete
+    // its exemption here instead of leaving a forgotten hole.
+    const stillFetching = Object.keys(COLD_CACHE_FILL).filter(
+      (n) => (egress.get(n)?.length ?? 0) > 0,
+    );
+    expect(stillFetching.sort()).toEqual(Object.keys(COLD_CACHE_FILL).sort());
   }, 120_000);
 });

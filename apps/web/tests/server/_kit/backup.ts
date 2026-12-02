@@ -1,7 +1,7 @@
 import { exportStream } from "@/lib/server/io/export-stream";
 import { importData } from "@/lib/server/io/import-data";
 import { runForUser } from "@/lib/server/runtime";
-import { dbFor } from "../db-effect";
+import { dbFor } from "./db-effect";
 
 // The backup's real wire path for tests: GET /api/export's stream and POST /api/import's reader, run as a user.
 

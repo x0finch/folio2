@@ -5,5 +5,6 @@ import "./credentials.cases";
 import "./history.cases";
 import "./list.cases";
 import "./archive.cases";
+import "./archive-seal.cases";
 import "./remove.cases";
 import "./rename.cases";

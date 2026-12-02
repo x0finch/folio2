@@ -1,29 +1,19 @@
-import type { SnapshotWithBalances } from "@folio/db";
 import { Oracle } from "@folio/oracle";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  buildOverview,
-  deriveLiveAccountTotals,
-  overviewChainIds,
-  overviewEnrichIds,
-  toTokenView,
-} from "@/lib/core/portfolio";
-import { connectorPlatformMeta } from "@/lib/server/connectors/platform";
-import type { AppError } from "@/lib/server/errors";
 import { NAMER } from "@/lib/server/oracle";
-import { runForUser, type UserServices } from "@/lib/server/runtime";
 import { sql } from "./_kit/database";
+import { dbFor, globalDb } from "./_kit/db-effect";
+import { addManualActivities, createManualAccount } from "./_kit/manual-fns";
+import { call, readOverview } from "./_kit/run";
+import { syncOne } from "./_kit/sync-fns";
+import { ticketOf } from "./_kit/ticket";
 import { freshUser } from "./_kit/user";
-import { dbFor, globalDb } from "./db-effect";
-import { addManualActivities, createManualAccount, injectManualSnapshots } from "./manual-fns";
-import { syncOne } from "./sync-fns";
-import { ticketOf } from "./ticket";
 
 // User scenarios, each checked in three places: what was stored, its values, and what the screen row shows.
 // Every function has its own tests but nothing walked the whole path (a custom coin borrowing a real coin's price; a
 // picked coin missing its logo), and per-side tests can't catch a wrong value crossing a boundary. So this drives the real
-// chain (a real database, real mint, real `buildOverview`) and stubs only fetching and outbound. Upstream is stubbed to record + throw:
+// chain (a real database, real mint, the home page's real read and compose path) and stubs only fetching and outbound. Upstream is stubbed to record + throw:
 // these paths never go outbound, so any call must be visible.
 
 const USER = "user-scenarios";
@@ -47,54 +37,8 @@ beforeEach(async () => {
 afterEach(() => vi.restoreAllMocks());
 
 // -- check 3: the screen row --
-// Mirrors the `getPortfolioOverview` server fn's assembly (read accounts/snapshots/settings -> inject manual synthesized items ->
-// buildOverview) without re-implementing business logic, so order or dependency changes turn it red. Runs via the production kernel.
-const run = <A, E extends AppError, R extends UserServices>(
-  userId: string,
-  effect: Effect.Effect<A, E, R>,
-): Promise<A> => runForUser(userId, effect);
-
-async function overview() {
-  const [allAccounts, snapshots, settings] = await Promise.all([
-    dbFor(USER).accounts.list(),
-    dbFor(USER).snapshots.latest(),
-    dbFor(USER).settings.get(),
-  ]);
-  const accounts = allAccounts.filter((a) => a.archivedAt == null);
-  const byAccount = new Map<string, SnapshotWithBalances>(
-    snapshots.map((s) => [s.snapshot.accountId, s]),
-  );
-  await injectManualSnapshots(USER, accounts, byAccount);
-  // Real reference layer (a real database store + real CoinGecko adapter, outbound stubbed), assembled like the overview:
-  // one assembly feeds the aggregate `Oracle`, builds buildOverview's three dictionaries + refresh set, then called as a pure function.
-  return run(
-    USER,
-    Effect.gen(function* () {
-      const { tokens, platforms } = yield* Oracle;
-      // Same as the production overview: full rows are narrowed via `toTokenView` before buildOverview.
-      const enrichedRecords = yield* tokens.enrich(overviewEnrichIds(accounts, byAccount));
-      const enriched = new Map(
-        [...enrichedRecords].map(([id, r]) => [id, toTokenView(r)] as const),
-      );
-      const platformMeta = yield* platforms.resolve(
-        overviewChainIds(accounts, byAccount, connectorPlatformMeta),
-      );
-      const liveTotals = deriveLiveAccountTotals(
-        accounts,
-        byAccount,
-        enriched,
-        settings.valuationMode,
-      );
-      return buildOverview(accounts, byAccount, {
-        enriched,
-        liveTotals,
-        platformMeta,
-        connectorMeta: connectorPlatformMeta,
-        mode: settings.valuationMode,
-      });
-    }),
-  );
-}
+// What the home page renders, through the same handlers and client compose step (`_kit/run.ts`).
+const overview = () => readOverview(USER);
 
 const holdingOf = (view: Awaited<ReturnType<typeof overview>>, symbol: string) =>
   view.holdings.find((h) => h.token.symbol === symbol);
@@ -154,7 +98,7 @@ async function upstreamRefreshed(tokenId: string): Promise<void> {
       headers: { "content-type": "application/json" },
     });
   });
-  await run(
+  await call(
     USER,
     Effect.flatMap(Oracle, (o) => o.tokens.refreshStale([tokenId])),
   );
