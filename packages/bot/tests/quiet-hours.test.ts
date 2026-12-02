@@ -52,6 +52,17 @@ const bootAtNoon = (rig: ReturnType<typeof makeRig>) =>
   });
 
 describe("it respects its owner's night", () => {
+  it("introduces itself at once when switched on at night: the owner is there to read it", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig([quietHours()]);
+        rig.brain.script(say("Hello, I am your portfolio bot."));
+        const bot = yield* rig.boot();
+        yield* bot.drain;
+        expect(texts(rig)).toEqual(["Hello, I am your portfolio bot."]);
+      }),
+    ));
+
   it("wakes and looks at the hour it set, in the middle of the night", () =>
     run(
       Effect.gen(function* () {

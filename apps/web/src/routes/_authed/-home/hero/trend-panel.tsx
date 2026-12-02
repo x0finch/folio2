@@ -5,8 +5,11 @@ import type { HistoryPoint } from "@/lib/core/history";
 import { useBalancePrivacy } from "@/lib/hooks/use-balance-privacy";
 import { useDisplayValue } from "@/lib/hooks/use-display-value";
 
-// The band the curve occupies at the bottom of its backdrop container, in px.
+// The curve's height in px; `TREND_BAND` reserves the same height in the page's flow.
 const TREND_HEIGHT = 128;
+
+/** The box a trend is drawn in, below the figures it explains: nothing else is laid over it. */
+export const TREND_BAND = "relative h-32";
 // Sparkline insets its line by this much on each side; the scrub cursor has to match it.
 const SPARKLINE_PAD_PX = 3;
 const HIDDEN_VALUE = "•••";
@@ -113,8 +116,8 @@ const NOTHING_YET = [0, 0];
 // Sparkline centres a flat series vertically; a band this low puts it on the bottom edge.
 const BASELINE_HEIGHT = 8;
 
-// Value trend shared by the hero and both drawers as the backdrop of a relative parent, with every
-// state decided here so each surface applies the same thresholds.
+// Value trend shared by the hero and both drawers, drawn inside a `TREND_BAND`, with every state
+// decided here so each surface applies the same thresholds.
 export function TrendPanel({
   series,
   loading = false,

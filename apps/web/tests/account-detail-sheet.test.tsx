@@ -51,7 +51,10 @@ vi.mock("@folio/ui", async (orig) => ({
   ...(await orig<object>()),
   toast: { error: toastError, success: toastSuccess, message: toastMessage },
 }));
-vi.mock("@/routes/_authed/-home/hero/trend-panel", () => ({ TrendPanel: () => null }));
+vi.mock("@/routes/_authed/-home/hero/trend-panel", () => ({
+  TrendPanel: () => null,
+  TREND_BAND: "relative h-32",
+}));
 vi.mock("@/components/holdings-cards", () => ({
   AccountHoldingsCards: ({ accountNote }: { accountNote?: { title: string }[] }) => (
     <div data-testid="holdings-cards">{accountNote?.map((n) => n.title).join(",")}</div>

@@ -1,6 +1,6 @@
 import { type Balance, walletOf } from "@folio/connectors-basic";
 import type { AccountSafe } from "@folio/db";
-import { failureOf } from "@folio/upstream-basic";
+import { failureOf, retryAfterOf } from "@folio/upstream-basic";
 import { Clock, Effect } from "effect";
 import { depError, type SyncDepError } from "./errors";
 import { platformOf } from "./platform";
@@ -44,25 +44,32 @@ const toSnapshotRows = (
 
 // A wallet that wasn't read keeps its last known rows, so net worth doesn't drop because one
 // endpoint blinked; rows the fetch did return for it are dropped, since the carried ones cover
-// the whole wallet.
+// the whole wallet. A wallet the fetch wasn't asked to read (`kept`) is carried the same way.
 const carryUnread = (account: AccountSafe, outcome: OkOutcome) =>
   Effect.gen(function* () {
     const unread = outcome.unread ?? [];
-    if (unread.length === 0) return { outcome, carried: [], unread: undefined };
-    const keys = new Set(unread.map((u) => u.wallet));
+    const kept = outcome.kept ?? [];
+    if (unread.length === 0 && kept.length === 0)
+      return { outcome, carried: [], unread: undefined };
+    const keys = new Set([...unread, ...kept].map((u) => u.wallet));
     const previous = yield* bestEffort(
       (yield* SnapshotStore).latest(account.id),
       undefined,
       "reading the last snapshot failed; unread wallets carry nothing",
     );
     const carried = (previous?.balances ?? []).filter((b) => keys.has(walletOf(b)));
-    const results: UnreadWalletResult[] = unread.map((u) => ({
-      name: u.name,
-      ...(previous && carried.some((b) => walletOf(b) === u.wallet)
-        ? { since: previous.takenAt }
-        : {}),
-      failure: failureOf(u.error),
-    }));
+    const results: UnreadWalletResult[] = unread.map((u) => {
+      const retryAfterMs = retryAfterOf(u.error);
+      return {
+        name: u.name,
+        wallet: u.wallet,
+        ...(previous && carried.some((b) => walletOf(b) === u.wallet)
+          ? { since: previous.takenAt }
+          : {}),
+        ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
+        failure: failureOf(u.error),
+      };
+    });
     yield* Effect.logWarning("wallets not read; last known rows carried").pipe(
       Effect.annotateLogs({ wallets: [...keys], carried: carried.length }),
     );
@@ -111,9 +118,23 @@ const finish = (account: AccountSafe, fetched: OkOutcome) =>
       ok: true,
       snapshotId,
       totalUsd,
-      ...(unread ? { unread } : {}),
+      ...(unread && unread.length > 0 ? { unread } : {}),
     } satisfies AccountSyncResult;
   });
+
+const failedResult = (
+  accountId: string,
+  err: Parameters<typeof failureOf>[0] | SyncDepError,
+): AccountSyncResult => {
+  if (err._tag === "SyncDepError") return { accountId, ok: false, failure: { tier: "internal" } };
+  const retryAfterMs = retryAfterOf(err);
+  return {
+    accountId,
+    ok: false,
+    failure: failureOf(err),
+    ...(retryAfterMs === undefined ? {} : { retryAfterMs }),
+  };
+};
 
 // `userId` is for log annotation only.
 export const syncAccount = (
@@ -146,11 +167,7 @@ export const syncAccount = (
           error: err.message,
         }),
         // The message (with the upstream's path) stays in this log line; the result carries only facts.
-        Effect.as({
-          accountId: account.id,
-          ok: false,
-          failure: err._tag === "SyncDepError" ? { tier: "internal" } : failureOf(err),
-        } satisfies AccountSyncResult),
+        Effect.as(failedResult(account.id, err)),
       ),
     ),
     // Annotated once for the whole account, retry warnings included; cron has no request context, so userId is explicit. Never log creds or addresses.

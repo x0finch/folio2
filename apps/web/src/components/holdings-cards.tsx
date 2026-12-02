@@ -23,6 +23,7 @@ import { DefiPositions } from "@/routes/_authed/-home/holdings/defi";
 import { PerpPositions } from "@/routes/_authed/-home/holdings/perp";
 import { TokenRowContent } from "@/routes/_authed/-home/holdings/tokens/token-row";
 import { NoteIconGlyph, NoteIndicator, NoteView } from "./notes";
+import { useLocalizedNote } from "./notes/use-localized-note";
 
 // Card-list holdings for the account drawer (narrow containers); the overview page uses -home/holdings.
 // Account-level notes render as a BouncyAccordion at the top, balance-level notes as a
@@ -68,8 +69,9 @@ function useNoteFormatNumber(): (n: number) => string {
 
 function AccountNoteAccordion({ notes }: { notes: Note[] }) {
   const fmtNote = useNoteFormatNumber();
+  const localized = useLocalizedNote();
   if (notes.length === 0) return null;
-  const items: BouncyAccordionItem[] = notes.map((n, i) => ({
+  const items: BouncyAccordionItem[] = notes.map(localized).map((n, i) => ({
     // Notes have no stable id; the index doubles as the accordion key (the list never reorders).
     id: String(i),
     icon: <NoteIconGlyph icon={n.icon} />,

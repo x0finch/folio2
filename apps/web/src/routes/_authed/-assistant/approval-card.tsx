@@ -1,6 +1,7 @@
 import { Button, Message, MessageContent } from "@folio/ui";
 import type { ReactNode } from "react";
 import { useFormatter, useTranslations } from "use-intl";
+import { Sensitive } from "@/components/sensitive";
 import type { PendingApproval, SettledApproval } from "@/lib/queries/assistant";
 import { approvalArgs, toolWords } from "./conversation-view";
 
@@ -40,7 +41,9 @@ function RequestCard({
               {args.map((arg) => (
                 <div key={arg.name} className="flex flex-col gap-1">
                   {arg.name ? <dt className="text-muted-foreground text-xs">{arg.name}</dt> : null}
-                  <dd className="whitespace-pre-wrap break-words">{arg.value}</dd>
+                  <dd className="whitespace-pre-wrap break-words">
+                    {/\d/.test(arg.value) ? <Sensitive>{arg.value}</Sensitive> : arg.value}
+                  </dd>
                 </div>
               ))}
             </dl>

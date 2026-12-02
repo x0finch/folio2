@@ -197,7 +197,7 @@ describe("token detail drawer", () => {
     // $1,101.50 at 1.1 USD/EUR = €1,001.36. Truncating to $1,101 first would give €1,000.91 → "€1,000".
     mount([{ ...btc, totalValue: 1_101.5 }], { currency: { currency: EUR, rate: 1.1 } });
     openRow("Bitcoin");
-    const headline = sheetHeading().closest(".pointer-events-none") as HTMLElement;
+    const headline = sheetHeading().closest('[data-slot="token-headline"]') as HTMLElement;
     expect(within(headline).getByText("€1,001")).toBeTruthy();
     expect(within(headline).getByText(".36")).toBeTruthy();
   });

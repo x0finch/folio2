@@ -3,6 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { type ReactNode, Suspense } from "react";
 import { IntlProvider } from "use-intl";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { BalancePrivacyProvider } from "@/lib/hooks/use-balance-privacy";
 import { messages } from "@/lib/i18n/messages";
 import type {
   AssistantStatus,
@@ -12,6 +13,7 @@ import type {
   ProviderModels,
 } from "@/lib/queries/assistant";
 import { assistantKeys } from "@/lib/queries/keys";
+import { readableText } from "./helpers/readable-text";
 
 // The assistant page as its owner sees it: what it says when it cannot run, each kind of message,
 // a request's two answers, the composer's keys, and the model a message goes out with.
@@ -212,6 +214,36 @@ const approval = (over: Partial<PendingApproval> = {}): PendingApproval => ({
   expiresAt: null,
   proceedsAt: AT + 60 * 60_000,
   ...over,
+});
+
+describe("with balances hidden", () => {
+  it("what the assistant says and the amounts it asks to act on are masked until tapped; the owner's own words stay readable", () => {
+    const { container } = render(
+      wrap(
+        <BalancePrivacyProvider hideBalances>
+          <ThreadItem item={letter({ text: "Should I sell 2 BTC?" })} />
+          <ThreadItem item={reply({ text: 'RESULT:{"net_worth_usd":444800}' })} />
+          <ApprovalCard
+            approval={approval({
+              tool: "set_alert",
+              args: JSON.stringify({ above: "120000 USD" }),
+            })}
+            pending={false}
+            onAnswer={() => {}}
+          />
+        </BalancePrivacyProvider>,
+      ),
+    );
+    const readable = () => readableText(container);
+    expect(readable()).toContain("Should I sell 2 BTC?");
+    expect(readable()).not.toContain("444800");
+    expect(readable()).not.toContain("120000");
+
+    const [message] = screen.getAllByRole("button", { name: "Balance hidden — tap to reveal" });
+    fireEvent.click(message);
+    expect(readable()).toContain('RESULT:{"net_worth_usd":444800}');
+    expect(readable()).not.toContain("120000");
+  });
 });
 
 describe("a request for approval", () => {
@@ -463,6 +495,17 @@ describe("a conversation", () => {
     expect(screen.getByText("Paused")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Resume" }));
     await waitFor(() => expect(server.resumeAssistant).toHaveBeenCalled());
+  });
+
+  it("a letter sent while paused is not shown as being thought about: it waits for the resume", () => {
+    mountConversation(
+      page({ items: [letter({ id: "l1", text: "Still there?", status: "pending" })], waiting: 1 }),
+      status({ state: "paused", pausedBecause: "paused by the owner" }),
+    );
+    expect(screen.queryByText("Thinking…")).toBeNull();
+    expect(
+      screen.getByText("Paused — your message will be answered once you resume."),
+    ).toBeTruthy();
   });
 
   it("says when today's budget is spent", () => {

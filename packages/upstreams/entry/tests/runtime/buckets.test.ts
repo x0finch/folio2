@@ -1,5 +1,5 @@
 import type { UpstreamError } from "@folio/upstream-basic";
-import { FetchMemo } from "@folio/upstream-basic/ports";
+import { FetchMemo, FetchOnly } from "@folio/upstream-basic/ports";
 import { Effect, Result } from "effect";
 import { describe, expect, it } from "vitest";
 import { bestEffortVerdict, failedBucketsNote, fetchBuckets } from "../../src/runtime/buckets";
@@ -73,9 +73,9 @@ describe("fetchBuckets", () => {
     );
     expect(out.ok).toEqual({ Trading: 1 });
     expect(out.failed).toEqual([
-      { name: "Savings", auth: true, transient: false },
-      { name: "Staking", auth: false, transient: false },
-      { name: "Funding", auth: false, transient: true },
+      { name: "Savings", wallet: "earn", auth: true, transient: false },
+      { name: "Staking", wallet: "earn", auth: false, transient: false },
+      { name: "Funding", wallet: "funding", auth: false, transient: true },
     ]);
     expect(out.unread.map(({ wallet, name }) => ({ wallet, name }))).toEqual([
       { wallet: "funding", name: "Funding" },
@@ -99,21 +99,69 @@ describe("fetchBuckets", () => {
     expect(second.ok).toEqual({ Trading: 1, Funding: 7 });
     expect(second.unread).toEqual([]);
   });
+
+  it("asked for some wallets: runs every bucket of those wallets, keeps the rest unasked, and stays partial when the asked ones fail", async () => {
+    const runs: string[] = [];
+    const bucket = (
+      name: string,
+      effect: Effect.Effect<number, UpstreamError> = Effect.succeed(1),
+    ) =>
+      Effect.suspend(() => {
+        runs.push(name);
+        return effect;
+      });
+    const out = await Effect.runPromise(
+      fetchBuckets(
+        {
+          Spot: bucket("Spot"),
+          "USD-M": bucket("USD-M", fail(LIMIT)),
+          "COIN-M": bucket("COIN-M"),
+          Earn: bucket("Earn"),
+        },
+        { Spot: "spot", "USD-M": "perp", "COIN-M": "perp", Earn: "earn" },
+      ).pipe(Effect.provideService(FetchOnly, new Set(["perp"]))),
+    );
+    expect(runs).toEqual(["USD-M", "COIN-M"]);
+    expect(out.ok).toEqual({ "COIN-M": 1 });
+    expect(out.unread.map(({ wallet, name }) => ({ wallet, name }))).toEqual([
+      { wallet: "perp", name: "USD-M" },
+    ]);
+    expect(out.kept).toEqual([
+      { wallet: "spot", name: "Spot" },
+      { wallet: "earn", name: "Earn" },
+    ]);
+  });
+
+  it("asked only for wallets it doesn't have: reads everything rather than nothing", async () => {
+    const out = await Effect.runPromise(
+      fetchBuckets({ Spot: Effect.succeed(1) }, { Spot: "spot" }).pipe(
+        Effect.provideService(FetchOnly, new Set(["perp"])),
+      ),
+    );
+    expect(out.ok).toEqual({ Spot: 1 });
+    expect(out.kept).toEqual([]);
+  });
 });
 
 describe("failedBucketsNote", () => {
   it("names every failed bucket with what it means: carried, permission, or not read", () => {
     const failed = [
-      { name: "Savings", auth: true, transient: false },
-      { name: "Staking", auth: false, transient: false },
-      { name: "Funding", auth: false, transient: true },
-      { name: "Spot", auth: false, transient: true },
+      { name: "Savings", wallet: "earn", auth: true, transient: false },
+      { name: "Staking", wallet: "earn", auth: false, transient: false },
+      { name: "Funding", wallet: "funding", auth: false, transient: true },
+      { name: "Spot", wallet: "spot", auth: false, transient: true },
     ];
     expect(failedBucketsNote("Buckets not synced", failed)).toEqual({
       title: "Buckets not synced",
       icon: "warning",
       content:
         "Funding / Spot — showing the last balances read; Savings — check the API key's permissions; Staking — couldn't be read this round",
+      failedWallets: [
+        { wallet: "earn", name: "Savings", reason: "auth" },
+        { wallet: "earn", name: "Staking", reason: "other" },
+        { wallet: "funding", name: "Funding", reason: "transient" },
+        { wallet: "spot", name: "Spot", reason: "transient" },
+      ],
     });
   });
 });

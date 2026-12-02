@@ -198,6 +198,8 @@ describe("amounts render through <Sensitive>", () => {
     const files = tsxFiles(SRC).map((f) => relative(SRC, f));
     expect(files.length).toBeGreaterThan(50);
     expect(files).toContain("components/manual-tokens-panel.tsx");
+    // The assistant's words carry amounts as free text: its thread is pinned by assistant-page.
+    expect(files).toContain("routes/_authed/-assistant/conversation.tsx");
   });
 
   it("every formatted amount in a component is masked, marked or exempt", () => {

@@ -21,6 +21,7 @@ import {
 import { getRouteApi } from "@tanstack/react-router";
 import { useLayoutEffect, useRef, useState } from "react";
 import { useFormatter, useTranslations } from "use-intl";
+import { Sensitive } from "@/components/sensitive";
 import { usePreferCurrency } from "@/lib/hooks/use-prefer-currency";
 import {
   type AssistantStatus,
@@ -172,7 +173,11 @@ export function Conversation({ status }: { status: AssistantStatus }) {
               onAnswer={(decision) => answer.mutate({ id: approval.id, decision })}
             />
           ))}
-          {busy && !backingOff ? (
+          {busy && !backingOff && status.state === "paused" ? (
+            <p className="text-center text-muted-foreground text-sm" data-slot="held-while-paused">
+              {t("answersWhenResumed")}
+            </p>
+          ) : busy && !backingOff ? (
             <Message from="assistant">
               <MessageContent>
                 <ThinkingShimmer className="text-muted-foreground text-sm">
@@ -222,7 +227,9 @@ export function ThreadItem({ item }: { item: ConversationItem }) {
         </MessageHeader>
         <MessageBubble variant={own ? "soft" : "ghost"}>
           <MessageBubbleContent className="whitespace-pre-wrap break-words">
-            {item.text}
+            {/* The assistant talks about the portfolio, so hide balances masks all it says; the
+                owner's own words stay readable. */}
+            {own ? item.text : <Sensitive className="max-w-full">{item.text}</Sensitive>}
           </MessageBubbleContent>
         </MessageBubble>
         {item.kind === "letter" && item.failure ? (

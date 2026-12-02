@@ -1,5 +1,5 @@
 import type { ConnectorId } from "@folio/connectors";
-import type { AccountSafe } from "@folio/db";
+import type { AccountSafe, AccountSyncIssue } from "@folio/db";
 import { isManual } from "@/lib/core/manual";
 
 // Manual accounts are not a sync source: their value is computed on read and never snapshotted.
@@ -65,11 +65,13 @@ export interface SyncAccountInput {
   complete: boolean;
   /** null = never synced. */
   takenAt: number | null;
+  /** What went wrong in the last sync, as the account row shows it. */
+  syncIssue?: AccountSyncIssue | null;
 }
 
-// One list holds both "no data" and "stale data": without the latter, an account unsynced for a
-// week looked fine while the home total was old.
-type SyncAttentionKind = "missing-credentials" | "never-synced" | "stale";
+// One list holds every account its row warns about, judged by the same `accountSyncStatus`: no
+// data, stale data, and a last sync that failed or left wallets unread.
+type SyncAttentionKind = "missing-credentials" | "failed" | "partial" | "never-synced" | "stale";
 
 export interface SyncAttentionSource {
   id: string;
@@ -78,6 +80,8 @@ export interface SyncAttentionSource {
   kind: SyncAttentionKind;
   /** Only used by `stale` (renders "synced X ago"). */
   takenAt: number | null;
+  /** Why, worded like the account row. A rejected key is `missing-credentials` with its issue. */
+  issue: AccountSyncIssue | null;
 }
 
 export interface SyncStatusSummary {
@@ -102,15 +106,16 @@ export interface SyncStatusSummary {
 // Within a level, oldest takenAt first; a missing takenAt counts as oldest.
 const SEVERITY: Record<SyncAttentionKind, number> = {
   "missing-credentials": 0,
-  "never-synced": 1,
-  stale: 2,
+  failed: 1,
+  partial: 2,
+  "never-synced": 3,
+  stale: 4,
 };
 
-// The panel reads failures from the round itself, so they aren't listed again here.
 const KIND_OF: Record<AccountSyncStatus, SyncAttentionKind | null> = {
   needsCreds: "missing-credentials",
-  failed: null,
-  partial: null,
+  failed: "failed",
+  partial: "partial",
   never: "never-synced",
   stale: "stale",
   fresh: null,
@@ -123,10 +128,23 @@ export function summarizeSync(accounts: SyncAccountInput[], now: number): SyncSt
   const syncable = active.filter((a) => !isManual(a.connectorId));
   const attention = syncable
     .flatMap((a) => {
-      const kind =
-        KIND_OF[accountSyncStatus({ needsCredentials: !a.complete, takenAt: a.takenAt }, now)];
+      const issue = a.syncIssue ?? null;
+      const status = accountSyncStatus(
+        { needsCredentials: !a.complete, takenAt: a.takenAt, syncIssue: issue },
+        now,
+      );
+      const kind = KIND_OF[status];
       return kind
-        ? [{ id: a.id, label: a.label, connectorId: a.connectorId, kind, takenAt: a.takenAt }]
+        ? [
+            {
+              id: a.id,
+              label: a.label,
+              connectorId: a.connectorId,
+              kind,
+              takenAt: a.takenAt,
+              issue,
+            },
+          ]
         : [];
     })
     .sort((x, y) => SEVERITY[x.kind] - SEVERITY[y.kind] || (x.takenAt ?? 0) - (y.takenAt ?? 0));

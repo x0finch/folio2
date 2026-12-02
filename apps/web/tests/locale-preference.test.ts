@@ -1,6 +1,8 @@
+import { registry as connectorRegistry } from "@folio/connectors";
 import { describe, expect, it } from "vitest";
 import { pickLocale } from "@/lib/core/locale";
 import { LOCALE_INIT_SCRIPT } from "@/lib/i18n/locale-preference";
+import { messages } from "@/lib/i18n/messages";
 
 function runScript(stored: string | null, language: string | undefined, storageThrows = false) {
   const html = { lang: "" };
@@ -55,5 +57,34 @@ describe("pickLocale", () => {
   it("defaults to en", () => {
     expect(pickLocale(undefined, undefined)).toBe("en");
     expect(pickLocale(null, "")).toBe("en");
+  });
+});
+
+// Keys are checked by the type (`zh: Messages`); these catch what a type can't: a Chinese entry
+// left in English, and a credential label the form translates with no entry at all.
+describe("the Chinese messages", () => {
+  const flat = (tree: object, prefix = ""): [string, string][] =>
+    Object.entries(tree).flatMap(([key, value]) =>
+      typeof value === "object" && value !== null
+        ? flat(value, `${prefix}${key}.`)
+        : [[`${prefix}${key}`, String(value)]],
+    );
+  // Proper nouns and symbols, the same in both.
+  const SAME_IN_BOTH = new Set(["Settings.keySet", "Inputs.Taproot", "Overview.defiTab"]);
+
+  it("leave no English sentence or word untranslated", () => {
+    const zh = new Map(flat(messages.zh));
+    const untranslated = flat(messages.en).filter(
+      ([key, text]) => zh.get(key) === text && /[a-z]{3}/i.test(text) && !SAME_IN_BOTH.has(key),
+    );
+    expect(untranslated).toEqual([]);
+  });
+
+  it("name every credential field a connector asks for", () => {
+    const inputs = messages.zh.Inputs as Record<string, string>;
+    const labels = [...connectorRegistry.values()].flatMap((m) =>
+      m.account.creds.flatMap((c) => [c.label, ...(c.desc ? [c.desc] : [])]),
+    );
+    expect(labels.filter((label) => inputs[label] === undefined)).toEqual([]);
   });
 });

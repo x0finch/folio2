@@ -685,4 +685,74 @@ describe("scenario: a Binance account syncs against a failing exchange", () => {
     await syncRound();
     expect((await listed(account.id))?.syncIssue).toBeNull();
   });
+
+  describe("rate limited with Retry-After: 30", () => {
+    const limited = () =>
+      new Response(JSON.stringify({ code: -1003 }), {
+        status: 429,
+        headers: { "content-type": "application/json", "retry-after": "30" },
+      });
+    const followUps = () =>
+      sql<{ body: string; runAt: number }>(
+        `SELECT body, run_at AS "runAt" FROM jobs WHERE dead_at IS NULL AND body::json ->> 'kind' = 'sync-follow-up'`,
+      );
+
+    it("the account says when it tries again; one follow-up then asks only for the wallet that was limited, and clears it", async () => {
+      const account = await binanceAccount();
+      exchange((path) => (path === "/fapi/v2/account" ? limited() : undefined));
+      await syncRound();
+
+      const issue = (await listed(account.id))?.syncIssue;
+      expect(issue?.wallets).toEqual([
+        expect.objectContaining({ name: "USDⓈ-M Futures", wallet: "perp" }),
+      ]);
+      // The hold (30 s) plus five seconds, from when the attempt ended.
+      expect(issue?.retryAt).toBe((issue?.at ?? 0) + 35_000);
+      const [queued, ...more] = await followUps();
+      expect(more).toEqual([]);
+      expect(Number(queued.runAt)).toBe(issue?.retryAt);
+
+      const hits = exchange(() => undefined);
+      await clearJobs();
+      expect((await consumeJob(JSON.parse(queued.body))).outcome).toBe("done");
+      expect(hits.filter((p) => p !== "/api/v3/ticker/price").toSorted()).toEqual([
+        "/dapi/v1/account",
+        "/fapi/v2/account",
+      ]);
+      expect((await listed(account.id))?.syncIssue).toBeNull();
+    });
+
+    it("a follow-up that is limited again queues no other: the next round tries", async () => {
+      const account = await binanceAccount();
+      exchange(() => limited());
+      await syncRound();
+      const issue = (await listed(account.id))?.syncIssue;
+      expect(issue).toMatchObject({ failure: { tier: "rate-limited" } });
+      expect(issue?.wallets).toBeUndefined();
+      const [queued] = await followUps();
+      await clearJobs();
+
+      const hits = exchange(() => limited());
+      expect((await consumeJob(JSON.parse(queued.body))).outcome).toBe("done");
+      // Nothing was read, so everything was asked for again.
+      expect(hits).toContain("/api/v3/account");
+      expect((await listed(account.id))?.syncIssue?.retryAt).toBeUndefined();
+      expect(await followUps()).toEqual([]);
+    });
+
+    it("a sync since the follow-up was queued makes it a no-op", async () => {
+      const account = await binanceAccount();
+      exchange(() => limited());
+      await syncRound();
+      const [queued] = await followUps();
+      await clearJobs();
+      exchange(() => undefined);
+      await syncRound();
+      expect((await listed(account.id))?.syncIssue).toBeNull();
+
+      const hits = exchange(() => undefined);
+      expect((await consumeJob(JSON.parse(queued.body))).outcome).toBe("done");
+      expect(hits).toEqual([]);
+    });
+  });
 });

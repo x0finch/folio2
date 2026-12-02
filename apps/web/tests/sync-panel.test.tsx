@@ -253,12 +253,80 @@ describe("the part where something went wrong", () => {
             connectorId: "evm",
             kind: "missing-credentials",
             takenAt: null,
+            issue: null,
           },
         ],
       }),
       round: round(),
     });
     expect(text).toContain("Missing credentials");
+  });
+});
+
+describe("an account the row warns about", () => {
+  const partial = {
+    id: "a1",
+    label: "Main Binance",
+    connectorId: "binance" as const,
+    kind: "partial" as const,
+    takenAt: NOW,
+    issue: {
+      at: NOW,
+      failure: { tier: "unavailable" as const, upstream: "Binance", status: 500 },
+      wallets: [{ name: "USDⓈ-M Futures", wallet: "perp" }],
+    },
+  };
+
+  it("a sync that left a wallet unread is counted as partly updated, not synced, and the pill needs attention", () => {
+    const text = mount({
+      summary: summary({ attention: [partial] }),
+      round: round({ statuses: { a0: "synced", a1: "synced" } }),
+    });
+    expect(text).toContain("12 synced");
+    expect(text).toContain("1 partly updated");
+    expect(text).toContain("Perps not updated");
+    expect(text).toContain("Needs attention");
+    expect(text).not.toContain("All synced");
+  });
+
+  it("a rejected key says so, not that credentials are missing", () => {
+    const text = mount({
+      summary: summary({
+        attention: [
+          {
+            ...partial,
+            kind: "missing-credentials",
+            issue: { at: NOW, failure: { tier: "auth", upstream: "Binance", status: 401 } },
+          },
+        ],
+      }),
+      round: round(),
+    });
+    expect(text).toContain("Binance rejected the API key (401)");
+    expect(text).not.toContain("Missing credentials");
+  });
+
+  it("a failure the account keeps is listed once, worded like its row, with the time it is tried again", () => {
+    const retryAt = Date.UTC(2023, 10, 14, 22, 14);
+    const failure = { tier: "rate-limited" as const, upstream: "Binance", status: 429 };
+    const text = mount({
+      summary: summary({
+        attention: [{ ...partial, kind: "failed", issue: { at: NOW, failure, retryAt } }],
+      }),
+      round: round({ failed: [{ accountId: "a1", label: "Main Binance", failure }] }),
+    });
+    expect(text).toContain("Rate limited by Binance (429) — trying again at 10:14 PM");
+    expect(text).not.toContain("the next sync tries again");
+    expect(text).not.toContain("Failed this round");
+  });
+
+  it("wallet names follow the tabs in Chinese", () => {
+    const text = mount({
+      summary: summary({ attention: [partial] }),
+      round: round(),
+      locale: "zh",
+    });
+    expect(text).toContain("永续 未更新");
   });
 });
 
@@ -272,7 +340,14 @@ describe("hasAttention", () => {
       hasAttention(
         summary({
           attention: [
-            { id: "z", label: "Z", connectorId: "evm", kind: "missing-credentials", takenAt: null },
+            {
+              id: "z",
+              label: "Z",
+              connectorId: "evm",
+              kind: "missing-credentials",
+              takenAt: null,
+              issue: null,
+            },
           ],
         }),
         round(),

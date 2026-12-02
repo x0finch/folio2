@@ -14,6 +14,7 @@ import { isManual } from "@/lib/core/manual";
 import { type AccountSyncStatus, accountSyncStatus } from "@/lib/core/sync-status";
 import { usePortfolio } from "@/lib/hooks/use-portfolio";
 import { useRelativeSyncedAt } from "@/lib/hooks/use-relative-synced-at";
+import { useSyncIssueText } from "@/lib/hooks/use-sync-issue-text";
 import { useAccountHoldingsView } from "@/lib/queries/account-holdings-compose";
 import { accountListQuery } from "@/lib/queries/accounts";
 import { accountKeys, portfolioKeys } from "@/lib/queries/keys";
@@ -38,7 +39,6 @@ import {
   sortActiveAccounts,
 } from "./list-rows";
 import { accountStackItems } from "./list-stack-items";
-import { useSyncIssueText } from "./use-sync-issue-text";
 
 const accountsRoute = getRouteApi("/_authed/{-$page}");
 

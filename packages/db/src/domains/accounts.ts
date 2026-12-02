@@ -4,7 +4,7 @@ import { Effect } from "effect";
 import type { DbClient } from "../client";
 import type { Drizzle } from "../connect";
 import { NotFound } from "../errors";
-import { accounts, portfolioAccounts } from "../schema";
+import { accounts, jobs, portfolioAccounts } from "../schema";
 import type { AccountSafe } from "../schema/types";
 import { assertPortfolioOwned } from "./ownership";
 import { ensureDefault } from "./portfolios";
@@ -19,7 +19,9 @@ export interface AccountSyncIssue {
    * Only when that sync still wrote a snapshot: the wallets it couldn't read, which show their last
    * known balances, read at `since` (absent: there were none).
    */
-  wallets?: { name: string; since?: number }[];
+  wallets?: { name: string; wallet?: string; since?: number }[];
+  /** When a follow-up attempt is queued for: set only when the upstream said how long to wait. */
+  retryAt?: number;
 }
 
 const parseIssue = (raw: string | null): AccountSyncIssue | null => {
@@ -204,9 +206,14 @@ export const makeAccountStore = (client: DbClient["Service"], userId: string) =>
 
     /**
      * Records the outcome of a sync: `null` for a clean one. Writes only on a change, so a clean
-     * sync after a clean sync doesn't bump the data version.
+     * sync after a clean sync doesn't bump the data version. `jobs` (the follow-up the issue
+     * promises) are inserted in the same transaction, only if the account exists.
      */
-    recordSyncIssue: (id: string, issue: AccountSyncIssue | null): Effect.Effect<void> =>
+    recordSyncIssue: (
+      id: string,
+      issue: AccountSyncIssue | null,
+      followUps: readonly { body: string; runAt: number }[] = [],
+    ): Effect.Effect<void> =>
       Effect.asVoid(
         client.transaction(async (tx) => {
           const mine = and(eq(accounts.id, id), eq(accounts.userId, userId));
@@ -215,6 +222,7 @@ export const makeAccountStore = (client: DbClient["Service"], userId: string) =>
             .from(accounts)
             .where(mine);
           if (rows.length === 0) return;
+          if (followUps.length > 0) await tx.insert(jobs).values([...followUps]);
           const previous = rows[0].syncIssue;
           const next = issue && JSON.stringify(keepEarliestSince(issue, parseIssue(previous)));
           if ((next ?? null) === previous) return;
@@ -223,6 +231,18 @@ export const makeAccountStore = (client: DbClient["Service"], userId: string) =>
             .set({ syncIssue: next ?? null })
             .where(mine);
         }),
+      ),
+
+    /** The last sync's issue on one account; none when it's clean, unreadable or not yours. */
+    getSyncIssue: (id: string): Effect.Effect<AccountSyncIssue | null> =>
+      Effect.map(
+        client.query((db) =>
+          db
+            .select({ syncIssue: accounts.syncIssue })
+            .from(accounts)
+            .where(and(eq(accounts.id, id), eq(accounts.userId, userId))),
+        ),
+        (rows) => parseIssue(rows[0]?.syncIssue ?? null),
       ),
 
     listRawCreds: (): Effect.Effect<AccountRawCreds[]> =>

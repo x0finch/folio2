@@ -7,6 +7,7 @@ import {
   UpstreamRateLimitError,
   UpstreamUnavailableError,
 } from "@folio/upstream-basic";
+import { FetchOnly } from "@folio/upstream-basic/ports";
 import { binanceBalance, RateLimitScopeOverride } from "@folio/upstreams";
 import { httpStub, jsonResponse } from "@folio/upstreams/testing";
 import { Deferred, Duration, Effect, Fiber, Layer, Stream } from "effect";
@@ -304,7 +305,11 @@ describe("syncUser (Effect core): backoff retry (fetch only)", () => {
       yield* TestClock.adjust(Duration.millis(0));
       const { results } = yield* Fiber.join(fiber);
       expect(calls()).toBe(1);
-      expect(results[0]).toMatchObject({ ok: false, failure: { tier: "rate-limited" } });
+      expect(results[0]).toMatchObject({
+        ok: false,
+        failure: { tier: "rate-limited" },
+        retryAfterMs: 30_000,
+      });
       expect(writes).toHaveLength(0);
     }).pipe(Effect.provide(TestClock.layer()), Effect.runPromise);
   });
@@ -576,12 +581,13 @@ describe("syncAccount: a wallet that blinks (real Binance upstream over a faked 
           creds: {},
         })
         .pipe(
-          Effect.map(({ balances, note, unread }) => ({
+          Effect.map(({ balances, note, unread, kept }) => ({
             status: "ok" as const,
             balances,
             totalUsd: balances.reduce((sum, b) => sum + b.value, 0),
             note,
             unread,
+            kept,
           })),
           Effect.provide(Layer.merge(stub.layer, Layer.succeed(RateLimitScopeOverride, "none"))),
         );
@@ -650,5 +656,28 @@ describe("syncAccount: a wallet that blinks (real Binance upstream over a faked 
         },
       ],
     });
+  });
+
+  it("asked to read the futures wallet again: only futures is requested; the other wallets keep their last rows and none is reported unread", async () => {
+    const { stub, hits } = routes(futures);
+    const lastSpot = { amount: 2, usdValue: 100_000, kind: "spot" as const, tokenId: "tok-btc" };
+    const fetchAll = binanceFetch(stub);
+    const { layer, writes } = makeServices([account({ connectorId: "binance" })], {
+      fetch: (acc, stored) =>
+        (fetchAll?.(acc, stored) ?? Effect.die("no fetch")).pipe(
+          Effect.provideService(FetchOnly, new Set(["perp"])),
+        ),
+      latest: () => Effect.succeed({ takenAt: T0, balances: [lastSpot] }),
+    });
+    const { results } = await runOnClock(syncWith(layer, "u1"));
+    expect(hits.get("/fapi/v2/account")).toBe(1);
+    expect(hits.get("/api/v3/account")).toBeUndefined();
+    expect(hits.get("/sapi/v1/asset/get-funding-asset")).toBeUndefined();
+    expect(writes[0].input.balances.map((b) => [b.kind, b.amount, b.usdValue])).toEqual([
+      ["perp_equity", 500, 500],
+      ["spot", 2, 100_000],
+    ]);
+    expect(results[0]).toMatchObject({ ok: true, totalUsd: 100_500 });
+    expect(results[0].unread).toBeUndefined();
   });
 });
