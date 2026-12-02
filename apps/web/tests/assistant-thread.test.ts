@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import type { ConversationItem, ConversationPage } from "@/lib/queries/assistant";
+import {
+  type ConversationItem,
+  type ConversationPage,
+  conversationBusy,
+} from "@/lib/queries/assistant";
 import {
   approvalArgs,
   budgetSpent,
@@ -17,6 +21,7 @@ const page = (items: ConversationItem[]): ConversationPage => ({
   items,
   running: false,
   waiting: 0,
+  delivering: false,
   approvals: [],
 });
 
@@ -84,5 +89,16 @@ describe("an approval waiting on the owner", () => {
 
   it("keeps the notice once nothing waits on it", () => {
     expect(withoutAnnouncedApprovals([notice("n1", "r1")], [])).toHaveLength(1);
+  });
+});
+
+describe("whether the conversation is still polled", () => {
+  it("stops once nothing is owed", () => {
+    expect(conversationBusy(page([]))).toBe(false);
+    expect(conversationBusy(undefined)).toBe(false);
+  });
+
+  it("goes on while a reply is on its way, though no run is left", () => {
+    expect(conversationBusy({ ...page([]), delivering: true })).toBe(true);
   });
 });

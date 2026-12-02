@@ -2,11 +2,11 @@ import { CONVERSATION, MAIN_THREAD, MESSAGE, readTimeline } from "@folio/bot";
 import { APPROVALS_NAMESPACE, answerApproval } from "@folio/bot/capabilities";
 import { parseModelRef } from "@folio/bot-effect-ai";
 import { Database } from "@folio/db";
-import { Effect, Option } from "effect";
+import { Clock, Effect, Option } from "effect";
 import { z } from "zod";
 import { wakeCurrentAssistant } from "@/lib/server/runtime";
 import { serverFn } from "@/lib/server/server-fn";
-import { conversationItems, pendingApprovals } from "./conversation-view";
+import { conversationItems, pendingApprovals, replyOnItsWay } from "./conversation-view";
 import { OWNER_PAUSE_REASON } from "./readiness";
 import { asHandlerFailure, readyAssistant } from "./state";
 import { CURRENT_USER, currentUserTimelineStore } from "./store";
@@ -63,10 +63,12 @@ export const handleGetConversation = serverFn("getConversation")(function* (
   ]);
   const ownLetters = letters.filter((event) => event.provenance === "owner");
   const pending = ownLetters.filter((event) => event.status === "pending");
+  const now = yield* Clock.currentTimeMillis;
   return {
     items: conversationItems(ownLetters, messages, data),
     running: pending.some((event) => event.claimedAt !== undefined),
     waiting: pending.filter((event) => event.claimedAt === undefined).length,
+    delivering: replyOnItsWay(messages, now),
     approvals: pendingApprovals(approvals),
   };
 });

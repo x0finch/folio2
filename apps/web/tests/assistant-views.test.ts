@@ -1,7 +1,11 @@
 import type { AssistantDoc, AssistantEvent, AssistantMessage } from "@folio/db";
 import { describe, expect, it } from "vitest";
 import type { OverviewView } from "@/lib/core/portfolio";
-import { conversationItems, pendingApprovals } from "@/lib/server/assistant/conversation-view";
+import {
+  conversationItems,
+  pendingApprovals,
+  replyOnItsWay,
+} from "@/lib/server/assistant/conversation-view";
 import {
   isTimeZone,
   parseKernelState,
@@ -179,6 +183,30 @@ const overview = (): OverviewView => ({
   gain24h: { amount: -500, pct: -0.4975 },
   holdingsSubtotal: 75_000,
   defiSubtotal: 5,
+});
+
+describe("a reply on its way", () => {
+  const NOW = 1_000;
+
+  it("counts a reply that is due or being sent, so the page keeps looking after the run ends", () => {
+    expect(replyOnItsWay([{ status: "pending", dueAt: NOW }], NOW)).toBe(true);
+    expect(replyOnItsWay([{ status: "sending", dueAt: 0 }], NOW)).toBe(true);
+  });
+
+  it("ignores a reply held for later and anything already settled", () => {
+    expect(replyOnItsWay([{ status: "pending", dueAt: NOW + 1 }], NOW)).toBe(false);
+    expect(
+      replyOnItsWay(
+        [
+          { status: "sent", dueAt: 0 },
+          { status: "failed", dueAt: 0 },
+          { status: "dropped", dueAt: 0 },
+          { status: "unknown", dueAt: 0 },
+        ],
+        NOW,
+      ),
+    ).toBe(false);
+  });
 });
 
 describe("tool output", () => {
