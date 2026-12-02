@@ -1,4 +1,5 @@
 import { Brain, BrainError, type BrainInput, MESSAGE, WAKE } from "@folio/bot";
+import { GOALS_KEY, GOALS_NAMESPACE, PROPOSE_GOALS } from "@folio/bot/capabilities";
 import { callTool, makeScriptedBrain, type Script, say } from "@folio/bot/testing";
 import { ModelSource, parseModelRef } from "@folio/bot-effect-ai";
 import { decrypt } from "@folio/connectors-basic";
@@ -27,15 +28,19 @@ import {
   handleGetAssistantStatus,
   handleSetAssistantCurrency,
   handleSetTimeZone,
+  SetTimeZoneInput,
 } from "@/lib/server/assistant/settings";
+import { postgresBotStore } from "@/lib/server/assistant/store";
 import {
   assistantHost,
   attachAssistant,
   startAssistant,
   stopAssistant,
 } from "@/lib/server/platform/assistant";
+import { handleUpdateValuationSettings } from "@/lib/server/settings/valuation";
 import { sql } from "../_kit/database";
 import { db } from "../_kit/db";
+import { dbFor } from "../_kit/db-effect";
 import { json, stubOutbound } from "../_kit/outbound";
 import { call, callExit, failureOf } from "../_kit/run";
 import { seedManualAccount } from "../_kit/seed";
@@ -260,6 +265,50 @@ describe("assistant/assistant", () => {
         detail: "provider unavailable (HTTP 503)",
       });
     });
+
+    it("shows a provider that is down beside the others, and asks it again on the next listing", async () => {
+      let anthropicUp = false;
+      stubOutbound([
+        [
+          "api.anthropic.com/v1/models",
+          () =>
+            anthropicUp
+              ? json({
+                  data: [
+                    {
+                      id: "claude-test",
+                      display_name: "Claude Test",
+                      created_at: "2026-01-01T00:00:00Z",
+                    },
+                  ],
+                  has_more: false,
+                })
+              : json({}, 503),
+        ],
+        ["api.openai.com/v1/models", () => json({ data: [{ id: "gpt-5", created: 1 }] })],
+      ]);
+      await call(ALICE, handleSaveModelKey({ provider: "anthropic", key: ANTHROPIC_KEY }));
+      await call(ALICE, handleSaveModelKey({ provider: "openai", key: OPENAI_KEY }));
+      expect(await call(ALICE, handleListModels({}))).toEqual([
+        {
+          provider: "anthropic",
+          label: "Anthropic",
+          ok: false,
+          detail: "provider unavailable (HTTP 503)",
+          models: [],
+        },
+        {
+          provider: "openai",
+          label: "OpenAI",
+          ok: true,
+          detail: null,
+          models: [{ ref: OTHER_MODEL, id: "gpt-5", name: "GPT-5", contextLength: null }],
+        },
+      ]);
+      anthropicUp = true;
+      const [anthropic] = await call(ALICE, handleListModels({}));
+      expect(anthropic).toMatchObject({ ok: true, models: [{ ref: DEFAULT }] });
+    });
   });
 
   describe("a deployment's own provider origin", () => {
@@ -400,6 +449,7 @@ describe("assistant/assistant", () => {
     it("stopping interrupts a brain call in flight and leaves its attempt counted", async () => {
       await enableAssistant(ALICE);
       let calls = 0;
+      let interrupted = false;
       const hanging = Layer.succeed(
         Brain,
         Brain.of({
@@ -407,12 +457,19 @@ describe("assistant/assistant", () => {
             Effect.suspend(() => {
               calls += 1;
               return Effect.never;
-            }),
+            }).pipe(
+              Effect.onInterrupt(() =>
+                Effect.sync(() => {
+                  interrupted = true;
+                }),
+              ),
+            ),
         }),
       );
       startAssistant(makeAssistantHost(hanging), 60_000);
       await vi.waitFor(() => expect(calls).toBe(1));
       await stopAssistant();
+      expect(interrupted).toBe(true);
       const [cut] = await sql<{ status: string; attempts: number; claimed_at: number | null }>(
         "SELECT status, attempts, claimed_at FROM assistant_events WHERE user_id = ? AND kind <> ?",
         ALICE,
@@ -421,6 +478,14 @@ describe("assistant/assistant", () => {
       expect(cut).toMatchObject({ status: "pending", attempts: 1 });
       expect(cut?.claimed_at).not.toBeNull();
       expect(await sql("SELECT * FROM assistant_runs WHERE user_id = ?", ALICE)).toEqual([]);
+    });
+
+    it("reading the conversation and the timeline brings no assistant to life", async () => {
+      expect(await call(CAROL, handleGetConversation({ limit: 50 }))).toMatchObject({ items: [] });
+      expect(await call(CAROL, handleGetTimeline({ limit: 10 }))).toEqual([]);
+      await tick();
+      expect(resolved).toEqual([]);
+      expect(await sql("SELECT * FROM assistant_events WHERE user_id = ?", CAROL)).toEqual([]);
     });
 
     it("refuses a message while the assistant cannot run", async () => {
@@ -453,6 +518,19 @@ describe("assistant/assistant", () => {
         kind: "message",
         text: "Yes, I am back.",
       });
+    });
+
+    it("a stored key that no longer opens counts as no key: no models listed, and it pauses", async () => {
+      await setUpAlice();
+      await sql(
+        "UPDATE model_keys SET sealed_key = 'sealed-under-an-old-secrets-key' WHERE user_id = ?",
+        ALICE,
+      );
+      expect(await call(ALICE, handleListModels({ refresh: true }))).toEqual([]);
+      await tick();
+      expect(resolved).toEqual([]);
+      expect(await statusOf(ALICE)).toMatchObject({ state: "paused" });
+      expect((await statusOf(ALICE)).pausedBecause).toContain("no API key for anthropic");
     });
 
     it("a model the provider no longer has pauses it, and choosing another default resumes it", async () => {
@@ -546,6 +624,52 @@ describe("assistant/assistant", () => {
       expect(seen).toMatchObject([
         { net_worth_usd: 100_000, accounts: 1 },
         { holdings: [{ symbol: "BTC", value_usd: 100_000 }], holdings_total: 1 },
+      ]);
+    });
+
+    it("values holdings by the owner's valuation mode, as the home page does", async () => {
+      await setUpAlice();
+      const btc = await dbFor(ALICE).transfer.importToken({ symbol: "BTC", name: "Bitcoin" }, [
+        { namer: "coingecko", localName: "issued:bitcoin" },
+      ]);
+      const exchange = await dbFor(ALICE).accounts.create({
+        connectorId: "evm",
+        platform: "evm:1",
+        label: "Exchange",
+        creds: JSON.stringify({ address: "0xexchange" }),
+      });
+      // The source priced 1 BTC at 100 when it synced; the market says 150 now.
+      await dbFor(ALICE).snapshots.write(exchange.id, {
+        takenAt: Date.now(),
+        totalUsd: 100,
+        balances: [
+          {
+            amount: 1,
+            usdValue: 100,
+            kind: "spot",
+            platform: "evm:1",
+            tokenId: btc,
+            selfPrice: 100,
+          },
+        ],
+      });
+      await sql(
+        "UPDATE tokens SET unit_price = 150, price_as_of = ? WHERE id = ?",
+        Date.now(),
+        btc,
+      );
+      await call(ALICE, handleUpdateValuationSettings({ mode: "source-first" }));
+      const seen: unknown[] = [];
+      scripted.script((input) =>
+        Effect.gen(function* () {
+          seen.push(yield* callTool(input, "get_overview"), yield* callTool(input, "get_holdings"));
+          return { text: "", usage: { inputTokens: 0, outputTokens: 0 }, summary: "Looked." };
+        }),
+      );
+      await tick();
+      expect(seen).toMatchObject([
+        { net_worth_usd: 150 },
+        { holdings: [{ symbol: "BTC", amount: 1, value_usd: 150 }] },
       ]);
     });
 
@@ -673,15 +797,75 @@ describe("assistant/assistant", () => {
       expect(await call(BOB, handleGetTimeline({ limit: 10 }))).toEqual([]);
     });
 
+    it("shows a goal proposal as a request, and does what the owner answered", async () => {
+      await setUpAlice();
+      const goalsNow = async () =>
+        (await Effect.runPromise(postgresBotStore().doc(ALICE, GOALS_NAMESPACE, GOALS_KEY)))?.body;
+      const proposes =
+        (text: string): Script =>
+        (input) =>
+          Effect.map(callTool(input, PROPOSE_GOALS, { text }), () => ({
+            text: "",
+            usage: { inputTokens: 0, outputTokens: 0 },
+            summary: "Proposed goals.",
+          }));
+      const pendingRequest = async () => {
+        const { approvals } = await call(ALICE, handleGetConversation({ limit: 50 }));
+        expect(approvals).toMatchObject([{ tool: PROPOSE_GOALS }]);
+        return approvals[0]?.id ?? "";
+      };
+
+      scripted.script(proposes("Hoard compute."));
+      await tick();
+      await call(ALICE, handleAnswerApproval({ id: await pendingRequest(), decision: "deny" }));
+      await tick();
+      expect((await call(ALICE, handleGetConversation({ limit: 50 }))).approvals).toEqual([]);
+      expect(await goalsNow()).toBeUndefined();
+
+      scripted.script(proposes("Watch my BTC."));
+      await call(ALICE, handleSendMessage({ text: "any ideas for goals?" }));
+      await tick();
+      await call(ALICE, handleAnswerApproval({ id: await pendingRequest(), decision: "approve" }));
+      await tick();
+      expect(await goalsNow()).toBe("Watch my BTC.");
+    });
+
+    it("shows the tokens its runs spent today, the owner's today", async () => {
+      await setUpAlice();
+      // A zone whose date is not UTC's right now, so a day counted in UTC reads as another day.
+      const LATE_UTC_HOURS = 10;
+      const offDayZone = new Date().getUTCHours() >= LATE_UTC_HOURS ? "Etc/GMT-14" : "Etc/GMT+12";
+      await call(ALICE, handleSetTimeZone({ timeZone: offDayZone }));
+      scripted.script(
+        say("Hello.", "", { inputTokens: 1_200, outputTokens: 300 }),
+        say("Nothing yet.", "", { inputTokens: 400, outputTokens: 100 }),
+      );
+      await tick();
+      await call(ALICE, handleSendMessage({ text: "What do I hold?" }));
+      await tick();
+      expect(await statusOf(ALICE)).toMatchObject({ tokensToday: 2_000 });
+    });
+
     it("reports in the currency the owner set, and in the time zone they set", async () => {
-      await call(ALICE, handleSetAssistantCurrency({ code: "USD" }));
+      await setUpAlice();
+      await call(ALICE, handleSetAssistantCurrency({ code: "EUR" }));
       await call(ALICE, handleSetTimeZone({ timeZone: "Europe/Berlin" }));
+      expect(SetTimeZoneInput.safeParse({ timeZone: "Mars/Olympus_Mons" }).success).toBe(false);
       expect(await call(ALICE, handleGetAssistantSettings())).toEqual({
-        defaultModel: null,
+        defaultModel: DEFAULT,
         timeZone: "Europe/Berlin",
         timeZoneSet: true,
-        currency: "USD",
+        currency: "EUR",
       });
+      let overview: unknown;
+      scripted.script((input) =>
+        Effect.map(callTool(input, "get_overview"), (out) => {
+          overview = out;
+          return { text: "", usage: { inputTokens: 0, outputTokens: 0 }, summary: "Looked." };
+        }),
+      );
+      await tick();
+      expect(overview).toMatchObject({ display_currency: "EUR" });
       expect(await call(BOB, handleGetAssistantSettings())).toEqual({
         defaultModel: null,
         timeZone: "UTC",

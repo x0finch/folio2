@@ -175,11 +175,10 @@ describe("commit", () => {
   });
 
   it("appends runs, newest first, a repeated run id included", async () => {
-    await assistant(USER).commit([{ _tag: "RunPut", run: run("r1") }]);
-    await assistant(USER).commit([{ _tag: "RunPut", run: run("r2") }]);
-    await assistant(USER).commit([{ _tag: "RunPut", run: run("r1") }]);
-    expect((await assistant(USER).runs(10)).map((r) => r.id)).toEqual(["r1", "r2", "r1"]);
-    expect(await assistant(USER).runs(1)).toEqual([run("r1")]);
+    for (const id of ["r1", "r2", "r1", "r3"])
+      await assistant(USER).commit([{ _tag: "RunPut", run: run(id) }]);
+    expect((await assistant(USER).runs(10)).map((r) => r.id)).toEqual(["r3", "r1", "r2", "r1"]);
+    expect(await assistant(USER).runs(1)).toEqual([run("r3")]);
   });
 });
 
