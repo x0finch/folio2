@@ -7,7 +7,9 @@
   "exports": {
     ".": "./src/index.ts",
     "./migrate": "./src/migrate.ts",
-    "./pglite": "./src/pglite.ts"
+    "./pglite": "./src/pglite.ts",
+    "./testing": "./tests/pglite-image/open.ts",
+    "./testing/global-setup": "./tests/pglite-image/global-setup.ts"
   },
   "imports": {
     "#tables": "./src/schema/tables.ts"

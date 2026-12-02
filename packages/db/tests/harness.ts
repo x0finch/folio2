@@ -1,4 +1,4 @@
-import { PGlite } from "@electric-sql/pglite";
+import type { PGlite } from "@electric-sql/pglite";
 import type { SQL } from "drizzle-orm";
 import { Effect } from "effect";
 import { TestClock } from "effect/testing";
@@ -8,11 +8,12 @@ import { connectPostgres, handleOf, type PgConnection, rowsOf } from "../src/con
 import { provideCurrentUser } from "../src/current-user";
 import { Database, DatabaseForOracle, type DbRequest, GlobalDatabase } from "../src/database";
 import { migratePostgres } from "../src/migrate";
-import { connectPglite, migratePglite } from "../src/pglite";
+import { connectPglite } from "../src/pglite";
+import { openMigratedPglite } from "./pglite-image/open";
 
 // Shared harness for these stores' tests, running the production path: ticket layer, then Tag, with connection and user read at op time over a real Postgres; only the clock is fake.
 //
-// Every test file imports this module afresh, so each gets its own migrated database: an in-process PGlite by default, or a throwaway database on a real server when FOLIO_TEST_POSTGRES_URL is set (the postgres.js path production uses).
+// Every test file imports this module afresh, so each gets its own migrated database: an in-process PGlite loaded from the run's migrated image (tests/pglite-image) by default, or a throwaway database on a real server when FOLIO_TEST_POSTGRES_URL is set (the postgres.js path production uses).
 
 const SERVER_URL = process.env.FOLIO_TEST_POSTGRES_URL;
 
@@ -53,16 +54,15 @@ const noting = (client: PGlite): PGlite =>
     },
   });
 
-const pglite = SERVER_URL ? undefined : new PGlite();
+const pglite = SERVER_URL ? undefined : await openMigratedPglite();
 
-const openInProcess = async (client: PGlite): Promise<PgConnection> => {
+const openInProcess = (client: PGlite): PgConnection => {
   const opened = connectPglite(noting(client));
-  await migratePglite(opened);
   afterAll(() => opened.close());
   return opened;
 };
 
-export const connection = await (pglite ? openInProcess(pglite) : openOnServer(SERVER_URL ?? ""));
+export const connection = pglite ? openInProcess(pglite) : await openOnServer(SERVER_URL ?? "");
 
 /** Plans are read through PGlite's own client; on a real server those tests are skipped. */
 export const canReadPlans = pglite !== undefined;
