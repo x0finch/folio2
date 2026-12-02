@@ -138,7 +138,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     services:
       postgres:
         image: postgres:17
@@ -257,8 +257,10 @@ jobs:
 
   # The one check branch protection requires. `always()` so it reports even when a job it needs
   # failed or was cancelled; anything but success (skipped included) fails it.
+  # Runs when a job failed or was skipped, so it can say no; not when the whole run was cancelled
+  # (a newer push superseded it), which is not a failure of this commit.
   ci:
-    if: always()
+    if: ${{ !cancelled() }}
     needs: [static, db-postgres, coverage-slice, coverage, e2e, image]
     runs-on: ubuntu-latest
     steps:
