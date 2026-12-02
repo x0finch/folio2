@@ -10,22 +10,28 @@ import {
   type SnapshotWithBalances,
 } from "@folio/db";
 import { Oracle } from "@folio/oracle";
-import { dayBucketOf, FIAT_NAMER, fiatCodeOf, tokenTicket } from "@folio/oracle-basic";
+import {
+  dayBucketOf,
+  FIAT_NAMER,
+  fiatCodeOf,
+  type TokenRecord,
+  tokenTicket,
+} from "@folio/oracle-basic";
 import { tokenRef } from "@folio/oracle-ref";
-import { Effect } from "effect";
+import { Effect, Option } from "effect";
 import type { SnapshotTotalRow } from "@/lib/core/history";
 import type { CredsToken } from "@/lib/core/manual";
 import {
   buildManualAccountSeries,
   deriveAmount,
   fallbackUnitPrice,
-  flowValueSince,
   type HistoricalPriceAt,
   type HistoryToken,
   isManual,
   MANUAL_CONNECTOR_ID,
+  type MarketQuote,
+  marketBaselineValue,
   projectToken,
-  tokenPriceAt,
   tokenQuantityAt,
 } from "@/lib/core/manual";
 import type { BalanceLike } from "@/lib/core/token-model";
@@ -521,9 +527,9 @@ export const editManualActivity = (
     return { ok: true };
   });
 
-// Synthesised 24h-ago baseline for manual accounts: the ledger at `start` at that day's price, plus
-// what was put in or taken out since at the price it moved at, so the 24h change is price movement
-// only. The ledger knows every flow, so an account opened inside the window has a baseline too.
+// Synthesised 24h-ago baseline for manual accounts (`marketBaselineValue`), so the 24h change is
+// market movement of what is held: neither an entry's own price nor its date moves it. The ledger
+// knows every flow, so an account opened inside the window has a baseline too.
 export const injectManualPrevSnapshots = (
   accounts: AccountSafe[],
   prevByAccount: Map<string, SnapshotWithBalances>,
@@ -537,30 +543,23 @@ export const injectManualPrevSnapshots = (
       manual,
       (account) =>
         Effect.gen(function* () {
-          const held = yield* loadHistoryTokens(account.id);
-          if (!held.some((tk) => tk.activities.length > 0)) return;
-          // Last resort is the price the current value falls back to, so an unpriced flow of an
-          // unrecognised token nets to zero instead of counting as gain.
-          const tokens = held.map((tk) => ({
-            ...tk,
-            unitPrice: fallbackUnitPrice(tk.activities) ?? 0,
+          const tokens = yield* loadHistoryTokens(account.id);
+          if (!tokens.some((tk) => tk.activities.length > 0)) return;
+          const [priceAt, quotes] = yield* Effect.all(
+            [buildHistoricalPriceAt(tokens, now), marketQuotes(tokens)],
+            { concurrency: 1 },
+          );
+          const balances = tokens.map((tk, i) => ({
+            id: `manual:${account.id}:${i}`,
+            snapshotId: `manual:${account.id}`,
+            amount: tokenQuantityAt(tk, start),
+            usdValue: marketBaselineValue(tk, start, now, quotes.get(tk.id), priceAt),
+            kind: "spot" as const,
+            platform: MANUAL_CONNECTOR_ID,
+            selfPrice: null,
+            tokenId: tk.id,
+            metaJson: null,
           }));
-          const priceAt = yield* buildHistoricalPriceAt(tokens, now);
-          const balances = tokens.map((tk, i) => {
-            const amount = tokenQuantityAt(tk, start);
-            return {
-              id: `manual:${account.id}:${i}`,
-              snapshotId: `manual:${account.id}`,
-              amount,
-              usdValue:
-                amount * tokenPriceAt(tk, start, priceAt) + flowValueSince(tk, start, priceAt),
-              kind: "spot" as const,
-              platform: MANUAL_CONNECTOR_ID,
-              selfPrice: null,
-              tokenId: tk.id,
-              metaJson: null,
-            };
-          });
           const totalUsd = balances.reduce((sum, b) => sum + b.usdValue, 0);
           prevByAccount.set(account.id, {
             snapshot: {
@@ -575,4 +574,28 @@ export const injectManualPrevSnapshots = (
         }),
       { concurrency: 1, discard: true },
     );
+  });
+
+// The market price each token is valued at now (the cache the current value reads; fiat at the live
+// fx rate). Absent = no market price.
+const marketQuotes = (
+  tokens: readonly HistoryToken[],
+): Effect.Effect<Map<string, MarketQuote>, never, Oracle | DbRequest> =>
+  Effect.gen(function* () {
+    const oracle = yield* Oracle;
+    const out = new Map<string, MarketQuote>();
+    const crypto = tokens.filter((tk) => tk.recognized && tk.fiatCode == null);
+    const enriched = crypto.length
+      ? yield* oracle.tokens.enrich(crypto.map((tk) => tk.id))
+      : new Map<string, TokenRecord>();
+    for (const tk of crypto) {
+      const price = enriched.get(tk.id)?.price;
+      if (price) out.set(tk.id, { now: price.unitPrice, change24hPct: price.change24h });
+    }
+    for (const tk of tokens) {
+      if (tk.fiatCode == null) continue;
+      const rate = yield* oracle.fx.resolve(tk.fiatCode);
+      if (Option.isSome(rate)) out.set(tk.id, { now: rate.value });
+    }
+    return out;
   });

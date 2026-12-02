@@ -152,12 +152,14 @@ describe("trend card", () => {
     await waitFor(() => expect(screen.getByTestId("chart").dataset.mount).toBe("2"));
   });
 
-  it('fewer than two points: "No data yet.", no chart', async () => {
+  it("fewer than two points: says what the chart waits for, no chart", async () => {
     h.history.mockImplementation(async () =>
       raw({ rows: [{ accountId: "a1", takenAt: T0, totalUsd: 100 }] }),
     );
     mount();
-    await waitFor(() => expect(screen.getAllByText("No data yet.").length).toBeGreaterThan(0));
+    await waitFor(() =>
+      expect(screen.getAllByText(messages.en.Insights.trendWaiting).length).toBeGreaterThan(0),
+    );
     expect(screen.queryByTestId("chart")).toBeNull();
   });
 });

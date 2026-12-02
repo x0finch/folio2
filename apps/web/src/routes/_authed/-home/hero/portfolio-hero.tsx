@@ -17,7 +17,7 @@ const DAY_MS = 86_400_000;
 const HERO_WINDOW_DAYS = 30;
 const HERO_COMPACT_MIN = 1_000_000;
 const GAIN_BADGE =
-  "inline-flex shrink-0 items-center whitespace-nowrap py-1 font-mono font-semibold text-sm tabular-nums";
+  "inline-flex shrink-0 items-center whitespace-pre py-1 font-mono font-semibold text-sm tabular-nums";
 // Text only: functional colours never fill an area (DESIGN.md).
 const GAIN_TONE = {
   flat: "text-muted-foreground",
@@ -168,6 +168,13 @@ export function PortfolioHero({
           {/* Hide the 24h pill while scrubbing: it's "today's change" beside a historical value. */}
           {scrub.point ? null : <GainBadge gain={gain24h} compact={showCompact} />}
         </div>
+        {scrub.point || gain24h?.coveredUsd == null ? null : (
+          <p className="mt-1 text-muted-foreground text-xs">
+            {t.rich("gainCovers", {
+              amount: () => <Sensitive>{usd(gain24h.coveredUsd ?? 0)}</Sensitive>,
+            })}
+          </p>
+        )}
 
         <div className="mt-8 flex flex-wrap gap-12">
           {/* Best / worst position by PnL amount (not percent). Amounts go through usd() to follow the

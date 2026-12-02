@@ -13,7 +13,7 @@ import { resolveScope } from "@/lib/server/portfolio/scope";
 import { db } from "../_kit/db";
 import { blockOutbound } from "../_kit/outbound";
 import { call, readOverview } from "../_kit/run";
-import { DAY, seedAccount, seedManualAccount, seedSnapshot } from "../_kit/seed";
+import { DAY, HOUR, seedAccount, seedManualAccount, seedSnapshot } from "../_kit/seed";
 import { freshUser, otherUser } from "../_kit/user";
 
 describe("portfolio/get-history", () => {
@@ -119,6 +119,23 @@ describe("portfolio/get-history", () => {
       // Gold alone (2 × 50) before the wallet's first snapshot; both together at the live end.
       expect(totals[0]).toBe(100);
       expect(totals.at(-1)).toBe(400);
+    });
+
+    it("30d window, two syncs on the first day → a line from the day's first sync to its last", async () => {
+      const acc = await seedAccount(USER, "甲", "binance");
+      const dayStart = Math.floor(ago(DAY) / DAY) * DAY;
+      await seedSnapshot(USER, acc.id, dayStart + HOUR, [
+        { tokenId: BTC, amount: 1, usdValue: 100 },
+      ]);
+      await seedSnapshot(USER, acc.id, dayStart + 2 * HOUR, [
+        { tokenId: BTC, amount: 1, usdValue: 130 },
+      ]);
+
+      const points = await curve({ range: "30d" });
+      expect(points).toEqual([
+        { t: dayStart + HOUR, total: 100 },
+        { t: dayStart + 2 * HOUR, total: 130 },
+      ]);
     });
 
     it("negative account value → summed as-is, curve may go negative", async () => {

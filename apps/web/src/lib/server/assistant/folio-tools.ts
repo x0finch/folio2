@@ -85,7 +85,7 @@ export const folioTools = (): Capability => ({
       {
         name: "get_holdings",
         description:
-          "Your owner's holdings, largest first: per token the amount, USD value, share of net worth and 24h change; DeFi positions per protocol; perp positions with entry, mark and liquidation price and the distance to liquidation.",
+          "Your owner's holdings, largest first: per token the amount, USD value, share of net worth and 24h change (a token with no price has priced: false and null values: unknown, not zero); DeFi positions per protocol; perp positions with entry, mark and liquidation price and the distance to liquidation.",
         parameters: {
           type: "object",
           properties: {

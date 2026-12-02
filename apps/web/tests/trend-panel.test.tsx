@@ -26,7 +26,7 @@ function renderPanel(props: Partial<Parameters<typeof TrendPanel>[0]> = {}) {
   return container;
 }
 
-const note = () => screen.queryByText(/once it's ready/i);
+const note = () => screen.queryByText(/two different hours/i);
 const chartWrapper = (c: HTMLElement) =>
   c.querySelector("[data-slot=sparkline]:not([aria-hidden])");
 const decoration = (c: HTMLElement) => c.querySelector("[class*='pointer-events-none']");

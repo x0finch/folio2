@@ -24,10 +24,12 @@ import { collapseToSlots } from "@/components/tag-badges";
 import { formatNumber, signedUsd } from "@/lib/core/format-number";
 import type { Holding } from "@/lib/core/portfolio";
 import { tokenValueHistoryFromRaw } from "@/lib/core/portfolio";
+import { holdingDisplayUsd } from "@/lib/core/prefer-currency";
 import { roundShares } from "@/lib/core/shares";
 import { useChartScrub } from "@/lib/hooks/use-chart-scrub";
 import { useDisplayValue } from "@/lib/hooks/use-display-value";
 import { usePortfolio } from "@/lib/hooks/use-portfolio";
+import { usePreferCurrency } from "@/lib/hooks/use-prefer-currency";
 import { holdingHistoryQuery } from "@/lib/queries/accounts";
 import { TrendPanel } from "@/routes/_authed/-home/hero/trend-panel";
 import { DayWindowNote, deltaTone, NO_VALUE } from "@/routes/_authed/-home/holdings/value-delta";
@@ -185,6 +187,7 @@ function SourceView({
 function TokenSheetContent({ holding }: { holding: Holding }) {
   const t = useTranslations("Overview");
   const usd = useDisplayValue();
+  const pref = usePreferCurrency();
   const { selectedId } = usePortfolio();
   // Chart scrub reading.
   const scrub = useChartScrub();
@@ -252,7 +255,15 @@ function TokenSheetContent({ holding }: { holding: Holding }) {
             {/* While scrubbing the value replaces the live one and the 24h row shows that moment's time.
                 Rolling and integer/decimal split use AmountTicker (shared with hero and account drawer). */}
             <AmountTicker
-              value={scrub.point ? scrub.point.total : totalValue}
+              value={
+                scrub.point
+                  ? scrub.point.total
+                  : holdingDisplayUsd(pref, {
+                      tokenId: token.id,
+                      amount: totalAmount,
+                      usdValue: totalValue,
+                    })
+              }
               scrubbing={scrub.point != null}
               className="font-bold text-3xl"
               fractionClassName="font-bold text-muted-foreground text-xl tabular-nums"

@@ -50,7 +50,9 @@ export function PortfolioChart({ series }: { series: HistoryPoint[] }) {
     else points.push(point);
   }
   // Points within one second (accounts synced together) are one moment, not a trend.
-  if (points.length < 2) return <p className="text-muted-foreground text-sm">{ti("noData")}</p>;
+  if (points.length < 2) {
+    return <p className="text-muted-foreground text-sm">{ti("trendWaiting")}</p>;
+  }
 
   return (
     <LineChart

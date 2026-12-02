@@ -27,10 +27,13 @@ const EXCLUDED_MIN_USD = 0.005;
 export function AllocationPie({
   slices,
   excludedUsd = 0,
+  unpricedCount = 0,
 }: {
   slices: AllocSlice[];
   /** Net worth not in the slices (DeFi, perp equity), stated under the chart. */
   excludedUsd?: number;
+  /** Holdings with no price: they have no share to draw, so they are only counted. */
+  unpricedCount?: number;
 }) {
   const t = useTranslations("Insights");
   const { currency, rate } = usePreferCurrency();
@@ -39,8 +42,19 @@ export function AllocationPie({
   const usd = (n: number) => formatMoney(n, { rate, locale, currency });
 
   // The ring leaves out empty slices, so an all-zero set has nothing to draw either.
+  const unpricedNote =
+    unpricedCount > 0 ? (
+      <p className="mt-6 text-muted-foreground text-sm">
+        {t("allocationUnpriced", { count: unpricedCount })}
+      </p>
+    ) : null;
   if (slices.every((s) => s.value <= 0)) {
-    return <p className="text-muted-foreground text-sm">{t("noData")}</p>;
+    return (
+      <div>
+        <p className="text-muted-foreground text-sm">{t("noData")}</p>
+        {unpricedNote}
+      </div>
+    );
   }
 
   // The legend shows the set together, so its percents must add to 100.
@@ -98,6 +112,7 @@ export function AllocationPie({
           {t("allocationExcludes")} <Sensitive>{usd(excludedUsd)}</Sensitive>
         </p>
       )}
+      {unpricedNote}
     </DonutChart>
   );
 }

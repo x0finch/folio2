@@ -25,7 +25,11 @@ export function deltaTone(delta: number | null): string {
 export function DayWindowNote({ known }: { known: boolean }) {
   const t = useTranslations("Overview");
   return (
-    <span className="text-muted-foreground"> · {known ? t("window24h") : t("no24hBaseline")}</span>
+    // Pre: in a flex row the leading space would collapse into "0.94%· 24h".
+    <span className="whitespace-pre text-muted-foreground">
+      {" · "}
+      {known ? t("window24h") : t("no24hBaseline")}
+    </span>
   );
 }
 

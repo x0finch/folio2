@@ -407,6 +407,15 @@ describe("ManualTokensPanel — record / edit", () => {
     });
   });
 
+  it("'record' on a market-priced holding -> the price prefilled is the one it is valued at, not the last typed", async () => {
+    const m = mount(DETAIL, {
+      balances: [{ ...BALANCES[0], unitPrice: 59_111, selfPrice: null } as OverviewBalance],
+    });
+    await m.ready();
+    fireEvent.click(m.action("Bitcoin", t.addActivityTitle));
+    expect(s.modal?.defaultToken).toMatchObject({ symbol: "btc", unitPrice: 59_111 });
+  });
+
   it("activity row 'edit' -> prefills every field of that entry", async () => {
     const m = mount();
     await m.ready();

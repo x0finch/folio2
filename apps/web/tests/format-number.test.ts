@@ -1,6 +1,7 @@
 import type { Currency } from "@folio/oracle-basic";
 import { describe, expect, it } from "vitest";
 import { formatMoney, formatNumber } from "@/lib/core/format-number";
+import { holdingDisplayUsd } from "@/lib/core/prefer-currency";
 
 // Logo is irrelevant to formatting; empty placeholder.
 const USD: Currency = { code: "USD", kind: "fiat", logo: "" };
@@ -152,5 +153,21 @@ describe("formatMoney — crypto (₿/Ξ prefix + high precision)", () => {
 
   it("negative: minus before the symbol", () => {
     expect(formatMoney(-50000, { currency: BTC, rate: 100000 })).toBe("-₿0.5");
+  });
+});
+
+describe("holdingDisplayUsd: the display currency's own coin reads as its amount", () => {
+  const pref = { currency: BTC, rate: 59_111.37, coinTokenId: "btc" };
+  const show = (h: { tokenId: string; amount: number; usdValue: number }) =>
+    formatMoney(holdingDisplayUsd(pref, h), { currency: BTC, rate: pref.rate });
+
+  it("1, 0.8 and 0.5 BTC valued at another price read ₿1, ₿0.8, ₿0.5", () => {
+    expect(show({ tokenId: "btc", amount: 1, usdValue: 59_418 })).toBe("₿1");
+    expect(show({ tokenId: "btc", amount: 0.8, usdValue: 0.8 * 59_418 })).toBe("₿0.8");
+    expect(show({ tokenId: "btc", amount: 0.5, usdValue: 0.5 * 59_076 })).toBe("₿0.5");
+  });
+
+  it("any other holding converts its USD value at the rate", () => {
+    expect(show({ tokenId: "eth", amount: 10, usdValue: 59_111.37 / 2 })).toBe("₿0.5");
   });
 });

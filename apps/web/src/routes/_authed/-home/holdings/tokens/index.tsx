@@ -3,6 +3,8 @@ import { useState } from "react";
 import { useTranslations } from "use-intl";
 import { buildStack } from "@/components/avatar-stack";
 import type { Holding } from "@/lib/core/portfolio";
+import { holdingDisplayUsd } from "@/lib/core/prefer-currency";
+import { usePreferCurrency } from "@/lib/hooks/use-prefer-currency";
 import { useHomeViewState } from "@/routes/_authed/-home/view-state";
 import { TokenRowContent } from "./token-row";
 import { TokenSheet } from "./token-sheet";
@@ -15,6 +17,7 @@ const MIN_FOLD_COUNT = 10;
 // Rows use <TokenRowContent> (same as the account drawer's spot section); multi-source holdings
 // stack source logos beside the name and amounts sum across sources.
 function RowContent({ h, gainPending }: { h: Holding; gainPending: boolean }) {
+  const pref = usePreferCurrency();
   return (
     <TokenRowContent
       item={{
@@ -22,7 +25,13 @@ function RowContent({ h, gainPending }: { h: Holding; gainPending: boolean }) {
         name: h.token.name,
         symbol: h.token.symbol,
         amount: h.totalAmount,
-        value: h.unpriced ? null : h.totalValue,
+        value: h.unpriced
+          ? null
+          : holdingDisplayUsd(pref, {
+              tokenId: h.token.id,
+              amount: h.totalAmount,
+              usdValue: h.totalValue,
+            }),
         // The home path always carries gain24h (null = not computable); pass it through. An
         // unpriced holding has no value to change.
         gain24h: h.unpriced ? undefined : h.gain24h,

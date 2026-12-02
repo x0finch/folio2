@@ -27,9 +27,11 @@ import {
   isOverriddenByLaterSet,
   isReduceOversold,
 } from "@/lib/core/manual";
+import { holdingDisplayUsd } from "@/lib/core/prefer-currency";
 import type { TokenOption } from "@/lib/core/token-model";
 import { useDisplayValue } from "@/lib/hooks/use-display-value";
 import { useLocalDateFormat } from "@/lib/hooks/use-local-date-format";
+import { usePreferCurrency } from "@/lib/hooks/use-prefer-currency";
 import { useSubmitMutation } from "@/lib/hooks/use-submit-mutation";
 import { manualAccountQuery } from "@/lib/queries/accounts";
 import { invalidateFor } from "@/lib/queries/refresh";
@@ -91,6 +93,7 @@ export function ManualTokensPanel({
   const ta = useTranslations("Accounts");
   const tc = useTranslations("Common");
   const usd = useDisplayValue();
+  const pref = usePreferCurrency();
   const queryClient = useQueryClient();
 
   const dateFmt = useLocalDateFormat(LIST_DATE_FMT);
@@ -119,7 +122,10 @@ export function ManualTokensPanel({
       ticket: tk.ticket ?? undefined,
       logo: bal?.logo,
       name: bal?.name,
-      unitPrice: tk.unitPrice ?? 0, // 0 = never declared
+      // The price the holding is valued at when the market has one, so the form and the row above it
+      // agree; else the last price entered. 0 = never declared.
+      unitPrice:
+        bal?.selfPrice == null && bal?.unitPrice != null ? bal.unitPrice : (tk.unitPrice ?? 0),
     };
   };
 
@@ -298,7 +304,9 @@ export function ManualTokensPanel({
 
   const tokenItems: SwipeableListItem[] = tokens.map((tk) => {
     const bal = balBySymbol.get(tk.symbol.toUpperCase());
-    const value = bal ? bal.usdValue : tk.amount * (tk.unitPrice ?? 0);
+    const value = bal
+      ? holdingDisplayUsd(pref, { tokenId: tk.id, amount: tk.amount, usdValue: bal.usdValue })
+      : tk.amount * (tk.unitPrice ?? 0);
     const rightActions: SwipeAction[] = [
       {
         id: "edit",

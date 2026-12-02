@@ -70,18 +70,25 @@ export const distanceToLiquidationPct = (position: PerpPosition): number | null 
 
 export const holdingsOutput = (overview: OverviewView, limit: number) => {
   const total = overview.totalUsd;
-  const holdings = overview.holdings.slice(0, limit).map((holding) => ({
-    token_id: holding.token.id ?? null,
-    symbol: holding.token.symbol,
-    name: holding.token.name,
-    amount: holding.totalAmount ?? null,
-    unit_price_usd: holding.token.unitPrice === undefined ? null : price(holding.token.unitPrice),
-    value_usd: usd(holding.totalValue),
-    share_of_net_worth_pct: share(holding.totalValue, total),
-    change_24h_usd: holding.gain24h ? usd(holding.gain24h.amount) : null,
-    change_24h_pct: holding.gain24h?.pct == null ? null : pct(holding.gain24h.pct),
-    accounts: holding.sources.map((source) => source.account.label),
-  }));
+  // An unpriced holding's value is unknown, not zero: every money field is null, as the pages show "—".
+  const holdings = overview.holdings.slice(0, limit).map((holding) => {
+    const priced = !holding.unpriced;
+    return {
+      token_id: holding.token.id ?? null,
+      symbol: holding.token.symbol,
+      name: holding.token.name,
+      amount: holding.totalAmount ?? null,
+      priced,
+      unit_price_usd:
+        !priced || holding.token.unitPrice === undefined ? null : price(holding.token.unitPrice),
+      value_usd: priced ? usd(holding.totalValue) : null,
+      share_of_net_worth_pct: priced ? share(holding.totalValue, total) : null,
+      change_24h_usd: priced && holding.gain24h ? usd(holding.gain24h.amount) : null,
+      change_24h_pct: !priced || holding.gain24h?.pct == null ? null : pct(holding.gain24h.pct),
+      accounts: holding.sources.map((source) => source.account.label),
+    };
+  });
+  const unpriced = overview.holdings.filter((holding) => holding.unpriced).length;
   const defi = overview.sections.flatMap((section) =>
     section.defi.map((group) => ({
       account: section.account.label,
@@ -120,6 +127,12 @@ export const holdingsOutput = (overview: OverviewView, limit: number) => {
     holdings,
     holdings_shown: holdings.length,
     holdings_total: overview.holdings.length,
+    unpriced_holdings: unpriced,
+    ...(unpriced > 0
+      ? {
+          unpriced_note: `${unpriced} holding(s) have no price (priced: false): their value is unknown, not zero, and is not counted in net_worth_usd.`,
+        }
+      : {}),
     defi,
     perp,
   };

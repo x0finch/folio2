@@ -337,6 +337,7 @@ describe("tool output", () => {
         symbol: "BTC",
         name: "Bitcoin",
         amount: 1.5,
+        priced: true,
         unit_price_usd: 50_000,
         value_usd: 75_000,
         share_of_net_worth_pct: 75,
@@ -355,6 +356,30 @@ describe("tool output", () => {
       distance_to_liquidation_pct: 20,
     });
     expect(holdingsOutput(overview(), 0)).toMatchObject({ holdings_shown: 0, holdings_total: 1 });
+  });
+
+  it("a coin with no price is listed as unpriced, never as worth $0", () => {
+    const view = overview();
+    view.holdings.push({
+      key: "zzz",
+      token: { id: "zzz", symbol: "ZZZNOPRICE", name: "ZZZNOPRICE", unitPrice: 0 },
+      totalValue: 0,
+      totalAmount: 42,
+      gain24h: null,
+      unpriced: true,
+      sources: [],
+    });
+    const out = holdingsOutput(view, 10);
+    expect(out.holdings[1]).toMatchObject({
+      symbol: "ZZZNOPRICE",
+      amount: 42,
+      priced: false,
+      unit_price_usd: null,
+      value_usd: null,
+      share_of_net_worth_pct: null,
+    });
+    expect(out.unpriced_note).toMatch(/^1 holding\(s\) have no price .*unknown, not zero/);
+    expect(holdingsOutput(overview(), 10).unpriced_note).toBeUndefined();
   });
 
   it("summarises history in a bounded number of points", () => {

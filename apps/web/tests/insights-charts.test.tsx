@@ -119,7 +119,7 @@ describe("PortfolioChart: time axis", () => {
     expect(tableRows(container).at(-1)?.[1]).toBe("$204,400.00");
   });
 
-  it("points within one second are one moment: no data yet, not a lone dot", () => {
+  it("points within one second are one moment: says what it waits for, not a lone dot", () => {
     const { container } = wrap(
       <PortfolioChart
         series={series([
@@ -128,7 +128,7 @@ describe("PortfolioChart: time axis", () => {
         ])}
       />,
     );
-    expect(screen.getByText("No data yet.")).toBeTruthy();
+    expect(screen.getByText(messages.en.Insights.trendWaiting)).toBeTruthy();
     expect(container.querySelector("table")).toBeNull();
   });
 
@@ -209,6 +209,11 @@ describe("AllocationPie: legend", () => {
     );
     const pcts = legendRows(container).map((row) => Number(/(\d+)%/.exec(row)?.[1]));
     expect(pcts).toEqual([81, 16, 2, 0, 1]);
+  });
+
+  it("holdings without a price have no slice, and the chart says how many it leaves out", () => {
+    wrap(<AllocationPie slices={[{ key: "btc", label: "BTC", value: 50 }]} unpricedCount={2} />);
+    expect(screen.getByText("2 holdings without a price are not shown.")).toBeTruthy();
   });
 
   it("total 0: the no-data hint, no NaN", () => {

@@ -97,33 +97,6 @@ export function liveValue(
   return v?.value ?? b.usdValue;
 }
 
-export type PricedBalance = RevaluableBalance & {
-  kind: string;
-  tokenId?: string | null;
-  metaJson?: string | null;
-};
-
-/**
- * One token's value ÷ amount across `balances`, each valued as the overview values it (`liveValue`),
- * so a display currency named after that token reads its holdings at exactly their amount.
- * `marketPrice` when none is held.
- */
-export function heldUnitPrice(
-  balances: readonly PricedBalance[],
-  tokenId: string,
-  marketPrice: number | undefined,
-  mode: ValuationMode,
-): number | undefined {
-  let value = 0;
-  let amount = 0;
-  for (const b of balances) {
-    if (b.tokenId !== tokenId || !isFungible(viewKind(b))) continue;
-    value += liveValue(b, marketPrice, mode);
-    amount += b.amount;
-  }
-  return amount > 0 && value > 0 ? value / amount : marketPrice;
-}
-
 // Inlined copy of `fungibleTokenId`'s rule so this pure core doesn't depend on the server layer.
 const fungibleId = (b: OverviewBalance): string | null =>
   isFungible(viewKind(b)) ? (b.tokenId ?? null) : null;
@@ -163,7 +136,18 @@ export const GAIN_START_FLOOR_MS = 7 * 24 * 60 * 60 * 1000;
 export interface Gain {
   amount: number;
   pct: number | null;
+  /**
+   * Set when only part of what is shown has a value from 24h ago: the current value of that part,
+   * which `amount` and `pct` are about.
+   */
+  coveredUsd?: number;
 }
+
+// The 24h change of a total is shown over the part that has a value from 24h ago, with that part
+// named beside it; under half of the total it would describe too little of it and shows `—`.
+const COVERED_SHARE_MIN = 0.5;
+// Uncovered value below a cent is rounding, not a missing account.
+const UNCOVERED_MIN_USD = 0.005;
 
 /**
  * `null` (no observation 24h ago, rendered `—`) must stay distinct from `{ amount: 0 }`. A start
@@ -642,20 +626,29 @@ export function buildOverview(
       curSum += liveTotals.get(account.id) ?? 0;
     }
     portfolioGain = hasPrevAny ? endpointGain(startSum, curSum) : null;
+    let shownSum = 0;
+    for (const account of accounts) shownSum += liveTotals.get(account.id) ?? 0;
+    if (portfolioGain != null && shownSum - curSum > UNCOVERED_MIN_USD) {
+      portfolioGain =
+        curSum >= shownSum * COVERED_SHARE_MIN ? { ...portfolioGain, coveredUsd: curSum } : null;
+    }
     // Current side uses the same filter as the start side (fungible spot with token_id); otherwise
     // a token also held as DeFi would inflate the gain.
     const curByToken = new Map<string, number>();
+    // A token row's change would cover only part of the row: it shows `—` instead.
+    const uncoveredByToken = new Map<string, number>();
     for (const r of aggInputs) {
-      if (!prevAccountIds.has(r.account.id)) continue;
       if (r.tokenId == null || !isFungible(r.kind as ViewKind)) continue;
-      curByToken.set(r.tokenId, (curByToken.get(r.tokenId) ?? 0) + r.value);
+      const into = prevAccountIds.has(r.account.id) ? curByToken : uncoveredByToken;
+      into.set(r.tokenId, (into.get(r.tokenId) ?? 0) + r.value);
     }
     for (const h of holdings) {
       const id = h.token.id;
       // A token held only by baseline-less accounts has no comparable start → `—`, not $0.
       const hasBase = id != null && (curByToken.has(id) || startAgg.token.has(id));
+      const partial = id != null && Math.abs(uncoveredByToken.get(id) ?? 0) > UNCOVERED_MIN_USD;
       h.gain24h =
-        hasBase && id != null
+        hasBase && !partial && id != null
           ? endpointGain(startAgg.token.get(id) ?? 0, curByToken.get(id) ?? 0)
           : null;
     }

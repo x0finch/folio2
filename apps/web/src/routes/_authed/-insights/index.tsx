@@ -79,7 +79,7 @@ function TrendReady({ portfolioId, range }: { portfolioId: string; range: Range 
   const overview = usePortfolioOverview(portfolioId);
   const trend = useMemo(() => toPortfolioCurve(data, overview), [data, overview]);
   if (trend.length < 2) {
-    return <p className="text-muted-foreground text-sm">{t("noData")}</p>;
+    return <p className="text-muted-foreground text-sm">{t("trendWaiting")}</p>;
   }
   return <PortfolioChart series={trend} />;
 }
@@ -90,7 +90,13 @@ function AllocationReady({ portfolioId, dim }: { portfolioId: string; dim: Alloc
   // The slices are token holdings only; what net worth has beyond them (DeFi, perp equity) is
   // stated under the chart so the two totals reconcile on screen.
   const sliced = slices.reduce((sum, s) => sum + s.value, 0);
-  return <AllocationPie slices={slices} excludedUsd={overview.totalUsd - sliced} />;
+  return (
+    <AllocationPie
+      slices={slices}
+      excludedUsd={overview.totalUsd - sliced}
+      unpricedCount={overview.holdings.filter((h) => h.unpriced).length}
+    />
+  );
 }
 
 function AllocationSection() {

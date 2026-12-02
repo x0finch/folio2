@@ -219,7 +219,7 @@ describe("token detail drawer", () => {
   it('history comes back empty: shows the "no data yet" line, draws no chart', async () => {
     const { baseElement } = mount([btc]);
     openRow("Bitcoin");
-    await waitFor(() => expect(screen.getByText(/once it's ready/i)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/two different hours/i)).toBeTruthy());
     expect(chartDrawn(baseElement)).toBeNull();
   });
 
@@ -236,7 +236,7 @@ describe("token detail drawer", () => {
     const { baseElement } = mount([btc]);
     openRow("Bitcoin");
     await waitFor(() => expect(chartDrawn(baseElement)).toBeTruthy());
-    expect(screen.queryByText(/once it's ready/i)).toBeNull();
+    expect(screen.queryByText(/two different hours/i)).toBeNull();
   });
 });
 
