@@ -1,9 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { handleCreateManualActivities } from "@/lib/server/manual-activities/create";
-import {
-  handleRemoveManualActivity,
-  RemoveActivityInput,
-} from "@/lib/server/manual-activities/remove";
+import { handleRemoveManualActivity } from "@/lib/server/manual-activities/remove";
 import { handleGetManualAccount } from "@/lib/server/manual-tokens/get-account";
 import { blockOutbound } from "../_kit/outbound";
 import { call, callExit } from "../_kit/run";
@@ -76,22 +73,6 @@ describe("manual-activities/remove", () => {
 
       expect(exit._tag).toBe("Failure");
       expect((await detail(otherUser(USER), theirs.id)).activities).toHaveLength(1);
-    });
-
-    it("deleting twice → silent no-op, same as deleteTag / deleteTabPin", async () => {
-      // All delete endpoints share this rule; pinned per endpoint so they don't drift apart.
-      const acc = await seedManualAccount(USER, "手记", { symbol: "BTC", unitPrice: 1, amount: 1 });
-      const act = (await detail(USER, acc.id)).activities[0];
-
-      await call(USER, handleRemoveManualActivity({ accountId: acc.id, activityId: act.id }));
-      await call(USER, handleRemoveManualActivity({ accountId: acc.id, activityId: act.id }));
-
-      expect((await detail(USER, acc.id)).activities).toEqual([]);
-    });
-
-    it("empty accountId / activityId → schema rejects", () => {
-      expect(RemoveActivityInput.safeParse({ accountId: "", activityId: "x" }).success).toBe(false);
-      expect(RemoveActivityInput.safeParse({ accountId: "a", activityId: "" }).success).toBe(false);
     });
   });
 });

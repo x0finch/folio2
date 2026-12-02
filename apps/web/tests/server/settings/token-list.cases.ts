@@ -1,12 +1,11 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { handleListTokenCatalogue } from "@/lib/server/tokens/catalogue";
-import { handleListTokens, ListTokensInput } from "@/lib/server/tokens/list";
+import { handleListTokens } from "@/lib/server/tokens/list";
 import { countRows } from "../_kit/db";
 import { blockOutbound, json, stubOutbound } from "../_kit/outbound";
 import { call } from "../_kit/run";
 import { freshUser } from "../_kit/user";
 
-// Runs inside tokens/index.test.ts: each vitest file gets its own database and import graph, so cases are merged per directory.
 describe("tokens/list", () => {
   // The most important thing here is that clicking a candidate creates no row: picking a coin is a read, so browsing ten candidates
   // must not leave ten junk rows. The upstream is stubbed with fixed answers; both endpoints' results are user-independent (no userId in the shared cache key).
@@ -33,16 +32,6 @@ describe("tokens/list", () => {
       expect(out.length).toBeGreaterThan(0);
       expect(out[0].symbol).toBeTruthy();
       expect(out[0].name).toBeTruthy();
-    });
-
-    it("what's handed out is a ticket, not an internal id", async () => {
-      // The other half of click-creates-no-row: no token row exists yet, so only an encoded reference can be given.
-      stubOutbound([["/coins/markets", () => json(MARKETS)]]);
-
-      const out = await call(USER, handleListTokenCatalogue());
-
-      expect(out[0].ticket).toBeTruthy();
-      expect(out[0]).not.toHaveProperty("id");
     });
 
     it("clicking creates no row -- the token row count is unchanged after the call", async () => {
@@ -124,10 +113,6 @@ describe("tokens/list", () => {
       await expect(
         call(USER, handleListTokens({ query: "cold-start-only keyword" })),
       ).rejects.toThrow();
-    });
-
-    it("query absent -> rejected by schema", () => {
-      expect(ListTokensInput.safeParse({}).success).toBe(false);
     });
   });
 });

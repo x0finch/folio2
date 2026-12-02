@@ -5,7 +5,6 @@ import { consumeJob } from "../_kit/queue";
 import { call } from "../_kit/run";
 import { freshUser } from "../_kit/user";
 
-// Runs inside tokens/index.test.ts: each vitest file gets its own database and import graph, so cases are merged per directory.
 describe("tokens/list-fiat-options", () => {
   // Takes the language from the caller (the UI language lives in the browser); how names are localized is covered by `tests/fiat-options.test.ts`.
   // This covers the handler's own half: attaching rates, and degrading when they're unavailable.

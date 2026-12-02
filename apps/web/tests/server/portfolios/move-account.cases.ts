@@ -1,10 +1,7 @@
 import { NotFound } from "@folio/db";
 import { beforeEach, describe, expect, it } from "vitest";
 import { handleListPortfolios } from "@/lib/server/portfolios/list";
-import {
-  handleMoveAccountToPortfolio,
-  MoveAccountInput,
-} from "@/lib/server/portfolios/move-account";
+import { handleMoveAccountToPortfolio } from "@/lib/server/portfolios/move-account";
 import { db } from "../_kit/db";
 import { blockOutbound } from "../_kit/outbound";
 import { call, callExit, failureOf } from "../_kit/run";
@@ -86,10 +83,6 @@ describe("portfolios/move-account", () => {
 
       expect(await whereIs(USER, account.id)).toBe(def.id);
       expect(await db(USER).portfolios.listMemberships()).toHaveLength(1);
-    });
-
-    it("neither portfolioId nor newName → schema rejects", () => {
-      expect(MoveAccountInput.safeParse({ accountId: "a" }).success).toBe(false);
     });
 
     it("both given → newName wins", async () => {

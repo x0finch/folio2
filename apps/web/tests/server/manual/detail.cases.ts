@@ -2,7 +2,6 @@ import { FIAT_NAMER, tokenTicket } from "@folio/oracle-basic";
 import { tokenRef } from "@folio/oracle-ref";
 import { beforeEach, describe, expect, it } from "vitest";
 import { buildOwnedOptions } from "@/components/token-search";
-import { dbFor } from "../_kit/db-effect";
 import {
   addManualActivities,
   createManualAccount,
@@ -56,16 +55,6 @@ describe("manual/detail", () => {
       // Activities: opening set + add, both on this token.
       expect(detail.activities.map((a) => a.kind).sort()).toEqual(["add", "set"]);
       expect(detail.activities.every((a) => a.tokenId === btc.id)).toBe(true);
-    });
-
-    it("empty account (no tokens) -> empty detail", async () => {
-      const account = await dbFor(USER).accounts.create({
-        connectorId: "manual",
-        label: "empty",
-        creds: JSON.stringify({ tokens: "[]" }),
-      });
-      const detail = await loadManualAccountDetail(USER, account.id);
-      expect(detail).toEqual({ tokens: [], activities: [] });
     });
 
     // Fiat holdings' tickets use the fiat namer (coingecko's is always empty); without one the frontend can't

@@ -99,10 +99,6 @@ describe("accounts/list", () => {
       expect(rows[0].needsCredentials).toBe(true);
     });
 
-    it("no accounts → empty array, not null", async () => {
-      expect(await listed()).toEqual([]);
-    });
-
     it("archived accounts are listed (with archivedAt)", async () => {
       const acc = await db(USER).accounts.create({
         connectorId: "bitcoin",

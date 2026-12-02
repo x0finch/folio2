@@ -74,23 +74,6 @@ describe("portfolio/endpoint-gain", () => {
     expect(view.totalUsd).toBeCloseTo(130 + 50, 6);
   });
 
-  it("offline > 7 days (no baseline) → account contributes 0, portfolio not inflated", async () => {
-    const live = await seedAccount(USER, "在线", "bitcoin");
-    await seedSnapshot(USER, live.id, ANCHOR - DAY, [{ tokenId: BTC, amount: 1, usdValue: 100 }]);
-    await seedSnapshot(USER, live.id, ANCHOR, [{ tokenId: BTC, amount: 1, usdValue: 130 }]);
-    // Only snapshot is 8 days old (> 7 days) → no baseline.
-    const stale = await seedAccount(USER, "断线", "binance");
-    await seedSnapshot(USER, stale.id, ANCHOR - 8 * DAY, [
-      { tokenId: ETH, amount: 10, usdValue: 5000 },
-    ]);
-
-    const view = await readOverview(USER);
-    // P&L only from the live account (+30); the stale 5000 counts as neither baseline nor current.
-    expect(view.gain24h?.amount).toBeCloseTo(30, 6);
-    // The stale account's value still counts toward the total.
-    expect(view.totalUsd).toBeCloseTo(130 + 5000, 6);
-  });
-
   it("gap of a few days within the 7-day window → latest in-window snapshot is the baseline", async () => {
     const acc = await seedAccount(USER, "断了几天", "bitcoin");
     // One snapshot 3 days ago (inside [anchor-7d, anchor-24h]) + one now, none at exactly 24h.

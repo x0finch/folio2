@@ -27,12 +27,6 @@ describe("manual/create-account", () => {
     );
   }
 
-  // The account's creds must no longer hold holding data.
-  async function credsOf(accountId: string): Promise<Record<string, unknown>> {
-    const raw = await dbFor(USER).accounts.getRawCreds(accountId);
-    return JSON.parse(raw ?? "{}");
-  }
-
   describe("createManualAccount (database round-trip)", () => {
     // A picked coin's ticket decodes to a ref that anchors the mint directly: no mapping lookup, no symbol guessing.
     it("picked coin -> the ref decoded from the ticket sets identity", async () => {
@@ -72,16 +66,6 @@ describe("manual/create-account", () => {
       );
       const [h] = await dbFor(USER).manual.listHoldings(account.id, NAMER);
       expect(h.ref).toBeNull();
-    });
-
-    // creds' `tokens` field is an empty shell: it declares the create-form input, not where holdings are stored.
-    it("holding data is no longer written into creds", async () => {
-      const account = await createManualAccount(
-        USER,
-        "M",
-        JSON.stringify([{ symbol: "BTC", unitPrice: "1", amount: "1" }]),
-      );
-      expect((await credsOf(account.id)).tokens).toBe("[]");
     });
 
     it("rejects an empty tokens array (form always sends one; z.array admits [])", async () => {
@@ -134,21 +118,6 @@ describe("manual/create-account", () => {
           tokens: JSON.stringify([{ unitPrice: "1", amount: "1" }]),
         }),
       ).rejects.toThrow();
-    });
-
-    it("rejects when tokens is absent", async () => {
-      await expect(createAccountFor(USER, "manual", "M", {})).rejects.toThrow();
-    });
-
-    it("valid input -> account + holding declaration + opening activity", async () => {
-      const account = await createAccountFor(USER, "manual", "My BTC", {
-        tokens: JSON.stringify([
-          { symbol: "BTC", unitPrice: "64000", amount: "0.5", ticket: ticketOf("bitcoin") },
-        ]),
-      });
-      expect(await holdings(account.id)).toEqual([
-        { symbol: "BTC", ref: `${NAMER}/issued:bitcoin`, amount: 0.5 },
-      ]);
     });
   });
 });

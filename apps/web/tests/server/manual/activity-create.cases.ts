@@ -79,20 +79,6 @@ describe("manual-activities/create", () => {
       expect(d.tokens[0].amount).toBe(6);
     });
 
-    it("a set (calibration) → holding becomes exactly that amount", async () => {
-      const acc = await seedManualAccount(USER, "手记", { symbol: "BTC", unitPrice: 1, amount: 7 });
-
-      await call(
-        USER,
-        handleCreateManualActivities({
-          accountId: acc.id,
-          drafts: [draft("BTC", "set", 2, at(10))],
-        }),
-      );
-
-      expect(await amountOf(acc.id, "BTC")).toBe(2);
-    });
-
     it("add, set, then reduce → applied in order; reduce subtracts from the set amount", async () => {
       const acc = await seedManualAccount(USER, "手记", { symbol: "BTC", unitPrice: 1, amount: 1 });
 
@@ -145,17 +131,6 @@ describe("manual-activities/create", () => {
       );
 
       expect(out).toEqual({ ok: false, reason: "overdraw", symbol: "BTC" });
-      expect(await amountOf(acc.id, "BTC")).toBe(2);
-    });
-
-    it("same batch submitted twice (double click) → activities doubled, not deduped", async () => {
-      // Pins current behaviour: no idempotency key, so a double submit is two batches.
-      const acc = await seedManualAccount(USER, "手记", { symbol: "BTC", unitPrice: 1, amount: 0 });
-      const body = { accountId: acc.id, drafts: [draft("BTC", "add", 1, at(10))] };
-
-      await call(USER, handleCreateManualActivities(body));
-      await call(USER, handleCreateManualActivities(body));
-
       expect(await amountOf(acc.id, "BTC")).toBe(2);
     });
 

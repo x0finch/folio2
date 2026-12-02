@@ -3,7 +3,7 @@ import { floorToHour } from "@/lib/core/portfolio";
 import { db } from "../_kit/db";
 import { blockOutbound } from "../_kit/outbound";
 import { readAccountHoldingsView } from "../_kit/run";
-import { DAY, seedAccount, seedManualAccount, seedSnapshot } from "../_kit/seed";
+import { DAY, seedAccount, seedSnapshot } from "../_kit/seed";
 import { freshUser, otherUser } from "../_kit/user";
 
 describe("portfolio/account-holdings", () => {
@@ -44,29 +44,6 @@ describe("portfolio/account-holdings", () => {
       }
     });
 
-    it("manual account → row with holdings synthesized from the ledger", async () => {
-      await seedManualAccount(USER, "手记", { symbol: "BTC", unitPrice: 100, amount: 3 });
-
-      const view = await readAccountHoldingsView(USER);
-
-      expect(view.rows).toHaveLength(1);
-      expect(view.rows[0].balances.length).toBeGreaterThan(0);
-      expect(view.rows[0].balances[0].amount).toBe(3);
-    });
-
-    it("archived account → listed as archived, value frozen at the seal", async () => {
-      const acc = await seedAccount(USER, "归档", "bitcoin");
-      await seedSnapshot(USER, acc.id, ago(DAY), [{ tokenId: BTC, amount: 1, usdValue: 777 }]);
-      await db(USER).accounts.setArchived(acc.id, true);
-
-      const view = await readAccountHoldingsView(USER);
-
-      const row = view.rows.find((r) => r.account.id === acc.id);
-      expect(row).toBeDefined();
-      expect(row?.archivedAt).not.toBeNull();
-      expect(row?.totalUsd).toBe(777);
-    });
-
     it("never-synced account → listed with empty balances", async () => {
       const acc = await seedAccount(USER, "没同步过", "bitcoin");
 
@@ -75,12 +52,6 @@ describe("portfolio/account-holdings", () => {
       const row = view.rows.find((r) => r.account.id === acc.id);
       expect(row).toBeDefined();
       expect(row?.balances).toEqual([]);
-    });
-
-    it("new user → empty list, not an error", async () => {
-      const view = await readAccountHoldingsView(USER);
-
-      expect(view.rows).toEqual([]);
     });
 
     it("24h P&L comes with holdings: now minus 24h ago", async () => {

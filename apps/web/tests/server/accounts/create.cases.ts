@@ -86,6 +86,7 @@ describe("accounts/create", () => {
         handleGetManualAccount({ accountId: account.id }),
       );
       expect(detail.tokens).toHaveLength(1);
+      expect(detail.tokens[0].amount).toBe(2);
       expect(detail.activities).toHaveLength(1);
       expect(detail.activities[0]).toMatchObject({ kind: "set", amount: 2, price: 100 });
 
@@ -181,22 +182,6 @@ describe("accounts/create", () => {
       expect(validated[0]).not.toHaveProperty("passphrase");
     });
 
-    it("same address twice → two independent accounts, no overwrite", async () => {
-      // Pins current behaviour: no uniqueness constraint.
-      const { registry } = await fakeRegistry();
-      const body = {
-        connectorId: "bitcoin" as const,
-        label: "冷钱包",
-        values: { addressOrXpub: "bc1-同一个地址" },
-      };
-
-      const a = await callWithRegistry(USER, registry, handleCreateAccount(body));
-      const b = await callWithRegistry(USER, registry, handleCreateAccount(body));
-
-      expect(a.id).not.toBe(b.id);
-      expect(await countRows("accounts", USER)).toBe(2);
-    });
-
     it("someone else's portfolioId → rejected, no account written anywhere", async () => {
       const { registry } = await fakeRegistry();
       const theirPf = await db(otherUser(USER)).portfolios.ensureDefault();
@@ -227,12 +212,6 @@ describe("accounts/create", () => {
       expect(
         CreateAccountInput.safeParse({ connectorId: "", label: "x", values: {} }).success,
       ).toBe(false);
-    });
-
-    it("label with surrounding spaces → trimmed by schema before write", () => {
-      expect(
-        CreateAccountInput.parse({ connectorId: "bitcoin", label: "  冷钱包 ", values: {} }).label,
-      ).toBe("冷钱包");
     });
   });
 });

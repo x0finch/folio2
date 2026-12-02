@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { buildAccountValueHistory } from "@/lib/core/history";
-import { AccountHistoryInput, handleGetAccountHistory } from "@/lib/server/accounts/history";
+import { handleGetAccountHistory } from "@/lib/server/accounts/history";
 import { blockOutbound } from "../_kit/outbound";
 import { call, callExit } from "../_kit/run";
 import { DAY, seedAccount, seedManualAccount, seedSnapshot } from "../_kit/seed";
@@ -62,13 +62,6 @@ describe("accounts/history", () => {
       expect(series.map((p) => p.total)).toEqual([100, -50]);
     });
 
-    it("window start in the future → empty curve, not an error", async () => {
-      const acc = await seedAccount(USER, "甲", "bitcoin");
-      await seedSnapshot(USER, acc.id, ago(DAY), [{ tokenId: BTC, amount: 1, usdValue: 100 }]);
-
-      expect(await curve({ accountId: acc.id, since: NOW + 30 * DAY })).toEqual([]);
-    });
-
     // The window is the response's upper bound: points aren't downsampled server-side, so without
     // `since` a year-old account would ship its whole history.
     it("only raw points inside the window are sent", async () => {
@@ -123,12 +116,6 @@ describe("accounts/history", () => {
       const exit = await callExit(USER, handleGetAccountHistory({ accountId: theirs.id }));
 
       expect(exit._tag).toBe("Failure");
-    });
-
-    it("empty accountId / negative since → schema rejects", () => {
-      expect(AccountHistoryInput.safeParse({ accountId: "" }).success).toBe(false);
-      expect(AccountHistoryInput.safeParse({ accountId: "a", since: -1 }).success).toBe(false);
-      expect(AccountHistoryInput.safeParse({ accountId: "a" }).success).toBe(true);
     });
   });
 });

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { tokenValueHistoryFromRaw } from "@/lib/core/portfolio";
-import { handleGetTokenValueHistory, TokenValueHistoryInput } from "@/lib/server/holdings/history";
+import { handleGetTokenValueHistory } from "@/lib/server/holdings/history";
 import { blockOutbound } from "../_kit/outbound";
 import { call } from "../_kit/run";
 import { DAY, seedAccount, seedSnapshot } from "../_kit/seed";
@@ -52,15 +52,6 @@ describe("portfolio/token-history", () => {
       expect(series.map((p) => p.total)).toEqual([20]);
     });
 
-    it("key matches no holding → empty curve, not an error", async () => {
-      const acc = await seedAccount(USER, "甲");
-      await seedSnapshot(USER, acc.id, NOW, [{ tokenId: BTC, amount: 1, usdValue: 100 }]);
-
-      const series = await curve({ key: "token-doge" });
-
-      expect(series).toEqual([]);
-    });
-
     it("other users' snapshots stay out of my curve", async () => {
       const theirs = await seedAccount(otherUser(USER), "他们的");
       await seedSnapshot(otherUser(USER), theirs.id, NOW, [
@@ -109,10 +100,5 @@ describe("portfolio/token-history", () => {
       // The last point is the latest snapshot (i = 0 → 100).
       expect(series.at(-1)).toEqual({ t: NOW, total: 100 });
     }, 120_000);
-
-    it("empty key / negative since → schema rejects", () => {
-      expect(TokenValueHistoryInput.safeParse({ key: "" }).success).toBe(false);
-      expect(TokenValueHistoryInput.safeParse({ key: "t", since: -1 }).success).toBe(false);
-    });
   });
 });

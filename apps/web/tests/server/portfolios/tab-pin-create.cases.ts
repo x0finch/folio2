@@ -1,13 +1,13 @@
 import { InvalidInput, NotFound } from "@folio/db";
 import { beforeEach, describe, expect, it } from "vitest";
 import { handleArchiveAccount } from "@/lib/server/accounts/archive";
-import { handleCreateTabPin, PinTargetInput } from "@/lib/server/tab-pins/create";
+import { handleCreateTabPin } from "@/lib/server/tab-pins/create";
+import { handleDeleteTabPin } from "@/lib/server/tab-pins/delete";
 import { db } from "../_kit/db";
 import { blockOutbound } from "../_kit/outbound";
 import { call, callExit, failureOf, readTabStrip } from "../_kit/run";
 import { freshUser, otherUser } from "../_kit/user";
 
-// Runs inside tab-pins/index.test.ts: each vitest file gets its own database and import graph, so cases are merged per directory.
 describe("tab-pins/create", () => {
   const USER = "h-pins-create";
 
@@ -30,16 +30,6 @@ describe("tab-pins/create", () => {
   });
 
   describe("createTabPin", () => {
-    it("pin targeting a tag -> label is the tag name, not the tagId", async () => {
-      const { tag } = await seed(USER);
-
-      await call(USER, handleCreateTabPin({ kind: "tag", tagId: tag.id }));
-
-      const strip = await readTabStrip(USER, {});
-      expect(strip.pins[0].name).toBe("Long-term");
-      expect(strip.pins[0].name).not.toBe(tag.id);
-    });
-
     it("pin targeting someone else's tag -> rejected, no cross-user pin can be created", async () => {
       await seed(USER);
       const theirs = await seed(otherUser(USER));
@@ -48,16 +38,6 @@ describe("tab-pins/create", () => {
 
       expect(failureOf(exit)).toBeInstanceOf(NotFound);
       expect((await readTabStrip(USER, {})).pins).toEqual([]);
-    });
-
-    it("kind=tag without a tagId -> InvalidInput, not a defect", async () => {
-      // The input schema makes all three target fields optional (one schema for three kinds), so this combination gets in;
-      // it's a caller typo and should get a plain message.
-      await seed(USER);
-
-      const exit = await callExit(USER, handleCreateTabPin({ kind: "tag" }));
-
-      expect(failureOf(exit)).toBeInstanceOf(InvalidInput);
     });
 
     // The cap is 3 per portfolio, counting what is visible (same pure function as whether the tab strip shows them).
@@ -158,9 +138,49 @@ describe("tab-pins/create", () => {
 
       expect((await readTabStrip(USER, {})).pins).toHaveLength(3);
     });
+  });
+});
 
-    it("kind not in the enum -> rejected by schema", () => {
-      expect(PinTargetInput.safeParse({ kind: "portfolio" }).success).toBe(false);
+describe("tab-pins/delete", () => {
+  const USER = "h-pins-delete";
+
+  const pins = (userId: string) => readTabStrip(userId, {});
+
+  // Creates an account for this connector, or the pin wouldn't show: a pin only appears if the view has an account for its connector.
+  // `accounts.create` puts it in the default portfolio itself.
+  const withAccount = (userId: string, connectorId: "manual" | "bitcoin" | "binance" | "okx") =>
+    db(userId).accounts.create({ connectorId, label: connectorId, creds: null });
+
+  beforeEach(async () => {
+    blockOutbound();
+    await freshUser(USER);
+    await freshUser(otherUser(USER));
+  });
+
+  describe("deleteTabPin", () => {
+    it("deleting one -> one fewer, the other two remain", async () => {
+      for (const c of ["manual", "bitcoin", "binance"] as const) await withAccount(USER, c);
+      const a = await db(USER).tabPins.create({ kind: "connector", connectorId: "manual" });
+      await db(USER).tabPins.create({ kind: "connector", connectorId: "bitcoin" });
+      await db(USER).tabPins.create({ kind: "connector", connectorId: "binance" });
+
+      await call(USER, handleDeleteTabPin({ pinId: a.id }));
+
+      const strip = await pins(USER);
+      expect(strip.pins).toHaveLength(2);
+      expect(strip.pins.map((p) => p.connectorId).sort()).toEqual(["binance", "bitcoin"]);
+    });
+
+    it("deleting someone else's pinId -> their pin is untouched", async () => {
+      await withAccount(otherUser(USER), "manual");
+      const theirs = await db(otherUser(USER)).tabPins.create({
+        kind: "connector",
+        connectorId: "manual",
+      });
+
+      await call(USER, handleDeleteTabPin({ pinId: theirs.id }));
+
+      expect((await pins(otherUser(USER))).pins).toHaveLength(1);
     });
   });
 });

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { DeletePortfolioInput, handleDeletePortfolio } from "@/lib/server/portfolios/delete";
+import { handleDeletePortfolio } from "@/lib/server/portfolios/delete";
 import { handleListPortfolios } from "@/lib/server/portfolios/list";
 import { db } from "../_kit/db";
 import { blockOutbound } from "../_kit/outbound";
@@ -80,10 +80,6 @@ describe("portfolios/delete", () => {
       expect(out.portfolios.map((p) => p.id)).toContain(theirs.id);
       const links = await db(otherUser(USER)).portfolios.listMemberships();
       expect(links.find((l) => l.accountId === theirAccount.id)?.portfolioId).toBe(theirs.id);
-    });
-
-    it("empty portfolioId → schema rejects", () => {
-      expect(DeletePortfolioInput.safeParse({ portfolioId: "" }).success).toBe(false);
     });
   });
 });

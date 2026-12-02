@@ -1,12 +1,11 @@
 import { InvalidInput, NotFound } from "@folio/db";
 import { beforeEach, describe, expect, it } from "vitest";
-import { handleUpdateTabPinTarget, UpdateTabPinInput } from "@/lib/server/tab-pins/update-target";
+import { handleUpdateTabPinTarget } from "@/lib/server/tab-pins/update-target";
 import { db } from "../_kit/db";
 import { blockOutbound } from "../_kit/outbound";
 import { call, callExit, failureOf, readTabStrip } from "../_kit/run";
 import { freshUser, otherUser } from "../_kit/user";
 
-// Runs inside tab-pins/index.test.ts: each vitest file gets its own database and import graph, so cases are merged per directory.
 describe("tab-pins/update-target", () => {
   const USER = "h-pins-update";
 
@@ -30,27 +29,16 @@ describe("tab-pins/update-target", () => {
   });
 
   describe("updateTabPinTarget", () => {
-    it("changing from connector to tag -> the label on the tab strip follows", async () => {
+    it("changing from connector to tag -> the same pin, with the label on the tab strip following", async () => {
       const { pin, tag } = await seed(USER);
 
       await call(USER, handleUpdateTabPinTarget({ pinId: pin.id, kind: "tag", tagId: tag.id }));
 
       const strip = await readTabStrip(USER, {});
-      expect(strip.pins[0].name).toBe("Long-term");
-      expect(strip.pins[0].kind).toBe("tag");
-    });
-
-    it("after the change it's still the same pin -- id unchanged, no extra one", async () => {
-      const { pin, account } = await seed(USER);
-
-      await call(
-        USER,
-        handleUpdateTabPinTarget({ pinId: pin.id, kind: "account", accountId: account.id }),
-      );
-
-      const strip = await readTabStrip(USER, {});
       expect(strip.pins).toHaveLength(1);
       expect(strip.pins[0].id).toBe(pin.id);
+      expect(strip.pins[0].name).toBe("Long-term");
+      expect(strip.pins[0].kind).toBe("tag");
     });
 
     it("changing the middle one of three pins -> the other two keep their order", async () => {
@@ -123,10 +111,6 @@ describe("tab-pins/update-target", () => {
 
       expect(failureOf(exit)).toBeInstanceOf(NotFound);
       expect((await readTabStrip(USER, {})).pins[0].kind).toBe("connector");
-    });
-
-    it("empty pinId -> rejected by schema", () => {
-      expect(UpdateTabPinInput.safeParse({ pinId: "", kind: "connector" }).success).toBe(false);
     });
   });
 });

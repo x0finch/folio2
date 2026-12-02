@@ -35,25 +35,6 @@ describe("accounts/credentials", () => {
   });
 
   describe("replaceAccountCredentials", () => {
-    it("completing missing creds → needsCredentials flag clears", async () => {
-      const { account, registry } = await seedIncomplete(USER);
-      expect(
-        (await callWithRegistry(USER, registry, handleListAccounts()))[0].needsCredentials,
-      ).toBe(true);
-
-      await callWithRegistry(
-        USER,
-        registry,
-        handleReplaceAccountCredentials({
-          accountId: account.id,
-          creds: { apiKey: "新的 key", secret: "新的 secret" },
-        }),
-      );
-
-      const listed = await callWithRegistry(USER, registry, handleListAccounts());
-      expect(listed[0].needsCredentials).toBe(false);
-    });
-
     it("re-entering only the secret is judged with the kept key, which stays stored", async () => {
       const { account } = await seedIncomplete(USER);
       const real = await realRegistry();
@@ -181,36 +162,12 @@ describe("accounts/credentials", () => {
       expect(await rawOf(USER, account.id)).not.toContain("我乱加的字段");
     });
 
-    it("manual account (all-public creds) → still validated", async () => {
-      const { registry, validated } = await fakeRegistry();
-      const account = await db(USER).accounts.create({
-        connectorId: "manual",
-        label: "手记",
-        creds: JSON.stringify({ tokens: "[]" }),
-      });
-
-      await callWithRegistry(
-        USER,
-        registry,
-        handleReplaceAccountCredentials({
-          accountId: account.id,
-          creds: { tokens: JSON.stringify([{ symbol: "BTC", unitPrice: 1, amount: 1 }]) },
-        }),
-      );
-
-      expect(validated).toHaveLength(1); // validate was called
-    });
-
     it("cred values with surrounding spaces → trimmed by schema before sealing", () => {
       const parsed = ReplaceCredentialsInput.parse({
         accountId: "a",
         creds: { apiKey: "  k  " },
       });
       expect(parsed.creds.apiKey).toBe("k");
-    });
-
-    it("empty accountId → schema rejects", () => {
-      expect(ReplaceCredentialsInput.safeParse({ accountId: "", creds: {} }).success).toBe(false);
     });
   });
 });

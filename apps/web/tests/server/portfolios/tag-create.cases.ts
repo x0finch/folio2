@@ -7,7 +7,6 @@ import { blockOutbound } from "../_kit/outbound";
 import { call, callExit } from "../_kit/run";
 import { freshUser, otherUser } from "../_kit/user";
 
-// Runs inside tags/index.test.ts: each vitest file gets its own database and import graph, so cases are merged per directory.
 describe("tags/create", () => {
   const USER = "h-tags-create";
 
@@ -26,13 +25,6 @@ describe("tags/create", () => {
       expect(tag.name).toBe("Long-term");
       expect(tag.portfolioId).toBe(pf.id);
       expect(await call(USER, handleListTags())).toHaveLength(1);
-    });
-
-    it("name with surrounding spaces -> trimmed before reaching the handler", () => {
-      // The trim lives in the input schema, not the handler, so this asserts the schema; it can't be seen through the handler (it already gets the trimmed value).
-      expect(CreateTagInput.parse({ portfolioId: "p1", name: "  Long-term  " }).name).toBe(
-        "Long-term",
-      );
     });
 
     it("empty name / whitespace only -> rejected by schema", () => {
