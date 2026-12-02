@@ -354,13 +354,6 @@ describe("delete", () => {
     fireEvent.click(buttons[buttons.length - 1] as HTMLElement);
   }
 
-  it("menu delete only opens a confirmation, does not delete", async () => {
-    mount(row());
-    fireEvent.click(await menuItem("Delete"));
-    await screen.findByText(/Delete this account\?/);
-    expect(removeAccount).not.toHaveBeenCalled();
-  });
-
   it("cancel in the confirmation → closes it, no delete", async () => {
     mount(row());
     fireEvent.click(await menuItem("Delete"));

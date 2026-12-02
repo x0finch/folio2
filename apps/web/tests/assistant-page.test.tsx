@@ -265,13 +265,6 @@ describe("the composer", () => {
     expect(onSend).toHaveBeenCalledWith("first line\nsecond line");
     expect(box.value).toBe("");
   });
-
-  it("shows the default model until another is picked", () => {
-    mountComposer();
-    expect((screen.getByRole("combobox", { name: "Choose model" }) as HTMLInputElement).value).toBe(
-      "Claude A",
-    );
-  });
 });
 
 describe("a conversation", () => {

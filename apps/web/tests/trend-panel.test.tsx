@@ -81,12 +81,6 @@ function wrap({ children }: { children: ReactNode }) {
 const AUG_12_1530_UTC = Date.UTC(2026, 7, 12, 15, 30);
 
 describe("useChartScrub", () => {
-  it("not scrubbing: no point, no time (caller shows the live value)", () => {
-    const { result } = renderHook(() => useChartScrub(), { wrapper: wrap });
-    expect(result.current.point).toBeNull();
-    expect(result.current.label).toBeNull();
-  });
-
   it("scrubbing to a point: gives that point + month/day/hour/minute", () => {
     const { result } = renderHook(() => useChartScrub(), { wrapper: wrap });
     act(() => {
@@ -98,8 +92,10 @@ describe("useChartScrub", () => {
     expect(result.current.label).toMatch(/03:30|15:30/);
   });
 
-  it("release / leave: back to the live value state", () => {
+  it("not scrubbing, and again after release / leave: no point, no time (caller shows the live value)", () => {
     const { result } = renderHook(() => useChartScrub(), { wrapper: wrap });
+    expect(result.current.point).toBeNull();
+    expect(result.current.label).toBeNull();
     act(() => {
       result.current.onActive({ t: AUG_12_1530_UTC, total: 1234 });
     });

@@ -98,15 +98,10 @@ describe("authoritative server value: calibrates + writes back to the cache", ()
 });
 
 describe("temporary reveal and re-hide", () => {
-  it("one click: temporarily revealed", () => {
+  it("one click reveals; the window losing focus hides again", () => {
     mount(true);
     fireEvent.click(screen.getByRole("button"));
     expect(state()).toBe("shown");
-  });
-
-  it("window loses focus: hides again", () => {
-    mount(true);
-    fireEvent.click(screen.getByRole("button"));
     act(() => {
       window.dispatchEvent(new Event("blur"));
     });

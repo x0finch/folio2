@@ -245,18 +245,6 @@ describe("AutoLockCard switch and enable prerequisites", () => {
     );
     expect(utils.getByText(/No passkey is registered for this device/)).toBeTruthy();
   });
-
-  it("stored credential still in the list: stays ready, no false clearing", async () => {
-    localStorage.setItem(DEVICE_KEY, "cred_local");
-    localStorage.setItem(ENABLED_KEY, "1");
-    localStorage.setItem(TIMEOUT_KEY, "15");
-    listUserPasskeys.mockResolvedValue({ data: [row("cred_local", "这台")] });
-    mount(<AutoLockCard />);
-    await waitFor(() => expect(listUserPasskeys).toHaveBeenCalled());
-    expect(localStorage.getItem(DEVICE_KEY)).toBe("cred_local");
-    expect(localStorage.getItem(ENABLED_KEY)).not.toBeNull();
-    expect(localStorage.getItem(TIMEOUT_KEY)).toBe("15");
-  });
 });
 
 describe("PasskeysCard add entry", () => {

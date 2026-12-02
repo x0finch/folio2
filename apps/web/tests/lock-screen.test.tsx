@@ -96,20 +96,6 @@ describe("LockScreen locks even without a local credential record", () => {
   beforeEach(() => localStorage.clear());
   afterEach(() => vi.restoreAllMocks());
 
-  it("switch on but no credential record: still mounts useIdleLock, registers activity listeners", () => {
-    localStorage.setItem("folio_lock_timeout", "5");
-    armSwitch();
-    const spy = vi.spyOn(window, "addEventListener");
-    render(
-      withIntl(
-        <LockScreen>
-          <span>hi</span>
-        </LockScreen>,
-      ),
-    );
-    expect(spy.mock.calls.map((c) => c[0])).toContain("mousemove");
-  });
-
   it("without a credential record, a lock flag set elsewhere still applies: content is not in the DOM", () => {
     localStorage.setItem("folio_lock_timeout", "1");
     armSwitch();

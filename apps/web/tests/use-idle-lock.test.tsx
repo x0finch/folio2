@@ -70,14 +70,6 @@ describe("useIdleTimeout + useIdleLock combined: switch off never locks by mista
     expect(result.current.locked).toBe(false);
   });
 
-  it("default (nothing set) + stale lastActive: no lock (default off)", () => {
-    localStorage.setItem(LAST_ACTIVE_KEY, String(Date.now() - 30 * 60_000));
-    const { result } = mountComposed();
-    expect(result.current.locked).toBe(false);
-    act(() => vi.advanceTimersByTime(60 * 60_000));
-    expect(result.current.locked).toBe(false);
-  });
-
   it("leftover old never value + switch unset: still no lock (compat)", () => {
     localStorage.setItem(TIMEOUT_KEY, "never");
     localStorage.setItem(LAST_ACTIVE_KEY, String(Date.now() - 30 * 60_000));

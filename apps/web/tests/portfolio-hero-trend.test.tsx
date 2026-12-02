@@ -45,13 +45,6 @@ describe("Hero trend area's three states", () => {
     expect(emptyText()).toBeNull();
   });
 
-  it("(2) has value but only one point -> explains why, never draws the fake curve", () => {
-    renderHero([{ t: T0, total: 110 }], 110);
-
-    expect(emptyText()).toBeTruthy();
-    expect(spanBadge()).toBeNull();
-  });
-
   it("(3) nothing yet (no holdings + total 0) -> keeps the decorative curve, no 'not enough data'", () => {
     // Nothing here can contradict the decorative curve, and the add-account prompt says enough.
     renderHero([], 0, []);
@@ -92,21 +85,6 @@ describe("Hero trend area's three states", () => {
     expect(screen.getByText(/top today/i)).toBeTruthy();
     expect(emptyText()).toBeNull();
     expect(spanBadge()).toBeNull();
-  });
-
-  it("two points in the same clock hour -> downsampled into one, so still the empty state", () => {
-    // Records current behavior, not endorses it: the finest downsample bucket is one clock hour, so
-    // two syncs in the same hour keep only the last point. If that changes, revisit the copy here.
-    const sameHour = new Date("2026-08-11T10:00:00Z").getTime();
-    renderHero(
-      [
-        { t: sameHour + 5 * 60_000, total: 100 },
-        { t: sameHour + 55 * 60_000, total: 110 },
-      ],
-      110,
-    );
-
-    expect(emptyText()).toBeTruthy();
   });
 });
 

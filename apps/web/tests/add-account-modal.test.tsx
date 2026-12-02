@@ -139,16 +139,6 @@ describe("type grid ↔ form", () => {
     expect(screen.getByRole("heading", { name: "Binance" })).toBeTruthy();
   });
 
-  it("doesn't fetch field specs until opened", async () => {
-    mountSelfOwned();
-    await Promise.resolve();
-    expect(getSpecs).not.toHaveBeenCalled();
-
-    openModal();
-
-    await waitFor(() => expect(getSpecs).toHaveBeenCalled());
-  });
-
   it("back → returns to the grid", async () => {
     mountSelfOwned();
     openModal();

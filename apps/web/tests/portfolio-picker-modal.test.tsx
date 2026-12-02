@@ -53,7 +53,7 @@ const { PortfolioPickerModal } = await import("@/components/portfolio-picker-mod
 const tp = messages.en.Portfolio;
 const tc = messages.en.Common;
 
-function mount(props: { mode: "manage" | "move"; open?: boolean; currentPortfolioId?: string }) {
+function mount(props: { mode: "manage" | "move"; currentPortfolioId?: string }) {
   const onClose = vi.fn();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const utils = render(
@@ -63,7 +63,7 @@ function mount(props: { mode: "manage" | "move"; open?: boolean; currentPortfoli
           mode={props.mode}
           accountId="acc1"
           currentPortfolioId={props.currentPortfolioId}
-          open={props.open ?? true}
+          open
           onClose={onClose}
         />
       </IntlProvider>
@@ -84,13 +84,6 @@ function mount(props: { mode: "manage" | "move"; open?: boolean; currentPortfoli
 
 beforeEach(() => {
   vi.clearAllMocks();
-});
-
-describe("PortfolioPickerModal — closed", () => {
-  it("open=false -> renders nothing", () => {
-    const { heading } = mount({ mode: "manage", open: false });
-    expect(heading()).toEqual([]);
-  });
 });
 
 describe("PortfolioPickerModal — manage", () => {

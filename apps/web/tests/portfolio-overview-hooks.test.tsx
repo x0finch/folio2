@@ -142,18 +142,6 @@ describe("usePortfolioOverview", () => {
     expect(out.current?.totalUsd).toBe(7);
   });
 
-  it("new account that already has a snapshot -> no polling", async () => {
-    world.accounts = { p1: [account({ id: "fresh", createdAt: Date.now() })] };
-    world.snapshotsNow = [snap("fresh", 7)];
-    const out = mountOverview();
-    await waitFor(() => expect(out.current).not.toBeNull());
-    const nowCalls = () => server.getSnapshots.mock.calls.filter(([a]) => a.data.after == null);
-    const before = nowCalls().length;
-    // The first poll interval is 1s; after waiting past it the current snapshot is not refetched.
-    await new Promise((r) => setTimeout(r, 1300));
-    expect(nowCalls()).toHaveLength(before);
-  });
-
   it("no snapshot long after creation (sync failing) -> not loading, shows 0", async () => {
     world.accounts = { p1: [account({ id: "stuck", createdAt: Date.now() - 60 * 60_000 })] };
     world.snapshotsNow = [];

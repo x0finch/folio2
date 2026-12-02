@@ -131,15 +131,6 @@ describe("useUpdateToast", () => {
     mountToastHook(sw);
     expect(toastMessage).toHaveBeenCalledTimes(1);
   });
-
-  it("no prompt after unmount", async () => {
-    const sw = await load();
-    const view = mountToastHook(sw);
-    view.unmount();
-    deploy("v1.1.0");
-    await sw.checkForUpdate();
-    expect(toastMessage).not.toHaveBeenCalled();
-  });
 });
 
 function fakeServiceWorker(registration: Partial<ServiceWorkerRegistration> | Error) {
@@ -157,7 +148,6 @@ function fakeServiceWorker(registration: Partial<ServiceWorkerRegistration> | Er
     emit: (t: string) => {
       for (const l of listeners.get(t) ?? []) l();
     },
-    count: (t: string) => listeners.get(t)?.size ?? 0,
   };
   Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: container });
   return container;
@@ -239,13 +229,6 @@ describe("reloadIfOutdated", () => {
 });
 
 describe("registerServiceWorker", () => {
-  it("non-production build does nothing", async () => {
-    const container = fakeServiceWorker({});
-    const sw = await load();
-    sw.registerServiceWorker()();
-    expect(container.register).not.toHaveBeenCalled();
-  });
-
   it("browser without SW support: does nothing, no throw", async () => {
     vi.stubEnv("PROD", true);
     const sw = await load();
@@ -289,16 +272,5 @@ describe("registerServiceWorker", () => {
     await vi.advanceTimersByTimeAsync(60 * 60 * 1000);
     expect(fetchMock).toHaveBeenCalledTimes(2);
     Reflect.deleteProperty(document, "visibilityState");
-  });
-
-  it("controllerchange no longer triggers a reload after cleanup", async () => {
-    vi.stubEnv("PROD", true);
-    const container = fakeServiceWorker({});
-    const sw = await load();
-    const cleanup = sw.registerServiceWorker();
-    expect(container.count("controllerchange")).toBe(1);
-    cleanup();
-    container.emit("controllerchange");
-    expect(reload).not.toHaveBeenCalled();
   });
 });

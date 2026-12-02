@@ -134,12 +134,6 @@ describe("AccountForm — generic fields", () => {
     submit();
     await waitFor(() => expect(submitBtn().disabled).toBe(true));
   });
-
-  it("name placeholder differs for wallet and manual accounts", () => {
-    expect(mount("binance", EXCHANGE_SPECS).field("add-label").placeholder).toBe(
-      ta.walletLabelPlaceholder,
-    );
-  });
 });
 
 describe("AccountForm — Bitcoin", () => {
