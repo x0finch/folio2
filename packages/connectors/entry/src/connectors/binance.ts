@@ -10,6 +10,7 @@ export const binance = defineConnector({
   id: "binance",
   label: "Binance",
   logo: BINANCE_LOGO,
+  group: "exchange",
   account: { creds: apiKeyCreds },
   balance: {
     schema: z.discriminatedUnion("kind", [Spot, PerpEquity, PerpPosition]),

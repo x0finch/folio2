@@ -5,7 +5,7 @@ import { clearinghouseState } from "./api";
 import { HYPERLIQUID_API_BASE, HYPERLIQUID_API_BASE_OVERRIDE, ID } from "./constants";
 import { parseClearinghouseState } from "./parse";
 
-const hyperliquid = defineUpstream({
+export const hyperliquid = defineUpstream({
   id: ID,
   label: "Hyperliquid",
   base: HYPERLIQUID_API_BASE,

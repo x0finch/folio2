@@ -14,7 +14,7 @@ import {
 } from "./constants";
 import { parseBalances } from "./parse";
 
-const coinstats = defineUpstream({
+export const coinstats = defineUpstream({
   id: ID,
   label: "CoinStats",
   base: COINSTATS_API_BASE,

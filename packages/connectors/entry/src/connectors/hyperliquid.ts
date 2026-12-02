@@ -10,6 +10,7 @@ export const hyperliquid = defineConnector({
   id: "hyperliquid",
   label: "Hyperliquid",
   logo: HYPERLIQUID_LOGO,
+  group: "perp-dex",
   account: { creds: evmAccountCreds },
   balance: {
     schema: z.discriminatedUnion("kind", [PerpEquity, PerpPosition]),

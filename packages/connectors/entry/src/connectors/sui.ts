@@ -9,6 +9,7 @@ export const sui = defineConnector({
   id: "sui",
   label: "Sui",
   logo: SUI_LOGO,
+  group: "on-chain",
   account: { creds: addressCreds },
   balance: { schema: Spot, providers: [coinstatsBalance] },
 });

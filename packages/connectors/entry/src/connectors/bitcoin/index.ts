@@ -9,6 +9,7 @@ export const bitcoin = defineConnector({
   id: "bitcoin",
   label: "Bitcoin",
   logo: BTC_LOGO,
+  group: "on-chain",
   account: { creds: bitcoinAccountCreds },
   balance: { schema: Spot, providers: [blockbookBalance] },
   // Emits confirmed amounts only (value 0); priced at market.

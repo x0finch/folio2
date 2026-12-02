@@ -43,6 +43,7 @@ export const manual = defineConnector({
   id: "manual",
   label: "Manual",
   logo: MANUAL_LOGO,
+  group: "manual",
   account: { creds: manualAccountCreds },
   balance: { schema: Spot, providers: [] },
   valuation: "mark-to-market",

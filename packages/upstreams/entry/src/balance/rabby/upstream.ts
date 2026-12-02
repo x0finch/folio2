@@ -6,7 +6,7 @@ import { ID, MAX_REQUESTS_PER_SECOND, RABBY_API_BASE, RABBY_API_BASE_OVERRIDE } 
 import { parseProtocols, parseTokens } from "./parse";
 
 // No API key, but every request is signed (see sign.ts): unsigned is a one-per-40s tier.
-const rabby = defineUpstream({
+export const rabby = defineUpstream({
   id: ID,
   label: "Rabby",
   base: RABBY_API_BASE,

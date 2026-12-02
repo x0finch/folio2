@@ -14,7 +14,7 @@ import {
 import { buildPriceHint, parseEarn, parseFunding, parseUnified, perpFallbackNote } from "./parse";
 
 // No deployment key: every request is signed with the account's own key.
-const bybit = defineUpstream({
+export const bybit = defineUpstream({
   id: ID,
   label: "Bybit",
   base: BYBIT_API_BASE,

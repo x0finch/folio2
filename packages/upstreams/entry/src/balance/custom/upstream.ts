@@ -8,7 +8,7 @@ import { CustomConfig, configNeeds, hostOfOrigin, hostProblem } from "./config";
 import { ALLOW_PRIVATE_HOSTS, ID, MAX_BODY_BYTES, MAX_PAGES, OWN_ORIGIN } from "./constants";
 import { parseRows } from "./parse";
 
-const custom = defineUpstream({
+export const custom = defineUpstream({
   id: ID,
   label: "Custom source",
   optionalKeys: [OWN_ORIGIN, ALLOW_PRIVATE_HOSTS],

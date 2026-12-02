@@ -17,7 +17,7 @@ import {
 
 const [BASE, ...MIRRORS] = BLOCKBOOK_BASES;
 
-const blockbook = defineUpstream({
+export const blockbook = defineUpstream({
   id: ID,
   label: "Blockbook",
   base: BASE,

@@ -1,10 +1,18 @@
+import { REQUIRED_DEPLOYMENT_KEYS } from "@folio/upstreams";
 import { upstreamKeys } from "@/lib/server/platform/config";
 
-// Booleans only, never values. CEX accounts use per-account keys, so they're not listed.
-export function handleGetProviderKeyStatus() {
+interface ProviderKeyStatus {
+  readonly key: string;
+  readonly label: string;
+  readonly configured: boolean;
+}
+
+// Booleans only, never values.
+export function handleGetProviderKeyStatus(): ProviderKeyStatus[] {
   const keys = upstreamKeys();
-  return {
-    ZERION_API_KEY: Boolean(keys.ZERION_API_KEY),
-    COINSTATS_API_KEY: Boolean(keys.COINSTATS_API_KEY),
-  };
+  return REQUIRED_DEPLOYMENT_KEYS.map(({ key, label }) => ({
+    key,
+    label,
+    configured: Boolean(keys[key]),
+  }));
 }

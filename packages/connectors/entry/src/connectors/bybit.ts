@@ -9,6 +9,7 @@ export const bybit = defineConnector({
   id: "bybit",
   label: "Bybit",
   logo: BYBIT_LOGO,
+  group: "exchange",
   account: { creds: apiKeyCreds },
   balance: { schema: Spot, providers: [bybitBalance] },
 });

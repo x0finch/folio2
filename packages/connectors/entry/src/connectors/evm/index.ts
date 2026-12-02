@@ -12,6 +12,7 @@ export const evm = defineConnector({
   id: "evm",
   label: "EVM",
   logo: ETH_LOGO,
+  group: "on-chain",
   account: { creds: evmAccountCreds },
   balance: {
     schema: z.discriminatedUnion("kind", [Spot, Defi]),

@@ -9,6 +9,7 @@ export const cosmos = defineConnector({
   id: "cosmos",
   label: "Cosmos",
   logo: ATOM_LOGO,
+  group: "on-chain",
   account: { creds: addressCreds },
   balance: { schema: Spot, providers: [coinstatsBalance] },
 });

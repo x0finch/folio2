@@ -72,7 +72,10 @@ const SPECS = {
   evm: [{ key: "address" }],
 };
 
-const CATALOG = { binance: { label: "Binance" }, evm: { label: "EVM" } };
+const CATALOG = {
+  binance: { label: "Binance", group: "exchange" },
+  evm: { label: "EVM", group: "on-chain" },
+};
 
 function wrap(node: React.ReactNode, catalog: object = CATALOG) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });

@@ -25,7 +25,7 @@ import {
 } from "./parse";
 
 // No deployment key: every request is signed with the account's own key.
-const okx = defineUpstream({
+export const okx = defineUpstream({
   id: ID,
   label: "OKX",
   base: OKX_API_BASE,

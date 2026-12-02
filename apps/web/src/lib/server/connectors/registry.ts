@@ -1,4 +1,5 @@
 import {
+  type ConnectorGroup,
   type ConnectorId,
   registry as connectorRegistry,
   getConnector,
@@ -54,6 +55,7 @@ export interface ConnectorCatalogEntry {
   label: string;
   // Proxied: http images via /api/logo/platform/<cid>, manual data: URIs inline (platformLogoUrl); none -> undefined.
   logo?: string;
+  group?: ConnectorGroup;
 }
 
 // connectorId -> {label, logo} over the registry (single source of truth). The logo is the manifest's image through
@@ -61,7 +63,11 @@ export interface ConnectorCatalogEntry {
 const buildCatalog = (): Record<string, ConnectorCatalogEntry> => {
   const out: Record<string, ConnectorCatalogEntry> = {};
   for (const [cid, manifest] of connectorRegistry) {
-    out[cid] = { label: manifest.label, logo: platformLogoUrl(cid, manifest.logo) };
+    out[cid] = {
+      label: manifest.label,
+      logo: platformLogoUrl(cid, manifest.logo),
+      group: manifest.group,
+    };
   }
   return out;
 };

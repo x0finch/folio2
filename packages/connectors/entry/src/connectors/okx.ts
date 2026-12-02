@@ -11,6 +11,7 @@ export const okx = defineConnector({
   id: "okx",
   label: "OKX",
   logo: OKX_LOGO,
+  group: "exchange",
   account: {
     creds: [
       ...apiKeyCreds,

@@ -1,4 +1,4 @@
-import type { Balance, CredField } from "@folio/connectors-basic";
+import type { Balance, ConnectorGroup, CredField } from "@folio/connectors-basic";
 import type { BalanceUpstream } from "@folio/upstream-basic";
 import type { z } from "zod";
 
@@ -23,6 +23,8 @@ export interface ConnectorManifest {
   readonly id: string;
   readonly label: string;
   readonly logo: string;
+  // Where the add-account grid offers it; absent: not offered there.
+  readonly group?: ConnectorGroup;
   readonly account: {
     readonly creds: readonly CredField[];
     readonly keepsSecrets?: KeepsSecrets;
@@ -45,6 +47,7 @@ export function defineConnector<
   id: Id;
   label: string;
   logo: string;
+  group?: ConnectorGroup;
   account: { creds: AC; keepsSecrets?: KeepsSecrets; needs?: NeededCreds };
   balance: { schema: S; providers: BalanceUpstream<z.infer<S>, AC>[] };
   valuation?: ConnectorValuation;
