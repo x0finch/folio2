@@ -41,6 +41,16 @@ describe("buildManualSnapshot", () => {
     expect(snap.balances[0].usdValue).toBe(150); // 3 x 50
   });
 
+  it("platform is the manual venue even when the token's ref is named by a price source", () => {
+    const snap = buildManualSnapshot(
+      "acc1",
+      [tok({ ref: "coingecko/issued:bitcoin" }), tok({ ref: "fiat/issued:USD" })],
+      [130, 1],
+      TS,
+    );
+    expect(snap.balances.map((b) => b.platform)).toEqual(["manual", "manual"]);
+  });
+
   it("selfPrice and metaJson always null (mark-to-market)", () => {
     const snap = buildManualSnapshot("acc1", [tok({})], [130], TS);
     expect(snap.balances[0].selfPrice).toBeNull();
