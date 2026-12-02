@@ -7,6 +7,7 @@ import { z } from "zod";
 import { isManual } from "@/lib/core/manual";
 import { ConnectorRegistry } from "@/lib/server/connectors/registry";
 import { sealCreds } from "@/lib/server/creds";
+import type { AppError } from "@/lib/server/errors";
 import { createManualAccount } from "@/lib/server/manual/store";
 import { config } from "@/lib/server/platform/config";
 import { refillDailyPrices } from "@/lib/server/prices/daily";
@@ -21,31 +22,36 @@ const raw2sealed = async (
   values: Record<string, string>,
 ) => JSON.stringify(await sealCreds(specs[connectorId] ?? [], values, config("SECRETS_KEY")));
 
+// Without `portfolioId` the account goes into the default portfolio.
 export const createAccountFor = (
   connectorId: ConnectorId,
   label: string,
   rawValues: Record<string, string>,
-): Effect.Effect<AccountSafe, Error, ConnectorRegistry | Database | Oracle | DbRequest> =>
+  portfolioId?: string,
+): Effect.Effect<AccountSafe, AppError, ConnectorRegistry | Database | Oracle | DbRequest> =>
   Effect.gen(function* () {
     const connectors = yield* ConnectorRegistry;
     // Blank optional fields become absent; blank required ones fail validation.
     const values = Object.fromEntries(Object.entries(rawValues).filter(([, v]) => v !== ""));
-    // Typed failure, not a defect: the message must reach the form intact.
     yield* connectors.validate(connectorId, values, { liveness: true, label });
 
     const account = yield* isManual(connectorId)
-      ? createManualAccount(label, values.tokens)
+      ? createManualAccount(label, values.tokens, portfolioId)
       : Effect.gen(function* () {
           const creds = yield* Effect.promise(() =>
             raw2sealed(connectors.specs, connectorId, values),
           );
-          return yield* (yield* Database).accounts.create({ connectorId, label, creds });
+          return yield* (yield* Database).accounts.create({
+            connectorId,
+            label,
+            creds,
+            portfolioId,
+          });
         });
     log.info("account created", { connectorId, accountId: account.id });
     return account;
   });
 
-// Without portfolioId the account stays in the default portfolio.
 export const CreateAccountInput = z.object({
   connectorId: z.string().min(1),
   label: z.string().trim().min(1, "label is required"),
@@ -56,12 +62,12 @@ export const CreateAccountInput = z.object({
 export const handleCreateAccount = Effect.fn("createAccount")(function* (
   data: z.infer<typeof CreateAccountInput>,
 ) {
-  const account = yield* createAccountFor(data.connectorId as ConnectorId, data.label, data.values);
-  const portfolioId = data.portfolioId;
-  if (portfolioId) {
-    yield* (yield* Database).portfolios.assignAccount(account.id, portfolioId);
-  }
-  return account;
+  return yield* createAccountFor(
+    data.connectorId as ConnectorId,
+    data.label,
+    data.values,
+    data.portfolioId,
+  );
 });
 
 // Manual accounts get a targeted daily-prices refill so the first token's history needn't wait

@@ -20,11 +20,13 @@ import { connection, db, forDomain, forOracle, rows } from "./harness";
 // Multi-statement ops are transactions: when a later statement fails, the earlier ones must leave nothing behind, including what their triggers wrote.
 
 const USER = "user-tx";
+const OTHER = "user-tx-other";
 const NAMER = "coingecko";
 
 const accountsOf = forDomain((d) => d.accounts);
 const snapshotsOf = forDomain((d) => d.snapshots);
 const manualOf = forDomain((d) => d.manual);
+const portfoliosOf = forDomain((d) => d.portfolios);
 const tokensOf = forOracle((d) => d.tokens);
 
 const count = async (table: string): Promise<number> =>
@@ -132,6 +134,99 @@ describe("ops that fail midway leave nothing behind", () => {
     expect((await db.select().from(tokens).where(eq(tokens.id, tokenId)))[0].symbol).toBe("BTC");
     expect(await db.select().from(manualActivity)).toEqual([]);
     expect(await version()).toBe(before);
+  });
+
+  it("manual account create: a failing opening activity leaves no account, membership or symbol edit", async () => {
+    const tokenId = await tokensOf(USER, NAMER).create({ symbol: "BTC" }, []);
+    await portfoliosOf(USER).ensureDefault();
+    const before = await version();
+
+    await expect(
+      manualOf(USER).createAccount(
+        { connectorId: "manual", label: "cash", creds: null },
+        {
+          declare: [{ id: tokenId, symbol: "XBT" }],
+          // A null amount violates NOT NULL: it stands for "the last insert fails".
+          activities: [{ tokenId, kind: "set", amount: null as unknown as number, occurredAt: 1 }],
+        },
+      ),
+    ).rejects.toThrow();
+
+    expect(await count("accounts")).toBe(0);
+    expect(await db.select().from(portfolioAccounts)).toEqual([]);
+    expect(await db.select().from(manualActivity)).toEqual([]);
+    expect((await db.select().from(tokens).where(eq(tokens.id, tokenId)))[0].symbol).toBe("BTC");
+    expect(await version()).toBe(before);
+  });
+
+  it("manual account create: account, membership, symbol and opening activity land together", async () => {
+    const tokenId = await tokensOf(USER, NAMER).create({ symbol: "BTC" }, []);
+
+    const acc = await manualOf(USER).createAccount(
+      { connectorId: "manual", label: "cash", creds: null },
+      {
+        declare: [{ id: tokenId, symbol: "XBT" }],
+        activities: [{ tokenId, kind: "set", amount: 2, price: 5, occurredAt: 1 }],
+      },
+    );
+
+    expect(await db.select({ id: accounts.id, label: accounts.label }).from(accounts)).toEqual([
+      { id: acc.id, label: "cash" },
+    ]);
+    expect((await db.select().from(portfolioAccounts)).map((r) => r.accountId)).toEqual([acc.id]);
+    expect(
+      (await db.select().from(manualActivity)).map((r) => [r.accountId, r.amount, r.price]),
+    ).toEqual([[acc.id, 2, 5]]);
+    expect((await db.select().from(tokens).where(eq(tokens.id, tokenId)))[0].symbol).toBe("XBT");
+  });
+
+  it("move to a new portfolio: an account that isn't the caller's creates no portfolio", async () => {
+    await portfoliosOf(USER).ensureDefault();
+    const before = await count("portfolios");
+
+    await expect(portfoliosOf(USER).createWithAccount("missing", "Trading")).rejects.toThrow(
+      "account not found: missing",
+    );
+
+    expect(await count("portfolios")).toBe(before);
+  });
+
+  it("move to a new portfolio: the portfolio is created with the account as its member", async () => {
+    const acc = await accountsOf(USER).create({ connectorId: "manual", label: "a", creds: null });
+
+    const created = await portfoliosOf(USER).createWithAccount(acc.id, " Trading ");
+
+    expect(created.name).toBe("Trading");
+    expect(await db.select().from(portfolioAccounts)).toEqual([
+      { portfolioId: created.id, accountId: acc.id },
+    ]);
+  });
+
+  it("account create in someone else's portfolio fails and writes nothing", async () => {
+    await db
+      .insert(user)
+      .values({
+        id: OTHER,
+        name: OTHER,
+        email: `${OTHER}@example.com`,
+        emailVerified: false,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .onConflictDoNothing();
+    const theirs = await portfoliosOf(OTHER).ensureDefault();
+    const before = await count("accounts");
+
+    await expect(
+      accountsOf(USER).create({
+        connectorId: "manual",
+        label: "a",
+        creds: null,
+        portfolioId: theirs.id,
+      }),
+    ).rejects.toThrow(`portfolio not found: ${theirs.id}`);
+
+    expect(await count("accounts")).toBe(before);
   });
 
   it("token create: two refs under one namer break the unique index, and the token row goes with them", async () => {

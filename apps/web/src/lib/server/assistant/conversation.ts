@@ -8,7 +8,7 @@ import { wakeCurrentAssistant } from "@/lib/server/runtime";
 import { serverFn } from "@/lib/server/server-fn";
 import { conversationItems, pendingApprovals } from "./conversation-view";
 import { OWNER_PAUSE_REASON } from "./readiness";
-import { readyAssistant } from "./state";
+import { asHandlerFailure, readyAssistant } from "./state";
 import { CURRENT_USER, currentUserTimelineStore } from "./store";
 
 // The owner's side of the conversation: writing to the assistant, reading the thread, answering its
@@ -43,7 +43,7 @@ export const handleSendMessage = serverFn("sendMessage")(function* (
   });
   yield* wakeCurrentAssistant;
   return { id };
-});
+}, asHandlerFailure);
 
 export const GetConversationInput = z
   .object({
@@ -84,20 +84,20 @@ export const handleAnswerApproval = serverFn("answerApproval")(function* (
   const result = yield* bot.receive(answerApproval(data.id, data.decision, data.note));
   yield* wakeCurrentAssistant;
   return { result };
-});
+}, asHandlerFailure);
 
 export const handlePauseAssistant = serverFn("pauseAssistant")(function* () {
   const bot = yield* readyAssistant;
   yield* bot.pause(OWNER_PAUSE_REASON);
   return { paused: true };
-});
+}, asHandlerFailure);
 
 export const handleResumeAssistant = serverFn("resumeAssistant")(function* () {
   const bot = yield* readyAssistant;
   yield* bot.resume;
   yield* wakeCurrentAssistant;
   return { paused: false };
-});
+}, asHandlerFailure);
 
 export const GetTimelineInput = z
   .object({ limit: z.number().int().min(1).max(PAGE_MAX).default(PAGE_DEFAULT) })
@@ -109,4 +109,4 @@ export const handleGetTimeline = serverFn("getTimeline")(function* (
 ) {
   const store = yield* currentUserTimelineStore;
   return yield* readTimeline(store, CURRENT_USER, data.limit);
-});
+}, asHandlerFailure);

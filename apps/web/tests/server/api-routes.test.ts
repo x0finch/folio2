@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { IMPORT_MAX_BYTES, IMPORT_MAX_LINE_BYTES } from "@/lib/server/io/import-data";
 import { Route as ExportRoute } from "@/routes/api/export";
 import { Route as ImportRoute } from "@/routes/api/import";
 import { Route as SyncRoute } from "@/routes/api/sync";
@@ -178,6 +179,71 @@ describe("POST /api/import", () => {
 
     expect(res.status).toBe(500);
     expect(await res.text()).toBe("import failed");
+  });
+
+  it("a declared size over the cap -> 413 before the body is read", async () => {
+    const request = appRequest(
+      "/api/import",
+      {
+        method: "POST",
+        body: chunkedBody("{}"),
+        headers: { "content-length": String(IMPORT_MAX_BYTES + 1) },
+      },
+      bob,
+    );
+
+    const res = await importPost({ request });
+
+    expect(res.status).toBe(413);
+    expect(await res.text()).toBe("file too large: imports are limited to 64 MB");
+    expect(request.bodyUsed).toBe(false);
+  });
+
+  it("a stream that runs past the total cap -> 413 with the reason, nothing past the cap is read", async () => {
+    const meta = new TextEncoder().encode(`${(await exportOf(alice)).split("\n")[0]}\n`);
+    // 1 MiB of blank lines: each parses to nothing, so only the byte count matters.
+    const blank = new TextEncoder().encode(`${" ".repeat(1023)}\n`.repeat(1024));
+    const blanksToCap = IMPORT_MAX_BYTES / blank.byteLength;
+    let pulls = 0;
+    // Two chunks past the cap, then the end: without the cap this imports nothing and answers 200.
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls++;
+        if (pulls > blanksToCap + 3) return controller.close();
+        controller.enqueue(pulls === 1 ? meta : blank);
+      },
+    });
+
+    const res = await importPost({
+      request: appRequest("/api/import", { method: "POST", body }, bob),
+    });
+
+    expect(res.status).toBe(413);
+    expect(await res.text()).toBe("file too large: imports are limited to 64 MB");
+    // Stopped at the first chunk over the cap, before the stream's end.
+    expect(pulls).toBeLessThanOrEqual(blanksToCap + 2);
+  });
+
+  it("one line over the line cap -> 413 with the reason, nothing written", async () => {
+    const meta = (await exportOf(alice)).split("\n")[0];
+    const huge = JSON.stringify({
+      type: "account",
+      id: "a1",
+      connectorId: "manual",
+      label: "x".repeat(IMPORT_MAX_LINE_BYTES),
+    });
+
+    const res = await importPost({
+      request: appRequest(
+        "/api/import",
+        { method: "POST", body: chunkedBody(`${meta}\n${huge}`, 64 * 1024) },
+        bob,
+      ),
+    });
+
+    expect(res.status).toBe(413);
+    expect(await res.text()).toBe("a line is longer than 1 MB: is this a Folio export?");
+    expect(await db(bob.userId).accounts.list()).toEqual([]);
   });
 
   it("no request body -> 400", async () => {

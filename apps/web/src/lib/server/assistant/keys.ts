@@ -6,7 +6,7 @@ import { serverFn } from "@/lib/server/server-fn";
 import { modelBaseUrls, withProviderHttp } from "./http";
 import { lastCharsOf, sealModelKey } from "./model-keys";
 import { PROVIDER_LABELS } from "./readiness";
-import { resumeIfStalled } from "./state";
+import { asHandlerFailure, resumeIfStalled } from "./state";
 
 // The owner's model keys. A key is checked with its provider before it is stored, stored sealed,
 // and shown back only as whether it is set and its last four characters.
@@ -63,7 +63,7 @@ export const handleSaveModelKey = serverFn("saveModelKey")(function* (
   });
   yield* resumeIfStalled;
   return { provider, saved: true, ok: check.ok, last4, detail: check.ok ? null : check.detail };
-});
+}, asHandlerFailure);
 
 export const handleRemoveModelKey = serverFn("removeModelKey")(function* (
   data: z.infer<typeof RemoveModelKeyInput>,

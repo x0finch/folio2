@@ -59,6 +59,23 @@ describe("portfolios/move-account", () => {
       expect(await whereIs(USER, account.id)).toBe(made?.id);
     });
 
+    it("newName with someone else's account → NotFound, and no new portfolio is left behind", async () => {
+      await seed(USER);
+      const theirs = await seed(otherUser(USER));
+      const before = (await call(USER, handleListPortfolios())).portfolios.map((p) => p.name);
+
+      const exit = await callExit(
+        USER,
+        handleMoveAccountToPortfolio({ accountId: theirs.account.id, newName: "新仓" }),
+      );
+
+      expect(failureOf(exit)).toBeInstanceOf(NotFound);
+      expect((await call(USER, handleListPortfolios())).portfolios.map((p) => p.name)).toEqual(
+        before,
+      );
+      expect(await whereIs(otherUser(USER), theirs.account.id)).toBe(theirs.def.id);
+    });
+
     it("move to its current portfolio → idempotent, not an error", async () => {
       const { def, account } = await seed(USER);
 

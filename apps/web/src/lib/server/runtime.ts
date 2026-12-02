@@ -9,11 +9,12 @@ import {
   provideDbClient,
 } from "@folio/db";
 import type { OracleServices } from "@folio/oracle";
+import { getLogger } from "@logtape/logtape";
 import { Cause, Context, Effect, Exit, Layer, ManagedRuntime } from "effect";
 import type { JsonResponse } from "@/lib/core/json-response";
 import { ConnectorRegistry } from "./connectors/registry";
 import { logCategory, logTapeLogger } from "./effect-log";
-import { type AppError, toError, withPrettyCause } from "./errors";
+import { type AppError, toClientError, toError, withPrettyCause } from "./errors";
 import { type Enqueued, enqueue } from "./jobs/queue";
 import { oracleServices } from "./oracle";
 import { assistantHost, wakeAssistant } from "./platform/assistant";
@@ -66,6 +67,22 @@ const run = <A, E>(effect: Effect.Effect<A, E, AppServices>, signal?: AbortSigna
   appRuntime.runPromiseExit(effect, { signal }).then((exit) => {
     if (Exit.isSuccess(exit)) return exit.value;
     throw withPrettyCause(Cause.squash(exit.cause), Cause.pretty(exit.cause));
+  });
+
+const clientLog = getLogger(["folio", "web", "runtime"]);
+
+/**
+ * `run` for results that reach a browser: rejects only with `toClientError`'s bare error. Anything
+ * internal is logged here with its full cause under a short `ref`, which the client message repeats.
+ */
+const runForClient = <A, E>(effect: Effect.Effect<A, E, AppServices>): Promise<A> =>
+  appRuntime.runPromiseExit(effect).then((exit) => {
+    if (Exit.isSuccess(exit)) return exit.value;
+    const ref = crypto.randomUUID().slice(0, 8);
+    const pretty = `[ref ${ref}] ${Cause.pretty(exit.cause)}`;
+    const { error, internal } = toClientError(exit.cause, ref);
+    if (internal) clientLog.error("internal error", { ref, cause: pretty });
+    throw withPrettyCause(error, pretty);
   });
 
 /**
@@ -146,26 +163,23 @@ const asUser =
     );
 
 // Annotations wrap outside `asUser` so logs from the injection step carry the userId.
-const inRequest = <A, E extends AppError, R extends UserServices>(
+const inRequest = <A, E, R extends UserServices>(
   userId: string,
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<
   A,
-  Error,
+  E,
   Exclude<Exclude<Exclude<Exclude<R, UserJobs>, UserAssistant>, CurrentUser>, DbClient>
-> =>
-  effect.pipe(
-    asUser(userId),
-    Effect.mapError(toError),
-    Effect.annotateLogs({ userId }),
-    Effect.annotateSpans({ userId }),
-  );
+> => effect.pipe(asUser(userId), Effect.annotateLogs({ userId }), Effect.annotateSpans({ userId }));
 
-/** An assembled-but-unrun effect, for cron to compose N users into one effect and run it once at the edge. */
-export const forUser = <A, E extends AppError>(
+/**
+ * An assembled-but-unrun effect, for cron, jobs and the assistant to compose and run at their own
+ * edge. Its errors stay on the server, so any `Error` may pass.
+ */
+export const forUser = <A, E extends Error>(
   userId: string,
   effect: Effect.Effect<A, E, UserServices>,
-): Effect.Effect<A, Error> => withApp(inRequest(userId, effect));
+): Effect.Effect<A, Error> => withApp(inRequest(userId, effect).pipe(Effect.mapError(toError)));
 
 /** Launch point for routes and tests; server fns go through `runEffect`. Routes authenticate with `resolveAuth` instead of the middleware. */
 export const runForUser = <A, E extends AppError>(
@@ -173,7 +187,7 @@ export const runForUser = <A, E extends AppError>(
   effect: Effect.Effect<A, E, UserServices>,
 ): Promise<A> =>
   // The span tree is installed here, not in `forUser`: cron composes N users into one effect and installs it at its edge.
-  run(withSpanTree(inRequest(userId, effect)));
+  runForClient(withSpanTree(inRequest(userId, effect)));
 
 /**
  * Launch point for server fns: the handler only describes, this decides user, assembly, error mapping

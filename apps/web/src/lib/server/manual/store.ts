@@ -2,6 +2,7 @@ import {
   type AccountSafe,
   Database,
   type DbRequest,
+  InvalidInput,
   type ManualActivity,
   type ManualActivityPatch,
   type ManualHolding,
@@ -56,15 +57,17 @@ const mintHolding = (picked: {
     const symbol = picked.symbol.trim().toUpperCase();
     const ids = yield* Effect.flatMap(Oracle, (o) => o.tokens.mint([{ ref, seed: { symbol } }]));
     const id = ids.get(ref);
-    if (!id) throw new Error(`mint produced no token for ${ref}`);
+    if (!id) return yield* Effect.die(new Error(`mint produced no token for ${ref}`));
     return id;
   });
 
 // The form submits the first token as single-element JSON, already validated by `validate`.
+// The token is minted first: it is shared reference data, harmless if the account write then fails.
 export const createManualAccount = (
   label: string,
   tokens: string,
-): Effect.Effect<AccountSafe, NotFound, Database | Oracle | DbRequest> =>
+  portfolioId?: string,
+): Effect.Effect<AccountSafe, NotFound | InvalidInput, Database | Oracle | DbRequest> =>
   Effect.gen(function* () {
     const [first] = JSON.parse(tokens) as Array<{
       symbol: string;
@@ -73,24 +76,32 @@ export const createManualAccount = (
       amount: number | string;
     }>;
     // The schema allows an empty array; the form always sends one.
-    if (!first) throw new Error("manual account requires at least one token");
-    const db = yield* Database;
-    const account = yield* db.accounts.create({
-      connectorId: MANUAL_CONNECTOR_ID,
-      label,
-      creds: JSON.stringify({ tokens: "[]" }),
-    });
+    if (!first) {
+      return yield* new InvalidInput({ what: "manual account", why: "needs at least one token" });
+    }
     const tokenId = yield* mintHolding(first);
-    yield* db.manual.setHoldingDef(tokenId, { symbol: first.symbol.trim().toUpperCase() });
     // The opening price goes into the ledger, not a token column: the ledger is the only price
     // source, so a bad value can't stick.
-    yield* db.manual.recordActivity(account.id, tokenId, {
-      kind: "set",
-      amount: Number(first.amount),
-      price: Number(first.unitPrice) > 0 ? Number(first.unitPrice) : null,
-      occurredAt: Date.now(),
-    });
-    return account;
+    return yield* (yield* Database).manual.createAccount(
+      {
+        connectorId: MANUAL_CONNECTOR_ID,
+        label,
+        creds: JSON.stringify({ tokens: "[]" }),
+        portfolioId,
+      },
+      {
+        declare: [{ id: tokenId, symbol: first.symbol.trim().toUpperCase() }],
+        activities: [
+          {
+            tokenId,
+            kind: "set",
+            amount: Number(first.amount),
+            price: Number(first.unitPrice) > 0 ? Number(first.unitPrice) : null,
+            occurredAt: Date.now(),
+          },
+        ],
+      },
+    );
   });
 
 // Active manual accounts' tokens, amounts derived from the ledger on read. Archived accounts are
@@ -469,14 +480,19 @@ export const createToken = (
   input: CreateTokenInput,
 ): Effect.Effect<{ id: string }, NotFound, Database | Oracle | DbRequest> =>
   Effect.gen(function* () {
-    const store = (yield* Database).manual;
     const tokenId = yield* mintHolding(input);
-    yield* store.setHoldingDef(tokenId, { symbol: input.symbol.trim().toUpperCase() });
-    yield* store.recordActivity(input.accountId, tokenId, {
-      kind: "set",
-      amount: input.amount,
-      price: input.unitPrice > 0 ? input.unitPrice : null,
-      occurredAt: Date.now(),
+    yield* (yield* Database).manual.commitBatch({
+      accountId: input.accountId,
+      declare: [{ id: tokenId, symbol: input.symbol.trim().toUpperCase() }],
+      activities: [
+        {
+          tokenId,
+          kind: "set",
+          amount: input.amount,
+          price: input.unitPrice > 0 ? input.unitPrice : null,
+          occurredAt: Date.now(),
+        },
+      ],
     });
     return { id: tokenId };
   });

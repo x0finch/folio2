@@ -200,7 +200,7 @@ export const startSyncRound = (input: {
 export const startAccountRound = (account: {
   id: string;
   label: string;
-}): Effect.Effect<SyncRoundRecord, Error, Database | DbRequest | UserJobs> =>
+}): Effect.Effect<SyncRoundRecord, never, Database | DbRequest | UserJobs> =>
   Effect.gen(function* () {
     const db = yield* Database;
     const portfolioId = (yield* scopedMembership(undefined)).portfolioIdOf(account.id);
@@ -223,7 +223,7 @@ export const startAccountRound = (account: {
     });
     const first = yield* joinOrOpen;
     const round = Option.isSome(first) ? first : yield* joinOrOpen;
-    if (Option.isNone(round)) return yield* Effect.fail(new Error("could not start a sync round"));
+    if (Option.isNone(round)) return yield* Effect.die(new Error("could not start a sync round"));
     const slot = { ...slotOf(round.value), accountId: account.id };
     yield* enqueueForUser((userId) => [
       { job: syncJobOf(userId, round.value, account.id) },

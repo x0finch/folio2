@@ -3,7 +3,6 @@ import { Database } from "@folio/db";
 import { Account, BalanceSource, AccountStore as SyncAccountStore } from "@folio/sync";
 import { Cause, Effect, Exit, Layer, Option } from "effect";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { AppError } from "@/lib/server/errors";
 import { runForUser, type UserServices } from "@/lib/server/runtime";
 import { makeSyncServicesLayer } from "@/lib/server/sync/deps";
 import { freshUser } from "./_kit/user";
@@ -16,11 +15,12 @@ import { dbFor } from "./db-effect";
 
 const USER = "user-sync-services-layer";
 
-// Production handler: the same kernel server fns and routes use.
-const run = <A, E extends AppError, R extends UserServices>(
+// Production handler: the same kernel server fns and routes use. `SyncDepError` is no client
+// failure, so it fails these cases as a defect.
+const run = <A, E, R extends UserServices>(
   userId: string,
   effect: Effect.Effect<A, E, R>,
-): Promise<A> => runForUser(userId, effect);
+): Promise<A> => runForUser(userId, Effect.orDie(effect));
 
 async function resetUser(): Promise<void> {
   await freshUser(USER);

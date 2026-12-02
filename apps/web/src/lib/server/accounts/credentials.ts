@@ -1,4 +1,4 @@
-import { Database, NotFound } from "@folio/db";
+import { Database, InvalidInput, NotFound } from "@folio/db";
 import { getLogger } from "@logtape/logtape";
 import { Effect } from "effect";
 import { z } from "zod";
@@ -58,9 +58,9 @@ export const handleReplaceAccountCredentials = serverFn("replaceAccountCredentia
     : [];
   const keptPlain = yield* Effect.tryPromise({
     try: () => openCreds(kept, stored, config("SECRETS_KEY")),
-    catch: () => new Error("stored credentials can't be read; enter them all again"),
+    catch: () =>
+      new InvalidInput({ what: "stored credentials", why: "can't be read; enter them all again" }),
   });
-  // Typed failure so the validation message reaches the form.
   yield* connectors.validate(
     account.connectorId,
     { ...keptPlain, ...values },

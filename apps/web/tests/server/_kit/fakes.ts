@@ -1,3 +1,4 @@
+import { InvalidInput } from "@folio/db";
 import { Effect } from "effect";
 import { ConnectorRegistry } from "@/lib/server/connectors/registry";
 import type { InputSpec } from "@/lib/server/creds";
@@ -15,7 +16,7 @@ export interface FakeRegistryOptions {
     connectorId: string,
     values: Record<string, string>,
     opts?: { liveness?: boolean; label?: string },
-  ) => Effect.Effect<void, Error>;
+  ) => ReturnType<ConnectorRegistry["Service"]["validate"]>;
   readonly specs?: Partial<Record<string, InputSpec[]>>;
   readonly catalog?: Record<string, { label: string; logo: string }>;
 }
@@ -40,13 +41,12 @@ export const fakeRegistry = async (
       opts?: { liveness?: boolean; label?: string },
     ) => {
       validated.push({ ...values });
-      return options.validate
-        ? options.validate(connectorId, values, opts)
-        : (Effect.void as Effect.Effect<void, Error>);
+      return options.validate ? options.validate(connectorId, values, opts) : Effect.void;
     },
   } as ConnectorRegistry["Service"];
   return { registry, validated };
 };
 
+/** A form-level rejection: what the user typed is wrong, and `message` is what the form shows. */
 export const validateFails = (message: string) => () =>
-  Effect.fail(new Error(message)) as Effect.Effect<void, Error>;
+  Effect.fail(new InvalidInput({ what: "credentials", why: message }));

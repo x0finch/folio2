@@ -109,6 +109,34 @@ export const ensureDefault = (
     return after;
   });
 
+// A double submit lands here too, so no separate idempotency key is needed.
+const namedPortfolioRow = (
+  client: DbClient["Service"],
+  userId: string,
+  rawName: string,
+  sortOrder = 0,
+): Effect.Effect<Portfolio, InvalidInput> =>
+  Effect.gen(function* () {
+    const name = rawName.trim();
+    if (yield* client.query((db) => nameTaken(db, userId, name))) {
+      return yield* Effect.fail(NAME_TAKEN(name));
+    }
+    return {
+      id: crypto.randomUUID(),
+      userId,
+      name,
+      isDefault: false,
+      sortOrder,
+      createdAt: Date.now(),
+    };
+  });
+
+const moveMembership = async (tx: Drizzle, accountId: string, portfolioId: string) => {
+  await tx.delete(portfolioAccounts).where(eq(portfolioAccounts.accountId, accountId));
+  await tx.insert(portfolioAccounts).values({ portfolioId, accountId });
+  await tx.delete(accountTags).where(eq(accountTags.accountId, accountId));
+};
+
 export const makePortfolioStore = (client: DbClient["Service"], userId: string) => {
   return {
     ensureDefault: (): Effect.Effect<Portfolio> => ensureDefault(client, userId),
@@ -138,20 +166,23 @@ export const makePortfolioStore = (client: DbClient["Service"], userId: string) 
     // Named portfolios only; the default is created solely by ensureDefault.
     create: (input: { name: string; sortOrder?: number }): Effect.Effect<Portfolio, InvalidInput> =>
       Effect.gen(function* () {
-        // A double submit lands here too, so no separate idempotency key is needed.
-        const name = input.name.trim();
-        if (yield* client.query((db) => nameTaken(db, userId, name))) {
-          return yield* Effect.fail(NAME_TAKEN(name));
-        }
-        const row = {
-          id: crypto.randomUUID(),
-          userId,
-          name,
-          isDefault: false,
-          sortOrder: input.sortOrder ?? 0,
-          createdAt: Date.now(),
-        };
+        const row = yield* namedPortfolioRow(client, userId, input.name, input.sortOrder);
         yield* client.query((db) => db.insert(portfolios).values(row));
+        return row;
+      }),
+
+    // One transaction: a move that fails must not leave behind an empty portfolio it created.
+    createWithAccount: (
+      accountId: string,
+      name: string,
+    ): Effect.Effect<Portfolio, NotFound | InvalidInput> =>
+      Effect.gen(function* () {
+        yield* assertAccountOwned(client, userId, accountId);
+        const row = yield* namedPortfolioRow(client, userId, name);
+        yield* client.transaction(async (tx) => {
+          await tx.insert(portfolios).values(row);
+          await moveMembership(tx, accountId, row.id);
+        });
         return row;
       }),
 
@@ -169,11 +200,7 @@ export const makePortfolioStore = (client: DbClient["Service"], userId: string) 
             .where(eq(portfolioAccounts.accountId, accountId)),
         );
         if (current[0]?.portfolioId === portfolioId) return;
-        yield* client.transaction(async (tx) => {
-          await tx.delete(portfolioAccounts).where(eq(portfolioAccounts.accountId, accountId));
-          await tx.insert(portfolioAccounts).values({ portfolioId, accountId });
-          await tx.delete(accountTags).where(eq(accountTags.accountId, accountId));
-        });
+        yield* client.transaction((tx) => moveMembership(tx, accountId, portfolioId));
       }),
 
     // Renaming to its own current name (case/space changes) doesn't count as taken.
