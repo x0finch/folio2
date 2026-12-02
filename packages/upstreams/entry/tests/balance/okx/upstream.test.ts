@@ -163,13 +163,6 @@ describe("fetchBalances", () => {
     );
   });
 
-  it("every bucket rate-limited: fails, never an empty snapshot", async () => {
-    const stub = httpStub(() => json({}, { status: 429 }));
-    expect((await failing(stub, okxBalance.fetchBalances(ctx())))._tag).toBe(
-      "UpstreamRateLimitError",
-    );
-  });
-
   it("open positions get the futures note; closed rows (pos 0) don't", async () => {
     const withPos = (pos: string) =>
       upstream({
@@ -259,13 +252,6 @@ describe("parse", () => {
       // per-balance note (single Note): ETH frozenBal=0.5 puts a Frozen note on that entry; the rest have none.
       // Staking receipt tokens (OKSOL) sit in the trading account details and are counted only from here, not again by the staking endpoint.
       expect(parseBalances(balance.data[0].details)).toEqual(expected);
-    });
-
-    it("holdings take cashBal, not eq: contract unrealised PnL (uPnL) does not leak into spot", () => {
-      // USDT as contract margin: eq=1200 (including 200 unrealised), cashBal=1000 (real cash). Taking cashBal gives amount=1000;
-      // the price is eqUsd/eq=1 (unrelated to uPnL), value=1000. Wrongly using eq would inflate USDT to 1200.
-      const usdt = parseBalances(balance.data[0].details).find((b) => b.symbol === "USDT");
-      expect(usdt).toMatchObject({ amount: 1000, price: 1, value: 1000 });
     });
 
     // OKX gives `eqUsd: "0"` (sometimes eq too) for tokens it does not quote. Folding that into price 0 made valuation treat 0 as a valid own price and

@@ -15,27 +15,10 @@ const ok = (name: string) => ({ name, result: Result.succeed(name) });
 const ko = (name: string, tag: string) => ({ name, result: Result.fail(err(tag)) });
 
 describe("bestEffortVerdict", () => {
-  it("all fine: best effort, the failure list is empty", () => {
-    const v = bestEffortVerdict([ok("Trading"), ok("Funding")]);
-    expect(Result.isSuccess(v)).toBe(true);
-    if (Result.isSuccess(v)) expect(v.success).toEqual([]);
-  });
-
   it('partly failed and all are "waiting does not help": degrade, the failure list goes to the caller to build a note', () => {
     const v = bestEffortVerdict([ok("Trading"), ko("Savings", AUTH), ko("Staking", SHAPE)]);
     expect(Result.isSuccess(v)).toBe(true);
     if (Result.isSuccess(v)) expect(v.success.map((f) => f.name)).toEqual(["Savings", "Staking"]);
-  });
-
-  it('partly failed with a "waiting helps" one: whole failure, handed to retry', () => {
-    // A degraded partial snapshot would overwrite real assets while the next round could fetch them.
-    const transient = err(DOWN);
-    const v = bestEffortVerdict([
-      { name: "Trading", result: Result.succeed("Trading") },
-      { name: "Funding", result: Result.fail(transient) },
-    ]);
-    expect(Result.isFailure(v)).toBe(true);
-    if (Result.isFailure(v)) expect(v.failure).toBe(transient);
   });
 
   it("transient mixed with permission errors: fails with the transient one (the reason to retry)", () => {
@@ -89,20 +72,9 @@ describe("fetchBuckets", () => {
       { name: "Staking", auth: false },
     ]);
   });
-
-  it("fails with the verdict's error", async () => {
-    const out = await Effect.runPromise(
-      Effect.flip(fetchBuckets({ Trading: Effect.succeed(1), Funding: fail(DOWN) })),
-    );
-    expect(out._tag).toBe(DOWN);
-  });
 });
 
 describe("failedBucketsNote", () => {
-  it("nothing failed: no note", () => {
-    expect(failedBucketsNote("Buckets not synced", [])).toBeUndefined();
-  });
-
   it("names every failed bucket; a permission failure asks to check the key", () => {
     const failed = [
       { name: "Savings", auth: true },

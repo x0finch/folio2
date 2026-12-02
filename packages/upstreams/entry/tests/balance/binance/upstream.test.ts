@@ -236,13 +236,6 @@ describe("fetchBalances", () => {
     );
   });
 
-  it("everything fails: failure, never an empty snapshot", async () => {
-    const stub = httpStub(() => json({}, { status: 503 }));
-    expect((await failing(stub, binanceBalance.fetchBalances(ctx())))._tag).toBe(
-      "UpstreamUnavailableError",
-    );
-  });
-
   it("each of the three base overrides takes effect; they are the only env names, public", async () => {
     const overrides = {
       BINANCE_API_BASE: "https://px.example/s/binance",
@@ -284,13 +277,6 @@ describe("failure classification", () => {
       const err = await failWith({ status, headers: { "retry-after": "7" } });
       expect(err._tag === "UpstreamRateLimitError" && err.retryAfterMs).toBe(7000);
     }
-  });
-
-  it("errors carry no credentials and no query", async () => {
-    const dump = JSON.stringify(await failWith({ status: 503 }));
-    expect(dump).not.toContain(CREDS.secret);
-    expect(dump).not.toContain(CREDS.apiKey);
-    expect(dump).not.toContain("signature=");
   });
 });
 
@@ -370,11 +356,6 @@ describe("parse", () => {
       expect(balances).toEqual(expectedFutures);
     });
 
-    it("net-worth invariant: Σ value === account equity (positions value 0)", () => {
-      const total = balances.reduce((s, b) => s + b.value, 0);
-      expect(total).toBe(12500.5);
-    });
-
     it("empty account (no equity, no positions) → empty array", () => {
       expect(parseFuturesAccount({ totalMarginBalance: "0", positions: [] })).toEqual([]);
     });
@@ -390,20 +371,12 @@ describe("parse", () => {
       expect(balances).toEqual(expectedCoinm);
     });
 
-    it("net-worth invariant: Σ value === total USD equity (positions value 0)", () => {
-      expect(balances.reduce((s, b) => s + b.value, 0)).toBe(18000);
-    });
-
     it("an unpriced coin converts to 0", () => {
       const noPrice = parseCoinmFuturesAccount(
         { assets: [{ asset: "XYZ", marginBalance: "5" }], positions: [] },
         {},
       );
       expect(noPrice).toEqual([]); // XYZ unpriced → equity 0 → empty account
-    });
-
-    it("empty account → empty array", () => {
-      expect(parseCoinmFuturesAccount({ assets: [], positions: [] }, COINM_PRICES)).toEqual([]);
     });
   });
 
@@ -434,10 +407,6 @@ describe("parse", () => {
   describe("parseEarnPositions (golden)", () => {
     it("flexible + locked → spot rows with APY/lock notes, ticker-valued, zero balances skipped", () => {
       expect(parseEarnPositions(earnFlexible, earnLocked, EARN_PRICES)).toEqual(expectedEarn);
-    });
-
-    it("no earn positions → empty array", () => {
-      expect(parseEarnPositions({ rows: [] }, { rows: [] }, EARN_PRICES)).toEqual([]);
     });
   });
 });

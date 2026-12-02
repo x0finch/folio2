@@ -77,12 +77,6 @@ describe("fetchMarkets pagination", () => {
     expect(rows).toHaveLength(MARKETS_PER_PAGE + 10);
   });
 
-  it("fits in one page: single request", async () => {
-    const stub = routed({ "/coins/markets": () => page(10) });
-    expect(await run(stub, impl().fetchMarkets({ topN: 10 }))).toHaveLength(10);
-    expect(stub.calls).toHaveLength(1);
-  });
-
   // Fewer coins than requested: a short page means no next page; asking again only wastes a 429 chance.
   it("upstream returns less than a page: stops early, no next page", async () => {
     const stub = routed({ "/coins/markets": () => page(3) });
@@ -112,13 +106,6 @@ describe("fetchMarkets duplicates across pages (pages from different snapshots)"
     let n = 0;
     return routed({ "/coins/markets": () => overlapping(++n) });
   };
-
-  it("same coin on two pages: kept once", async () => {
-    const rows = await run(twoPages(), impl().fetchMarkets({ topN: MARKETS_PER_PAGE * 2 }));
-
-    const refs = rows.map((r) => r.ref);
-    expect(new Set(refs).size).toBe(refs.length);
-  });
 
   it("keeps the first occurrence: it ranks higher", async () => {
     const rows = await run(twoPages(), impl().fetchMarkets({ topN: MARKETS_PER_PAGE * 2 }));

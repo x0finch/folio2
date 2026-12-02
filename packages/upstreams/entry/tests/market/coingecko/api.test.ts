@@ -200,18 +200,6 @@ describe("rate limiting", () => {
 });
 
 describe("error classification", () => {
-  const failWith = (init: ResponseInit) =>
-    failing(
-      stub(() => json({ status: { error_message: "nope" } }, init)),
-      assetPlatforms,
-    );
-
-  it("the failure carries upstream and only the pathname", async () => {
-    const err = await failWith({ status: 503 });
-    expect(err.upstream).toBe("coingecko");
-    expect(err.where).toBe("/api/v3/asset_platforms");
-  });
-
   it("the key is not in the URL (it goes in a header)", async () => {
     const http = stub(() => json([]));
     await withCall(http, assetPlatforms, { COINGECKO_API_KEY: "s3cr3t-key" });

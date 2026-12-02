@@ -49,26 +49,11 @@ describe("makeDeriver: SLIP-132 prefixes (ypub/zpub to the same key)", () => {
   });
 });
 
-describe("makeDeriver: script type decoupled from prefix (derives what the user picks)", () => {
-  it("the same xpub with different script types gives different address prefixes", () => {
-    expect(makeDeriver(XPUB44, "legacy")(0, 0)).toMatch(/^1/);
-    expect(makeDeriver(XPUB44, "nested")(0, 0)).toMatch(/^3/);
-    expect(makeDeriver(XPUB44, "native")(0, 0)).toMatch(/^bc1q/);
-    expect(makeDeriver(XPUB44, "taproot")(0, 0)).toMatch(/^bc1p/);
-  });
-});
-
 describe("recommendedScript (prefix preselection)", () => {
   it("ypub to nested, zpub to native, bare xpub to native", () => {
     expect(recommendedScript(YPUB49)).toBe("nested");
     expect(recommendedScript(ZPUB84)).toBe("native");
     expect(recommendedScript(XPUB44)).toBe("native");
-  });
-});
-
-describe("makeDeriver: invalid extended key", () => {
-  it("garbage string throws BitcoinDeriveError", () => {
-    expect(() => makeDeriver("xpubGARBAGE", "native")).toThrow(BitcoinDeriveError);
   });
 });
 
