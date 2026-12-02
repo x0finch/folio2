@@ -144,6 +144,21 @@ describe("restore", () => {
     expect(qc.getQueryData([...accountKeys.list("pf")])).toBeUndefined();
   });
 
+  it("a record older than 7 days is not restored; one just inside is", async () => {
+    await seedA();
+    const DAY = 24 * 60 * 60_000;
+
+    vi.setSystemTime(Date.now() + 7 * DAY - 60_000);
+    const inside = new QueryClient();
+    await make().start(inside, USER_A);
+    expect(inside.getQueryData([...accountKeys.list("pf")])).toEqual([{ id: "a1" }]);
+
+    vi.setSystemTime(Date.now() + 2 * 60_000);
+    const stale = new QueryClient();
+    await make().start(stale, USER_A);
+    expect(stale.getQueryData([...accountKeys.list("pf")])).toBeUndefined();
+  });
+
   it("page opened while locked: not restored, and that record is deleted", async () => {
     await seedA();
     const qc = new QueryClient();

@@ -2,6 +2,7 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { IntlProvider } from "use-intl";
 import { afterEach, describe, expect, it } from "vitest";
 import type { HistoryPoint } from "@/lib/core/history";
+import { BalancePrivacyProvider } from "@/lib/hooks/use-balance-privacy";
 import { messages } from "@/lib/i18n/messages";
 import type { HoldingLike } from "@/routes/_authed/-home/hero/hero-stats";
 import { PortfolioHero } from "@/routes/_authed/-home/hero/portfolio-hero";
@@ -106,5 +107,34 @@ describe("Hero trend area's three states", () => {
     );
 
     expect(emptyText()).toBeTruthy();
+  });
+});
+
+describe("Hero with balance privacy on", () => {
+  it("net worth, 24h change and best/worst amounts are all masked; no dollar amount stays readable", () => {
+    const held: readonly HoldingLike[] = [
+      { token: { symbol: "BTC" }, totalValue: 1000, gain24h: { amount: 30, pct: 3 } },
+      { token: { symbol: "ETH" }, totalValue: 234.5, gain24h: { amount: -12, pct: -5 } },
+    ];
+    const { container } = render(
+      <IntlProvider locale="en" messages={messages.en} timeZone="UTC" now={new Date(T0)}>
+        <BalancePrivacyProvider hideBalances>
+          <PortfolioHero
+            series={[]}
+            totalUsd={1234.5}
+            gain24h={{ amount: 18, pct: 1.48 }}
+            holdings={held}
+          />
+        </BalancePrivacyProvider>
+      </IntlProvider>,
+    );
+
+    const masked = screen
+      .getAllByRole("button", { name: /balance hidden/i })
+      .map((el) => el.textContent);
+    expect(masked).toEqual(expect.arrayContaining(["$1,234.50", "+$18.00", "+$30.00"]));
+    const outside = container.cloneNode(true) as HTMLElement;
+    for (const el of outside.querySelectorAll('[role="button"]')) el.remove();
+    expect(outside.textContent).not.toMatch(/\$\d/);
   });
 });

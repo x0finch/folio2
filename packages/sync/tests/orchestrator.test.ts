@@ -197,6 +197,10 @@ describe("structured logs (level + safe fields)", () => {
       [account({ id: "g" }), account({ id: "n" }), account({ id: "f", connectorId: "okx" })],
       {
         log,
+        rawCreds: ["g", "n", "f"].map((id) => ({
+          id,
+          creds: JSON.stringify({ address: "addr-must-not-log", apiKey: "key-must-not-log" }),
+        })),
         fetch: (acc) => {
           if (acc.id === "n") return Effect.succeed({ status: "needs-credentials" } as const);
           if (acc.id === "f")
@@ -215,6 +219,8 @@ describe("structured logs (level + safe fields)", () => {
       accountId: "f",
       reason: "UpstreamAuthError",
     });
+    // No stored credential or address reaches any log line, on any path.
+    expect(JSON.stringify(entries)).not.toMatch(/must-not-log/);
   });
 });
 

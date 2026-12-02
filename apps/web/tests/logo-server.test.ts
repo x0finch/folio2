@@ -39,6 +39,20 @@ describe("serveLogo", () => {
     expect(String(spy.mock.calls[0][0])).toBe("https://cgk/usdc.png");
   });
 
+  it("the origin fetch goes through the private-address guard", async () => {
+    // A logo URL comes from an upstream or a user's source, so it may point into the private network.
+    const spy = vi.spyOn(globalThis, "fetch").mockResolvedValue(img());
+    await serveLogo(resolving("https://cgk/guarded.png"));
+    const dispatcher = (spy.mock.calls[0][1] as { dispatcher?: unknown } | undefined)?.dispatcher;
+    expect(dispatcher).toBeDefined();
+    spy.mockRestore();
+
+    const refused = await fetch("http://127.0.0.1:65000/", { dispatcher } as RequestInit).catch(
+      (error: Error) => error,
+    );
+    expect(String((refused as Error).cause)).toMatch(/private network/);
+  });
+
   it("upstream non-raster image (svg/html): downgraded to octet-stream + nosniff (blocks inline execution on our origin)", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
       new Response(new Uint8Array([1]), {

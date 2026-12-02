@@ -74,6 +74,8 @@ describe("accounts/archive-seal", () => {
       expect(row?.totalUsd).toBe(200);
       expect(row?.takenAt).toBe(1_700_000_000_000);
       expect(row?.balances).toHaveLength(1);
+      // The frozen row keeps the sealed-moment value, not only the total.
+      expect(row?.balances[0]).toMatchObject({ amount: 2, usdValue: 200 });
     });
 
     // Unarchiving hands back to the synthesized injection: live numbers, sealed snapshot overwritten (sunk into history).

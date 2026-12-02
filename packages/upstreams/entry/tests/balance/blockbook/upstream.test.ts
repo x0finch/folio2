@@ -182,6 +182,19 @@ describe("blockbookBalance.fetchBalances — xpub mode (golden fixture, server-s
     expect(url).toContain("/xpub/");
     expect(url).toContain(ZPUB84); // not rewritten by scriptType=legacy
   });
+
+  it("a bare xpub follows the chosen script type (taproot → tr() descriptor)", async () => {
+    // BIP86 account key of the "abandon … about" mnemonic.
+    const XPUB86 =
+      "xpub6BgBgsespWvERF3LHQu6CnqdvfEvtMcQjYrcRzx53QJjSxarj2afYWcLteoGVky7D3UKDP9QyrLprQ3VCECoY49yfdDEHGCtMMj92pReUsQ";
+    mockBlockbook({ xpub: xpubFixture.response });
+    await run(
+      blockbookBalance.fetchBalances(ctx({ addressOrXpub: XPUB86, scriptType: "taproot" })),
+    );
+    expect(decodeURIComponent(stub.calls[0].request.url.pathname)).toBe(
+      `/api/v2/xpub/tr(${XPUB86})`,
+    );
+  });
 });
 
 describe("blockbookBalance.fetchBalances — error mapping", () => {

@@ -6,7 +6,7 @@ import { handleGetManualAccount } from "@/lib/server/manual-tokens/get-account";
 import { countRows, db } from "../_kit/db";
 import { fakeRegistry, validateFails } from "../_kit/fakes";
 import { blockOutbound } from "../_kit/outbound";
-import { callWithRegistry, callWithRegistryExit } from "../_kit/run";
+import { call, callWithRegistry, callWithRegistryExit } from "../_kit/run";
 import { freshUser, otherUser } from "../_kit/user";
 
 describe("accounts/create", () => {
@@ -128,6 +128,21 @@ describe("accounts/create", () => {
       expect(shown).toBe("credentials: 这个地址不对");
       expect(await countRows("accounts", USER)).toBe(0);
       expect(await callWithRegistry(USER, registry, handleListAccounts())).toEqual([]);
+    });
+
+    it("malformed EVM address → the real shape gate names the field, nothing written", async () => {
+      // Real registry: the connector's own validator must refuse before any probe or write.
+      const shown = await call(
+        USER,
+        handleCreateAccount({
+          connectorId: "evm",
+          label: "热钱包",
+          values: { address: "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA9604" },
+        }),
+      ).catch((error: Error) => error.message);
+
+      expect(shown).toBe("credentials: address: expected 0x + 40 hex");
+      expect(await countRows("accounts", USER)).toBe(0);
     });
 
     it("empty optional field → treated as unset, not sealed", async () => {
