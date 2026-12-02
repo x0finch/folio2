@@ -334,7 +334,8 @@ describe("scenario: an on-chain wallet syncs one USDC", () => {
       account: (await dbFor(USER).accounts.list()).find((a) => a.id === account.id) as never,
       balances: [onchainBalance as never],
     });
-    if (!res.ok || !res.snapshotId) throw new Error(`sync failed: ${res.error ?? "no snapshot"}`);
+    if (!res.ok || !res.snapshotId)
+      throw new Error(`sync failed: ${JSON.stringify(res.failure ?? "no snapshot")}`);
     return res.snapshotId;
   }
 
@@ -434,7 +435,8 @@ describe("scenario: an EVM wallet syncs a spot coin and a DeFi position", () => 
       account: (await dbFor(USER).accounts.list()).find((a) => a.id === account.id) as never,
       balances: [spotEth as never, aaveUsdc as never],
     });
-    if (!res.ok || !res.snapshotId) throw new Error(`sync failed: ${res.error ?? "no snapshot"}`);
+    if (!res.ok || !res.snapshotId)
+      throw new Error(`sync failed: ${JSON.stringify(res.failure ?? "no snapshot")}`);
 
     const idOf = new Map((await tokenRows()).map((t) => [t.symbol, t.id]));
     const rows = await sql<{
@@ -498,7 +500,8 @@ describe("scenario: a custom source reports a coin with its own price", () => {
       account: (await dbFor(USER).accounts.list()).find((a) => a.id === account.id) as never,
       balances: [reported as never],
     });
-    if (!res.ok || !res.snapshotId) throw new Error(`sync failed: ${res.error ?? "no snapshot"}`);
+    if (!res.ok || !res.snapshotId)
+      throw new Error(`sync failed: ${JSON.stringify(res.failure ?? "no snapshot")}`);
     return res.snapshotId;
   }
 

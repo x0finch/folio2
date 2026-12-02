@@ -119,7 +119,7 @@ Path prefixes: `srv/` = `apps/web/src/lib/server/` · `rt/` = `apps/web/src/rout
 | sync.round-has-job | A round is never stored without the job that runs it (same transaction), and the worker is woken after commit. | H | `pkg/db/src/domains/sync-rounds.ts` `open`/`enlist`, `srv/sync/round-start.ts` | real-PG | `pkg/db/tests/sync-rounds.test.ts` :: "a failing job insert rolls the round back" |
 | sync.auto.stale-only | Opening Overview with data older than 1 h starts one silent auto round per portfolio per mount; accounts with fresh data are entered as skipped and not fetched. | M | `hk/use-sync-round.ts`, `srv/sync/round-policy.ts` `skipFresh`, `core/sync-status.ts` | handler | `t/server/sync/round.cases.ts` :: "automatic round skips just-synced accounts; manual round forces all"; `t/use-sync-round.test.tsx` :: "data stale (latest snapshot > 1 hour): starts a round automatically" |
 | sync.auto.planning-fallback | If deciding which accounts are fresh fails, the auto round runs every account. | L | `srv/sync/round-start.ts` | handler | none (accepted): only a failing `snapshots.latest()` read reaches the fallback, which needs a fake Database |
-| sync.round.progress-view | Polling a round shows `settled / total`, the account now syncing, synced / failed (label + upstream message) / need-keys / skipped counts. | M | `srv/sync/get-round.ts`, `srv/sync/status.ts` `syncRoundView` | unit | `t/sync-status.test.ts` :: "the three segments are independent: failed is not synced, missing credentials is not failed"; `t/server/sync/round.cases.ts` :: "after its job runs -> every account recorded, three tiers split correctly, the round closes out and queues the follow-ups" |
+| sync.round.progress-view | Polling a round shows `settled / total`, the account now syncing, synced / failed (label + a short reason worded per failure tier in the reader's language: the upstream's name and the HTTP status, e.g. "Blockbook refused the request (400)"; a round written by the previous version reads "Sync failed") / need-keys / skipped counts. | M | `srv/sync/get-round.ts`, `srv/sync/status.ts` `syncRoundView`, `cmp/sync-status.tsx`, `hk/use-sync-failure-text.ts` | unit | `t/sync-status.test.ts` :: "the three segments are independent: failed is not synced, missing credentials is not failed"; `t/server/sync/round.cases.ts` :: "after its job runs -> every account recorded, three tiers split correctly, the round closes out and queues the follow-ups"; `t/sync-panel.test.tsx` :: "failures appear one by one: account name + a short reason worded per tier"; `t/sync-panel.test.tsx` :: "the reason is worded in the reader's language"; `t/sync-status.test.ts` :: "a round written by the previous version (free-text error with the address) reads as a generic failure, its text never passed on" |
 | sync.round.never | A portfolio that never had a round reads `null` ("never synced"), distinct from a round that just started; a foreign portfolio id also reads `null`. | L | `srv/sync/get-round.ts` | handler | `t/server/sync/round.cases.ts` :: "this portfolio never opened one -> null (not an empty round)" |
 | sync.round.interrupted | A round past its TTL without finishing reads "stopped partway — sync again", and a new round can then open. | M | `srv/sync/status.ts`, `pkg/db/.../sync-rounds.ts` | unit | `t/sync-status.test.ts` :: "not finalized and heartbeat lost: interrupted"; `pkg/db/tests/sync-rounds.test.ts` :: "an unfinished but expired previous round is replaced" |
 | sync.round.vanished | Accounts archived or deleted mid-round settle as skipped and are dropped from N once the round is done. | L | `srv/sync/round-job.ts` `syncAccounts`, `status.ts` | handler | `t/sync-status.test.ts` :: "finalized round: still-pending accounts leave the denominator and go into unresolved"; `t/server/sync/consume.cases.ts` :: "account deleted while queued -> recorded skipped, the round still closes out" |
@@ -128,7 +128,7 @@ Path prefixes: `srv/` = `apps/web/src/lib/server/` · `rt/` = `apps/web/src/rout
 | sync.account.not-yours | Syncing a missing or foreign account id fails NotFound. | H | `srv/sync/run.ts` | handler | `t/server/sync/run.cases.ts` :: "account belongs to someone else -> NotFound, no request sent" |
 | sync.success.snapshot | A successful account sync stores one snapshot whose balances carry amount, USD value, kind, platform, token id and self price, and whose total equals the sum of the (revalued) rows. | H | `pkg/sync/src/account.ts` `finish`, `srv/sync/deps.ts` | scenario | `t/server/scenarios.test.ts` :: "2 data: each row keeps amount, value, kind, chain, token and self price; the total is their sum" |
 | sync.snapshot.same-hour | Two syncs of one account within the same hour leave one snapshot for that hour (the later one). | M | `pkg/db/src/domains/snapshots.ts` `write({collapseSameHour})` | real-PG | `pkg/db/tests/snapshot-hour-collapse.test.ts` :: "writing again within the same hour leaves only the later one"; `t/server/sync/services-layer.cases.ts` :: "two syncs within the same hour -> only the last snapshot is kept" |
-| sync.failure.isolated | One account failing does not stop the others; it settles "failed" with the upstream's message. | H | `pkg/sync/src/account.ts`, `srv/sync/round-job.ts` | handler | `t/server/sync/consume.cases.ts` :: "one account failing upstream: the other still syncs, the failed one keeps the upstream's message and no snapshot" |
+| sync.failure.isolated | One account failing does not stop the others; it settles "failed" with the upstream's name, the failure tier and the HTTP status (one of our own steps failing reads as a generic failure; the detail stays in the server log). | H | `pkg/sync/src/account.ts`, `srv/sync/round-policy.ts` `outcomeOf`, `srv/sync/round-job.ts` | handler | `t/server/sync/consume.cases.ts` :: "one account failing upstream: the other still syncs, the failed one keeps the upstream's name, tier and status, and no snapshot" |
 | sync.failure.keeps-last | A failed sync writes no snapshot, so the last good values keep showing. | H | `pkg/sync/src/account.ts` | scenario | `pkg/sync/tests/orchestrator.test.ts` :: "exhausted retries give ok:false (isolated) and no snapshot" |
 | sync.retry.transient | Rate-limit / timeout / 5xx failures are retried (3 attempts total) honouring Retry-After capped at 5 s; auth, refused and parse failures are not retried. | M | `pkg/sync/src/retry.ts` | unit | `pkg/sync/tests/orchestrator.test.ts` :: "a non-retryable error (AUTH_FAILED) is not retried"; `pkg/sync/tests/orchestrator.test.ts` :: "exhausted retries give ok:false (isolated) and no snapshot"; `pkg/sync/tests/orchestrator.test.ts` :: "Retry-After above the cap is clamped and still retried, not abandoned" |
 | sync.timeout | A provider call longer than 20 s counts as unreachable and is retried. | M | `pkg/sync/src/retry.ts` `once` | unit | `pkg/sync/tests/orchestrator.test.ts` :: "each attempt is timed separately: no timeout at 19.9s, timeout and retry after 20s" |
@@ -137,7 +137,7 @@ Path prefixes: `srv/` = `apps/web/src/lib/server/` · `rt/` = `apps/web/src/rout
 | sync.degrade.revalue | If revaluation fails, provider values are kept and the total is the provider's total. | M | `pkg/sync/src/account.ts` | unit | `pkg/sync/tests/orchestrator.test.ts` :: "revalue throwing keeps the original values and the provider's own total; the account stays ok" |
 | sync.round.follow-ups | When a round finishes, the user's prices / daily-prices / fx / platforms / defi-logos jobs are queued in the same transaction. | M | `srv/sync/round-job.ts` `finishRound`, `srv/jobs/user-jobs.ts` | handler | `t/server/sync/consume.cases.ts` :: "one job per round: every account recorded, the round closes out and commits the follow-ups with it" |
 | sync.round.batched | A round with more accounts than fit one run continues in a follow-up run of the same job until none are pending. | L | `srv/sync/round-job.ts` `runRound` | handler | `t/server/sync/consume.cases.ts` :: "more than ${SYNC_ROUND_ACCOUNTS_PER_RUN} pending -> one run takes ${SYNC_ROUND_ACCOUNTS_PER_RUN}, queues a run for the rest, which closes the round" |
-| sync.round.give-up | When the round's job fails its last attempt, every still-pending account is recorded failed, the round closes and follow-ups are queued. | M | `srv/sync/round-job.ts` `giveUpRound` | handler | `t/server/sync/consume.cases.ts` :: "last attempt still fails -> give-up records every pending account failed, keeps settled ones, closes out with the follow-ups" |
+| sync.round.give-up | When the round's job fails its last attempt, every still-pending account is recorded failed (a generic failure: the job's reason stays with the buried job and the log), the round closes and follow-ups are queued. | M | `srv/sync/round-job.ts` `giveUpRound` | handler | `t/server/sync/consume.cases.ts` :: "last attempt still fails -> give-up records every pending account failed, keeps settled ones, closes out with the follow-ups" |
 | sync.round.stale-job | A job for a round that has since been replaced does nothing. | L | `srv/sync/round-job.ts` | handler | `pkg/db/tests/sync-rounds.test.ts` :: "a mismatched round id is none and writes nothing" |
 | sync.sweep.hourly | At :30 every hour each user gets one round per portfolio (every syncable account in exactly one); a user with nothing to sync still gets follow-up jobs; one user's failure does not block others. | H | `srv/schedules/list.ts` `sweepAllUsers`, `srv/sync/round-start.ts` `fanOutAllUsers` | handler | `t/server/sync/sweep.cases.ts` :: "one round per portfolio, each holding only its own accounts"; `t/server/sync/fan-out-users.cases.ts` :: "a user defect -> the rest are still enqueued, nothing throws, one counted as failed" |
 | sync.notes.prune | Daily, notes older than 7 days are pruned from snapshots, but each account's latest note is kept. | L | `srv/sync/note-retention.ts`, `pkg/db/.../snapshots.ts` `pruneNotes` | handler | `t/server/sync/reference.cases.ts` :: "prunes notes older than 7 days, keeps those within 7 days, zero outbound; redelivery prunes 0 rows"; `pkg/db/tests/snapshot-hour-collapse.test.ts` :: "each account's latest is never pruned" |
@@ -388,7 +388,7 @@ Path prefixes: `srv/` = `apps/web/src/lib/server/` · `rt/` = `apps/web/src/rout
 | bak.import.counts | A successful import reports counts per section and the UI shows them. | L | `routes/api/import.ts`, `rt/_authed/-settings/data-card.tsx` | component | `t/settings-data-card.test.tsx` :: "empty library: picking a file POSTs straight to /api/import and shows the imported count"; `t/server/io/import-records.cases.ts` :: "ids are remapped; a balance or activity whose token isn't in the file is dropped" |
 | bak.import.older-versions | A v3 export imports exactly as the v3 build stored it, and importing it twice adds nothing. | M | `srv/io/import.ts`, `srv/io/sections.ts` | handler | `t/server/io/import-v3.cases.ts` :: "stores what the v3 importer stored, and the counts it reported"; `t/server/io/import-v3.cases.ts` :: "a second import stores nothing more" |
 
-## 12. Security & privacy (21)
+## 12. Security & privacy (22)
 
 | id | promise | impact | where | layer | protected by |
 |---|---|---|---|---|---|
@@ -412,7 +412,8 @@ Path prefixes: `srv/` = `apps/web/src/lib/server/` · `rt/` = `apps/web/src/rout
 | sec.static-traversal | The static server serves only GET/HEAD; never shadows app paths (`/api`, `/_serverFn`); a path cannot climb out of the client directory. | H | `srv/platform/static-files.ts` | unit | `t/static-files.test.ts` :: "a path cannot climb out of the client directory" (the guard itself is srvx `serveStatic`) |
 | sec.sw-no-api-cache | The service worker never caches `/api`, non-GET or cross-origin requests; it caches only content-hashed `/assets` whose content type matches (HTML served as JS is never cached). | H | `public/sw.js` `swRoute`, `isCacheableAsset` | unit | `t/sw-route.test.ts` :: "/api/*: network-only (data / auth, never cached)"; `t/sw-route.test.ts` :: "non-GET (server fn / mutation): network-only"; `t/sw-route.test.ts` :: "cross-origin: network-only (e.g. logo proxy targets)" (the fetch handler honouring `isCacheableAsset`: e2e needed) |
 | sec.custom-own-domain | The custom source refuses the deployment's own domain (host of `BETTER_AUTH_URL`), and the form shows the reason. | H | `cn/custom.ts`, `srv/connectors/registry.ts` | handler | `upt/balance/custom/upstream.test.ts` :: "refuses the deployment's own domain and its subdomains"; `t/server/connectors/registry.cases.ts` :: "the probe refuses the deployment's own domain" |
-| sec.client-errors | A failed server fn sends the browser only a message written for the user (InvalidInput, NotFound, upstream tag + path + status) or a generic "internal error (ref xxxxxxxx)"; the full cause is logged under that ref, never sent. `/api/import` answers 500 "import failed. Nothing was imported." | H | `srv/errors.ts`, `srv/runtime.ts` `runEffect`, `routes/api/import.ts` | handler | `t/server/runtime/client-errors.cases.ts` :: "a defect with a database error's text: the generic message and a ref, nothing else"; `t/server/runtime/client-errors.cases.ts` :: "a typed failure no handler should surface is treated like a defect"; `t/server/runtime/client-errors.cases.ts` :: "an upstream error: tag, pathname and status only, never its cause"; `t/server/routes/api.cases.ts` :: "the DB write step blows up -> 500, internal error not returned to the client, nothing written" |
+| sec.client-errors | A failed server fn sends the browser only a message written for the user (InvalidInput, NotFound, or an upstream failure as one sentence per tier with the upstream's name and status, e.g. "OKX rejected the credentials", "Blockbook refused the request (400)", never its path or cause) or a generic "internal error (ref xxxxxxxx)"; the full cause is logged under that ref, never sent. `/api/import` answers 500 "import failed". | H | `srv/errors.ts`, `srv/runtime.ts` `runEffect`, `routes/api/import.ts` | handler | `t/server/runtime/client-errors.cases.ts` :: "a defect with a database error's text: the generic message and a ref, nothing else"; `t/server/runtime/client-errors.cases.ts` :: "a typed failure no handler should surface is treated like a defect"; `t/server/runtime/client-errors.cases.ts` :: "an upstream error: the upstream's name, what went wrong and the status, never its path or cause"; `t/server/runtime/client-errors.cases.ts` :: "an upstream the user can act on gets its own sentence: rejected keys, rate limits"; `t/server/routes/api.cases.ts` :: "the DB write step blows up -> 500, internal error not returned to the client" |
+| sec.sync-failure-no-address | A failed sync stores and sends only the upstream's name, the failure tier and the HTTP status: no path, query, address, xpub, account id or upstream text reaches the round document, the sync panel, the sync toasts or a form error; the server log line for the same failure keeps the pathname. A round written by the previous version (free text) is never passed on. | H | `pkg/upstreams/basic/src/errors.ts` `failureOf`, `pkg/sync/src/account.ts`, `srv/sync/round-policy.ts` `outcomeOf`, `srv/sync/status.ts`, `srv/errors.ts` `toClientError` | handler | `t/server/sync/consume.cases.ts` :: "a failed BTC sync stores neither the address nor the upstream's path in the round the panel reads"; `t/sync-status.test.ts` :: "a round written by the previous version (free-text error with the address) reads as a generic failure, its text never passed on"; `t/server/runtime/client-errors.cases.ts` :: "an upstream error: the upstream's name, what went wrong and the status, never its path or cause" |
 
 ## 13. Operations: start-up, shutdown, jobs, schedules, health (35)
 
@@ -499,20 +500,20 @@ of the promise open; see Open items).
 | 9 Assistant | 22 | 7 | 12 | 3 | 7 |
 | 10 Settings, i18n | 14 | 3 | 2 | 9 | 3 |
 | 11 Backup | 17 | 7 | 7 | 3 | 7 |
-| 12 Security & privacy | 21 | 16 | 4 | 1 | 16 |
+| 12 Security & privacy | 22 | 17 | 4 | 1 | 17 |
 | 13 Operations | 35 | 7 | 20 | 8 | 7 |
 | 14 Assistant kernel | 18 | 2 | 14 | 2 | 2 |
-| **total** | **373** | **132** | **163** | **78** | **131** |
+| **total** | **374** | **133** | **163** | **78** | **132** |
 
 By the state of `protected by` (a row that names a test counts as protected even when a bracketed
 part is still open, e2e-only or accepted; those parts are listed under Open items):
 
 | impact | protected | accepted, no test | e2e needed | open | `?` | `—` |
 |---|---|---|---|---|---|---|
-| H | 131 | 0 | 1 | 0 | 0 | 0 |
+| H | 132 | 0 | 1 | 0 | 0 | 0 |
 | M | 162 | 0 | 1 | 0 | 0 | 0 |
 | L | 76 | 2 | 0 | 0 | 0 | 0 |
-| **total** | **369** | **2** | **2** | **0** | **0** | **0** |
+| **total** | **370** | **2** | **2** | **0** | **0** | **0** |
 
 ## Product bugs found by this audit
 
@@ -523,14 +524,11 @@ part is still open, e2e-only or accepted; those parts are listed under Open item
 | An assistant reply never appeared when the conversation was read between the end of a run and the send. | fixed |
 | The token drawer's value history covers the token across every portfolio (archived accounts included), not the selected one, so the curve could sit far above the holding shown above it (`view.holdings.token-history`). | fixed |
 | The token drawer's value chart left out manual accounts, so a token held mostly in manual accounts drew far below the holding value above it (`view.holdings.token-history`). | fixed |
-| A failed BTC sync shows the raw upstream message, with the full address, on the owner's sync panel. | maintainer's call |
+| A failed BTC sync shows the raw upstream message, with the full address, on the owner's sync panel (`sec.sync-failure-no-address`). | fixed |
 | An import was applied line by line: a failure mid-file left a partial import with no sign of it; an import now lands whole or not at all (`bak.import.atomic`). | fixed |
 
 ## Where intended behaviour was least clear
 
-- **Upstream text in the sync panel**: a failed account's round message is the raw upstream text, which
-  for Blockbook embeds the BTC address. Only the owner sees it, and the "never log addresses" rule is
-  about logs (see Product bugs).
 - **Foreign ids**: some ops fail `NotFound` (credentials, sync, portfolios, manual), others are
   silent no-ops (rename, archive, remove account, delete pin, tag ops). CLAUDE.md says "NotFound
   covers not yours"; which of the two each op should do is not written down.
@@ -556,7 +554,9 @@ part is still open, e2e-only or accepted; those parts are listed under Open item
   account / token histories with a foreign id return nothing (`sec.history-foreign-id`); assistant
   kernel behaviour is read from the `@folio/bot` tests (section 14); logs carry no creds
   (`sec.logs-safe`); import atomicity (the maintainer decided an import lands whole or not at all,
-  `bak.import.atomic`).
+  `bak.import.atomic`);
+  upstream text in the sync panel (the maintainer chose a short reason per tier in the panel and the
+  full detail in the server log: `sec.sync-failure-no-address`).
 
 ## Open items
 
@@ -630,7 +630,7 @@ was checked on PGlite only.
 
 ## Needs re-check
 
-None. Every test named in `protected by` was found in the repository by its title (662 references).
+None. Every test named in `protected by` was found in the repository by its title.
 One title a report named no longer exists: `upt/balance/zerion/upstream.test.ts` :: "without
 ZERION_API_KEY: auth, and no request sent" (`src.evm.zerion`); the row names the two
 `upt/deployment-keys.test.ts` cases that the same report says go red for the same break.

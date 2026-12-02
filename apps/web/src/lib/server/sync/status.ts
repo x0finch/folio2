@@ -1,4 +1,9 @@
-import type { SyncRoundAccountStatus, SyncRoundRecord, SyncRoundTrigger } from "@folio/db";
+import type {
+  SyncFailure,
+  SyncRoundAccountStatus,
+  SyncRoundRecord,
+  SyncRoundTrigger,
+} from "@folio/db";
 
 export {
   accountSyncStatus,
@@ -12,11 +17,14 @@ export {
 // Interrupted isn't a failure: nobody is running it any more and there is no result.
 type SyncRoundState = "running" | "interrupted" | "done";
 
+/** Also what a failure from a round written before failures were stored as facts reads as. */
+export const GENERIC_FAILURE: SyncFailure = { tier: "internal" };
+
 export interface SyncRoundFailure {
   accountId: string;
   /** Display name frozen when the round started. */
   label: string;
-  error: string;
+  failure: SyncFailure;
 }
 
 /** Polled while a round runs. */
@@ -45,9 +53,6 @@ export interface SyncRoundView {
   statuses: Record<string, SyncRoundAccountStatus>;
 }
 
-// An empty error column would read as a broken UI.
-const UNKNOWN_FAILURE = "sync failed";
-
 /**
  * Live = not finished and not expired. `now >= expiresAt` must match the round-opening condition,
  * or a new round could open while the panel still shows the old one running.
@@ -69,7 +74,8 @@ export function syncRoundView(round: SyncRoundRecord, now: number): SyncRoundVie
     statuses[accountId] = a.status;
     if (a.status === "pending") current ??= a.label;
     if (a.status === "failed") {
-      failed.push({ accountId, label: a.label, error: a.error || UNKNOWN_FAILURE });
+      // No facts: a round from before they were stored, whose free text is never passed on.
+      failed.push({ accountId, label: a.label, failure: a.failure ?? GENERIC_FAILURE });
     }
   }
   const state: SyncRoundState =

@@ -1,4 +1,5 @@
 import type { Balance, Note } from "@folio/connectors-basic";
+import type { SyncFailure } from "@folio/db";
 
 export type FetchOutcome =
   | { status: "ok"; balances: Balance[]; totalUsd: number; note?: Note[] }
@@ -23,5 +24,5 @@ export interface AccountSyncResult {
   skipReason?: SyncSkipReason;
   snapshotId?: string;
   totalUsd?: number;
-  error?: string;
+  failure?: SyncFailure;
 }

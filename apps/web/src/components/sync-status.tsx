@@ -9,6 +9,7 @@ import { connectorLabelFallback } from "@/lib/core/logo";
 import type { SyncAttentionSource, SyncStatusSummary } from "@/lib/core/sync-status";
 import { usePortfolio } from "@/lib/hooks/use-portfolio";
 import { useRelativeSyncedAt } from "@/lib/hooks/use-relative-synced-at";
+import { useSyncFailureText } from "@/lib/hooks/use-sync-failure-text";
 import { type AutoSyncOption, isRoundBusy, useSyncRound } from "@/lib/hooks/use-sync-round";
 import { connectorCatalogQuery } from "@/lib/queries/connectors";
 import type { SyncRoundFailure, SyncRoundView } from "@/lib/server/sync/status";
@@ -134,7 +135,6 @@ function AttentionRow({
   );
 }
 
-// The upstream error is shown verbatim: translating it would only distort it.
 function FailureRow({
   failure,
   onPick,
@@ -142,6 +142,7 @@ function FailureRow({
   failure: SyncRoundFailure;
   onPick: (accountId: string) => void;
 }) {
+  const reason = useSyncFailureText();
   return (
     <button
       type="button"
@@ -149,7 +150,7 @@ function FailureRow({
       className="flex w-full items-baseline justify-between gap-3 rounded-md py-1 text-left outline-none focus-visible:ring-1 focus-visible:ring-ring"
     >
       <span className="min-w-0 truncate font-medium text-xs">{failure.label}</span>
-      <span className="min-w-0 truncate text-neg text-xs">{failure.error}</span>
+      <span className="min-w-0 truncate text-neg text-xs">{reason(failure.failure)}</span>
     </button>
   );
 }

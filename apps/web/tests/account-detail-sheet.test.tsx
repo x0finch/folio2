@@ -281,12 +281,20 @@ describe("overflow menu: sync", () => {
     );
   });
 
-  it("failure → shows the upstream message", async () => {
-    syncAccountAndWait.mockResolvedValue({ ok: false, skipped: false, error: "429 from upstream" });
+  it("failure → shows the reason worded from the upstream's name, tier and status", async () => {
+    syncAccountAndWait.mockResolvedValue({
+      ok: false,
+      skipped: false,
+      failure: { tier: "rate-limited", upstream: "Binance", status: 429 },
+    });
     mount(row());
     fireEvent.click(await menuItem("Sync"));
 
-    await waitFor(() => expect(toastError).toHaveBeenCalledWith("429 from upstream"));
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith(
+        "Rate limited by Binance — the next sync tries again (429)",
+      ),
+    );
   });
 
   it("request itself fails (network) → generic failure copy", async () => {

@@ -93,7 +93,8 @@ describe("sync/mint", () => {
     const account = accounts.find((a) => a.id === accountId);
     if (!account) throw new Error(`no such account ${accountId}`);
     const res = await syncOne(USER, { account, balances });
-    if (!res.ok || !res.snapshotId) throw new Error(`sync failed: ${res.error ?? "no snapshot"}`);
+    if (!res.ok || !res.snapshotId)
+      throw new Error(`sync failed: ${JSON.stringify(res.failure ?? "no snapshot")}`);
     return res.snapshotId;
   }
 

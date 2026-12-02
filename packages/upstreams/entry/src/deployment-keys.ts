@@ -36,6 +36,11 @@ export const REQUIRED_DEPLOYMENT_KEYS: readonly DeploymentKey[] = UPSTREAMS.flat
   (upstream.keys ?? []).map((key) => ({ key, label: upstream.label })),
 );
 
+const LABELS: ReadonlyMap<string, string> = new Map(UPSTREAMS.map((u) => [u.id, u.label]));
+
+/** The display name for an upstream id (the `upstream` of its errors); undefined for an unknown id. */
+export const upstreamLabel = (id: string): string | undefined => LABELS.get(id);
+
 /** Every environment name an upstream reads (keys and base overrides): all the app passes them. */
 export const DEPLOYMENT_ENV_NAMES: readonly string[] = [
   ...new Set(UPSTREAMS.flatMap((upstream) => upstream.envNames)),

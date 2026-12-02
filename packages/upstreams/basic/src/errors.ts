@@ -24,6 +24,21 @@ export type UpstreamTier = (typeof TIER)[keyof typeof TIER];
 
 export const tierOf = (error: UpstreamError): UpstreamTier => TIER[error._tag];
 
+/**
+ * What may leave the server about an upstream failure: no `where` (a path can hold an address or an
+ * xpub) and no `cause`. `upstream` is the id here; the app may swap in the display name.
+ */
+export interface UpstreamFailure {
+  readonly tier: UpstreamTier;
+  readonly upstream: string;
+  readonly status?: number;
+}
+
+export const failureOf = (error: UpstreamError): UpstreamFailure =>
+  error.status === undefined
+    ? { tier: tierOf(error), upstream: error.upstream }
+    : { tier: tierOf(error), upstream: error.upstream, status: error.status };
+
 // Never includes `cause`: messages end up in logs and in front of the user.
 const describe = (e: UpstreamError): string =>
   `${e.upstream} ${tierOf(e)} at ${e.where}${e.status === undefined ? "" : ` (${e.status})`}`;

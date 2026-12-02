@@ -59,11 +59,13 @@ function mount(props: {
   summary: SyncStatusSummary;
   round: SyncRoundView | null;
   startError?: string | null;
+  locale?: "en" | "zh";
 }) {
+  const locale = props.locale ?? "en";
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const { container } = render(
     <QueryClientProvider client={client}>
-      <IntlProvider locale="en" messages={messages.en} timeZone="UTC" now={new Date(NOW)}>
+      <IntlProvider locale={locale} messages={messages[locale]} timeZone="UTC" now={new Date(NOW)}>
         <SyncPanel
           summary={props.summary}
           round={props.round}
@@ -94,7 +96,7 @@ describe("three-segment counts", () => {
       round: round({
         synced: 6,
         needsKeys: 2,
-        failed: [{ accountId: "a1", label: "OKX main", error: "invalid api key" }],
+        failed: [{ accountId: "a1", label: "OKX main", failure: { tier: "internal" } }],
       }),
     });
     expect(text).toContain("10 synced");
@@ -169,17 +171,50 @@ describe("last updated", () => {
 });
 
 describe("the part where something went wrong", () => {
-  it("failures appear one by one: account name + upstream message", () => {
+  it("failures appear one by one: account name + a short reason worded per tier", () => {
     const text = mount({
       summary: summary(),
       round: round({
-        synced: 8,
-        failed: [{ accountId: "a1", label: "OKX main", error: "invalid api key" }],
+        synced: 6,
+        failed: [
+          {
+            accountId: "a1",
+            label: "OKX main",
+            failure: { tier: "auth", upstream: "OKX", status: 401 },
+          },
+          {
+            accountId: "a2",
+            label: "cold",
+            failure: { tier: "refused", upstream: "Blockbook", status: 400 },
+          },
+          { accountId: "a3", label: "Bybit", failure: { tier: "rate-limited", upstream: "Bybit" } },
+          { accountId: "a4", label: "old", failure: { tier: "internal" } },
+        ],
       }),
     });
     expect(text).toContain("Failed this round");
     expect(text).toContain("OKX main");
-    expect(text).toContain("invalid api key");
+    expect(text).toContain("OKX rejected the API key (401)");
+    expect(text).toContain("Blockbook refused the request (400)");
+    expect(text).toContain("Rate limited by Bybit — the next sync tries again");
+    expect(text).toContain("Sync failed");
+  });
+
+  it("the reason is worded in the reader's language", () => {
+    const text = mount({
+      summary: summary(),
+      round: round({
+        failed: [
+          {
+            accountId: "a2",
+            label: "cold",
+            failure: { tier: "unavailable", upstream: "Blockbook", status: 503 },
+          },
+        ],
+      }),
+      locale: "zh",
+    });
+    expect(text).toContain("Blockbook 没有响应 (503)");
   });
 
   it("whole round did not run: the message stays on the panel, badge turns amber", () => {
@@ -249,7 +284,7 @@ describe("hasAttention", () => {
     expect(
       hasAttention(
         summary(),
-        round({ failed: [{ accountId: "a1", label: "OKX", error: "invalid api key" }] }),
+        round({ failed: [{ accountId: "a1", label: "OKX", failure: { tier: "internal" } }] }),
       ),
     ).toBe(true);
   });

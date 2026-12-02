@@ -46,7 +46,7 @@ export function accountOutcomeIn(
       return {
         accountId,
         ok: false,
-        error: view.failed.find((f) => f.accountId === accountId)?.error,
+        failure: view.failed.find((f) => f.accountId === accountId)?.failure,
       };
     default:
       if (view.state === "running") return null;

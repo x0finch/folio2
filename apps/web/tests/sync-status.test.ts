@@ -398,7 +398,10 @@ describe("three-segment counts", () => {
         finishedAt: NOW,
         accounts: {
           "acc-1": roundAccount("Binance", { status: "synced" }),
-          "acc-2": roundAccount("Kraken", { status: "failed", error: "401 from upstream" }),
+          "acc-2": roundAccount("Kraken", {
+            status: "failed",
+            failure: { tier: "auth", upstream: "Kraken", status: 401 },
+          }),
           "acc-3": roundAccount("Bybit", { status: "needs-keys" }),
         },
       }),
@@ -407,7 +410,11 @@ describe("three-segment counts", () => {
     expect(view.synced).toBe(1);
     expect(view.needsKeys).toBe(1);
     expect(view.failed).toEqual([
-      { accountId: "acc-2", label: "Kraken", error: "401 from upstream" },
+      {
+        accountId: "acc-2",
+        label: "Kraken",
+        failure: { tier: "auth", upstream: "Kraken", status: 401 },
+      },
     ]);
   });
 
@@ -430,12 +437,23 @@ describe("three-segment counts", () => {
     expect(view.total).toBe(3);
   });
 
-  it("a failure without a message still has a displayable line: the panel never shows a blank row", () => {
+  it("a failure without facts reads as a generic failure: the panel never shows a blank row", () => {
     const view = syncRoundView(
       record({ accounts: { "acc-1": roundAccount("Binance", { status: "failed" }) } }),
       NOW,
     );
-    expect(view.failed[0]?.error).toBeTruthy();
+    expect(view.failed[0]?.failure).toEqual({ tier: "internal" });
+  });
+
+  it("a round written by the previous version (free-text error with the address) reads as a generic failure, its text never passed on", () => {
+    const oldText =
+      "blockbook refused at /api/v2/address/bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4 (400)";
+    const old = { label: "cold", status: "failed", error: oldText } as SyncRoundAccount;
+    const view = syncRoundView(record({ finishedAt: NOW, accounts: { "acc-1": old } }), NOW);
+    expect(view.failed).toEqual([
+      { accountId: "acc-1", label: "cold", failure: { tier: "internal" } },
+    ]);
+    expect(JSON.stringify(view)).not.toContain("bc1qw508");
   });
 
   it('`x / N` counts "with a result / total"; accounts not yet reached do not count', () => {
@@ -443,7 +461,7 @@ describe("three-segment counts", () => {
       record({
         accounts: {
           "acc-1": roundAccount("Binance", { status: "synced" }),
-          "acc-2": roundAccount("Kraken", { status: "failed", error: "boom" }),
+          "acc-2": roundAccount("Kraken", { status: "failed", failure: { tier: "internal" } }),
           "acc-3": roundAccount("Bybit"),
         },
       }),

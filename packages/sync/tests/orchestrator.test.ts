@@ -186,7 +186,7 @@ describe("syncUser: missing credentials skip / failure isolation", () => {
     const byId = Object.fromEntries(results.map((r) => [r.accountId, r]));
     expect(byId.good.ok).toBe(true);
     expect(byId.bad).toMatchObject({ ok: false });
-    expect(byId.bad.error).toContain("boom");
+    expect(byId.bad.failure).toEqual({ tier: "parse", upstream: "acme" });
     expect(writes).toHaveLength(1);
     expect(writes[0].accountId).toBe("good");
   });
@@ -315,7 +315,7 @@ describe("syncUser (Effect core): backoff retry (fetch only)", () => {
     const { layer, writes } = makeServices([account()], { fetch: fetchBalances });
     const { results } = await runWithClock(syncWith(layer, "u1"));
     expect(results[0]).toMatchObject({ ok: false });
-    expect(results[0].error).toContain("unavailable");
+    expect(results[0].failure).toEqual({ tier: "unavailable", upstream: "acme" });
     expect(calls()).toBe(3); // RETRY_MAX_ATTEMPTS
     expect(writes).toHaveLength(0);
   });
@@ -418,7 +418,7 @@ describe("syncUser (Effect core): fetch timeout", () => {
       yield* TestClock.adjust(Duration.millis(100_000));
       const { results } = yield* Fiber.join(fiber);
       expect(results[0].ok).toBe(false);
-      expect(results[0].error).toContain("unavailable at (timeout)");
+      expect(results[0].failure).toEqual({ tier: "unavailable", upstream: "manual" });
       expect(calls).toBe(3); // RETRY_MAX_ATTEMPTS
       expect(writes).toHaveLength(0);
     }).pipe(Effect.provide(TestClock.layer()), Effect.runPromise);

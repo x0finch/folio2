@@ -1,15 +1,17 @@
 import {
   Database,
   type DbRequest,
+  type SyncFailure,
   type SyncRoundAccountStatus,
   type SyncRoundEntry,
 } from "@folio/db";
 import { type AccountSyncResult, SYNC_CONCURRENCY } from "@folio/sync";
 import { Clock, Effect } from "effect";
 import { dataFreshness } from "@/lib/core/sync-status";
+import { namedFailure } from "@/lib/server/errors";
 import { SYNC_ACCOUNT_BUDGET_MS, SYNC_ROUND_TIMEOUT_MS } from "@/lib/server/jobs/constants";
 import { scopedMembership } from "@/lib/server/portfolio/scope";
-import { isSyncableAccount } from "./status";
+import { GENERIC_FAILURE, isSyncableAccount } from "./status";
 
 // What a round holds and how its outcomes read: the roster, which accounts an auto round skips,
 // and how far one run of the round's job gets.
@@ -97,9 +99,8 @@ export const isPending = (entry: SyncRoundEntry): boolean => entry.status === un
  */
 export const outcomeOf = (
   r: AccountSyncResult,
-): { status: Exclude<SyncRoundAccountStatus, "pending">; error?: string } => {
+): { status: Exclude<SyncRoundAccountStatus, "pending">; failure?: SyncFailure } => {
   if (r.ok) return { status: "synced" };
   if (r.skipped) return { status: "needs-keys" };
-  // Keep the upstream message only for real failures.
-  return { status: "failed", error: r.error };
+  return { status: "failed", failure: namedFailure(r.failure ?? GENERIC_FAILURE) };
 };

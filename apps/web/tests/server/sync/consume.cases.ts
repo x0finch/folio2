@@ -97,7 +97,7 @@ describe("jobs/sync-round", () => {
     expect(await tableKinds()).toEqual(FOLLOW_UPS);
   });
 
-  it("one account failing upstream: the other still syncs, the failed one keeps the upstream's message and no snapshot", async () => {
+  it("one account failing upstream: the other still syncs, the failed one keeps the upstream's name, tier and status, and no snapshot", async () => {
     const good = await bitcoin("good", BTC_ADDRESS);
     const bad = await bitcoin("bad", OTHER_BTC_ADDRESS);
     const job = await oneJob();
@@ -114,11 +114,30 @@ describe("jobs/sync-round", () => {
       {
         accountId: bad.id,
         label: "bad",
-        error: `blockbook refused at /api/v2/address/${OTHER_BTC_ADDRESS} (400)`,
+        failure: { tier: "refused", upstream: "Blockbook", status: 400 },
       },
     ]);
     const latest = await db(USER).snapshots.latest();
     expect(latest.map((s) => s.snapshot.accountId)).toEqual([good.id]);
+  });
+
+  it("a failed BTC sync stores neither the address nor the upstream's path in the round the panel reads", async () => {
+    const bad = await bitcoin("bad", OTHER_BTC_ADDRESS);
+    const job = await oneJob();
+    stubOutbound([
+      [`/api/v2/address/${OTHER_BTC_ADDRESS}`, () => json({ error: "address not found" }, 400)],
+    ]);
+
+    expect(await consume(job)).toEqual("done");
+
+    const [stored] = await sql<{ v: string }>(
+      "SELECT v FROM user_cache WHERE user_id = ? AND k = ?",
+      USER,
+      `sync-round:${job.portfolioId}`,
+    );
+    expect(JSON.parse(stored?.v ?? "{}").accounts[bad.id].status).toBe("failed");
+    expect(stored?.v).not.toContain(OTHER_BTC_ADDRESS);
+    expect(stored?.v).not.toContain("/api/v2/address");
   });
 
   it("the source's account note is stored with the snapshot, for the account to show", async () => {
@@ -353,7 +372,7 @@ describe("jobs/sync-round", () => {
       const round = await roundOf(job.portfolioId);
       expect(round?.accounts[done.id]?.status).toBe("synced");
       expect(round?.accounts[left.id]?.status).toBe("failed");
-      expect(round?.accounts[left.id]?.error).toContain("database hiccup");
+      expect(round?.accounts[left.id]?.failure).toEqual({ tier: "internal" });
       expect(round?.finishedAt).not.toBeNull();
       expect(await tableKinds()).toEqual(FOLLOW_UPS);
     });
@@ -368,7 +387,7 @@ describe("jobs/sync-round", () => {
       );
       expect(outbound.calls).toEqual([]);
       const round = await roundOf(job.portfolioId);
-      expect(round?.accounts[acc.id]?.error).toContain("never finished");
+      expect(round?.accounts[acc.id]?.failure).toEqual({ tier: "internal" });
       expect(round?.finishedAt).not.toBeNull();
     });
 
@@ -379,9 +398,9 @@ describe("jobs/sync-round", () => {
       const outbound = blockOutbound();
       expect(await consume(job)).toEqual("done");
       expect(outbound.calls).toEqual([]);
-      expect((await roundOf(job.portfolioId))?.accounts[acc.id]?.error).toContain(
-        "database hiccup",
-      );
+      expect((await roundOf(job.portfolioId))?.accounts[acc.id]?.failure).toEqual({
+        tier: "internal",
+      });
     });
   });
 

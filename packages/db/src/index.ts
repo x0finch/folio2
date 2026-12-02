@@ -64,6 +64,7 @@ export type {
 } from "./domains/snapshots";
 export type {
   OpenSyncRoundResult,
+  SyncFailure,
   SyncRoundAccount,
   SyncRoundAccountStatus,
   SyncRoundEntry,

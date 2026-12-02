@@ -9,6 +9,7 @@ import { ConnectorGrid } from "@/components/connector-grid";
 import { CredentialForm } from "@/components/credential-form";
 import { IconButton } from "@/components/icon-button";
 import { connectorLabelFallback } from "@/lib/core/logo";
+import { useSyncFailureText } from "@/lib/hooks/use-sync-failure-text";
 import { syncAccountAndWait } from "@/lib/queries/account-sync";
 import { connectorCatalogQuery, connectorCredentialSpecsQuery } from "@/lib/queries/connectors";
 import { invalidateFor } from "@/lib/queries/refresh";
@@ -72,6 +73,7 @@ export function AddAccountModal({
   onCompleteClose?: () => void;
 } = {}) {
   const t = useTranslations("Accounts");
+  const failureText = useSyncFailureText();
   const queryClient = useQueryClient();
   const refresh = () => invalidateFor(queryClient, "account.write");
   const refreshAfterSync = () => invalidateFor(queryClient, "account.sync");
@@ -81,7 +83,9 @@ export function AddAccountModal({
   const syncInBackground = (accountId: string) =>
     void syncAccountAndWait(queryClient, accountId)
       .then((outcome) => {
-        if (!outcome.ok && !outcome.skipped) toast.error(outcome.error ?? t("syncGenericError"));
+        if (!outcome.ok && !outcome.skipped) {
+          toast.error(outcome.failure ? failureText(outcome.failure) : t("syncGenericError"));
+        }
         return refreshAfterSync();
       })
       .catch(() => {});
