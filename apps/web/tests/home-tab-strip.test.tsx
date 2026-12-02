@@ -220,13 +220,17 @@ describe("right-hand total", () => {
 });
 
 describe("+ pin a view", () => {
-  it("3 pins already: + is hidden", () => {
+  it("3 pins already: no working +, and the disabled one says the limit", () => {
     h.strip.current = {
       ...h.strip.current,
       pins: [tagPin, acctPin, { id: "pin3", kind: "connector", connectorId: "okx", name: "OKX" }],
     };
     mount();
     expect(addButton()).toBeNull();
+    const atCap = screen.getByRole("button", {
+      name: "Up to 3 pinned views per portfolio. Unpin one to add another.",
+    }) as HTMLButtonElement;
+    expect(atCap.disabled).toBe(true);
   });
 
   it("click +: picker lists only active accounts of the current portfolio, connectors deduped, archived hidden", async () => {

@@ -10,5 +10,7 @@ export const evmAccountCreds = [
     validator: z.string().regex(EVM_ADDRESS_RE, "expected 0x + 40 hex"),
     label: "EVM Address",
     desc: "0x + 40 hex",
+    // Letter case is only the EIP-55 checksum: any case names the same address.
+    canonical: (v: string) => v.toLowerCase(),
   },
 ] as const satisfies readonly CredField[];

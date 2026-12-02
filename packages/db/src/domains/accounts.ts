@@ -3,7 +3,7 @@ import { and, eq, isNotNull } from "drizzle-orm";
 import { Effect } from "effect";
 import type { DbClient } from "../client";
 import type { Drizzle } from "../connect";
-import type { NotFound } from "../errors";
+import { NotFound } from "../errors";
 import { accounts, portfolioAccounts } from "../schema";
 import type { AccountSafe } from "../schema/types";
 import { assertPortfolioOwned } from "./ownership";
@@ -119,6 +119,15 @@ export const insertAccount = async (
   return { ...row, archivedAt: null };
 };
 
+// A write that matched no row of this user's: the id is missing or someone else's.
+const touchedOne = (
+  id: string,
+  write: Effect.Effect<readonly unknown[]>,
+): Effect.Effect<void, NotFound> =>
+  Effect.flatMap(write, (rows) =>
+    rows.length === 0 ? Effect.fail(new NotFound({ entity: "account", id })) : Effect.void,
+  );
+
 export const makeAccountStore = (client: DbClient["Service"], userId: string) => {
   return {
     create: (input: CreateAccountInput): Effect.Effect<AccountSafe, NotFound> =>
@@ -224,31 +233,39 @@ export const makeAccountStore = (client: DbClient["Service"], userId: string) =>
           .where(eq(accounts.userId, userId)),
       ),
 
-    rename: (id: string, label: string): Effect.Effect<void> =>
-      Effect.asVoid(
+    rename: (id: string, label: string): Effect.Effect<void, NotFound> =>
+      touchedOne(
+        id,
         client.query((db) =>
           db
             .update(accounts)
             .set({ label })
-            .where(and(eq(accounts.id, id), eq(accounts.userId, userId))),
+            .where(and(eq(accounts.id, id), eq(accounts.userId, userId)))
+            .returning({ id: accounts.id }),
         ),
       ),
 
-    setArchived: (id: string, archived: boolean): Effect.Effect<void> =>
-      Effect.asVoid(
+    setArchived: (id: string, archived: boolean): Effect.Effect<void, NotFound> =>
+      touchedOne(
+        id,
         client.query((db) =>
           db
             .update(accounts)
             .set({ archivedAt: archived ? Date.now() : null })
-            .where(and(eq(accounts.id, id), eq(accounts.userId, userId))),
+            .where(and(eq(accounts.id, id), eq(accounts.userId, userId)))
+            .returning({ id: accounts.id }),
         ),
       ),
 
     /** Snapshots, memberships and manual activity go with it via ON DELETE CASCADE. */
-    remove: (id: string): Effect.Effect<void> =>
-      Effect.asVoid(
+    remove: (id: string): Effect.Effect<void, NotFound> =>
+      touchedOne(
+        id,
         client.query((db) =>
-          db.delete(accounts).where(and(eq(accounts.id, id), eq(accounts.userId, userId))),
+          db
+            .delete(accounts)
+            .where(and(eq(accounts.id, id), eq(accounts.userId, userId)))
+            .returning({ id: accounts.id }),
         ),
       ),
   };

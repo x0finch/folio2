@@ -148,7 +148,7 @@ export function PortfolioHero({
           <button
             type="button"
             onClick={() => setCompactOverride((v) => !(v ?? isNarrow))}
-            aria-label={showCompact ? "显示完整金额" : "显示缩写金额"}
+            aria-label={showCompact ? t("showFullAmount") : t("showCompactAmount")}
             className="pointer-events-auto flex w-fit cursor-pointer select-text items-baseline text-left"
           >
             {syncing ? (

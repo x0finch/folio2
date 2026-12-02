@@ -203,6 +203,25 @@ export function isReduceOversold(
   return foldStep(deriveAmount(before), activity).oversold;
 }
 
+/**
+ * Whether a later Adjust of the same token resets the quantity this entry left behind, so the entry
+ * no longer shows in the current holding. `createdAt` breaks a same-moment tie like the fold does;
+ * a draft without one sorts last among equals (the server stores it last).
+ */
+export function isOverriddenByLaterSet(
+  activities: readonly Pick<HistoryActivity, "kind" | "occurredAt" | "createdAt">[],
+  activity: { occurredAt: number; createdAt?: number },
+): boolean {
+  return activities.some(
+    (a) =>
+      a.kind === "set" &&
+      (a.occurredAt > activity.occurredAt ||
+        (activity.createdAt !== undefined &&
+          a.occurredAt === activity.occurredAt &&
+          a.createdAt > activity.createdAt)),
+  );
+}
+
 // Sample times: first activity (so a same-day account has a start point), every UTC day end after
 // it, and now. Any account with activity gets ≥ 2 points, which the drawer chart needs. The grid
 // covers all history; callers trim to their window.

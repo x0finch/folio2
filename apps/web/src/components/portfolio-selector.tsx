@@ -47,7 +47,10 @@ export function PortfolioSelector() {
             className="rounded-full outline-none focus-visible:ring-1 focus-visible:ring-ring"
           >
             <AnimatedBadge size="sm" showIcon={false} className="border-transparent">
-              {selected?.name ?? t("selectorLabel")}
+              {/* The badge clips but cannot ellipsize, so the name truncates inside its own box. */}
+              <span className="block max-w-48 truncate sm:max-w-80">
+                {selected?.name ?? t("selectorLabel")}
+              </span>
             </AnimatedBadge>
           </button>
         </PopoverTrigger>

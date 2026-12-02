@@ -3,6 +3,7 @@ import { MorphingModal, toast, useMediaQuery } from "@folio/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { useTranslations } from "use-intl";
+import { useErrorText } from "@/lib/hooks/use-error-text";
 import { invalidateFor } from "@/lib/queries/refresh";
 import { attachTag, createTag, deleteTag, detachTag, renameTag } from "@/lib/server/tags";
 import { Portal } from "./portal";
@@ -121,7 +122,8 @@ export function AccountTagsModal({
     );
   }, [portfolioTags, attachedTagIds, tagAccountCounts, optim, placeholders, removing]);
 
-  const fail = () => toast.error(t("actionFailed"));
+  const errorText = useErrorText();
+  const fail = (error?: unknown) => toast.error(errorText(error, t("actionFailed")));
 
   // The overlay stays local (not `setQueryData`); mutations only give onMutate / onError / onSuccess
   // each a place. None of them disable any slot while pending: click-to-apply must not wait.
@@ -180,7 +182,7 @@ export function AccountTagsModal({
         });
       }
       await refresh();
-      fail();
+      fail(error instanceof AttachAfterCreateError ? undefined : error);
     },
   });
 
@@ -188,7 +190,7 @@ export function AccountTagsModal({
     mutationFn: ({ tagId, name }: { tagId: string; name: string }) =>
       renameTag({ data: { tagId, name } }),
     onSuccess: refresh,
-    onError: fail,
+    onError: (error) => fail(error),
   });
 
   const deleteMut = useMutation({

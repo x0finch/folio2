@@ -210,8 +210,10 @@ describe("manual-activities/update", () => {
         UpdateActivityInput.safeParse({ activityId: "a", patch: { occurredAt: tomorrow } }).success,
       ).toBe(false);
       expect(
-        UpdateActivityInput.safeParse({ activityId: "a", patch: { occurredAt: 0, price: 2 } })
-          .success,
+        UpdateActivityInput.safeParse({
+          activityId: "a",
+          patch: { occurredAt: Date.UTC(2024, 0, 1), price: 2 },
+        }).success,
       ).toBe(true);
       expect(
         UpdateActivityInput.safeParse({ activityId: "a", patch: { kind: "swap" } }).success,

@@ -146,11 +146,15 @@ export const makeTabPinStore = (client: DbClient["Service"], userId: string) => 
       ),
 
     /** Only deletes the pointer, no data, so callers need no confirmation. */
-    remove: (pinId: string): Effect.Effect<void> =>
-      Effect.asVoid(
-        client.query((db) =>
-          db.delete(tabPins).where(and(eq(tabPins.id, pinId), eq(tabPins.userId, userId))),
-        ),
-      ),
+    remove: (pinId: string): Effect.Effect<void, NotFound> =>
+      Effect.gen(function* () {
+        const removed = yield* client.query((db) =>
+          db
+            .delete(tabPins)
+            .where(and(eq(tabPins.id, pinId), eq(tabPins.userId, userId)))
+            .returning({ id: tabPins.id }),
+        );
+        if (removed.length === 0) return yield* new NotFound({ entity: "tab pin", id: pinId });
+      }),
   };
 };

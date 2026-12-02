@@ -3,7 +3,7 @@ import { handleListPortfolios } from "@/lib/server/portfolios/list";
 import { handleRenamePortfolio, RenamePortfolioInput } from "@/lib/server/portfolios/rename";
 import { db } from "../_kit/db";
 import { blockOutbound } from "../_kit/outbound";
-import { call } from "../_kit/run";
+import { call, callExit, failureOf } from "../_kit/run";
 import { freshUser, otherUser } from "../_kit/user";
 
 describe("portfolios/rename", () => {
@@ -33,11 +33,15 @@ describe("portfolios/rename", () => {
       expect(RenamePortfolioInput.safeParse({ portfolioId: "p", name: "  " }).success).toBe(false);
     });
 
-    it("renaming someone else's portfolio → their name unchanged", async () => {
+    it("renaming someone else's portfolio → NotFound, their name unchanged", async () => {
       const theirs = await db(otherUser(USER)).portfolios.create({ name: "他们的" });
 
-      await call(USER, handleRenamePortfolio({ portfolioId: theirs.id, name: "被我改了" }));
+      const exit = await callExit(
+        USER,
+        handleRenamePortfolio({ portfolioId: theirs.id, name: "被我改了" }),
+      );
 
+      expect(failureOf(exit)?._tag).toBe("db/NotFound");
       expect(await nameOf(otherUser(USER), theirs.id)).toBe("他们的");
     });
   });

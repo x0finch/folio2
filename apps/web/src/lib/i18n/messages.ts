@@ -98,6 +98,10 @@ const en = {
     passkeyPromptBody: "Add a passkey to sign in with Face ID or Touch ID — no password needed.",
     passkeyPromptAdd: "Add passkey",
     passkeyPromptDismiss: "Don't ask again",
+    passkeyPromptWaiting: "Waiting for your device…",
+    passkeyPromptSkip: "Continue without a passkey",
+    passkeyRefused:
+      "Passkey sign-in was cancelled or timed out, or the key has no PIN or fingerprint set. Folio needs one.",
     authFailed: "Authentication failed",
   },
   Lock: {
@@ -109,6 +113,8 @@ const en = {
   },
   Overview: {
     totalValue: "Total value",
+    showFullAmount: "Show the full amount",
+    showCompactAmount: "Show the amount abbreviated",
     firstSyncing: "Syncing…",
     trendNeedsSecondSync: "The trend will appear once it's ready",
     bestToday: "Top today",
@@ -275,6 +281,15 @@ const en = {
     confirmDeleteBody: "This can't be undone.",
     empty: "No activity yet",
     tokensEmpty: "No tokens yet",
+    issue: {
+      comma: "Use a dot for decimals, e.g. 0.5.",
+      notNumber: "Enter a number, e.g. 0.5.",
+      negative: "Enter a positive number.",
+      notPositive: "Enter more than 0.",
+    },
+    overriddenNotice:
+      "A later Adjust sets this token's quantity, so this entry won't change the current holding.",
+    overriddenBadge: "Before a later Adjust",
   },
   Settings: {
     title: "Settings",
@@ -332,6 +347,11 @@ const en = {
     addPasskey: "Add passkey",
     passkeyAdded: "Passkey added",
     passkeyAddFailed: "Couldn't add passkey",
+    passkeyAddRefused:
+      "The passkey wasn't added: the prompt was cancelled or timed out, or the key has no PIN or fingerprint set. Folio needs one.",
+    passkeyAddWaiting: "Waiting for your passkey…",
+    passkeyNoPlatform:
+      "This device has no built-in passkey (Touch ID, Face ID, Windows Hello). You can still use a security key or your phone.",
     passkeyAddNeedsSignIn: "Sign in again, then add a passkey.",
     passkeyUnnamed: "Passkey",
     passkeyThisDevice: "This device",
@@ -461,12 +481,15 @@ const en = {
     addPlaceholder: "new tag",
     addFirstPlaceholder: "Add your first tag…",
     removeTitle: 'Delete "{name}"?',
-    removeSubtitle: "Removed from {count, plural, one {# account} other {# accounts}}",
+    removeSubtitle: "Will be removed from {count, plural, one {# account} other {# accounts}}",
     actionFailed: "Something went wrong.",
+    emptyName: "Type a name for the tag.",
+    nameTaken: '"{name}" is already a tag here.',
   },
   CustomTabs: {
     overview: "Overview",
     add: "Pin a view",
+    limitReached: "Up to {max} pinned views per portfolio. Unpin one to add another.",
     byConnector: "Types", // the section names account types, not the internal word "connector"
     byTag: "Tags",
     byAccount: "Accounts",
@@ -499,6 +522,7 @@ const en = {
       "Pick the type matching your wallet — addresses start with 1… (Legacy), 3… (Nested), bc1q… (Native), bc1p… (Taproot).",
   },
   Currency: {
+    label: "Display currency",
     USD: "Dollar",
     EUR: "Euro",
     GBP: "Pound",
@@ -512,6 +536,43 @@ const en = {
     BTC: "Bitcoin",
     ETH: "Ethereum",
     noRateYet: "No {code} exchange rate yet — showing USD. It'll switch over within the hour.",
+  },
+  // Generic connector words; brands and chains keep their own names and have no entry.
+  Connectors: {
+    name: { manual: "Manual", custom: "Custom source" },
+    group: {
+      manual: "Manual",
+      "on-chain": "On-chain",
+      exchange: "Exchange",
+      "perp-dex": "Perp DEX",
+    },
+  },
+  // What a server fn rejected about the input, by `InputFailure.code`; `{field}` is a `fields` entry
+  // or the credential's `Inputs` label.
+  Errors: {
+    required: "{field} can't be empty.",
+    tooLong: "{field} is too long: at most {max} characters.",
+    invalid: "That {field} isn't valid.",
+    credentialsRejected: "These credentials couldn't be verified. Check them and try again.",
+    duplicateName: '"{name}" is already used here. Pick another name.',
+    duplicateAccount: 'This is already in this portfolio as "{name}".',
+    futureDate: "The date can't be in the future.",
+    tooEarly: "The date can't be before {date}.",
+    neededByConfig: "{field} is needed for this setup.",
+    generic: "Something went wrong. Try again.",
+    fields: {
+      label: "Name",
+      name: "Name",
+      amount: "Quantity",
+      occurredAt: "Date",
+      price: "Price",
+      fee: "Fee",
+      memo: "Notes",
+      symbol: "Symbol",
+      unitPrice: "Unit price",
+      tokens: "Token",
+      other: "This value",
+    },
   },
 };
 
@@ -614,6 +675,10 @@ const zh: Messages = {
     passkeyPromptBody: "添加 passkey,用 Face ID 或 Touch ID 登录,免密码。",
     passkeyPromptAdd: "添加 passkey",
     passkeyPromptDismiss: "不再提示",
+    passkeyPromptWaiting: "正在等待你的设备…",
+    passkeyPromptSkip: "先不加 passkey,继续",
+    passkeyRefused:
+      "passkey 登录已取消或超时,或者这把密钥没有设置 PIN 或指纹。Folio 需要其中之一。",
     authFailed: "认证失败",
   },
   Lock: {
@@ -624,6 +689,8 @@ const zh: Messages = {
   },
   Overview: {
     totalValue: "总价值",
+    showFullAmount: "显示完整金额",
+    showCompactAmount: "显示缩写金额",
     firstSyncing: "同步中…",
     trendNeedsSecondSync: "还需要更多数据才能画出趋势图",
     bestToday: "今日最佳",
@@ -785,7 +852,16 @@ const zh: Messages = {
     confirmDeleteBody: "此操作不可撤销。",
     empty: "还没有活动",
     tokensEmpty: "还没有代币",
+    issue: {
+      comma: "小数请用点号,例如 0.5。",
+      notNumber: "请输入数字,例如 0.5。",
+      negative: "请输入正数。",
+      notPositive: "请输入大于 0 的数。",
+    },
+    overriddenNotice: "之后有一笔「校准」会重设这个代币的数量,所以这一笔不会改变当前持有量。",
+    overriddenBadge: "在之后的校准之前",
   },
+
   Settings: {
     title: "设置",
     user: "用户",
@@ -840,6 +916,12 @@ const zh: Messages = {
     addPasskey: "添加 passkey",
     passkeyAdded: "已添加 passkey",
     passkeyAddFailed: "添加 passkey 失败",
+    passkeyAddRefused:
+      "passkey 没有添加:提示被取消或超时,或者这把密钥没有设置 PIN 或指纹。Folio 需要其中之一。",
+    passkeyAddWaiting: "正在等待你的 passkey…",
+    passkeyNoPlatform:
+      "这台设备没有内置 passkey(Touch ID、Face ID、Windows Hello)。仍可以用安全密钥或手机。",
+
     passkeyAddNeedsSignIn: "请重新登录后再添加 passkey。",
     passkeyUnnamed: "Passkey",
     passkeyThisDevice: "这台设备",
@@ -971,10 +1053,13 @@ const zh: Messages = {
     removeTitle: "删除「{name}」?",
     removeSubtitle: "将从 {count} 个账户移除",
     actionFailed: "操作失败。",
+    emptyName: "请输入标签名称。",
+    nameTaken: "「{name}」已经是这里的标签了。",
   },
   CustomTabs: {
     overview: "总览",
     add: "固定视图",
+    limitReached: "每个投资组合最多固定 {max} 个视图,先取消一个再添加。",
     byConnector: "类型",
     byTag: "标签",
     byAccount: "账户",
@@ -1005,6 +1090,7 @@ const zh: Messages = {
       "按你钱包的地址开头选:1… 是 Legacy、3… 是 Nested、bc1q… 是 Native、bc1p… 是 Taproot。",
   },
   Currency: {
+    label: "显示货币",
     USD: "美元",
     EUR: "欧元",
     GBP: "英镑",
@@ -1018,6 +1104,36 @@ const zh: Messages = {
     BTC: "比特币",
     ETH: "以太坊",
     noRateYet: "{code} 的汇率还没取到,先按美元显示,一小时内会自动切过去。",
+  },
+  Connectors: {
+    name: { manual: "手动", custom: "自定义数据源" },
+    group: { manual: "手动", "on-chain": "链上", exchange: "交易所", "perp-dex": "永续 DEX" },
+  },
+
+  Errors: {
+    required: "{field}不能为空。",
+    tooLong: "{field}太长了,最多 {max} 个字符。",
+    invalid: "{field}无效。",
+    credentialsRejected: "无法验证这组凭证,请检查后重试。",
+    duplicateName: "「{name}」已经用过了,换个名字吧。",
+    duplicateAccount: "这个已经以「{name}」添加在当前投资组合里了。",
+    futureDate: "日期不能晚于现在。",
+    tooEarly: "日期不能早于 {date}。",
+    neededByConfig: "这个配置需要填写{field}。",
+    generic: "出错了,请重试。",
+    fields: {
+      label: "名称",
+      name: "名称",
+      amount: "数量",
+      occurredAt: "日期",
+      price: "单价",
+      fee: "手续费",
+      memo: "备注",
+      symbol: "代号",
+      unitPrice: "单价",
+      tokens: "代币",
+      other: "这个值",
+    },
   },
 };
 

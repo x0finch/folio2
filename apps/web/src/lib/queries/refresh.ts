@@ -142,7 +142,16 @@ export type RefreshEvent = keyof typeof REFRESH_MAP;
 
 // Returns a Promise so callers can await the refresh (e.g. before removing an optimistic overlay).
 // `invalidateQueries` only refetches mounted queries and marks the rest stale, so no per-page narrowing is needed.
-export const invalidateFor = (queryClient: QueryClient, event: RefreshEvent): Promise<void> =>
+// `skip` leaves out queries that must not run again (a deleted account's own).
+export const invalidateFor = (
+  queryClient: QueryClient,
+  event: RefreshEvent,
+  skip?: (queryKey: QueryKey) => boolean,
+): Promise<void> =>
   Promise.all(
-    REFRESH_MAP[event].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+    REFRESH_MAP[event].map((queryKey) =>
+      queryClient.invalidateQueries(
+        skip ? { queryKey, predicate: (q) => !skip(q.queryKey) } : { queryKey },
+      ),
+    ),
   ).then(() => undefined);

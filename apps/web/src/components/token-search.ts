@@ -7,12 +7,12 @@ import type { TokenOption } from "@/lib/core/token-model";
 export const LOCAL_SEARCH_ENOUGH = 8;
 const SEARCH_RESULT_LIMIT = 20;
 
-// Symbol and name prefixes share a tier on purpose: otherwise `bitc` ranks BITCI above Bitcoin.
-// Within a tier, market cap decides.
+// Symbol and name share each tier on purpose: otherwise `bitc` ranks BITCI above Bitcoin, and
+// `bitcoin` ranks a token whose symbol is BITCOIN above Bitcoin itself. Within a tier, market cap decides.
 function tierOf(token: TokenOption, q: string): number {
   const symbol = token.symbol.toLowerCase();
   const name = token.name.toLowerCase();
-  if (symbol === q) return 0;
+  if (symbol === q || name === q) return 0;
   if (symbol.startsWith(q) || name.startsWith(q)) return 1;
   if (symbol.includes(q) || name.includes(q)) return 2;
   return -1;
@@ -62,12 +62,13 @@ export function buildOwnedOptions(
 }
 
 // Kind-agnostic text-match tier (lower = better; `q` must be trimmed and lowercased). Exact
-// matches beat prefixes naturally, so fiat `USD` ranks above `USDC` without a kind bonus.
+// matches beat prefixes naturally, so fiat `USD` ranks above `USDC` without a kind bonus. An exact
+// symbol and an exact name share a tier, so market cap puts Bitcoin above a look-alike whose
+// symbol is BITCOIN.
 function matchTier(token: TokenOption, q: string): number | null {
   const sym = token.symbol.toLowerCase();
   const name = token.name.toLowerCase();
-  if (sym === q) return 0;
-  if (name === q) return 1;
+  if (sym === q || name === q) return 0;
   if (sym.startsWith(q)) return 2;
   if (name.startsWith(q)) return 3;
   if (sym.includes(q)) return 4;

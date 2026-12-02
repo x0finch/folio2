@@ -9,12 +9,14 @@ import {
   SelectValue,
   StatefulButton,
 } from "@folio/ui";
-import { useMutation } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useTranslations } from "use-intl";
 import { isManual } from "@/lib/core/manual";
+import { NAME_MAX_LENGTH } from "@/lib/core/names";
 import type { TokenOption } from "@/lib/core/token-model";
+import { useErrorText } from "@/lib/hooks/use-error-text";
 import { usePortfolio } from "@/lib/hooks/use-portfolio";
+import { useSubmitMutation } from "@/lib/hooks/use-submit-mutation";
 import { useTokenPrice } from "@/lib/hooks/use-token-price";
 import { createAccount } from "@/lib/server/accounts";
 import type { InputSpec } from "@/lib/server/creds";
@@ -303,7 +305,8 @@ export function AccountForm({
   const { selectedId, defaultId } = usePortfolio();
   const [label, setLabel] = useState("");
   const [values, setValues] = useState<Record<string, string>>({});
-  const mutation = useMutation({
+  const errorText = useErrorText();
+  const mutation = useSubmitMutation({
     // Omit for the default portfolio (the server defaults to it), saving a redundant reassignment.
     mutationFn: () =>
       submitAccount(connectorId, label, values, selectedId === defaultId ? undefined : selectedId),
@@ -323,6 +326,7 @@ export function AccountForm({
         <Input
           id="add-label"
           required
+          maxLength={NAME_MAX_LENGTH}
           value={label}
           onChange={(v) => setLabel(v)}
           placeholder={
@@ -338,8 +342,8 @@ export function AccountForm({
         <GenericFields specs={specs} values={values} setValues={setValues} />
       )}
       {mutation.isError && (
-        <p className="text-destructive text-sm">
-          {mutation.error instanceof Error ? mutation.error.message : String(mutation.error)}
+        <p role="alert" className="text-destructive text-sm">
+          {errorText(mutation.error)}
         </p>
       )}
       <StatefulButton

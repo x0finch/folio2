@@ -35,6 +35,7 @@ export const fakeRegistry = async (
     specs: options.specs ?? real.specs,
     keepsSecrets: real.keepsSecrets,
     neededCreds: real.neededCreds,
+    identity: real.identity,
     validate: (
       connectorId: string,
       values: Record<string, string>,

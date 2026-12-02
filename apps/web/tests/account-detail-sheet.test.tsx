@@ -424,6 +424,18 @@ describe("overflow menu: archive / tags / move", () => {
 });
 
 describe("delete", () => {
+  it("Escape with the menu open → closes only the menu; a second Escape closes the sheet", async () => {
+    const { onOpenChange } = mount(row());
+    const trigger = screen.getByRole("button", { name: "More actions" });
+    fireEvent.focus(trigger); // the keyboard path opens the hover menu
+
+    fireEvent.keyDown(trigger, { key: "Escape" });
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(trigger, { key: "Escape" });
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
   async function confirmDelete() {
     fireEvent.click(await menuItem("Delete"));
     await screen.findByText(/Delete this account\?/);
@@ -449,12 +461,16 @@ describe("delete", () => {
     const totals = portfolioKeys.snapshots("p1", NOW);
     client.setQueryData(list, []);
     client.setQueryData(totals, []);
+    await waitFor(() => expect(getAccountHistory).toHaveBeenCalled());
+    const historyCalls = getAccountHistory.mock.calls.length;
     await confirmDelete();
 
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
     expect(removeAccount).toHaveBeenCalledWith({ data: { accountId: "acc_1" } });
     await waitFor(() => expect(client.getQueryState(list)?.isInvalidated).toBe(true));
     expect(client.getQueryState(totals)?.isInvalidated).toBe(true);
+    // Its own history is not asked for again: the id is gone ("account not found" in the console).
+    expect(getAccountHistory.mock.calls.length).toBe(historyCalls);
   });
 
   it("delete failure → error toast, sheet stays open", async () => {

@@ -2,6 +2,7 @@ import { Button, cn, Input, Tooltip } from "@folio/ui";
 import { Pencil } from "@folio/ui/icons";
 import { type ReactNode, useEffect, useState } from "react";
 import { useTranslations } from "use-intl";
+import { NAME_MAX_LENGTH } from "@/lib/core/names";
 
 // Inline name editing: click to edit, Enter submits, cancel restores. `editing` is controlled so
 // the parent can adjust surrounding UI. The parent's onSave does the write and failure toast; a
@@ -71,6 +72,7 @@ export function EditableName({
           placeholder={placeholder}
           onChange={setDraft}
           classNames={{ field: "h-8" }}
+          maxLength={NAME_MAX_LENGTH}
         />
         <Button type="submit" size="sm" disabled={pending || !draft.trim()}>
           {pending ? tc("verifying") : tc("save")}

@@ -1,10 +1,11 @@
 import { Database } from "@folio/db";
 import { z } from "zod";
+import { NameInput } from "@/lib/server/name-input";
 import { serverFn } from "@/lib/server/server-fn";
 
 export const RenameTagInput = z.object({
   tagId: z.string().min(1),
-  name: z.string().trim().min(1, "tag name is required"),
+  name: NameInput,
 });
 
 export const handleRenameTag = serverFn("renameTag")(function* (

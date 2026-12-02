@@ -15,8 +15,11 @@ import {
 import { Receipt, StickyNote, X } from "@folio/ui/icons";
 import { AnimatePresence, motion } from "motion/react";
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { useFormatter, useTranslations } from "use-intl";
+import { useFormatter, useLocale, useTranslations } from "use-intl";
+import { EARLIEST_ACTIVITY_AT } from "@/lib/core/activity-dates";
+import { type DecimalReading, decimalMarkOf, readDecimal } from "@/lib/core/decimal-input";
 import type { TokenOption } from "@/lib/core/token-model";
+import { useErrorText } from "@/lib/hooks/use-error-text";
 import { useLocalDateFormat } from "@/lib/hooks/use-local-date-format";
 import { useTokenPrice } from "@/lib/hooks/use-token-price";
 import { DateTimeWheel } from "./date-time-wheel";
@@ -69,6 +72,13 @@ export interface EditActivityInput {
 // `over` is a normal business rejection (oversell; fix the number), `failed` means the write
 // didn't happen. Keep them apart so the first stays actionable.
 export type SubmitResult = "over" | "failed" | null;
+
+/** Whether an entry for `token` dated `occurredAt` sits before a later Adjust (editing: not counting itself). */
+export type OverriddenCheck = (
+  token: PickedToken,
+  occurredAt: number,
+  activityId?: string,
+) => boolean;
 
 export interface ActivityPatch {
   kind: Kind;
@@ -133,17 +143,22 @@ function toOption(token: PickedToken | null): TokenOption | null {
   };
 }
 
-function draftValid(d: DraftForm): boolean {
+// An Adjust may set a quantity to 0; Increase and Reduce must move it.
+const readAmount = (d: DraftForm, decimalMark: string): DecimalReading =>
+  readDecimal(d.amount, { decimalMark, allowZero: d.kind === "set" });
+
+const readMoney = (s: string, decimalMark: string): DecimalReading =>
+  readDecimal(s, { decimalMark, allowZero: true });
+
+function draftValid(d: DraftForm, decimalMark: string): boolean {
   if (!d.token?.symbol.trim()) return false;
-  const n = Number(d.amount);
-  if (d.amount.trim() === "" || !Number.isFinite(n)) return false;
-  return d.kind === "set" ? n >= 0 : n > 0;
+  if (readAmount(d, decimalMark).kind !== "ok") return false;
+  return [d.price, d.fee].every((s) => readMoney(s, decimalMark).kind !== "issue");
 }
 
-function numOrUndef(s: string): number | undefined {
-  if (s.trim() === "") return undefined;
-  const n = Number(s);
-  return Number.isFinite(n) && n >= 0 ? n : undefined;
+function numOrUndef(s: string, decimalMark: string): number | undefined {
+  const read = readMoney(s, decimalMark);
+  return read.kind === "ok" ? read.value : undefined;
 }
 
 function sameDraft(a: DraftForm, b: DraftForm): boolean {
@@ -170,6 +185,8 @@ function ActivityForm({
   onEdit,
   pending,
   submitResult,
+  submitError,
+  overridden,
 }: {
   defaultToken: PickedToken | null;
   lockToken?: boolean;
@@ -180,12 +197,18 @@ function ActivityForm({
   onEdit?: (tokenId: string, activityId: string, patch: ActivityPatch) => void;
   pending: boolean;
   submitResult: SubmitResult;
+  submitError?: unknown;
+  overridden?: OverriddenCheck;
 }) {
   const t = useTranslations("Activity");
   const tc = useTranslations("Common");
   const ta = useTranslations("Accounts");
   const format = useFormatter();
+  const errorText = useErrorText();
+  const decimalMark = decimalMarkOf(useLocale());
   const { fetchPrice } = useTokenPrice();
+  // Bounds of the date wheels; the server refuses anything outside them too.
+  const [latestAllowed] = useState(() => Date.now());
 
   const dateFmt = useLocalDateFormat(DATE_FMT);
   const timeFmt = useLocalDateFormat(TIME_FMT);
@@ -224,6 +247,8 @@ function ActivityForm({
   const [manualMode, setManualMode] = useState(Boolean(lockedToken && !lockedToken.ticket));
   const [openEditor, setOpenEditor] = useState<"date" | "time" | "fee" | "memo" | null>(null);
   const [closing, setClosing] = useState(false);
+  // A submit's outcome belongs to what was submitted: once the form changes, it no longer applies.
+  const [submitted, setSubmitted] = useState<DraftForm | null>(null);
   const previewRef = useRef<HTMLDivElement>(null);
   // Once the user edits the price, the async market price must not overwrite it.
   const priceTouched = useRef(Boolean(edit));
@@ -280,18 +305,22 @@ function ActivityForm({
 
   const dirty = !sameDraft(draft, initialDraft);
 
+  const amountRead = readAmount(draft, decimalMark);
+  const amount = amountRead.kind === "ok" ? amountRead.value : Number.NaN;
+  const valid = draftValid(draft, decimalMark);
+
   const toDrafts = (): ActivityDraft[] => {
-    if (!draftValid(draft) || !draft.token) return [];
+    if (!valid || !draft.token) return [];
     return [
       {
         token: draft.token,
         kind: draft.kind,
-        amount: Number(draft.amount),
+        amount,
         occurredAt: draft.occurredAt,
         createdAt: draft.occurredAt,
         memo: draft.memo.trim() || undefined,
-        price: numOrUndef(draft.price),
-        fee: draft.kind === "set" ? undefined : numOrUndef(draft.fee),
+        price: numOrUndef(draft.price, decimalMark),
+        fee: draft.kind === "set" ? undefined : numOrUndef(draft.fee, decimalMark),
       },
     ];
   };
@@ -301,27 +330,40 @@ function ActivityForm({
   const submit = () => {
     const drafts = toDrafts();
     if (drafts.length === 0 || pending) return;
+    setSubmitted(draft);
     onSubmit(drafts);
   };
 
   const saveEdit = () => {
-    if (!edit || !onEdit || !draftValid(draft) || pending) return;
+    if (!edit || !onEdit || !valid || pending) return;
+    setSubmitted(draft);
     onEdit(edit.tokenId, edit.activityId, {
       kind: draft.kind,
-      amount: Number(draft.amount),
+      amount,
       occurredAt: draft.occurredAt,
       memo: draft.memo.trim() || undefined,
-      price: numOrUndef(draft.price),
-      fee: draft.kind === "set" ? undefined : numOrUndef(draft.fee),
+      price: numOrUndef(draft.price, decimalMark),
+      fee: draft.kind === "set" ? undefined : numOrUndef(draft.fee, decimalMark),
     });
   };
 
-  const error =
-    submitResult === "over"
+  const outcomeApplies = submitted !== null && sameDraft(draft, submitted);
+  const error = !outcomeApplies
+    ? null
+    : submitResult === "over"
       ? t("reduceTooMuch")
       : submitResult === "failed"
-        ? ta("actionFailed")
+        ? errorText(submitError, ta("actionFailed"))
         : null;
+
+  const issueText = (read: DecimalReading): string | undefined =>
+    read.kind === "issue" ? t(`issue.${read.issue}`) : undefined;
+  const amountIssue = issueText(amountRead);
+  const priceIssue = issueText(readMoney(draft.price, decimalMark));
+  const feeIssue = issueText(readMoney(draft.fee, decimalMark));
+  // An entry dated before a later Adjust of the same token leaves the current holding unchanged.
+  const overriddenNow =
+    draft.token != null && overridden?.(draft.token, draft.occurredAt, edit?.activityId) === true;
 
   const requestClose = () => {
     if (dirty) setClosing(true);
@@ -329,12 +371,11 @@ function ActivityForm({
   };
 
   // No price shows "—", not $0, so "not entered" isn't read as "worth zero".
-  const qty = Number(draft.amount);
-  const priceNum = Number(draft.price);
-  const hasPrice = numOrUndef(draft.price) != null;
-  const value = Number.isFinite(qty * priceNum) ? qty * priceNum : 0;
+  const priceNum = numOrUndef(draft.price, decimalMark);
+  const hasPrice = priceNum != null;
+  const value = Number.isFinite(amount * (priceNum ?? 0)) ? amount * (priceNum ?? 0) : 0;
 
-  const feeSet = numOrUndef(draft.fee) != null;
+  const feeSet = numOrUndef(draft.fee, decimalMark) != null;
   const memoSet = draft.memo.trim() !== "";
   const toggleEditor = (k: "date" | "time" | "fee" | "memo") =>
     setOpenEditor((cur) => (cur === k ? null : k));
@@ -423,6 +464,7 @@ function ActivityForm({
             value={draft.amount}
             onChange={(v) => setD("amount", v)}
             placeholder={t("amountPlaceholder")}
+            error={amountIssue}
           />
         </div>
         <div className="flex flex-col gap-2">
@@ -439,6 +481,7 @@ function ActivityForm({
               setD("price", v);
             }}
             placeholder={t("pricePlaceholder")}
+            error={priceIssue}
           />
         </div>
       </div>
@@ -536,6 +579,8 @@ function ActivityForm({
                 part={openEditor}
                 value={draft.occurredAt}
                 onChange={(ms) => setD("occurredAt", ms)}
+                min={EARLIEST_ACTIVITY_AT}
+                max={latestAllowed}
               />
             )}
             {openEditor === "fee" && (
@@ -546,6 +591,7 @@ function ActivityForm({
                 value={draft.fee}
                 onChange={(v) => setD("fee", v)}
                 placeholder={t("feePlaceholder")}
+                error={feeIssue}
               />
             )}
             {openEditor === "memo" && (
@@ -562,7 +608,12 @@ function ActivityForm({
         </Expandable>
       </div>
 
-      {error && <p className="text-destructive text-sm">{error}</p>}
+      {overriddenNow && <p className="text-muted-foreground text-sm">{t("overriddenNotice")}</p>}
+      {error && (
+        <p role="alert" className="text-destructive text-sm">
+          {error}
+        </p>
+      )}
 
       <div className="mt-1 flex gap-2">
         {closing ? (
@@ -588,7 +639,7 @@ function ActivityForm({
               type="button"
               className="flex-1"
               onClick={saveEdit}
-              disabled={!draftValid(draft) || pending}
+              disabled={!valid || pending}
             >
               {tc("save")}
             </Button>
@@ -598,12 +649,7 @@ function ActivityForm({
             <Button type="button" variant="ghost" className="flex-1" onClick={requestClose}>
               {tc("cancel")}
             </Button>
-            <Button
-              type="button"
-              className="flex-1"
-              onClick={submit}
-              disabled={!draftValid(draft) || pending}
-            >
+            <Button type="button" className="flex-1" onClick={submit} disabled={!valid || pending}>
               {t("submit")}
             </Button>
           </>
@@ -624,6 +670,8 @@ export function ManualActivityModal({
   onEdit,
   pending,
   submitResult,
+  submitError,
+  overridden,
 }: {
   open: boolean;
   defaultToken: PickedToken | null;
@@ -635,6 +683,8 @@ export function ManualActivityModal({
   onEdit?: (tokenId: string, activityId: string, patch: ActivityPatch) => void;
   pending: boolean;
   submitResult: SubmitResult;
+  submitError?: unknown;
+  overridden?: OverriddenCheck;
 }) {
   const isDesktop = useMediaQuery("(min-width: 640px)");
   return (
@@ -663,6 +713,8 @@ export function ManualActivityModal({
             onEdit={onEdit}
             pending={pending}
             submitResult={submitResult}
+            submitError={submitError}
+            overridden={overridden}
           />
         )}
       </MorphingModal>

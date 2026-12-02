@@ -222,9 +222,13 @@ describe("list", () => {
     expect(within(archived).getByText("Sealed Jan 2, 25")).toBeTruthy();
   });
 
-  it("no accounts → empty state", async () => {
+  it("no accounts → empty state, whose 'Add one' opens the add-account modal", async () => {
     mount([]);
-    await screen.findByText("No accounts yet.");
+    await screen.findByText(/No accounts yet\./);
+
+    fireEvent.click(screen.getByRole("button", { name: "Add one" }));
+
+    expect(screen.getByTestId("add-modal").textContent).toBe("add-open");
   });
 
   it("values not loaded → list renders in original order, value slot not 0", async () => {

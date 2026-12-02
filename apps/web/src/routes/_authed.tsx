@@ -85,6 +85,14 @@ export const Route = createFileRoute("/_authed")({
       portfolios.portfolios,
       portfolios.defaultId,
     );
+    // A deleted or foreign portfolio in the URL shows the default; drop it from the URL too, or
+    // every link would keep carrying it.
+    if (typeof requested === "string" && requested !== selectedId) {
+      const kept = new URLSearchParams(location.searchStr);
+      kept.delete("portfolio");
+      const query = kept.toString();
+      throw redirect({ href: `${location.pathname}${query ? `?${query}` : ""}`, replace: true });
+    }
     const summaryAtoms = prefetchSyncStatusAtoms(context.queryClient, selectedId);
     // Await only on first entry: the header summary has no suspense boundary of its own. On "stay"
     // re-runs, suspending the shell would hide it and break the header pill animation; `{-$page}`'s

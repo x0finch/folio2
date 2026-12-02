@@ -1,5 +1,6 @@
 import { Database } from "@folio/db";
 import { z } from "zod";
+import { NameInput } from "@/lib/server/name-input";
 import { serverFn } from "@/lib/server/server-fn";
 
 // Exactly one of portfolioId / newName is required (enforced by the refine).
@@ -7,7 +8,7 @@ export const MoveAccountInput = z
   .object({
     accountId: z.string().min(1),
     portfolioId: z.string().min(1).optional(),
-    newName: z.string().trim().min(1).optional(),
+    newName: NameInput.optional(),
   })
   .refine((v) => v.portfolioId != null || v.newName != null, {
     message: "portfolioId or newName required",

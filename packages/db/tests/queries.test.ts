@@ -74,8 +74,8 @@ describe("accounts", () => {
     });
     await accounts(USER_A).rename(acc.id, "New");
     expect((await accounts(USER_A).getById(acc.id))?.label).toBe("New");
-    // Foreign ownership: another user can't change it.
-    await accounts(USER_B).rename(acc.id, "Hacked");
+    // Foreign ownership: another user can't change it, and is told it doesn't exist.
+    await expect(accounts(USER_B).rename(acc.id, "Hacked")).rejects.toThrow(/not found/);
     expect((await accounts(USER_A).getById(acc.id))?.label).toBe("New");
   });
 

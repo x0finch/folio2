@@ -6,7 +6,7 @@ import {
   selectProvider,
   validateCredentials,
 } from "@folio/connectors";
-import { CredentialValidationError } from "@folio/connectors-basic";
+import { accountIdentity, CredentialValidationError } from "@folio/connectors-basic";
 import { InvalidInput } from "@folio/db";
 import { isRetryable, retryAfterOf, type UpstreamError } from "@folio/upstream-basic";
 import { FolioHttpClient } from "@folio/upstreams";
@@ -96,6 +96,14 @@ const makeRegistry = () => ({
   ): boolean =>
     getConnector(connectorRegistry, connectorId)?.account.keepsSecrets?.(previous, next) ?? true,
 
+  // What a new account reads from, to refuse the same wallet or key twice; undefined for a connector
+  // with no upstream (manual), whose creds are only its opening entry.
+  identity: (connectorId: string, values: Readonly<Record<string, string>>): string | undefined => {
+    const manifest = getConnector(connectorRegistry, connectorId);
+    if (!manifest || manifest.balance.providers.length === 0) return undefined;
+    return accountIdentity(manifest.account.creds, values);
+  },
+
   // Optional creds this account requires given its public ones.
   neededCreds: (connectorId: string, publicCreds: Record<string, string>): readonly string[] =>
     getConnector(connectorRegistry, connectorId)?.account.needs?.(publicCreds) ?? [],
@@ -113,6 +121,9 @@ const makeRegistry = () => ({
       if (!manifest) {
         return yield* new InvalidInput({ what: "connector", why: `unknown: ${connectorId}` });
       }
+      // The manifest's English label doubles as the `Inputs` key the client translates.
+      const labelOf = (key: string): string =>
+        manifest.account.creds.find((f) => f.key === key)?.label ?? key;
 
       // The shape gate throws `CredentialValidationError` naming the field; anything else it throws is a bug.
       const validated = yield* Effect.tryPromise({
@@ -122,16 +133,29 @@ const makeRegistry = () => ({
         Effect.catch(
           (cause): Effect.Effect<never, InvalidInput> =>
             cause instanceof CredentialValidationError
-              ? Effect.fail(new InvalidInput({ what: "credentials", why: cause.message }))
+              ? Effect.fail(
+                  new InvalidInput({
+                    what: "credentials",
+                    why: cause.message,
+                    // A blank required field reads "can't be empty", anything else "isn't valid".
+                    code: (values[cause.field] ?? "") === "" ? "required" : "invalid",
+                    field: cause.field,
+                    params: { fieldLabel: labelOf(cause.field) },
+                  }),
+                )
               : Effect.die(cause),
         ),
       );
       const missing = (manifest.account.needs?.(values) ?? []).filter((key) => values[key] == null);
       if (missing.length > 0) {
-        const labels = missing.map(
-          (key) => manifest.account.creds.find((f) => f.key === key)?.label ?? key,
-        );
-        return yield* new InvalidInput({ what: labels.join(", "), why: "required by this config" });
+        const labels = missing.map(labelOf);
+        return yield* new InvalidInput({
+          what: labels.join(", "),
+          why: "required by this config",
+          code: "neededByConfig",
+          field: missing[0],
+          params: { fieldLabel: labelOf(missing[0] ?? "") },
+        });
       }
       if (!opts?.liveness) return;
 
@@ -175,6 +199,7 @@ const makeRegistry = () => ({
         return yield* new InvalidInput({
           what: "credentials",
           why: "could not verify them — please check them and try again",
+          code: "credentialsRejected",
         });
       }
     }),

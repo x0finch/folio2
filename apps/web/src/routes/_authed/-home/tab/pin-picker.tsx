@@ -2,7 +2,7 @@ import { cn, SharedLayoutBg } from "@folio/ui";
 import { Check } from "@folio/ui/icons";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslations } from "use-intl";
-import { connectorLabelFallback } from "@/lib/core/logo";
+import { useConnectorLabel } from "@/lib/hooks/use-connector-label";
 import { connectorCatalogQuery } from "@/lib/queries/connectors";
 import { PinTargetMark } from "./pin-target-mark";
 
@@ -32,11 +32,9 @@ function PinTargetLabel({
   className?: string;
 }) {
   const { data: catalog } = useQuery(connectorCatalogQuery());
+  const labelOf = useConnectorLabel();
   const id = target.connectorId ?? "";
-  const resolvedName =
-    target.kind === "connector"
-      ? (catalog?.[id]?.label ?? connectorLabelFallback(id))
-      : (name ?? "");
+  const resolvedName = target.kind === "connector" ? labelOf(id) : (name ?? "");
   const logo = target.kind === "connector" ? catalog?.[id]?.logo : undefined;
   return (
     <PinTargetMark

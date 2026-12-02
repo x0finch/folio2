@@ -43,6 +43,7 @@ import { isManual } from "@/lib/core/manual";
 import type { Gain } from "@/lib/core/portfolio";
 import { useChartScrub } from "@/lib/hooks/use-chart-scrub";
 import { useDisplayValue } from "@/lib/hooks/use-display-value";
+import { useErrorText } from "@/lib/hooks/use-error-text";
 import { useHoverPopover } from "@/lib/hooks/use-hover-popover";
 import { useRelativeSyncedAt } from "@/lib/hooks/use-relative-synced-at";
 import { useSyncFailureText } from "@/lib/hooks/use-sync-failure-text";
@@ -180,6 +181,7 @@ function DetailBody({
   }, [tagLinks]);
 
   const [range, setRange] = useState<Range>("30d");
+  const gone = writes.deleteMut.isPending || writes.deleteMut.isSuccess;
   const historyQuery = useQuery({
     ...accountHistoryQuery({
       accountId: account.id,
@@ -190,6 +192,8 @@ function DetailBody({
       connectorId: account.connectorId,
     }),
     placeholderData: keepPreviousData,
+    // Once it is being deleted, its own queries stop: a refetch would ask for a gone id.
+    enabled: !gone,
   });
   const raw = historyQuery.data;
   // The curve is drawn in the browser from the raw snapshot points in the window.
@@ -325,7 +329,7 @@ function DetailBody({
         onClose={() => setTagsOpen(false)}
       />
 
-      <SheetHoldings account={account} gainPending={gainPending} />
+      {!gone && <SheetHoldings account={account} gainPending={gainPending} />}
     </>
   );
 }
@@ -373,8 +377,10 @@ function SyncIssueLines({
 function useAccountSheetWrites(account: AccountRow, onClose: () => void) {
   const t = useTranslations("Accounts");
   const failureText = useSyncFailureText();
+  const errorText = useErrorText();
   const queryClient = useQueryClient();
   const archived = account.archivedAt != null;
+
   const refresh = () => invalidateFor(queryClient, "account.write");
   const refreshArchive = () => invalidateFor(queryClient, "account.archive");
 
@@ -400,7 +406,10 @@ function useAccountSheetWrites(account: AccountRow, onClose: () => void) {
     mutationFn: () => removeAccount({ data: { accountId: account.id } }),
     onSuccess: async () => {
       onClose();
-      await refresh();
+      // Its own history and ledger would ask the server for a gone id: left out, then dropped.
+      const own = (key: readonly unknown[]) => key.includes(account.id);
+      await invalidateFor(queryClient, "account.write", own);
+      queryClient.removeQueries({ predicate: (q) => own(q.queryKey) });
     },
     onError: () => toast.error(t("actionFailed")),
   });
@@ -408,7 +417,7 @@ function useAccountSheetWrites(account: AccountRow, onClose: () => void) {
   const renameMut = useMutation({
     mutationFn: (label: string) => renameAccount({ data: { accountId: account.id, label } }),
     onSuccess: refresh,
-    onError: () => toast.error(t("actionFailed")),
+    onError: (error) => toast.error(errorText(error, t("actionFailed"))),
   });
 
   return { syncMut, archiveMut, deleteMut, renameMut };
@@ -444,15 +453,27 @@ function SheetOverflowMenu({
   const tp = useTranslations("Portfolio");
   const tt = useTranslations("Tags");
   const menuPop = useHoverPopover();
+  const [menuOpen, setMenuOpen] = useState(false);
 
   return (
-    <div className="absolute top-0 right-0 z-20">
+    // Escape with the menu open closes only the menu: the sheet's focus trap skips a handled key,
+    // while the popover still sees it.
+    // biome-ignore lint/a11y/noStaticElementInteractions: only scopes Escape for the menu inside
+    <div
+      className="absolute top-0 right-0 z-20"
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && menuOpen) e.preventDefault();
+      }}
+    >
       <Popover
         trigger="hover"
         side={menuPop.side}
         align="end"
         panelRadius={12}
-        onOpenChange={menuPop.onOpenChange}
+        onOpenChange={(open) => {
+          setMenuOpen(open);
+          menuPop.onOpenChange(open);
+        }}
         className={menuPop.rootClassName}
       >
         <PopoverTrigger>

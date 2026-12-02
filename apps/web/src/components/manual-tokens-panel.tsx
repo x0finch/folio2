@@ -24,11 +24,13 @@ import {
   accountTotalAt,
   type HistoryActivity,
   type HistoryToken,
+  isOverriddenByLaterSet,
   isReduceOversold,
 } from "@/lib/core/manual";
 import type { TokenOption } from "@/lib/core/token-model";
 import { useDisplayValue } from "@/lib/hooks/use-display-value";
 import { useLocalDateFormat } from "@/lib/hooks/use-local-date-format";
+import { useSubmitMutation } from "@/lib/hooks/use-submit-mutation";
 import { manualAccountQuery } from "@/lib/queries/accounts";
 import { invalidateFor } from "@/lib/queries/refresh";
 import {
@@ -44,6 +46,7 @@ import {
   type ActivityPatch,
   type EditActivityInput,
   ManualActivityModal,
+  type OverriddenCheck,
   type SubmitResult,
 } from "./manual-activity-modal";
 import { Portal } from "./portal";
@@ -192,7 +195,7 @@ export function ManualTokensPanel({
   // An oversell returns `{ ok: false }` rather than throwing, so only `ok` refreshes and closes;
   // otherwise the modal stays open. Errors show inside the modal, since a toast would sit
   // underneath it.
-  const addActivitiesMut = useMutation({
+  const addActivitiesMut = useSubmitMutation({
     mutationFn: (drafts: ActivityDraft[]) =>
       createManualActivities({
         data: {
@@ -219,7 +222,7 @@ export function ManualTokensPanel({
       setTab("activity");
     },
   });
-  const editActivityMut = useMutation({
+  const editActivityMut = useSubmitMutation({
     mutationFn: ({ activityId, patch }: { activityId: string; patch: ActivityPatch }) =>
       updateManualActivity({
         data: {
@@ -241,12 +244,23 @@ export function ManualTokensPanel({
     },
   });
   const activityPending = addActivitiesMut.isPending || editActivityMut.isPending;
+  const activitySubmitError = addActivitiesMut.error ?? editActivityMut.error ?? undefined;
   const activitySubmitResult: SubmitResult =
     addActivitiesMut.isError || editActivityMut.isError
       ? "failed"
       : addActivitiesMut.data?.ok === false || editActivityMut.data?.ok === false
         ? "over"
         : null;
+
+  const overridden: OverriddenCheck = (token, occurredAt, activityId) => {
+    const symbol = token.symbol.toUpperCase();
+    const tk = tokens.find((x) =>
+      token.ticket ? x.ticket === token.ticket : x.symbol.toUpperCase() === symbol,
+    );
+    if (!tk) return false;
+    const others = activities.filter((x) => x.tokenId === tk.id && x.id !== activityId);
+    return isOverriddenByLaterSet(others, { occurredAt });
+  };
 
   const latest = merged[0];
   const latestTokenRow = latest?.tokenId ? tokenById.get(latest.tokenId) : undefined;
@@ -334,6 +348,14 @@ export function ManualTokensPanel({
 
   const activityItems: SwipeableListItem[] = merged.map((a) => {
     const oversold = a.tokenId ? isReduceOversold(actsByToken.get(a.tokenId) ?? [], a) : false;
+    const overriddenRow = a.tokenId
+      ? isOverriddenByLaterSet(actsByToken.get(a.tokenId) ?? [], a)
+      : false;
+    const confirmDelete = () =>
+      setConfirm({
+        title: t("confirmDeleteActivity"),
+        onConfirm: () => removeActivityMut.mutate(a.id),
+      });
     return {
       id: a.id,
       rightActions: [
@@ -349,11 +371,7 @@ export function ManualTokensPanel({
           label: tc("delete"),
           icon: <Trash2 />,
           tone: "neutral",
-          onClick: () =>
-            setConfirm({
-              title: t("confirmDeleteActivity"),
-              onConfirm: () => removeActivityMut.mutate(a.id),
-            }),
+          onClick: confirmDelete,
         },
       ],
       content: (
@@ -363,15 +381,47 @@ export function ManualTokensPanel({
             <div className="min-w-0 truncate font-medium tabular-nums">
               <HoverDetail
                 className="inline underline-offset-4 decoration-muted-foreground/60 hover:underline"
-                detail={
+                detail={(close) => (
                   <ActivityDetail
                     row={a}
                     totalThen={accountTotalAt(historyTokens, a.occurredAt)}
                     oversold={oversold}
+                    overridden={overriddenRow}
                     t={t}
                     dateTimeFmt={dateTimeFmt}
+                    actions={
+                      // A swipe needs a drag a mouse rarely makes, so the panel offers both too.
+                      <div className="flex gap-2 border-border border-t pt-2">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="flex-1"
+                          onClick={() => {
+                            close();
+                            openActivityEdit(a);
+                          }}
+                        >
+                          <Pencil />
+                          {tc("edit")}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="flex-1 text-destructive hover:text-destructive"
+                          onClick={() => {
+                            close();
+                            confirmDelete();
+                          }}
+                        >
+                          <Trash2 />
+                          {tc("delete")}
+                        </Button>
+                      </div>
+                    }
                   />
-                }
+                )}
               >
                 <Sensitive>{formatNumber(a.amount)}</Sensitive> {a.symbol.toUpperCase()}
                 {oversold ? (
@@ -381,6 +431,9 @@ export function ManualTokensPanel({
             </div>
             <div className="mt-2 truncate text-xs">
               <span className={kindTone[a.kind]}>{t(a.kind)}</span>
+              {overriddenRow ? (
+                <span className="text-muted-foreground"> · {t("overriddenBadge")}</span>
+              ) : null}
               {a.memo ? <span className="text-muted-foreground"> · {a.memo}</span> : null}
             </div>
           </div>
@@ -449,6 +502,8 @@ export function ManualTokensPanel({
         onEdit={(_tokenId, activityId, patch) => editActivityMut.mutate({ activityId, patch })}
         pending={activityPending}
         submitResult={activitySubmitResult}
+        submitError={activitySubmitError}
+        overridden={overridden}
       />
 
       <ConfirmModal
@@ -544,12 +599,16 @@ function ActivityDetail({
   row,
   totalThen,
   oversold,
+  overridden,
   t,
   dateTimeFmt,
+  actions,
 }: {
   row: ActivityRow;
   totalThen: number;
   oversold: boolean;
+  overridden: boolean;
+  actions: ReactNode;
   t: (key: string) => string;
   dateTimeFmt: Intl.DateTimeFormat;
 }) {
@@ -584,6 +643,9 @@ function ActivityDetail({
         {oversold ? (
           <p className="text-muted-foreground text-xs leading-relaxed">{t("oversoldNotice")}</p>
         ) : null}
+        {overridden ? (
+          <p className="text-muted-foreground text-xs leading-relaxed">{t("overriddenNotice")}</p>
+        ) : null}
       </div>
 
       {row.memo ? (
@@ -592,6 +654,7 @@ function ActivityDetail({
           <p className="whitespace-pre-wrap break-words">{row.memo}</p>
         </div>
       ) : null}
+      {actions}
     </div>
   );
 }

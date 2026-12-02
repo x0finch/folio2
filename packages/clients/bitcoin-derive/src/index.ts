@@ -18,6 +18,26 @@ export class BitcoinDeriveError extends Error {
   }
 }
 
+/** A mainnet address whose checksum holds (base58check or bech32/bech32m). */
+export function isBitcoinAddress(address: string): boolean {
+  try {
+    btc.Address(btc.NETWORK).decode(address);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** An extended public key whose base58check checksum holds and that parses as an HD key. */
+export function isExtendedPublicKey(ext: string): boolean {
+  try {
+    HDKey.fromExtendedKey(toXpub(ext));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // SLIP-132 prefix to recommended script type (UI preselection, default fallback): ypub is Nested SegWit, zpub Native SegWit; a bare xpub is ambiguous, so Native (most funds are segwit today).
 export function recommendedScript(ext: string): ScriptType {
   return ext.startsWith("ypub") ? "nested" : "native";

@@ -54,13 +54,10 @@ export function CurrencySwitcher() {
   }
 
   return (
-    <Select value={currency.code} onValueChange={set} className="w-40">
+    <Select value={currency.code} onValueChange={set} className="w-48">
       {/* rounded-full!: beUI Select's radius comes from framer inline style, so override with important.
           bg-muted dark:bg-background matches the settings segmented-control track. */}
-      <SelectTrigger
-        aria-label="Display currency"
-        className="rounded-full! bg-muted dark:bg-background"
-      >
+      <SelectTrigger aria-label={t("label")} className="rounded-full! bg-muted dark:bg-background">
         <CurrencyRow
           code={currency.code}
           name={t(currency.code)}

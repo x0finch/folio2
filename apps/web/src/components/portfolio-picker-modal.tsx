@@ -15,7 +15,10 @@ import { Check, Pin, Plus, Trash2, X } from "@folio/ui/icons";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslations } from "use-intl";
+import { NAME_MAX_LENGTH } from "@/lib/core/names";
+import { useErrorText } from "@/lib/hooks/use-error-text";
 import { type PortfolioSummary, usePortfolio } from "@/lib/hooks/use-portfolio";
+import { useSubmitMutation } from "@/lib/hooks/use-submit-mutation";
 import { invalidateFor } from "@/lib/queries/refresh";
 import {
   createPortfolio,
@@ -117,17 +120,18 @@ function ManageList({
   const tc = useTranslations("Common");
   const queryClient = useQueryClient();
   const { portfolios } = usePortfolio();
+  const errorText = useErrorText();
   const [renamingId, setRenamingId] = useState<string | null>(null);
   // Only the portfolio domain needs refreshing for rename / set-default.
   const invalidate = () => invalidateFor(queryClient, "portfolio.write");
 
-  const renameMut = useMutation({
+  const renameMut = useSubmitMutation({
     mutationFn: (v: { portfolioId: string; name: string }) => renamePortfolio({ data: v }),
     onSuccess: async () => {
       setRenamingId(null);
       await invalidate();
     },
-    onError: () => toast.error(t("manageFailed")),
+    onError: (error) => toast.error(errorText(error, t("manageFailed"))),
   });
   const defaultMut = useMutation({
     mutationFn: (portfolioId: string) => setDefaultPortfolio({ data: { portfolioId } }),
@@ -202,7 +206,7 @@ function MoveList({
   const { portfolios } = usePortfolio();
   const [createHover, setCreateHover] = useState(false);
 
-  const assignMut = useMutation({
+  const assignMut = useSubmitMutation({
     mutationFn: (portfolioId: string) =>
       moveAccountToPortfolio({ data: { accountId: accountId ?? "", portfolioId } }),
     onSuccess: async () => {
@@ -271,15 +275,16 @@ function CreatePage({ onDone }: { onDone: () => void }) {
   const tc = useTranslations("Common");
   const queryClient = useQueryClient();
   const [newName, setNewName] = useState("");
+  const errorText = useErrorText();
   const trimmed = newName.trim();
 
-  const createMut = useMutation({
+  const createMut = useSubmitMutation({
     mutationFn: (name: string) => createPortfolio({ data: { name } }),
     onSuccess: async () => {
       onDone();
       await invalidateFor(queryClient, "portfolio.write");
     },
-    onError: () => toast.error(t("manageFailed")),
+    onError: (error) => toast.error(errorText(error, t("manageFailed"))),
   });
 
   return (
@@ -289,6 +294,7 @@ function CreatePage({ onDone }: { onDone: () => void }) {
         value={newName}
         onChange={(v) => setNewName(v)}
         placeholder={t("newPortfolioPlaceholder")}
+        maxLength={NAME_MAX_LENGTH}
       />
       <div className="flex gap-2">
         <Button
@@ -317,11 +323,15 @@ function DeletePage({ portfolio, onDone }: { portfolio: PortfolioSummary; onDone
   const t = useTranslations("Portfolio");
   const tc = useTranslations("Common");
   const queryClient = useQueryClient();
+  const { selectedId, defaultId, select } = usePortfolio();
 
-  const deleteMut = useMutation({
+  const deleteMut = useSubmitMutation({
     mutationFn: (portfolioId: string) => deletePortfolio({ data: { portfolioId } }),
-    onSuccess: async () => {
+    onSuccess: async (_out, portfolioId) => {
       onDone();
+      // The page was showing it: move to the default, which also drops it from the URL.
+      if (portfolioId === selectedId) select(defaultId);
+
       toast.success(t("deleted"));
       // Deleting returns its accounts to the default portfolio, so refresh the whole domain.
       await invalidateFor(queryClient, "portfolio.write");

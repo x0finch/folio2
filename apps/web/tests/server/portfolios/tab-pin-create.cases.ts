@@ -171,15 +171,16 @@ describe("tab-pins/delete", () => {
       expect(strip.pins.map((p) => p.connectorId).sort()).toEqual(["binance", "bitcoin"]);
     });
 
-    it("deleting someone else's pinId -> their pin is untouched", async () => {
+    it("deleting someone else's pinId -> NotFound, their pin is untouched", async () => {
       await withAccount(otherUser(USER), "manual");
       const theirs = await db(otherUser(USER)).tabPins.create({
         kind: "connector",
         connectorId: "manual",
       });
 
-      await call(USER, handleDeleteTabPin({ pinId: theirs.id }));
+      const exit = await callExit(USER, handleDeleteTabPin({ pinId: theirs.id }));
 
+      expect(failureOf(exit)).toBeInstanceOf(NotFound);
       expect((await pins(otherUser(USER))).pins).toHaveLength(1);
     });
   });

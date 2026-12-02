@@ -51,6 +51,8 @@ export interface DefiRow {
   amount: number;
   usdValue: number;
   positionType?: string;
+  /** Set when groups are merged across accounts, so a leg can say whose it is. */
+  accountLabel?: string;
 }
 export interface DefiGroup {
   protocol: string;
@@ -148,7 +150,9 @@ export function toAccountSections(balances: OverviewBalance[]): AccountSections 
   return { spot, defi, perp };
 }
 
-export function mergeDefiGroups(sections: { defi: DefiGroup[] }[]): DefiGroup[] {
+export function mergeDefiGroups(
+  sections: { defi: DefiGroup[]; account?: { label: string } }[],
+): DefiGroup[] {
   const byProtocol = new Map<string, DefiRow[]>();
   const logoByProtocol = new Map<string, string>();
   const gainByProtocol = new Map<string, { amount: number; start: number }>();
@@ -157,9 +161,13 @@ export function mergeDefiGroups(sections: { defi: DefiGroup[] }[]): DefiGroup[] 
       if (g.protocolLogo && !logoByProtocol.has(g.protocol)) {
         logoByProtocol.set(g.protocol, g.protocolLogo);
       }
+      const label = s.account?.label;
+      const stamped =
+        label === undefined ? g.rows : g.rows.map((r) => ({ ...r, accountLabel: label }));
       const rows = byProtocol.get(g.protocol);
-      if (rows) rows.push(...g.rows);
-      else byProtocol.set(g.protocol, [...g.rows]);
+      if (rows) rows.push(...stamped);
+      else byProtocol.set(g.protocol, [...stamped]);
+
       // Amounts add; pct is recomputed as Σamount / Σstart, not averaged.
       if (g.gain24h) {
         const prev = gainByProtocol.get(g.protocol) ?? { amount: 0, start: 0 };

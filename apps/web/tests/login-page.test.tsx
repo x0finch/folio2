@@ -211,6 +211,18 @@ describe("explicit passkey entry", () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
+  it("passkey cancelled (better-auth's raw 'Auth cancelled'): our own sentence, which names the PIN case", async () => {
+    stubWebAuthn();
+    signInPasskey.mockResolvedValue({
+      error: { code: "AUTH_CANCELLED", message: "Auth cancelled" },
+    });
+    const { passkeyButton } = mount();
+    fireEvent.click(await waitFor(() => passkeyButton() as HTMLElement));
+
+    await screen.findByText(messages.en.Login.passkeyRefused);
+    expect(screen.queryByText("Auth cancelled")).toBeNull();
+  });
+
   it("passkey throws (user cancelled): generic failure copy", async () => {
     stubWebAuthn();
     signInPasskey.mockRejectedValue(new Error("NotAllowedError"));
@@ -344,6 +356,21 @@ describe("passkey onboarding after password sign-in", () => {
 
     await waitFor(() => expect(navigate).toHaveBeenCalledWith({ to: "/" }));
     expect(localStorage.getItem(DEVICE_KEY)).toBeNull();
+  });
+
+  it('"Add" with no authenticator answering: the sheet says it is waiting and offers a way on to the app', async () => {
+    stubWebAuthn();
+    listUserPasskeys.mockResolvedValue({ data: [] });
+    addPasskey.mockImplementation(() => new Promise(() => {}));
+    const utils = mount();
+    await signInWithPassword(utils);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Add passkey" }));
+    await screen.findByText(messages.en.Login.passkeyPromptWaiting);
+    expect(navigate).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: messages.en.Login.passkeyPromptSkip }));
+    expect(navigate).toHaveBeenCalledWith({ to: "/" });
   });
 });
 

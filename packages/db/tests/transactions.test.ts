@@ -1,5 +1,5 @@
 import { eq, sql } from "drizzle-orm";
-import { Effect, Exit } from "effect";
+import { Cause, Effect, Exit, Option } from "effect";
 import { beforeEach, describe, expect, it } from "vitest";
 import { connectTo, provideDbClient } from "../src/client";
 import { provideCurrentUser } from "../src/current-user";
@@ -320,5 +320,32 @@ describe("a user's transactions run one at a time", () => {
         sql`select close_at::float8 as t, close_usd as usd, min_usd, max_usd from account_daily_totals`,
       ),
     ).toEqual([{ t: left[0].t, usd: left[0].usd, min_usd: left[0].usd, max_usd: left[0].usd }]);
+  });
+
+  it("a double-submitted portfolio or tag name: one row, and the other call gets the typed name-taken failure", async () => {
+    const pf = await portfoliosOf(USER).create({ name: "Base" });
+    const twice = <A, E>(effect: Effect.Effect<A, E, Database | DbRequest>) =>
+      Effect.runPromise(
+        Effect.all([Effect.exit(effect), Effect.exit(effect)], { concurrency: "unbounded" }).pipe(
+          Effect.provide(Database.layer),
+          provideCurrentUser(USER),
+          provideDbClient(connection),
+        ),
+      );
+    const outcome = (exit: Exit.Exit<unknown, { readonly _tag: string }>): string => {
+      if (Exit.isSuccess(exit)) return "ok";
+      const failure = Cause.findErrorOption(exit.cause);
+      return Option.isSome(failure) ? failure.value._tag : "defect";
+    };
+
+    const created = await twice(
+      Effect.flatMap(Database, (d) => d.portfolios.create({ name: "Twice" })),
+    );
+    const tagged = await twice(
+      Effect.flatMap(Database, (d) => d.tags.create({ portfolioId: pf.id, name: "Twice" })),
+    );
+
+    expect(created.map(outcome).sort()).toEqual(["db/InvalidInput", "ok"]);
+    expect(tagged.map(outcome).sort()).toEqual(["db/InvalidInput", "ok"]);
   });
 });

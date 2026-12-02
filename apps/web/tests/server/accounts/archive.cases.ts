@@ -6,7 +6,7 @@ import { handleGetManualAccount } from "@/lib/server/manual-tokens/get-account";
 import { handleRemoveManualToken } from "@/lib/server/manual-tokens/remove";
 import { db } from "../_kit/db";
 import { blockOutbound } from "../_kit/outbound";
-import { call } from "../_kit/run";
+import { call, callExit, failureOf } from "../_kit/run";
 import { seedAccount, seedManualAccount } from "../_kit/seed";
 import { freshUser } from "../_kit/user";
 
@@ -36,6 +36,13 @@ describe("accounts/archive", () => {
 
       expect(await snapshotCount(acc.id)).toBe(0);
       expect((await db(USER).accounts.getById(acc.id))?.archivedAt).not.toBeNull();
+    });
+
+    it("archiving or unarchiving an unknown id → NotFound", async () => {
+      for (const archived of [true, false]) {
+        const exit = await callExit(USER, handleArchiveAccount({ accountId: "nope", archived }));
+        expect(failureOf(exit)?._tag).toBe("db/NotFound");
+      }
     });
 
     it("unarchive → active again, archivedAt cleared", async () => {

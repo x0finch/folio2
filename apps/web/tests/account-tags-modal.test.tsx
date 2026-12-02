@@ -126,6 +126,52 @@ describe("tag modal optimistic layer", () => {
     );
   });
 
+  it("create a whitespace-only name → nothing sent, says a name is needed", () => {
+    const { input } = mount([]);
+
+    fireEvent.change(input(), { target: { value: "   " } });
+    fireEvent.keyDown(input(), { key: "Enter" });
+
+    expect(createTag).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain(messages.en.Tags.emptyName);
+  });
+
+  it("rename to another tag's name → nothing sent, the field keeps the old name, says it's taken", () => {
+    mount([]);
+    const manage = [...document.querySelectorAll("button")].find(
+      (b) => b.textContent?.trim() === messages.en.Tags.manage,
+    );
+    fireEvent.click(manage as HTMLElement);
+    const field = [...document.querySelectorAll("input")].find(
+      (i) => i.value === "longterm",
+    ) as HTMLInputElement;
+
+    fireEvent.change(field, { target: { value: "COLD" } });
+    fireEvent.blur(field);
+
+    expect(renameTag).not.toHaveBeenCalled();
+    expect(field.value).toBe("longterm");
+    expect(document.body.textContent).toContain('"COLD" is already a tag here.');
+  });
+
+  it("a server refusal on create → the toast says why in words, not the raw message", async () => {
+    createTag.mockRejectedValue(
+      Object.assign(new Error("tag: name already used"), {
+        code: "duplicateName",
+        field: "name",
+        params: { name: "newtag" },
+      }),
+    );
+    const { input } = mount([]);
+
+    fireEvent.change(input(), { target: { value: "newtag" } });
+    fireEvent.keyDown(input(), { key: "Enter" });
+
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith('"newtag" is already used here. Pick another name.'),
+    );
+  });
+
   it("create failure → placeholder removed", async () => {
     createTag.mockRejectedValue(new Error("boom"));
     const { input, names } = mount([]);
@@ -173,7 +219,7 @@ describe("tag modal optimistic layer", () => {
     if (!trash) throw new Error("delete button for #cold not found");
     fireEvent.click(trash); // enter confirmation (the row becomes a confirm bar, no input)
     // The confirm says how many accounts lose the tag, not just this one.
-    expect(document.body.textContent).toContain("Removed from 3 accounts");
+    expect(document.body.textContent).toContain("Will be removed from 3 accounts");
     const confirm = [...document.querySelectorAll("button")].find(
       (b) => b.getAttribute("aria-label") === messages.en.Common.delete,
     );

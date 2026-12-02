@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslations } from "use-intl";
 import { authClient, signIn, signUp } from "@/lib/core/auth-client";
 import { useLockDevice } from "@/lib/hooks/use-lock-device";
+import { isPasskeyRefused } from "@/routes/_authed/-settings/passkey/passkey";
 import { registerPasskey } from "@/routes/_authed/-settings/passkey/register-passkey";
 import { AuthShell } from "./auth-shell";
 import { deriveDefaultName } from "./derive-default-name";
@@ -37,10 +38,15 @@ function AuthPanel() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  // A server's own sentence (wrong password) is kept as text; our own failures as a key, so a
+  // language switch rewords them.
+  const [error, setError] = useState<
+    { text: string } | { key: "authFailed" | "passkeyRefused" } | null
+  >(null);
   const [busy, setBusy] = useState(false);
   const [supportsPasskey, setSupportsPasskey] = useState(false);
   const [promptOpen, setPromptOpen] = useState(false);
+  const [registering, setRegistering] = useState(false);
   // Passkeys added from the prompt must be recorded as this device's, or auto-lock re-registers.
   const { markReady } = useLockDevice();
 
@@ -67,11 +73,20 @@ function AuthPanel() {
 
   // A failure still goes home: the prompt is optional and must not block sign-in. Records the
   // credential id so settings can tell which passkey is this device's, but doesn't enable idle lock:
-  // the user agreed to a passkey, not to auto-locking.
+  // the user agreed to a passkey, not to auto-locking. The sheet stays up while the device is
+  // asked: with no authenticator the browser may wait minutes, so it offers a way on.
   async function onAddFromPrompt() {
-    setPromptOpen(false);
+    setRegistering(true);
     const res = await registerPasskey("platform").catch(() => null);
     if (res?.data) markReady(res.data.credentialID);
+    setRegistering(false);
+    setPromptOpen(false);
+    leaveToHome();
+  }
+
+  // Leaving aborts the pending ceremony (see abortAutofill), which settles `onAddFromPrompt`.
+  function onSkipFromPrompt() {
+    setPromptOpen(false);
     leaveToHome();
   }
 
@@ -111,12 +126,18 @@ function AuthPanel() {
     try {
       const res = await signIn.passkey();
       if (res?.error) {
-        setError(res.error.message ?? t("authFailed"));
+        setError(
+          isPasskeyRefused(res.error)
+            ? { key: "passkeyRefused" }
+            : res.error.message
+              ? { text: res.error.message }
+              : { key: "authFailed" },
+        );
         return;
       }
       leaveToHome();
-    } catch {
-      setError(t("authFailed"));
+    } catch (cause) {
+      setError({ key: isPasskeyRefused(cause) ? "passkeyRefused" : "authFailed" });
     } finally {
       setBusy(false);
     }
@@ -130,13 +151,13 @@ function AuthPanel() {
         ? await signUp.email({ email, password, name: name.trim() || deriveDefaultName(email) })
         : await signIn.email({ email, password });
       if (res.error) {
-        setError(res.error.message ?? t("authFailed"));
+        setError(res.error.message ? { text: res.error.message } : { key: "authFailed" });
         return;
       }
       await afterEmailAuth();
     } catch {
       // A rejection must land in the error state or `busy` sticks.
-      setError(t("authFailed"));
+      setError({ key: "authFailed" });
     } finally {
       setBusy(false);
     }
@@ -240,7 +261,11 @@ function AuthPanel() {
             onAnimationStart={onFieldAutofill("password")}
           />
         </div>
-        {error && <p className="text-destructive text-sm">{error}</p>}
+        {error && (
+          <p role="alert" className="text-destructive text-sm">
+            {"text" in error ? error.text : t(error.key)}
+          </p>
+        )}
         <Button type="submit" disabled={busy}>
           {busy ? "…" : isSignup ? t("signUp") : t("signIn")}
         </Button>
@@ -263,15 +288,24 @@ function AuthPanel() {
         <div className="text-left">
           <p className="font-semibold text-lg">{t("passkeyPromptTitle")}</p>
           <p className="mt-2 text-muted-foreground text-sm">{t("passkeyPromptBody")}</p>
-          <div className="mt-6 flex justify-end gap-2">
-            <Button variant="ghost" onClick={onDismissPrompt}>
-              {t("passkeyPromptDismiss")}
-            </Button>
-            <Button onClick={onAddFromPrompt}>
-              <Fingerprint />
-              {t("passkeyPromptAdd")}
-            </Button>
-          </div>
+          {registering ? (
+            <div className="mt-6 flex items-center justify-between gap-2">
+              <p className="text-muted-foreground text-sm">{t("passkeyPromptWaiting")}</p>
+              <Button variant="ghost" onClick={onSkipFromPrompt}>
+                {t("passkeyPromptSkip")}
+              </Button>
+            </div>
+          ) : (
+            <div className="mt-6 flex justify-end gap-2">
+              <Button variant="ghost" onClick={onDismissPrompt}>
+                {t("passkeyPromptDismiss")}
+              </Button>
+              <Button onClick={onAddFromPrompt}>
+                <Fingerprint />
+                {t("passkeyPromptAdd")}
+              </Button>
+            </div>
+          )}
         </div>
       </MorphingModal>
     </div>

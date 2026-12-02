@@ -78,7 +78,7 @@ export function Accounts() {
           pending={<ListSkeleton />}
           failed={<ListFailed />}
         >
-          <AccountsList onComplete={startComplete} />
+          <AccountsList onComplete={startComplete} onAdd={() => setAddOpen(true)} />
         </QueryBoundary>
       </StaggerReveal>
     </>
@@ -114,7 +114,13 @@ function ListSkeleton() {
 
 // Rows are awaited by the outer boundary; balances and tags suspend in their own boundary (see
 // the note in ../-home/hero/index.tsx on why not `useQuery` + `isPending`).
-function AccountsList({ onComplete }: { onComplete: (a: AccountRow) => void }) {
+function AccountsList({
+  onComplete,
+  onAdd,
+}: {
+  onComplete: (a: AccountRow) => void;
+  onAdd: () => void;
+}) {
   // Already filtered to the selected portfolio server-side.
   const { selectedId } = usePortfolio();
   const { data: accounts } = useSuspenseQuery(accountListQuery(selectedId));
@@ -122,10 +128,10 @@ function AccountsList({ onComplete }: { onComplete: (a: AccountRow) => void }) {
   return (
     <QueryBoundary
       resetKey={`list-values:${JSON.stringify([accountKeys.list(selectedId), portfolioKeys.snapshots(selectedId, anchor)])}`}
-      pending={<AccountsListBody accounts={accounts} onComplete={onComplete} />}
-      failed={<AccountsListBody accounts={accounts} onComplete={onComplete} />}
+      pending={<AccountsListBody accounts={accounts} onComplete={onComplete} onAdd={onAdd} />}
+      failed={<AccountsListBody accounts={accounts} onComplete={onComplete} onAdd={onAdd} />}
     >
-      <AccountsListReady accounts={accounts} onComplete={onComplete} />
+      <AccountsListReady accounts={accounts} onComplete={onComplete} onAdd={onAdd} />
     </QueryBoundary>
   );
 }
@@ -133,9 +139,11 @@ function AccountsList({ onComplete }: { onComplete: (a: AccountRow) => void }) {
 function AccountsListReady({
   accounts,
   onComplete,
+  onAdd,
 }: {
   accounts: RowSources["accounts"];
   onComplete: (a: AccountRow) => void;
+  onAdd: () => void;
 }) {
   const { selectedId } = usePortfolio();
   const holdings = useAccountHoldingsView(
@@ -148,6 +156,7 @@ function AccountsListReady({
     <AccountsListBody
       accounts={accounts}
       onComplete={onComplete}
+      onAdd={onAdd}
       holdings={holdings}
       allTags={allTags}
       tagLinks={tagLinks}
@@ -161,12 +170,14 @@ type RowSources = Parameters<typeof buildAccountRows>[0];
 function AccountsListBody({
   accounts,
   onComplete,
+  onAdd,
   holdings,
   allTags = [],
   tagLinks = [],
 }: {
   accounts: RowSources["accounts"];
   onComplete: (a: AccountRow) => void;
+  onAdd: () => void;
   holdings?: RowSources["holdings"];
   // Not from RowSources: the list needs only an id + name projection, the sheet needs full rows.
   allTags?: TagList;
@@ -227,7 +238,13 @@ function AccountsListBody({
   return (
     <>
       {rows.length === 0 ? (
-        <p className="text-muted-foreground">{tc("noAccountsYet")}</p>
+        <p className="text-muted-foreground">
+          {tc("noAccountsYet")}{" "}
+          <button type="button" onClick={onAdd} className="underline">
+            {tc("addOne")}
+          </button>
+          .
+        </p>
       ) : (
         <SharedLayoutBg inset={0} pillClassName="rounded-xl bg-muted">
           {active.map((r) => (

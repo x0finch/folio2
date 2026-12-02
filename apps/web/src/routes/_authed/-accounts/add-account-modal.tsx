@@ -8,10 +8,11 @@ import { AccountForm } from "@/components/account-fields";
 import { ConnectorGrid } from "@/components/connector-grid";
 import { CredentialForm } from "@/components/credential-form";
 import { IconButton } from "@/components/icon-button";
-import { connectorLabelFallback } from "@/lib/core/logo";
+import { useConnectorLabel } from "@/lib/hooks/use-connector-label";
 import { useSyncFailureText } from "@/lib/hooks/use-sync-failure-text";
 import { syncAccountAndWait } from "@/lib/queries/account-sync";
-import { connectorCatalogQuery, connectorCredentialSpecsQuery } from "@/lib/queries/connectors";
+import { connectorCredentialSpecsQuery } from "@/lib/queries/connectors";
+
 import { invalidateFor } from "@/lib/queries/refresh";
 
 // Opens the modal straight into the credential-completion view, connector locked.
@@ -89,7 +90,7 @@ export function AddAccountModal({
         return refreshAfterSync();
       })
       .catch(() => {});
-  const { data: catalog } = useQuery(connectorCatalogQuery());
+  const labelOf = useConnectorLabel();
   const isDesktop = useMediaQuery("(min-width: 640px)");
   const [internalOpen, setInternalOpen] = useState(false);
   const controlled = openProp !== undefined;
@@ -147,10 +148,7 @@ export function AddAccountModal({
         {completing && completeFor ? (
           <ViewShell>
             <ModalHeader
-              title={
-                catalog?.[completeFor.connectorId]?.label ??
-                connectorLabelFallback(completeFor.connectorId)
-              }
+              title={labelOf(completeFor.connectorId)}
               onClose={() => onCompleteClose?.()}
             />
             {/* key remounts to clear field state per account; non-public specs are filtered inside. */}
@@ -165,11 +163,7 @@ export function AddAccountModal({
           </ViewShell>
         ) : step === "form" && connectorId ? (
           <ViewShell>
-            <ModalHeader
-              title={catalog?.[connectorId]?.label ?? connectorLabelFallback(connectorId)}
-              onBack={back}
-              onClose={close}
-            />
+            <ModalHeader title={labelOf(connectorId)} onBack={back} onClose={close} />
             {/* key remounts to clear field state per connector; manual needs no specs. */}
             <AccountForm
               key={connectorId}

@@ -1,7 +1,11 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { InvalidInput } from "@folio/db";
 import { configure, type LogRecord, reset } from "@logtape/logtape";
+import { execValidator } from "@tanstack/react-start";
 import { Effect } from "effect";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { inputFailureOf } from "@/lib/core/input-error";
+import { CreateAccountInput } from "@/lib/server/accounts/create";
 import { runEffect } from "@/lib/server/runtime";
 import { requireAuth } from "@/lib/server/session/require-auth";
 import { signUp } from "./_kit/session";
@@ -81,6 +85,41 @@ describe("requireAuth", () => {
     expect(caught).toBe(boom);
     const [log] = errorLogs();
     expect(log?.properties).toMatchObject({ userId: me.userId, error: "kaput", code: "E_KAPUT" });
+  });
+
+  it("the input validator rejects -> a sentence naming the field plus its code, logged below error", async () => {
+    const me = await signUp("require-auth-validator@example.test");
+    req.headers = new Headers({ cookie: me.cookie });
+
+    const caught = await guard({
+      next: () =>
+        execValidator(CreateAccountInput, { connectorId: "manual", label: "   ", values: {} }),
+    }).catch((e: unknown) => e);
+
+    expect(caught).toBeInstanceOf(Error);
+    expect((caught as Error).message).not.toContain("[");
+    expect(inputFailureOf(caught)).toEqual({ code: "required", field: "label" });
+    expect(errorLogs()).toEqual([]);
+  });
+
+  it("a handler's InvalidInput -> carries its code and field, logged below error", async () => {
+    const me = await signUp("require-auth-invalid@example.test");
+    req.headers = new Headers({ cookie: me.cookie });
+    const rejecting = Effect.fn("rejecting")(function* (_: undefined) {
+      return yield* new InvalidInput({
+        what: "credentials",
+        why: "address: bad",
+        code: "invalid",
+        field: "address",
+      });
+    });
+
+    const caught = await guard({
+      next: (opts) => runEffect(rejecting)({ data: undefined, context: opts.context }),
+    }).catch((e: unknown) => e);
+
+    expect(inputFailureOf(caught)).toEqual({ code: "invalid", field: "address" });
+    expect(errorLogs()).toEqual([]);
   });
 
   it("downstream Effect failure -> log has the handler span name, not just the outer message", async () => {

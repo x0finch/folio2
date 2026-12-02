@@ -425,6 +425,39 @@ describe("ManualTokensPanel — record / edit", () => {
     });
   });
 
+  it("a row's details offer Edit and Delete without a swipe (a mouse can't drag a row aside)", async () => {
+    s.removeManualActivity.mockResolvedValue(undefined);
+    const m = mount();
+    await m.ready();
+    fireEvent.click(m.tab(t.title));
+    const inPanel = (label: string) =>
+      [...document.body.querySelectorAll("div")]
+        .filter((d) => d.style.position === "fixed")
+        .flatMap((d) => [...d.querySelectorAll("button")])
+        .find((b) => b.textContent?.trim() === label);
+
+    fireEvent.mouseEnter(hoverTrigger("0.5 BTC"));
+    fireEvent.click(inPanel(tc.edit) as HTMLElement);
+    expect(s.modal?.edit).toMatchObject({ activityId: "a2" });
+
+    fireEvent.mouseEnter(hoverTrigger("0.5 BTC"));
+    fireEvent.click(inPanel(tc.delete) as HTMLElement);
+    await waitFor(() => expect(m.text()).toContain(t.confirmDeleteActivity));
+  });
+
+  it("an entry dated before a later Adjust of its token is marked in the list", async () => {
+    const m = mount({
+      ...DETAIL,
+      activities: [
+        act("a1", "t1", "add", 0.1, at(2015, 8, 2)),
+        act("a2", "t1", "set", 0.5, at(2024, 1, 1)),
+      ],
+    });
+    await m.ready();
+    fireEvent.click(m.tab(t.title));
+    expect(m.text().split(t.overriddenBadge)).toHaveLength(2); // the 2015 Increase only
+  });
+
   const draft = (extra: Partial<ActivityDraft> = {}): ActivityDraft => ({
     token: { symbol: "SOL", unitPrice: 150 },
     kind: "add",

@@ -150,7 +150,7 @@ describe("manual-activities/create", () => {
         token: { symbol: "BTC", unitPrice: 1 },
         kind: "add",
         amount: 1,
-        occurredAt: 0,
+        occurredAt: Date.UTC(2024, 0, 1),
       };
       expect(CreateActivitiesInput.safeParse({ accountId: "a", drafts: [valid] }).success).toBe(
         true,
@@ -168,14 +168,26 @@ describe("manual-activities/create", () => {
         CreateActivitiesInput.safeParse({
           accountId: "a",
           drafts: [
-            { token: { symbol: "BTC", unitPrice: 1 }, kind: "add", amount: -1, occurredAt: 0 },
+            {
+              token: { symbol: "BTC", unitPrice: 1 },
+              kind: "add",
+              amount: -1,
+              occurredAt: Date.UTC(2024, 0, 1),
+            },
           ],
         }).success,
       ).toBe(false);
       expect(
         CreateActivitiesInput.safeParse({
           accountId: "a",
-          drafts: [{ token: { symbol: "", unitPrice: 1 }, kind: "add", amount: 1, occurredAt: 0 }],
+          drafts: [
+            {
+              token: { symbol: "", unitPrice: 1 },
+              kind: "add",
+              amount: 1,
+              occurredAt: Date.UTC(2024, 0, 1),
+            },
+          ],
         }).success,
       ).toBe(false);
     });

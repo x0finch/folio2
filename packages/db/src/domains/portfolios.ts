@@ -39,7 +39,17 @@ async function nameTaken(
 }
 
 const NAME_TAKEN = (name: string) =>
-  new InvalidInput({ what: "portfolio", why: `name already used: ${name}` });
+  new InvalidInput({
+    what: "portfolio",
+    why: `name already used: ${name}`,
+    code: "duplicateName",
+    field: "name",
+    params: { name },
+  });
+
+// Check and write share one transaction, which takes the user's lock: a double submit then sees the
+// first row and gets the readable failure instead of tripping the unique index.
+const TAKEN = Symbol("taken");
 
 // The default's name can't be rejected (the user didn't type it), so on collision append ` (2)`,
 // ` (3)`, ... rather than dying on first app open.
@@ -110,18 +120,16 @@ export const ensureDefault = (
   });
 
 // A double submit lands here too, so no separate idempotency key is needed.
-const namedPortfolioRow = (
+const insertNamedPortfolio = (
   client: DbClient["Service"],
   userId: string,
   rawName: string,
   sortOrder = 0,
+  alsoInTx?: (tx: Drizzle, row: Portfolio) => Promise<void>,
 ): Effect.Effect<Portfolio, InvalidInput> =>
   Effect.gen(function* () {
     const name = rawName.trim();
-    if (yield* client.query((db) => nameTaken(db, userId, name))) {
-      return yield* Effect.fail(NAME_TAKEN(name));
-    }
-    return {
+    const row: Portfolio = {
       id: crypto.randomUUID(),
       userId,
       name,
@@ -129,6 +137,14 @@ const namedPortfolioRow = (
       sortOrder,
       createdAt: Date.now(),
     };
+    const written = yield* client.transaction(async (tx) => {
+      if (await nameTaken(tx, userId, name)) return TAKEN;
+      await tx.insert(portfolios).values(row);
+      await alsoInTx?.(tx, row);
+      return row;
+    });
+    if (written === TAKEN) return yield* Effect.fail(NAME_TAKEN(name));
+    return written;
   });
 
 const moveMembership = async (tx: Drizzle, accountId: string, portfolioId: string) => {
@@ -165,11 +181,7 @@ export const makePortfolioStore = (client: DbClient["Service"], userId: string) 
 
     // Named portfolios only; the default is created solely by ensureDefault.
     create: (input: { name: string; sortOrder?: number }): Effect.Effect<Portfolio, InvalidInput> =>
-      Effect.gen(function* () {
-        const row = yield* namedPortfolioRow(client, userId, input.name, input.sortOrder);
-        yield* client.query((db) => db.insert(portfolios).values(row));
-        return row;
-      }),
+      insertNamedPortfolio(client, userId, input.name, input.sortOrder),
 
     // One transaction: a move that fails must not leave behind an empty portfolio it created.
     createWithAccount: (
@@ -178,12 +190,9 @@ export const makePortfolioStore = (client: DbClient["Service"], userId: string) 
     ): Effect.Effect<Portfolio, NotFound | InvalidInput> =>
       Effect.gen(function* () {
         yield* assertAccountOwned(client, userId, accountId);
-        const row = yield* namedPortfolioRow(client, userId, name);
-        yield* client.transaction(async (tx) => {
-          await tx.insert(portfolios).values(row);
-          await moveMembership(tx, accountId, row.id);
-        });
-        return row;
+        return yield* insertNamedPortfolio(client, userId, name, 0, (tx, row) =>
+          moveMembership(tx, accountId, row.id),
+        );
       }),
 
     // Atomic membership swap that also clears the account's tags: tags belong to the old portfolio,
@@ -204,18 +213,19 @@ export const makePortfolioStore = (client: DbClient["Service"], userId: string) 
       }),
 
     // Renaming to its own current name (case/space changes) doesn't count as taken.
-    rename: (portfolioId: string, name: string): Effect.Effect<void, InvalidInput> =>
+    rename: (portfolioId: string, name: string): Effect.Effect<void, NotFound | InvalidInput> =>
       Effect.gen(function* () {
+        yield* assertPortfolioOwned(client, userId, portfolioId);
         const next = name.trim();
-        if (yield* client.query((db) => nameTaken(db, userId, next, portfolioId))) {
-          return yield* Effect.fail(NAME_TAKEN(next));
-        }
-        yield* client.query((db) =>
-          db
+        const written = yield* client.transaction(async (tx) => {
+          if (await nameTaken(tx, userId, next, portfolioId)) return TAKEN;
+          await tx
             .update(portfolios)
             .set({ name: next })
-            .where(and(eq(portfolios.id, portfolioId), eq(portfolios.userId, userId))),
-        );
+            .where(and(eq(portfolios.id, portfolioId), eq(portfolios.userId, userId)));
+          return undefined;
+        });
+        if (written === TAKEN) return yield* Effect.fail(NAME_TAKEN(next));
       }),
 
     // Clear then set in one transaction: the partial unique index is checked per statement, so the

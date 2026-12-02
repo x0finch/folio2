@@ -8,6 +8,7 @@ import {
 import { configure, type LogRecord, reset } from "@logtape/logtape";
 import { Effect } from "effect";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { InputError, inputFailureOf } from "@/lib/core/input-error";
 import { type AppError, INTERNAL_ERROR_MESSAGE, prettyCauseOf } from "@/lib/server/errors";
 import { runEffect } from "@/lib/server/runtime";
 import { serverFn } from "@/lib/server/server-fn";
@@ -107,6 +108,30 @@ describe("runtime/client-errors", () => {
       expect(error.message).toBe("credentials: address: not a valid address");
       expect(Object.getOwnPropertyNames(error)).toEqual(["message"]);
       expect(internalLogs()).toEqual([]);
+    });
+
+    it("InvalidInput with a code: an InputError carrying code, field and params, nothing else", async () => {
+      const error = await rejectionOf(() =>
+        Effect.fail(
+          new InvalidInput({
+            what: "credentials",
+            why: "address: bad",
+            code: "invalid",
+            field: "address",
+            params: { fieldLabel: "EVM Address" },
+          }),
+        ),
+      );
+
+      expect(error).toBeInstanceOf(InputError);
+      expect(inputFailureOf(error)).toEqual({
+        code: "invalid",
+        field: "address",
+        params: { fieldLabel: "EVM Address" },
+      });
+      expect(Object.getOwnPropertyNames(error).sort()).toEqual(
+        ["code", "field", "message", "name", "params"].sort(),
+      );
     });
 
     it("NotFound: its message reaches the client", async () => {
