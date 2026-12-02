@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { withDefaultNoStore } from "@/lib/server/entry/cache-headers";
 
-// Regression guard: user B once saw user A's page because the CF edge cached an SSR response without
-// cache-control by URL (ignoring Cookie). Default must be uncacheable; caching must be explicit.
+// A shared cache keyed by URL (ignoring Cookie) would serve one user's SSR page to another, so the
+// default must be uncacheable and caching explicit.
 describe("withDefaultNoStore", () => {
   it("adds private, no-store to a response without cache-control", () => {
     const out = withDefaultNoStore(new Response("<html>Net worth $991,602.80</html>"));
@@ -16,7 +16,7 @@ describe("withDefaultNoStore", () => {
     expect(out.headers.get("vary")?.toLowerCase()).toContain("cookie");
   });
 
-  it("keeps an explicit cache-control (the logo proxy's edge caching must survive)", () => {
+  it("keeps an explicit cache-control (the logo proxy's shared caching must survive)", () => {
     const logo = new Response(null, {
       status: 200,
       headers: { "cache-control": "public, max-age=86400, stale-while-revalidate=2592000" },

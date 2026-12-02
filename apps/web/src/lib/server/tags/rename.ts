@@ -10,6 +10,5 @@ export const RenameTagInput = z.object({
 export const handleRenameTag = serverFn("renameTag")(function* (
   data: z.infer<typeof RenameTagInput>,
 ) {
-  const out = yield* (yield* Database).tags.rename(data.tagId, data.name);
-  return out;
+  return yield* (yield* Database).tags.rename(data.tagId, data.name);
 });

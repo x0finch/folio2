@@ -1,9 +1,9 @@
-import { type CredField, Defi, Spot } from "@folio/connectors-basic";
+import { type ConnectorId, type CredField, Defi, Spot } from "@folio/connectors-basic";
 import { Effect } from "effect";
-import { describe, expect, it } from "vitest";
+import { describe, expect, expectTypeOf, it } from "vitest";
 import { z } from "zod";
 import { defineConnector } from "../src/connector";
-import { buildRegistry, getConnector, registry, selectProvider } from "../src/registry";
+import { buildRegistry, connectors, getConnector, registry, selectProvider } from "../src/registry";
 
 // A sample connector built in place (spot + defi subset) to verify registry assembly (buildRegistry/getConnector/selectProvider).
 const address = [
@@ -49,6 +49,12 @@ const evmLike = defineConnector({
 });
 
 describe("registry", () => {
+  // Checked by typecheck: the contract's id list and the registry can't drift apart.
+  it("registers exactly the ConnectorId list", () => {
+    expectTypeOf<(typeof connectors)[number]["id"]>().toEqualTypeOf<ConnectorId>();
+    expect(new Set(connectors.map((c) => c.id)).size).toBe(connectors.length);
+  });
+
   it("buildRegistry builds a table by id; a duplicate id throws", () => {
     const reg = buildRegistry([evmLike]);
     expect(getConnector(reg, "evm-like")?.id).toBe("evm-like");

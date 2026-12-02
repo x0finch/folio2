@@ -25,7 +25,3 @@ export interface AccountSyncResult {
   totalUsd?: number;
   error?: string;
 }
-
-export interface SyncResult {
-  results: AccountSyncResult[];
-}

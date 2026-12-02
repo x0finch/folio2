@@ -8,8 +8,7 @@ import { priceTickets } from "./pricing";
 const tokenLog = getLogger(["folio", "web", "tokens"]);
 
 // SWR price refresh for the picker: tickets -> price + change for visible rows with stale or missing prices.
-// POST because dozens of tickets in a GET query overflow the URL (414), and it's a user-triggered live refresh that
-// shouldn't hit the edge cache. Creates no rows and writes no cache.
+// POST because dozens of tickets in a GET query overflow the URL (414). Creates no rows and writes no cache.
 export const RefreshTokenPricesInput = z.object({
   tickets: z.array(z.string().min(1)).max(200),
 });

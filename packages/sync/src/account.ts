@@ -1,6 +1,6 @@
 import type { Balance } from "@folio/connectors-basic";
 import type { AccountSafe } from "@folio/db";
-import { Effect } from "effect";
+import { Clock, Effect } from "effect";
 import { depError, type SyncDepError } from "./errors";
 import { platformOf } from "./platform";
 import { fetchBalancesWithRetry } from "./retry";
@@ -60,8 +60,9 @@ const finish = (account: AccountSafe, outcome: OkOutcome) =>
     const balances = revalued ?? outcome.balances;
     // Recompute totalUsd only after a real revaluation; the provider's total need not equal the row sum.
     const totalUsd = revalued ? revalued.reduce((sum, b) => sum + b.value, 0) : outcome.totalUsd;
+    const takenAt = yield* Clock.currentTimeMillis;
     const snapshotId = yield* snapshotStore.write(account.id, {
-      takenAt: Date.now(),
+      takenAt,
       totalUsd,
       note: outcome.note,
       balances: toSnapshotRows(balances, account.connectorId, idByRef),

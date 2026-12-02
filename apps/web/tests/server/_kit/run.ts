@@ -1,6 +1,6 @@
 import type { AccountTagLink } from "@folio/db";
 import { Cause, Effect, Exit, Layer, Option } from "effect";
-import { accountsMatchingPin, toTabPin } from "@/lib/core/accounts-in-view";
+import { accountsMatchingPin, type TabPinScope, toTabPin } from "@/lib/core/accounts-in-view";
 import {
   accountRowsFromRaw,
   assembleAccountHoldingsData,
@@ -68,7 +68,10 @@ export const failureOf = <A, E>(exit: Exit.Exit<A, E>): E | undefined =>
 export const getSnapshotsDecoded = (data: Parameters<typeof handleGetSnapshots>[0]) =>
   Effect.map(handleGetSnapshots(data), snapshotsFromWire);
 
-export const readSnapshotData = async (userId: string, data: PortfolioScope = {}) => {
+// The pin narrows on the client (the home page applies it after fetching), so it is not server input.
+type OverviewScope = PortfolioScope & { pin?: TabPinScope };
+
+export const readSnapshotData = async (userId: string, data: OverviewScope = {}) => {
   const anchor = floorToHour(Date.now());
   const portfolioId = data.portfolioId;
   const tabPin = toTabPin(data.pin);
@@ -141,7 +144,7 @@ export const readSnapshotData = async (userId: string, data: PortfolioScope = {}
 };
 
 /** Overview as the home page computes it client-side (mirrors the frontend compose step). */
-export const readOverview = async (userId: string, data: PortfolioScope = {}) =>
+export const readOverview = async (userId: string, data: OverviewScope = {}) =>
   overviewFromSnapshotData(await readSnapshotData(userId, data));
 
 const readAccountHoldingsRaw = async (userId: string, data: { portfolioId?: string } = {}) => {

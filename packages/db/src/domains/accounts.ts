@@ -1,9 +1,12 @@
-import type { ConnectorId } from "@folio/connectors";
+import type { ConnectorId } from "@folio/connectors-basic";
 import { and, eq } from "drizzle-orm";
 import { Effect } from "effect";
 import type { DbClient } from "../client";
+import type { Drizzle } from "../connect";
+import type { NotFound } from "../errors";
 import { accounts, portfolioAccounts } from "../schema";
 import type { AccountSafe } from "../schema/types";
+import { assertPortfolioOwned } from "./ownership";
 import { ensureDefault } from "./portfolios";
 
 // Excludes creds (holds secret ciphertext); regular reads use only these columns.
@@ -22,6 +25,8 @@ export interface CreateAccountInput {
   platform?: string;
   label: string;
   creds: string | null; // creds map as JSON, opaque to db
+  /** Absent: the user's default portfolio. */
+  portfolioId?: string;
 }
 
 export type AccountWithPortfolio = AccountSafe & { portfolioId: string | null };
@@ -43,37 +48,42 @@ export const makeGlobalAccountStore = (client: DbClient["Service"]) => {
   };
 };
 
+export const portfolioForNewAccount = (
+  client: DbClient["Service"],
+  userId: string,
+  portfolioId: string | undefined,
+): Effect.Effect<string, NotFound> =>
+  portfolioId === undefined
+    ? Effect.map(ensureDefault(client, userId), (pf) => pf.id)
+    : Effect.as(assertPortfolioOwned(client, userId, portfolioId), portfolioId);
+
+// Invariant: every account has exactly one membership row, so both rows go into the caller's
+// transaction and the account never drops out of the portfolio view.
+export const insertAccount = async (
+  tx: Drizzle,
+  userId: string,
+  portfolioId: string,
+  input: CreateAccountInput,
+): Promise<AccountSafe> => {
+  const row = {
+    id: crypto.randomUUID(),
+    userId,
+    connectorId: input.connectorId,
+    platform: input.platform ?? null,
+    label: input.label,
+    createdAt: Date.now(),
+  };
+  await tx.insert(accounts).values({ ...row, creds: input.creds });
+  await tx.insert(portfolioAccounts).values({ portfolioId, accountId: row.id });
+  return { ...row, archivedAt: null };
+};
+
 export const makeAccountStore = (client: DbClient["Service"], userId: string) => {
   return {
-    // Invariant: every account has exactly one membership row. Insert both in one transaction so
-    // the account never drops out of the portfolio view.
-    create: (input: CreateAccountInput): Effect.Effect<AccountSafe> =>
+    create: (input: CreateAccountInput): Effect.Effect<AccountSafe, NotFound> =>
       Effect.gen(function* () {
-        const pf = yield* ensureDefault(client, userId);
-        const id = crypto.randomUUID();
-        const createdAt = Date.now();
-        const platform = input.platform ?? null;
-        yield* client.transaction(async (tx) => {
-          await tx.insert(accounts).values({
-            id,
-            userId,
-            connectorId: input.connectorId,
-            platform,
-            label: input.label,
-            creds: input.creds,
-            createdAt,
-          });
-          await tx.insert(portfolioAccounts).values({ portfolioId: pf.id, accountId: id });
-        });
-        return {
-          id,
-          userId,
-          connectorId: input.connectorId,
-          platform,
-          label: input.label,
-          createdAt,
-          archivedAt: null,
-        };
+        const portfolioId = yield* portfolioForNewAccount(client, userId, input.portfolioId);
+        return yield* client.transaction((tx) => insertAccount(tx, userId, portfolioId, input));
       }),
 
     list: (): Effect.Effect<AccountSafe[]> =>

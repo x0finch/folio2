@@ -1,10 +1,13 @@
-import { eq, sql } from "drizzle-orm";
+import { eq, getTableName, is, sql } from "drizzle-orm";
+import { PgTable } from "drizzle-orm/pg-core";
 import { beforeEach, describe, expect, it } from "vitest";
+import * as schema from "../src/schema";
 import { tokens as tokensTable, userDataVersion } from "../src/schema";
 import { user } from "../src/schema/auth";
+import { TABLES } from "../src/schema/tables";
 import { db, forDomain, forOracle, rows } from "./harness";
 
-// Data version: bumps by 1 whenever user-visible data changes, so the browser knows whether to refetch. The migration's triggers bump it, not the ops; so two things are tested: coverage (by the catalog, every owner-bearing table has a trigger or a documented exemption) and behaviour (main write ops bump once, reads don't, no cross-user leakage, user deletion isn't blocked).
+// Data version: bumps by 1 whenever user-visible data changes, so the browser knows whether to refetch. The migration's triggers bump it, not the ops; so two things are tested: coverage (every schema table is in the registry, and by the catalog every owner-bearing table is classified as owned) and behaviour (main write ops bump once, reads don't, no cross-user leakage, user deletion isn't blocked).
 
 const dataVersion = forDomain((db) => db.dataVersion);
 const accounts = forDomain((db) => db.accounts);
@@ -49,42 +52,24 @@ const manualAccount = (userId: string) =>
   accounts(userId).create({ connectorId: "manual", label: "M", creds: "{}" });
 
 describe("coverage (catalog)", () => {
-  // Tables with triggers and which events. Editing this table redefines "what counts as a user-visible write"; check it in review.
-  const COVERED: Record<string, string[]> = {
-    accounts: ["insert", "update", "delete"],
-    portfolios: ["insert", "update", "delete"],
-    portfolio_accounts: ["insert", "update", "delete"],
-    tags: ["insert", "update", "delete"],
-    account_tags: ["insert", "update", "delete"],
-    tab_pins: ["insert", "update", "delete"],
-    user_settings: ["insert", "update", "delete"],
-    manual_activity: ["insert", "update", "delete"],
-    // The only snapshot UPDATE prunes old notes, which are off-screen.
-    snapshots: ["insert", "delete"],
-    // Only when the user-editable three columns really changed (see the migration's WHEN).
-    tokens: ["update"],
-  };
-  // Owner-bearing tables deliberately without triggers (reasons in the schema's `userDataVersion` section).
-  const EXEMPT = new Set([
-    "snapshot_balances",
-    "account_daily_totals",
-    "user_cache",
-    "token_refs",
-    "user_data_version",
-    // The assistant writes on every run and none of it is portfolio data.
-    "assistant_events",
-    "assistant_messages",
-    "assistant_runs",
-    "assistant_docs",
-    "assistant_doc_versions",
-    "assistant_settings",
-    "model_keys",
-    // better-auth tables: sessions / login methods, not dashboard data.
-    "session",
-    "account",
-    "passkey",
-  ]);
+  const classes = Object.entries(TABLES);
+  // Tables with triggers and which events: the registry decides "what counts as a user-visible write".
+  const COVERED = Object.fromEntries(
+    classes.flatMap(([table, c]) =>
+      c.kind === "own" || c.kind === "via" ? [[table, c.events]] : [],
+    ),
+  );
+  const EXEMPT = new Set(classes.flatMap(([table, c]) => (c.kind === "exempt" ? [table] : [])));
   const OWNER_COLUMNS = ["user_id", "account_id", "portfolio_id", "snapshot_id", "tag_id"];
+
+  it("every table in the schema is classified in the registry, and nothing else is", () => {
+    const schemaTables = Object.values(schema)
+      .filter((v) => is(v, PgTable))
+      .map((t) => getTableName(t))
+      .sort();
+    expect(schemaTables).toContain("accounts"); // the probe itself isn't broken
+    expect(Object.keys(TABLES).sort()).toEqual(schemaTables);
+  });
 
   it("the triggers are exactly the COVERED set", async () => {
     // One row per trigger event; foreign keys are internal triggers and don't show here.
@@ -171,14 +156,12 @@ describe("behaviour", () => {
     ).toBe(1);
   });
 
-  it("token rows: a user rename bumps; rewriting the same value / price refresh doesn't", async () => {
+  it("token rows: a rename bumps; rewriting the same value / price refresh doesn't", async () => {
     const tokenId = await tokensOf(USER_A, NAMER).create({ symbol: "BTC" }, []);
-    expect(
-      await bumpOf(USER_A, () => manual(USER_A).setHoldingDef(tokenId, { symbol: "XBT" })),
-    ).toBe(1);
-    expect(
-      await bumpOf(USER_A, () => manual(USER_A).setHoldingDef(tokenId, { symbol: "XBT" })),
-    ).toBe(0);
+    const rename = () =>
+      db.update(tokensTable).set({ symbol: "XBT" }).where(eq(tokensTable.id, tokenId));
+    expect(await bumpOf(USER_A, rename)).toBe(1);
+    expect(await bumpOf(USER_A, rename)).toBe(0);
     expect(
       await bumpOf(USER_A, () =>
         pricesOf(USER_A, NAMER).put([{ tokenId, unitPrice: 42, asOf: 1 }], 60_000),

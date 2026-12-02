@@ -28,7 +28,7 @@ docker compose up -d
 docker compose logs -f app   # "listening" means it is up
 ```
 
-The app applies database migrations itself before it starts listening. `GET /api/health` answers `{"status":"ok"}` once the database is reachable; the container's health check uses it.
+The app applies database migrations itself before it starts listening; catching up on missed schedules happens after, in the background. `GET /api/health` answers `{"status":"ok"}` once the database is reachable; the container's health check uses it.
 
 Point the reverse proxy at port 3000 (or `FOLIO_PORT`) and open `BETTER_AUTH_URL`. The first account you sign up is an ordinary user; there is no admin.
 
@@ -65,7 +65,8 @@ A custom domain: `fly certs add -a <app> folio.example.com`, point DNS as it say
 - **Data providers.** `COINSTATS_API_KEY` serves Solana, Sui and Cosmos (free at openapi.coinstats.app). EVM (Rabby) and Bitcoin (public Blockbook) need no key. Optional: `COINGECKO_API_KEY` (demo key) or `COINGECKO_PRO_API_KEY` (paid plan) to lift price rate limits, `ZERION_API_KEY` for the alternative EVM source. A source whose key is missing says so instead of failing.
 - **Behind a proxy.** Set `CLIENT_IP_HEADER` to the header your proxy puts the client address in (`x-real-ip` for nginx and Caddy setups that set it, `cf-connecting-ip` behind Cloudflare), or `TRUSTED_PROXIES` to your proxy addresses when it appends to `x-forwarded-for`. Without either, sign-in rate limits are shared by all users. `TRUSTED_ORIGINS` adds more origins for password sign-in.
 - **Outbound requests.** User-defined sources and logos may not reach private, loopback or link-local addresses, checked after DNS resolution and on every redirect. `OUTBOUND_ALLOW_PRIVATE_HOSTS` lists hostnames that may (a node on your own network).
-- **Your own Postgres.** Drop the `db` service from the compose file and set `DATABASE_URL=postgres://…` (PostgreSQL 16 or newer). `DATABASE_POOL_MAX` caps the connections (default 10).
+- **Your own Postgres.** Drop the `db` service from the compose file and set `DATABASE_URL=postgres://…` (PostgreSQL 16 or newer). `DATABASE_POOL_MAX` caps the connections (default 10). Behind a transaction-mode pooler (PgBouncer, Supavisor's transaction port) set `DATABASE_PREPARE=false`, since prepared statements don't survive across its transactions. Every connection sets `statement_timeout` and `idle_in_transaction_session_timeout` to 60 s (migrations at start-up run without the statement limit); a pooler that rejects those start-up parameters is served without them, with a warning in the log; list both in its `ignore_startup_parameters` to get the limits back.
+- **Stopping.** On SIGTERM the app stops taking requests (10 s to drain), lets a running background job finish (up to 20 s, then releases it to run again) and closes the database. It exits on its own after 35 s at most, so give it more than that before a hard kill: `stop_grace_period: 45s` in the compose file, `kill_timeout = "45s"` in `fly.toml`. An uncaught error stops it the same way and exits 1, so let your supervisor restart it (`restart: unless-stopped`).
 - **Logs.** JSON lines on stdout; `LOG_LEVEL` (`info` by default), `LOG_PRETTY=true` for a terminal.
 
 Exchange API keys are not deployment config: users enter them per account in the app, and they are stored encrypted with `SECRETS_KEY`.

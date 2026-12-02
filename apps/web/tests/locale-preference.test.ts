@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pickLocale } from "@/lib/i18n/detect";
+import { pickLocale } from "@/lib/core/locale";
 import { LOCALE_INIT_SCRIPT } from "@/lib/i18n/locale-preference";
 
 function runScript(stored: string | null, language: string | undefined, storageThrows = false) {

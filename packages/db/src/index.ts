@@ -1,7 +1,13 @@
 // DbClient and CurrentUser are exported as types only: exporting the Tags would let outside code bypass the wrappers or run as any user. Assembly uses the provide* combinators.
 export { type DbClient, provideDbClient } from "./client";
 // The connection is opaque: it can be provided, handed to better-auth, migrated (`@folio/db/migrate`), pinged and closed, nothing else.
-export { connectPostgres, createAuthAdapter, type PgConnection, ping } from "./connect";
+export {
+  connectPostgres,
+  createAuthAdapter,
+  isStartupParameterRefusal,
+  type PgConnection,
+  ping,
+} from "./connect";
 export { type CurrentUser, provideCurrentUser } from "./current-user";
 // Tickets: `Database` is per-user; `GlobalDatabase` holds ops with no owner; `DatabaseForOracle` is for @folio/oracle only and deliberately not on `Database`, so no handler can edit token rows directly.
 export {
@@ -59,6 +65,7 @@ export type {
   OpenSyncRoundResult,
   SyncRoundAccount,
   SyncRoundAccountStatus,
+  SyncRoundEntry,
   SyncRoundRecord,
   SyncRoundTrigger,
 } from "./domains/sync-rounds";
@@ -66,6 +73,8 @@ export type { TabPinInput } from "./domains/tab-pins";
 export type { AccountTagLink, CreateTagInput } from "./domains/tags";
 export type { ExportToken, ImportTokenInput } from "./domains/transfer";
 export { InvalidInput, NotFound } from "./errors";
+// Plain data: which section of the export file carries each owned table, or why none does.
+export { type BackupClass, TABLE_BACKUP } from "./schema/tables";
 export type {
   Account,
   AccountSafe,

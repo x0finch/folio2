@@ -17,10 +17,11 @@ export const handleMoveAccountToPortfolio = serverFn("moveAccountToPortfolio")(f
   data: z.infer<typeof MoveAccountInput>,
 ) {
   const store = (yield* Database).portfolios;
-  const targetId = data.newName
-    ? (yield* store.create({ name: data.newName })).id
-    : // biome-ignore lint/style/noNonNullAssertion: the refine above guarantees portfolioId or newName
-      data.portfolioId!;
+  if (data.newName) {
+    return { portfolioId: (yield* store.createWithAccount(data.accountId, data.newName)).id };
+  }
+  // biome-ignore lint/style/noNonNullAssertion: the refine above guarantees portfolioId or newName
+  const targetId = data.portfolioId!;
   yield* store.assignAccount(data.accountId, targetId);
   return { portfolioId: targetId };
 });

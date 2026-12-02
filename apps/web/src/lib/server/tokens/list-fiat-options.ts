@@ -1,12 +1,12 @@
 import { Oracle } from "@folio/oracle";
 import { Clock, Effect, Option } from "effect";
 import { z } from "zod";
-import { pickLocale } from "@/lib/i18n/detect";
+import { pickLocale } from "@/lib/core/locale";
 import { serverFn } from "@/lib/server/server-fn";
 import { buildFiatOptions } from "./fiat-options";
 
 // The picker's fiat group: tickets are built server-side (the client never builds tokenRefs / tickets), names are
-// localized by the caller's locale. Static, no network, no per-user data: no edge cache, no rows.
+// localized by the caller's locale. No network, no per-user data, no rows.
 export const ListFiatOptionsInput = z.object({ locale: z.string() });
 
 export const handleListFiatOptions = serverFn("listFiatOptions")(function* (

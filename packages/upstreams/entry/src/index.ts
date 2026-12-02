@@ -12,6 +12,7 @@ export { hyperliquidBalance } from "./balance/hyperliquid/upstream";
 export { okxBalance } from "./balance/okx/upstream";
 export { rabbyBalance } from "./balance/rabby/upstream";
 export { zerionBalance } from "./balance/zerion/upstream";
+export { DEPLOYMENT_ENV_NAMES, REQUIRED_DEPLOYMENT_KEYS } from "./deployment-keys";
 export { ID as COINGECKO_ID } from "./market/coingecko/constants";
 export { coinGeckoUpstreamLayers } from "./market/coingecko/layers";
 export { hmacSha256 } from "./runtime/crypto";

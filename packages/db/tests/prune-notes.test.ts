@@ -194,7 +194,7 @@ describe("read path after pruning", () => {
     await snap(acc, NOW);
 
     await prune();
-    const page = await snapshotsOf(USER).listPage(10, 0);
+    const page = await snapshotsOf(USER).listPage(acc, 10);
     expect(page).toHaveLength(2); // neither snapshot was deleted
     expect(page.filter((s) => s.note != null)).toHaveLength(1);
   });

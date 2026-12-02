@@ -1,24 +1,39 @@
 import { Context, Effect, Option } from "effect";
 import { runnerQueue } from "@/lib/server/platform/job-queue";
-import type { Job } from "./message";
+import type { JobDefinition } from "./define";
 
-// Jobs go to the `jobs` table; to the caller it behaves like a queue.
+// Jobs go to the `jobs` table. This module knows definitions only as types, so handlers can enqueue
+// their own follow-ups while the registry imports them.
 
-/** `delaySeconds` see `AFTER_SYNC_DELAY_SECONDS`. */
-export interface Enqueued {
-  readonly job: Job;
-  readonly delaySeconds?: number;
+/** The stored body: `kind` plus the definition's payload. */
+interface JobBody {
+  readonly kind: string;
+  readonly [field: string]: unknown;
 }
+
+export interface Enqueued {
+  readonly job: JobBody;
+}
+
+/** One job for `enqueue`, its payload checked against the definition. */
+export const jobOf = <K extends string, P extends object>(
+  definition: JobDefinition<K, P>,
+  payload: NoInfer<P>,
+): Enqueued => ({ job: { kind: definition.kind, ...payload } });
+
+/** The text a job is stored as, for database ops that insert jobs inside their own transaction. */
+export const bodyOf = (enqueued: Enqueued): string => JSON.stringify(enqueued.job);
 
 /**
  * Optional service: production falls back to the platform's ledger; tests provide a fake that
- * collects messages, so nothing runs behind their back.
+ * collects jobs, so nothing runs behind their back.
  */
 export class JobQueue extends Context.Service<
   JobQueue,
   {
     readonly send: (batch: readonly Enqueued[]) => Effect.Effect<void>;
-    readonly poke: Effect.Effect<void>;
+    /** Jobs were committed some other way (inside a database op's transaction): look now. */
+    readonly wake: Effect.Effect<void>;
   }
 >()("web/JobQueue") {}
 
@@ -31,4 +46,5 @@ const port = Effect.map(
 export const enqueue = (batch: readonly Enqueued[]): Effect.Effect<void> =>
   batch.length === 0 ? Effect.void : Effect.flatMap(port, (queue) => queue.send(batch));
 
-export const pokeRunner: Effect.Effect<void> = Effect.flatMap(port, (queue) => queue.poke);
+/** Call after the commit: the worker would otherwise find those jobs only at its next poll. */
+export const wakeWorker: Effect.Effect<void> = Effect.flatMap(port, (queue) => queue.wake);

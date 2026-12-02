@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, or } from "drizzle-orm";
+import { and, asc, eq, isNull, or, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import type { DbClient } from "../client";
 import type { NotFound } from "../errors";
@@ -6,14 +6,18 @@ import {
   accounts,
   manualActivity,
   portfolioAccounts,
+  portfolios,
   snapshots,
+  tags,
   tokenRefs,
   tokens,
+  userSettings,
 } from "../schema";
 import type { CreateAccountInput } from "./accounts";
 import { type ManualActivityInput, makeManualStore } from "./manual";
-import { assertAccountOwned, assertTokenOwned } from "./ownership";
+import { assertAccountOwned, assertPortfolioOwned, assertTokenOwned } from "./ownership";
 import { ensureDefault } from "./portfolios";
+import type { UserSettingsView } from "./settings";
 import { makeSnapshotStore, type WriteSnapshotInput } from "./snapshots";
 
 // Export / import of a user's data; tokens travel with their refs.
@@ -35,6 +39,20 @@ export interface ImportTokenInput {
   logo?: string | null;
   providerLogo?: string | null;
   marketCapRank?: number | null;
+}
+
+interface ImportPortfolioInput {
+  name: string;
+  isDefault: boolean;
+  sortOrder: number;
+  createdAt: number;
+}
+
+interface ImportTagInput {
+  portfolioId: string;
+  name: string;
+  sortOrder: number;
+  createdAt: number;
 }
 
 // Merge-style import: find-or-create by natural content keys, so re-importing or merging files is
@@ -154,6 +172,89 @@ export const makeTransferStore = (client: DbClient["Service"], userId: string) =
         });
         return id;
       }),
+
+    /**
+     * Natural key: the name, compared like `portfolios_user_name_uidx`. An unmatched default maps onto
+     * the user's own default, which keeps its name; only a user without one gets the file's.
+     */
+    importPortfolio: (
+      input: ImportPortfolioInput,
+    ): Effect.Effect<{ id: string; created: boolean }> =>
+      client.transaction(async (tx) => {
+        const name = input.name.trim();
+        const [named] = await tx
+          .select({ id: portfolios.id })
+          .from(portfolios)
+          .where(
+            and(
+              eq(portfolios.userId, userId),
+              sql`lower(btrim(${portfolios.name}) collate "C") = lower(btrim(${name}) collate "C")`,
+            ),
+          )
+          .limit(1);
+        if (named) return { id: named.id, created: false };
+        if (input.isDefault) {
+          const [current] = await tx
+            .select({ id: portfolios.id })
+            .from(portfolios)
+            .where(and(eq(portfolios.userId, userId), eq(portfolios.isDefault, true)))
+            .limit(1);
+          if (current) return { id: current.id, created: false };
+        }
+        const id = crypto.randomUUID();
+        await tx.insert(portfolios).values({ id, userId, ...input, name });
+        return { id, created: true };
+      }),
+
+    /** Natural key: (portfolio, name), compared like `tags_user_portfolio_name_uidx`. */
+    importTag: (input: ImportTagInput): Effect.Effect<{ id: string; created: boolean }, NotFound> =>
+      Effect.gen(function* () {
+        yield* assertPortfolioOwned(client, userId, input.portfolioId);
+        return yield* client.transaction(async (tx) => {
+          const name = input.name.trim();
+          const [named] = await tx
+            .select({ id: tags.id })
+            .from(tags)
+            .where(
+              and(
+                eq(tags.userId, userId),
+                eq(tags.portfolioId, input.portfolioId),
+                sql`lower(${tags.name} collate "C") = lower(${name} collate "C")`,
+              ),
+            )
+            .limit(1);
+          if (named) return { id: named.id, created: false };
+          const id = crypto.randomUUID();
+          await tx.insert(tags).values({ id, userId, ...input, name });
+          return { id, created: true };
+        });
+      }),
+
+    /** The stored row only: a user who never changed a setting has nothing to carry over. */
+    storedSettings: (): Effect.Effect<UserSettingsView | undefined> =>
+      client.query((db) =>
+        db
+          .select({
+            valuationMode: userSettings.valuationMode,
+            hideBalances: userSettings.hideBalances,
+          })
+          .from(userSettings)
+          .where(eq(userSettings.userId, userId))
+          .then((rows) => rows[0]),
+      ),
+
+    /** Never overrides settings chosen here: written only when the user has none stored. */
+    importSettings: (input: UserSettingsView): Effect.Effect<{ created: boolean }> =>
+      Effect.map(
+        client.query((db) =>
+          db
+            .insert(userSettings)
+            .values({ userId, ...input, updatedAt: Date.now() })
+            .onConflictDoNothing()
+            .returning({ userId: userSettings.userId }),
+        ),
+        (rows) => ({ created: rows.length > 0 }),
+      ),
 
     /** Natural key: (connectorId, platform, label, creds). Archive state is mutable, not part of it. */
     importAccount: (

@@ -2,8 +2,11 @@ import { formatTokenRef, type TokenRef } from "@folio/oracle-ref";
 import { and, asc, eq, getTableColumns, type InferSelectModel, inArray, min } from "drizzle-orm";
 import { Effect } from "effect";
 import type { DbClient } from "../client";
+import type { Drizzle } from "../connect";
 import { NotFound } from "../errors";
 import { accounts, manualActivity, tokenRefs, tokens } from "../schema";
+import type { AccountSafe } from "../schema/types";
+import { type CreateAccountInput, insertAccount, portfolioForNewAccount } from "./accounts";
 import { assertAccountOwned, assertTokenOwned } from "./ownership";
 
 // Manual holdings and their activity ledger, one service: holdings are folded from the ledger.
@@ -78,6 +81,52 @@ const assertActivityOwned = (
       }),
     );
 
+const assertTokensOwned = (
+  client: DbClient["Service"],
+  userId: string,
+  plan: Omit<ManualBatchPlan, "accountId">,
+): Effect.Effect<void> =>
+  Effect.gen(function* () {
+    const ids = [
+      ...new Set([...plan.declare.map((t) => t.id), ...plan.activities.map((a) => a.tokenId)]),
+    ];
+    if (ids.length === 0) return;
+    const owned = yield* client.query((db) =>
+      db
+        .select({ id: tokens.id })
+        .from(tokens)
+        .where(and(eq(tokens.userId, userId), inArray(tokens.id, ids))),
+    );
+    const ok = new Set(owned.map((r) => r.id));
+    for (const id of ids) {
+      if (!ok.has(id)) return yield* Effect.die(new Error(`token not owned: ${id}`));
+    }
+  });
+
+// createdAt = now + i keeps submit order after existing rows with the same occurredAt.
+const writeBatch = async (tx: Drizzle, userId: string, plan: ManualBatchPlan): Promise<void> => {
+  for (const t of plan.declare) {
+    await tx
+      .update(tokens)
+      .set({ symbol: t.symbol })
+      .where(and(eq(tokens.id, t.id), eq(tokens.userId, userId)));
+  }
+  const now = Date.now();
+  const rows = plan.activities.map((a, i) => ({
+    id: crypto.randomUUID(),
+    accountId: plan.accountId,
+    tokenId: a.tokenId,
+    kind: a.kind,
+    amount: a.amount,
+    price: a.price ?? null,
+    fee: a.fee ?? null,
+    occurredAt: a.occurredAt,
+    memo: a.memo ?? null,
+    createdAt: now + i,
+  }));
+  if (rows.length > 0) await tx.insert(manualActivity).values(rows);
+};
+
 export const makeManualStore = (client: DbClient["Service"], userId: string) => {
   return {
     // Ordered by first activity, i.e. when the holding started.
@@ -110,22 +159,6 @@ export const makeManualStore = (client: DbClient["Service"], userId: string) => 
           symbol: r.symbol,
           ref: r.localName === null ? null : formatTokenRef({ namer, localName: r.localName }),
         }));
-      }),
-
-    // Only the user's symbol: name / logo / upstream refs belong to the reference layer, and price
-    // comes solely from the ledger.
-    setHoldingDef: (tokenId: string, input: { symbol?: string }): Effect.Effect<void, NotFound> =>
-      Effect.gen(function* () {
-        yield* assertTokenOwned(client, userId, tokenId);
-        const set: Record<string, unknown> = {};
-        if (input.symbol !== undefined) set.symbol = input.symbol;
-        if (Object.keys(set).length === 0) return;
-        yield* client.query((db) =>
-          db
-            .update(tokens)
-            .set(set)
-            .where(and(eq(tokens.id, tokenId), eq(tokens.userId, userId))),
-        );
       }),
 
     // The `tokens` row stays: other accounts may use it, and it carries refs and price history.
@@ -246,48 +279,27 @@ export const makeManualStore = (client: DbClient["Service"], userId: string) => 
       }),
 
     // Atomic. Token gate is "owned by the user", not "already held by this account": a newly declared
-    // holding has no activity until this plan inserts it. createdAt = now + i keeps submit order
-    // after existing rows with the same occurredAt.
+    // holding has no activity until this plan inserts it.
     commitBatch: (plan: ManualBatchPlan): Effect.Effect<void, NotFound> =>
       Effect.gen(function* () {
         yield* assertAccountOwned(client, userId, plan.accountId);
-        const ids = [
-          ...new Set([...plan.declare.map((t) => t.id), ...plan.activities.map((a) => a.tokenId)]),
-        ];
-        if (ids.length > 0) {
-          const owned = yield* client.query((db) =>
-            db
-              .select({ id: tokens.id })
-              .from(tokens)
-              .where(and(eq(tokens.userId, userId), inArray(tokens.id, ids))),
-          );
-          const ok = new Set(owned.map((r) => r.id));
-          for (const id of ids) {
-            if (!ok.has(id)) return yield* Effect.die(new Error(`token not owned: ${id}`));
-          }
-        }
-        const now = Date.now();
-        const rows = plan.activities.map((a, i) => ({
-          id: crypto.randomUUID(),
-          accountId: plan.accountId,
-          tokenId: a.tokenId,
-          kind: a.kind,
-          amount: a.amount,
-          price: a.price ?? null,
-          fee: a.fee ?? null,
-          occurredAt: a.occurredAt,
-          memo: a.memo ?? null,
-          createdAt: now + i,
-        }));
-        if (plan.declare.length === 0 && rows.length === 0) return;
-        yield* client.transaction(async (tx) => {
-          for (const t of plan.declare) {
-            await tx
-              .update(tokens)
-              .set({ symbol: t.symbol })
-              .where(and(eq(tokens.id, t.id), eq(tokens.userId, userId)));
-          }
-          if (rows.length > 0) await tx.insert(manualActivity).values(rows);
+        yield* assertTokensOwned(client, userId, plan);
+        if (plan.declare.length === 0 && plan.activities.length === 0) return;
+        yield* client.transaction((tx) => writeBatch(tx, userId, plan));
+      }),
+
+    // One transaction: a failed ledger write must not leave an empty account behind.
+    createAccount: (
+      account: CreateAccountInput,
+      opening: Omit<ManualBatchPlan, "accountId">,
+    ): Effect.Effect<AccountSafe, NotFound> =>
+      Effect.gen(function* () {
+        const portfolioId = yield* portfolioForNewAccount(client, userId, account.portfolioId);
+        yield* assertTokensOwned(client, userId, opening);
+        return yield* client.transaction(async (tx) => {
+          const created = await insertAccount(tx, userId, portfolioId, account);
+          await writeBatch(tx, userId, { ...opening, accountId: created.id });
+          return created;
         });
       }),
   };

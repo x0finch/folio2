@@ -95,8 +95,8 @@ export async function addBinanceAccount(page: Page, label: string) {
 
 /**
  * Blocks the background sync after account creation, only for creating many accounts at once.
- * Why: add-account-modal's handleDone does `void syncAccount(...)`; that server fn only queues and returns, but each call still enqueues a `sync-account` plus price / rate / platform jobs to the runner, and the runner is serial (one worker, one job at a time),
- * so eight accounts in a row put dozens of jobs ahead of the round under test. Creating accounts isn't under test, and blocking leaves these accounts with no snapshot before the round under test, so assertions are cleaner.
+ * Why: add-account-modal's handleDone does `void syncAccount(...)`; that server fn only queues and returns, but each call still queues a `sync-round` (and,
+ * when it finishes, price / rate / platform jobs) to the runner, which is serial (one worker, one job at a time), so eight accounts in a row put dozens of jobs ahead of the round under test. Creating accounts isn't under test, and blocking leaves these accounts with no snapshot before the round under test, so assertions are cleaner.
  * Distinguished by request body, not URL (the server fn address carries a compile-time hash): `syncAccount`'s input is only accountId while `createAccount` carries connectorId/label/values.
  */
 export async function blockPostCreateSync(page: Page) {

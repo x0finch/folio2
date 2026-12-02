@@ -267,7 +267,9 @@ describe.each(PROVIDERS)("the brain on %s", (provider) => {
       );
       const error = await failure({
         tools: [
-          tool("save", () => Effect.fail(new StoreError({ op: "commit", detail: "D1 is down" }))),
+          tool("save", () =>
+            Effect.fail(new StoreError({ op: "commit", detail: "database is down" })),
+          ),
           tool("later", later),
         ],
       });

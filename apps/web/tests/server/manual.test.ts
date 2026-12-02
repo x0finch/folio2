@@ -97,7 +97,10 @@ describe("createManualAccount (database round-trip)", () => {
   });
 
   it("rejects an empty tokens array (form always sends one; z.array admits [])", async () => {
-    await expect(createManualAccount(USER, "M", "[]")).rejects.toThrow();
+    await expect(createManualAccount(USER, "M", "[]")).rejects.toThrow(
+      "manual account: needs at least one token",
+    );
+    expect(await dbFor(USER).accounts.list()).toEqual([]);
   });
 
   // End to end: fiat picked -> ticket carries `fiat/issued:USD` -> mintHolding decodes it (namer set includes fiat) -> mint builds the

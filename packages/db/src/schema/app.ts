@@ -1,5 +1,4 @@
-import type { ConnectorId } from "@folio/connectors";
-import type { BalanceKind } from "@folio/connectors-basic";
+import type { BalanceKind, ConnectorId } from "@folio/connectors-basic";
 import { sql } from "drizzle-orm";
 import {
   bigint,
@@ -176,7 +175,7 @@ export const snapshotBalances = pgTable(
     selfPrice: doublePrecision("self_price"),
     // Chain or venue (Platform) reported by the provider; nullable for older rows, where readers fall back to the account's connectorId.
     platform: text("platform"),
-    // Token row id minted before the snapshot write; display names live on the Token row. Required: only the v2 import writes empty values and is meant to fail the constraint.
+    // Token row id minted before the snapshot write; display names live on the Token row. Required: a balance with no identity can't be merged or priced.
     //
     // Deliberately no FK: merge re-points history before deleting the old token, and user-delete cascades (tokens via user_id, snapshot_balances via snapshots) run in unspecified order, so an FK would break them. Snapshots are immutable history and shouldn't block reference-layer maintenance; merge tests guard dangling ids.
     tokenId: text("token_id").notNull(),
@@ -351,13 +350,9 @@ export const manualActivity = pgTable(
 );
 
 // Per-user data version: bumped by any visible data change, so the browser's persisted query cache asks only this number (`getDataVersion`) and refetches on change.
-// Maintained by triggers (appended by hand to the initial migration; drizzle-kit ignores them), not by write ops: each owner-bearing table has AFTER INSERT/UPDATE/DELETE triggers upserting this row in the same statement, so no op can forget. `data-version.test.ts` checks coverage against the catalog.
-//
-// Deliberately not triggered: `snapshot_balances` / `account_daily_totals` (written with their snapshot, whose trigger already bumps), `user_cache`, and `token_refs` / `tokens` price and info refreshes (only symbol / name / self_price changes bump; the `prices` job bumps its users itself), and every assistant table (see below).
+// Maintained by triggers (appended by hand to migrations; drizzle-kit ignores them), not by write ops, so no op can forget. Which tables bump on which events, and why the rest don't: `tables.ts`.
 //
 // User-delete cascades are guarded by `EXISTS (SELECT 1 FROM "user" ...)` so triggers don't re-insert version rows and hit the FK.
-//
-// The statements come from `pnpm db:triggers`; a new owner table needs them regenerated into its migration.
 export const userDataVersion = pgTable("user_data_version", {
   userId: text("user_id")
     .primaryKey()
@@ -387,10 +382,9 @@ export const scheduleTicks = pgTable("schedule_ticks", {
   lastTick: epochMs("last_tick").notNull(),
 });
 
-// The assistant (`@folio/bot`): its store, its settings and the owner's model keys. All owned by a
-// user and all kept out of the data-version triggers: the assistant writes on every run, and none of
-// it is portfolio data the browser caches. `seq` is the write order the kernel reads rows back in; an
-// upsert keeps it, so an updated row stays where it was first written.
+// The assistant (`@folio/bot`): its store, its settings and the owner's model keys. `seq` is the
+// write order the kernel reads rows back in; an upsert keeps it, so an updated row stays where it was
+// first written.
 
 export const assistantEvents = pgTable(
   "assistant_events",

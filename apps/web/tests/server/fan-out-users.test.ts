@@ -1,17 +1,12 @@
 import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
-import type { Enqueued } from "@/lib/server/jobs/queue";
-import { fanOutAllUsers } from "@/lib/server/sync/round";
+import { fanOutAllUsers, type UserSweep } from "@/lib/server/sync/round-start";
 
-// Cron fan-out: per-user round then enqueue, serially and each user isolated. What each user enqueues
-// is covered in sync/cron.cases.ts; `fanOutOne` is injected, so no database here.
+// Sweep fan-out: per-user rounds, serially and each user isolated. What each user queues is covered
+// in sync/sweep.cases.ts; `sweepOne` is injected, so no database here.
 
-const job = (userId: string, accountId: string): Enqueued => ({
-  job: { kind: "sync-account", userId, portfolioId: "pf", roundId: "r", accountId },
-});
-
-const run = (userIds: string[], fanOutOne: (userId: string) => Effect.Effect<Enqueued[], Error>) =>
-  Effect.runPromise(fanOutAllUsers(userIds, fanOutOne)).then((result) => ({ result }));
+const run = (userIds: string[], sweepOne: (userId: string) => Effect.Effect<UserSweep, Error>) =>
+  Effect.runPromise(fanOutAllUsers(userIds, sweepOne)).then((result) => ({ result }));
 
 describe("fanOutAllUsers", () => {
   it("users run serially, never overlapping", async () => {
@@ -27,7 +22,7 @@ describe("fanOutAllUsers", () => {
         await new Promise((r) => setTimeout(r, 1));
         inFlight--;
         events.push(`end:${userId}`);
-        return [job(userId, `${userId}-acc`)];
+        return { accounts: 1, jobs: 1 };
       });
 
     const { result } = await run(["u1", "u2", "u3"], fanOutOne);
@@ -37,11 +32,8 @@ describe("fanOutAllUsers", () => {
     expect(result).toEqual({ users: 3, accounts: 3, failed: 0, jobs: 3 });
   });
 
-  it("subtotals count what was enqueued: sync-account count, total count, queue-ops estimate", async () => {
-    const prices = (userId: string): Enqueued => ({ job: { kind: "prices", userId } });
-    const { result } = await run(["a", "b"], (userId) =>
-      Effect.succeed([job(userId, `${userId}-1`), job(userId, `${userId}-2`), prices(userId)]),
-    );
+  it("totals add up each user's accounts and jobs", async () => {
+    const { result } = await run(["a", "b"], () => Effect.succeed({ accounts: 2, jobs: 3 }));
     expect(result).toEqual({ users: 2, accounts: 4, failed: 0, jobs: 6 });
   });
 
@@ -52,7 +44,7 @@ describe("fanOutAllUsers", () => {
       Effect.sync(() => {
         seen.push(userId);
         if (userId === "b") throw new TypeError("cannot read properties of undefined");
-        return [job(userId, `${userId}-acc`)];
+        return { accounts: 1, jobs: 1 };
       }),
     );
 
@@ -61,7 +53,7 @@ describe("fanOutAllUsers", () => {
   });
 
   it("empty list: zero calls", async () => {
-    const { result } = await run([], () => Effect.succeed([]));
+    const { result } = await run([], () => Effect.succeed({ accounts: 0, jobs: 0 }));
     expect(result).toEqual({ users: 0, accounts: 0, failed: 0, jobs: 0 });
   });
 });

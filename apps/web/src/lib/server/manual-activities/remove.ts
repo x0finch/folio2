@@ -1,5 +1,5 @@
+import { Database } from "@folio/db";
 import { z } from "zod";
-import { deleteManualActivity } from "@/lib/server/manual/store";
 import { serverFn } from "@/lib/server/server-fn";
 
 export const RemoveActivityInput = z.object({
@@ -7,9 +7,10 @@ export const RemoveActivityInput = z.object({
   activityId: z.string().min(1),
 });
 
+// No oversell check: deleting only removes activity, and the derived amount clamps at 0.
 export const handleRemoveManualActivity = serverFn("removeManualActivity")(function* (
   data: z.infer<typeof RemoveActivityInput>,
 ) {
-  yield* deleteManualActivity(data.accountId, data.activityId);
+  yield* (yield* Database).manual.removeActivity(data.accountId, data.activityId);
   return { ok: true as const };
 });

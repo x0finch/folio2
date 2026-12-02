@@ -9,12 +9,13 @@ import {
   provideDbClient,
 } from "@folio/db";
 import type { OracleServices } from "@folio/oracle";
+import { getLogger } from "@logtape/logtape";
 import { Cause, Context, Effect, Exit, Layer, ManagedRuntime } from "effect";
 import type { JsonResponse } from "@/lib/core/json-response";
 import { ConnectorRegistry } from "./connectors/registry";
 import { logCategory, logTapeLogger } from "./effect-log";
-import { type AppError, toError, withPrettyCause } from "./errors";
-import { type Enqueued, enqueue } from "./jobs/queue";
+import { type AppError, toClientError, toError, withPrettyCause } from "./errors";
+import { bodyOf, type Enqueued, enqueue } from "./jobs/queue";
 import { oracleServices } from "./oracle";
 import { assistantHost, wakeAssistant } from "./platform/assistant";
 import { databaseConnection } from "./platform/database";
@@ -68,6 +69,22 @@ const run = <A, E>(effect: Effect.Effect<A, E, AppServices>, signal?: AbortSigna
     throw withPrettyCause(Cause.squash(exit.cause), Cause.pretty(exit.cause));
   });
 
+const clientLog = getLogger(["folio", "web", "runtime"]);
+
+/**
+ * `run` for results that reach a browser: rejects only with `toClientError`'s bare error. Anything
+ * internal is logged here with its full cause under a short `ref`, which the client message repeats.
+ */
+const runForClient = <A, E>(effect: Effect.Effect<A, E, AppServices>): Promise<A> =>
+  appRuntime.runPromiseExit(effect).then((exit) => {
+    if (Exit.isSuccess(exit)) return exit.value;
+    const ref = crypto.randomUUID().slice(0, 8);
+    const pretty = `[ref ${ref}] ${Cause.pretty(exit.cause)}`;
+    const { error, internal } = toClientError(exit.cause, ref);
+    if (internal) clientLog.error("internal error", { ref, cause: pretty });
+    throw withPrettyCause(error, pretty);
+  });
+
 /**
  * Everything a handler's `R` may use. Oracle token/price rows are deliberately absent so no handler
  * can bypass the oracle to write them (`user-services-surface.test.ts` pins this).
@@ -86,7 +103,11 @@ export type UserServices =
  */
 class UserJobs extends Context.Service<
   UserJobs,
-  { readonly enqueue: (build: (userId: string) => readonly Enqueued[]) => Effect.Effect<void> }
+  {
+    readonly enqueue: (build: (userId: string) => readonly Enqueued[]) => Effect.Effect<void>;
+    /** Stored bodies, for a database op that inserts them inside its own transaction. */
+    readonly bodies: (build: (userId: string) => readonly Enqueued[]) => readonly string[];
+  }
 >()("web/UserJobs") {}
 
 export type { UserJobs };
@@ -121,7 +142,12 @@ export const enqueueForUser = (
   build: (userId: string) => readonly Enqueued[],
 ): Effect.Effect<void, never, UserJobs> => Effect.flatMap(UserJobs, (jobs) => jobs.enqueue(build));
 
-// The connection is looked up when the effect runs: module-level effects (cron's user listing) are
+export const jobBodiesForUser = (
+  build: (userId: string) => readonly Enqueued[],
+): Effect.Effect<readonly string[], never, UserJobs> =>
+  Effect.map(UserJobs, (jobs) => jobs.bodies(build));
+
+// The connection is looked up when the effect runs: module-level effects (a schedule's user listing) are
 // built before the database is open.
 const withDatabase = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
@@ -136,7 +162,10 @@ const asUser =
   (userId: string) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(
-      Effect.provideService(UserJobs, { enqueue: (build) => enqueue(build(userId)) }),
+      Effect.provideService(UserJobs, {
+        enqueue: (build) => enqueue(build(userId)),
+        bodies: (build) => build(userId).map(bodyOf),
+      }),
       Effect.provideService(UserAssistant, {
         bot: Effect.suspend(() => assistantHost().bot(userId)),
         wake: Effect.sync(() => wakeAssistant(userId)),
@@ -146,34 +175,31 @@ const asUser =
     );
 
 // Annotations wrap outside `asUser` so logs from the injection step carry the userId.
-const inRequest = <A, E extends AppError, R extends UserServices>(
+const inRequest = <A, E, R extends UserServices>(
   userId: string,
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<
   A,
-  Error,
+  E,
   Exclude<Exclude<Exclude<Exclude<R, UserJobs>, UserAssistant>, CurrentUser>, DbClient>
-> =>
-  effect.pipe(
-    asUser(userId),
-    Effect.mapError(toError),
-    Effect.annotateLogs({ userId }),
-    Effect.annotateSpans({ userId }),
-  );
+> => effect.pipe(asUser(userId), Effect.annotateLogs({ userId }), Effect.annotateSpans({ userId }));
 
-/** An assembled-but-unrun effect, for cron to compose N users into one effect and run it once at the edge. */
-export const forUser = <A, E extends AppError>(
+/**
+ * An assembled-but-unrun effect, for schedules, jobs and the assistant to compose and run at their own
+ * edge. Its errors stay on the server, so any `Error` may pass.
+ */
+export const forUser = <A, E extends Error>(
   userId: string,
   effect: Effect.Effect<A, E, UserServices>,
-): Effect.Effect<A, Error> => withApp(inRequest(userId, effect));
+): Effect.Effect<A, Error> => withApp(inRequest(userId, effect).pipe(Effect.mapError(toError)));
 
 /** Launch point for routes and tests; server fns go through `runEffect`. Routes authenticate with `resolveAuth` instead of the middleware. */
 export const runForUser = <A, E extends AppError>(
   userId: string,
   effect: Effect.Effect<A, E, UserServices>,
 ): Promise<A> =>
-  // The span tree is installed here, not in `forUser`: cron composes N users into one effect and installs it at its edge.
-  run(withSpanTree(inRequest(userId, effect)));
+  // The span tree is installed here, not in `forUser`: a schedule composes N users into one effect and installs it when it runs.
+  runForClient(withSpanTree(inRequest(userId, effect)));
 
 /**
  * Launch point for server fns: the handler only describes, this decides user, assembly, error mapping
@@ -185,8 +211,13 @@ export const runEffect =
   // Declares only `userId`: the rest of the injected `AuthContext` should stay out of handlers' reach.
   ({ data, context }: { data: D; context: { userId: string } }): Promise<A> => {
     const name = handler.name || "anonymous";
+    // The type only holds when `requireAuth` ran; without it every op would run for no user.
+    const userId: unknown = context?.userId;
+    if (typeof userId !== "string" || userId === "") {
+      return Promise.reject(new Error(`${name}: no authenticated user; is requireAuth missing?`));
+    }
     const effect = withServerFnTiming<A, E>(name)(handler(data));
-    return runForUser(context.userId, effect);
+    return runForUser(userId, effect);
   };
 
 /** `runEffect` variant for pure-JSON reads: skips seroval and writes the Response with native `JSON.stringify`. */
@@ -199,12 +230,15 @@ export const runEffectJson =
     }) as JsonResponse<A>;
   };
 
-/** System-level work without a user (cron enumerating users); `R` has no `CurrentUser`. */
+/** System-level work without a user (a schedule enumerating users); `R` has no `CurrentUser`. */
 export const withGlobalDb = <A, E>(
   effect: Effect.Effect<A, E, GlobalDatabase | DbClient>,
 ): Effect.Effect<A, E> => withApp(withDatabase(effect));
 
-/** Runs an already-assembled effect (cron, jobs). Aborting `signal` interrupts the run, which then rejects. */
-export const runAtEdge = <A>(effect: Effect.Effect<A, Error>, signal?: AbortSignal): Promise<A> =>
-  // Cron is one trip, so the span tree covers the whole run (debug only).
+/** Runs an already-assembled effect (schedules, jobs). Aborting `signal` interrupts the run, which then rejects. */
+export const runBackground = <A>(
+  effect: Effect.Effect<A, Error>,
+  signal?: AbortSignal,
+): Promise<A> =>
+  // A scheduled run or a job is one trip, so the span tree covers the whole run (debug only).
   run(withSpanTree(effect), signal);

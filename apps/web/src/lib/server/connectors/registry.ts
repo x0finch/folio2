@@ -1,10 +1,13 @@
 import {
+  type ConnectorGroup,
   type ConnectorId,
   registry as connectorRegistry,
   getConnector,
   selectProvider,
   validateCredentials,
 } from "@folio/connectors";
+import { CredentialValidationError } from "@folio/connectors-basic";
+import { InvalidInput } from "@folio/db";
 import { isRetryable, retryAfterOf, type UpstreamError } from "@folio/upstream-basic";
 import { FolioHttpClient } from "@folio/upstreams";
 import { Context, Duration, Effect, Layer, Schedule } from "effect";
@@ -54,6 +57,7 @@ export interface ConnectorCatalogEntry {
   label: string;
   // Proxied: http images via /api/logo/platform/<cid>, manual data: URIs inline (platformLogoUrl); none -> undefined.
   logo?: string;
+  group?: ConnectorGroup;
 }
 
 // connectorId -> {label, logo} over the registry (single source of truth). The logo is the manifest's image through
@@ -61,7 +65,11 @@ export interface ConnectorCatalogEntry {
 const buildCatalog = (): Record<string, ConnectorCatalogEntry> => {
   const out: Record<string, ConnectorCatalogEntry> = {};
   for (const [cid, manifest] of connectorRegistry) {
-    out[cid] = { label: manifest.label, logo: platformLogoUrl(cid, manifest.logo) };
+    out[cid] = {
+      label: manifest.label,
+      logo: platformLogoUrl(cid, manifest.logo),
+      group: manifest.group,
+    };
   }
   return out;
 };
@@ -74,9 +82,6 @@ const buildSpecs = (): Partial<Record<ConnectorId, InputSpec[]>> => {
   }
   return specs;
 };
-
-// Upstream errors are `Data.TaggedError` (already Error) and pass through; anything else is wrapped.
-const asError = (e: unknown): Error => (e instanceof Error ? e : new Error(String(e)));
 
 /** App-side connector service. Built once with no args; reads config when called (not at module load), and never touches SECRETS_KEY. Catalog and specs are pure projections of the registry. */
 const makeRegistry = () => ({
@@ -96,29 +101,37 @@ const makeRegistry = () => ({
     getConnector(connectorRegistry, connectorId)?.account.needs?.(publicCreds) ?? [],
 
   // Credential validation on create / completion: shape gate per `account.creds`, then (with opts.liveness)
-  // `provider.validateAccount`. Failures are typed; the form shows the message verbatim.
+  // `provider.validateAccount`. What the user can fix is `InvalidInput`, shown on the form verbatim;
+  // an unreachable upstream stays an `UpstreamError`; a broken manifest is a defect.
   validate: (
     connectorId: string,
     values: Record<string, string>,
     opts?: { liveness?: boolean; label?: string },
-  ): Effect.Effect<void, Error> =>
+  ): Effect.Effect<void, InvalidInput | UpstreamError> =>
     Effect.gen(function* () {
       const manifest = getConnector(connectorRegistry, connectorId);
       if (!manifest) {
-        return yield* Effect.fail(new Error(`no connector for connectorId ${connectorId}`));
+        return yield* new InvalidInput({ what: "connector", why: `unknown: ${connectorId}` });
       }
 
-      // Shape gate: each CredField's Standard Schema (bad / missing -> CredentialValidationError).
+      // The shape gate throws `CredentialValidationError` naming the field; anything else it throws is a bug.
       const validated = yield* Effect.tryPromise({
         try: () => validateCredentials(manifest.account.creds, values),
-        catch: asError,
-      });
+        catch: (cause) => cause,
+      }).pipe(
+        Effect.catch(
+          (cause): Effect.Effect<never, InvalidInput> =>
+            cause instanceof CredentialValidationError
+              ? Effect.fail(new InvalidInput({ what: "credentials", why: cause.message }))
+              : Effect.die(cause),
+        ),
+      );
       const missing = (manifest.account.needs?.(values) ?? []).filter((key) => values[key] == null);
       if (missing.length > 0) {
         const labels = missing.map(
           (key) => manifest.account.creds.find((f) => f.key === key)?.label ?? key,
         );
-        return yield* Effect.fail(new Error(`${labels.join(", ")}: required by this config`));
+        return yield* new InvalidInput({ what: labels.join(", "), why: "required by this config" });
       }
       if (!opts?.liveness) return;
 
@@ -127,7 +140,7 @@ const makeRegistry = () => ({
       if (manifest.balance.providers.length === 0) return;
       const provider = selectProvider(manifest);
       if (!provider) {
-        return yield* Effect.fail(new Error(`no provider for connector ${connectorId}`));
+        return yield* Effect.die(new Error(`no provider for connector ${connectorId}`));
       }
       // Default creds come from config by the provider's declared keys (least privilege), same as sync's fetchViaConnector.
       const keys = upstreamKeys();
@@ -150,16 +163,19 @@ const makeRegistry = () => ({
         Effect.provide(FolioHttpClient),
         // A config the upstream refuses (custom source) is the user's to fix: its reason is our
         // own text, never upstream content, so it can reach the form.
-        Effect.mapError((e) =>
-          e._tag === "UpstreamRefusedError" && e.where === "(config)" && e.cause
-            ? new Error(e.cause)
-            : asError(e),
+        Effect.catchTag(
+          "UpstreamRefusedError",
+          (e): Effect.Effect<never, InvalidInput | UpstreamError> =>
+            e.where === "(config)" && e.cause
+              ? Effect.fail(new InvalidInput({ what: "source", why: e.cause }))
+              : Effect.fail(e),
         ),
       );
       if (!alive) {
-        return yield* Effect.fail(
-          new Error("could not verify these credentials — please check them and try again"),
-        );
+        return yield* new InvalidInput({
+          what: "credentials",
+          why: "could not verify them — please check them and try again",
+        });
       }
     }),
 });

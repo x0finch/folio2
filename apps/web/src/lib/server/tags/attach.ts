@@ -11,6 +11,5 @@ export const AccountTagInput = z.object({
 export const handleAttachTag = serverFn("attachTag")(function* (
   data: z.infer<typeof AccountTagInput>,
 ) {
-  const out = yield* (yield* Database).tags.attach(data.accountId, data.tagId);
-  return out;
+  return yield* (yield* Database).tags.attach(data.accountId, data.tagId);
 });

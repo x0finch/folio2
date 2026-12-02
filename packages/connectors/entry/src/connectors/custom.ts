@@ -70,6 +70,7 @@ export const custom = defineConnector({
   id: "custom",
   label: "Custom source",
   logo: CUSTOM_LOGO,
+  // No group: the custom source is backend-only for now, so the add-account grid doesn't offer it.
   account: {
     creds: customAccountCreds,
     keepsSecrets: (previous, next) => {

@@ -1,10 +1,9 @@
-import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { consumeMessage, type JobMessage } from "@/lib/server/jobs/consume";
 import { handleGetCurrencyPreference } from "@/lib/server/preferences/currency";
 import { displayRate as rateOf } from "@/lib/server/preferences/fx";
 import { runEffect } from "@/lib/server/runtime";
 import { sql } from "./_kit/database";
+import { consumeJob } from "./_kit/queue";
 import { freshUser } from "./_kit/user";
 
 // App-level wiring of display-currency rates against a real database: the risk is the per-user cache
@@ -14,21 +13,10 @@ import { freshUser } from "./_kit/user";
 const displayRate = (userId: string, code: string) =>
   runEffect(() => rateOf(code))({ data: undefined, context: { userId } });
 
-// The only writer of rates is the queue's `fx` job; run the production consumer and expect an ack
-// (also when the upstream is down: the reference layer degrades itself instead of redelivering).
+// The only writer of rates is the `fx` job; run it through the production runner and expect it done
+// (also when the upstream is down: the reference layer degrades itself instead of retrying).
 const warmFx = async (userId: string): Promise<void> => {
-  let acked = false;
-  const message: JobMessage = {
-    id: "m-fx",
-    body: { kind: "fx", userId },
-    attempts: 1,
-    ack: () => {
-      acked = true;
-    },
-    retry: () => {},
-  };
-  await Effect.runPromise(consumeMessage(message));
-  expect(acked).toBe(true);
+  expect((await consumeJob({ kind: "fx", userId })).outcome).toBe("done");
 };
 
 const USER = "user-fx";
@@ -125,7 +113,7 @@ describe("when no rate is available", () => {
     expect(await displayRate(USER, "KRW")).toBeUndefined();
   });
 
-  it("upstream down -> fx job still acks (reference layer degrades), read is undefined, does not throw", async () => {
+  it("upstream down -> fx job still done (reference layer degrades), read is undefined, does not throw", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
       throw new Error("network down");
     });

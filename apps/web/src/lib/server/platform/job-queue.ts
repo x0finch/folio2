@@ -1,6 +1,5 @@
 import { type DbClient, GlobalDatabase, provideDbClient } from "@folio/db";
 import { Effect } from "effect";
-import { DEAD_JOB_RETENTION_MS } from "@/lib/server/jobs/constants";
 import type { JobQueue } from "@/lib/server/jobs/queue";
 import { databaseConnection } from "./database";
 
@@ -23,21 +22,14 @@ const onLedger = <A>(
     ),
   );
 
-// Failures are defects: a cron that couldn't enqueue should fail loudly. One statement per batch.
+const wake = Effect.sync(() => wakeWorker());
+
+// Failures are defects: a scheduled run that couldn't enqueue should fail loudly. One statement per batch.
 export const runnerQueue: JobQueue["Service"] = {
   send: (batch) =>
     onLedger((jobs) => {
       const now = Date.now();
-      return jobs.add(
-        batch.map((j) => ({
-          body: JSON.stringify(j.job),
-          runAt: now + (j.delaySeconds ?? 0) * 1000,
-        })),
-      );
-    }).pipe(Effect.tap(() => Effect.sync(() => wakeWorker()))),
-
-  // Called on every schedule tick: prunes dead jobs (hourly is enough) and nudges the worker.
-  poke: onLedger((jobs) => jobs.pruneDead(Date.now() - DEAD_JOB_RETENTION_MS)).pipe(
-    Effect.tap(() => Effect.sync(() => wakeWorker())),
-  ),
+      return jobs.add(batch.map((j) => ({ body: JSON.stringify(j.job), runAt: now })));
+    }).pipe(Effect.tap(() => wake)),
+  wake,
 };

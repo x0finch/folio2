@@ -69,8 +69,8 @@ const memoryCursor = (): Cursor => {
   };
 };
 
-// Module-level, not scoped: each request builds its own layers, so scoped state would reset per
-// request. No reset: tests use distinct keys.
+// Module-level: every `connect` builds fresh gates, and they must all draw from the one bucket per
+// key. No reset: tests use distinct keys.
 const sharedCursors = new Map<string, Cursor>();
 
 const sharedCursor = (key: string): Cursor => {

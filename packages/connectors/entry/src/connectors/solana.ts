@@ -9,6 +9,7 @@ export const solana = defineConnector({
   id: "solana",
   label: "Solana",
   logo: SOL_LOGO,
+  group: "on-chain",
   account: { creds: addressCreds },
   balance: { schema: Spot, providers: [coinstatsBalance] },
 });

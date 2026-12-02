@@ -1,36 +1,30 @@
 import { Database } from "@folio/db";
 import { Oracle } from "@folio/oracle";
 import { getLogger } from "@logtape/logtape";
-import { Cause, Effect } from "effect";
-import {
-  DAILY_PRICES_CALLS_PER_MESSAGE,
-  DAILY_PRICES_IDS_PER_MESSAGE,
-} from "@/lib/server/jobs/constants";
-import type { DailyPricesJob } from "@/lib/server/jobs/message";
-import { type Enqueued, enqueue } from "@/lib/server/jobs/queue";
+import { Cause, Effect, Schema } from "effect";
+import { DAILY_PRICES_CALLS_PER_RUN } from "@/lib/server/jobs/constants";
+import { defineJob } from "@/lib/server/jobs/define";
+import { enqueue, jobOf } from "@/lib/server/jobs/queue";
 import { manualAccountTokenIds, manualDailyPriceTargets } from "@/lib/server/manual/store";
 import { enqueueForUser, forUser, type UserServices } from "@/lib/server/runtime";
 
 // Where manual-account daily prices get backfilled: manual accounts write no snapshots, their curve is the
-// ledger times daily prices, and reads only read the table. Fed by the hourly cron (one id-less message per user)
-// and by a targeted message after a manual write. One message spends at most `DAILY_PRICES_CALLS_PER_MESSAGE` range
+// ledger times daily prices, and reads only read the table. Fed by the hourly sweep (one id-less job per user)
+// and by a targeted job after a manual write. One run spends at most `DAILY_PRICES_CALLS_PER_RUN` range
 // requests, nearest days first; leftovers enqueue one follow-up, but not if nothing was spent, so the relay can't loop.
-// Several messages may fill the same token concurrently: writes are upserts and the filled-range is unioned on finish.
+// Several jobs may fill the same token concurrently: writes are upserts and the filled-range is unioned on finish.
 
 const log = getLogger(["folio", "jobs", "daily-prices"]);
 
-const chunked = (ids: readonly string[]): string[][] => {
-  const out: string[][] = [];
-  for (let i = 0; i < ids.length; i += DAILY_PRICES_IDS_PER_MESSAGE) {
-    out.push(ids.slice(i, i + DAILY_PRICES_IDS_PER_MESSAGE));
-  }
-  return out;
+const DailyPricesPayload = {
+  userId: Schema.NonEmptyString,
+  /** Absent: all charted tokens; present: a targeted refill, or a follow-up for what one run left. */
+  tokenIds: Schema.optional(Schema.Array(Schema.NonEmptyString)),
 };
 
-const jobsFor = (userId: string, tokenIds: readonly string[]): Enqueued[] =>
-  chunked(tokenIds).map((ids) => ({ job: { kind: "daily-prices", userId, tokenIds: ids } }));
-
-export const runDailyPricesJob = (job: DailyPricesJob): Effect.Effect<void, Error> =>
+const backfillDailyPrices = (
+  job: Schema.Struct.Type<typeof DailyPricesPayload>,
+): Effect.Effect<void, Error> =>
   forUser(
     job.userId,
     Effect.gen(function* () {
@@ -41,7 +35,7 @@ export const runDailyPricesJob = (job: DailyPricesJob): Effect.Effect<void, Erro
       if (targets.length === 0) return;
 
       const { tokens, fx } = yield* Oracle;
-      let budget = DAILY_PRICES_CALLS_PER_MESSAGE;
+      let budget = DAILY_PRICES_CALLS_PER_RUN;
       let failed = 0;
       const unfinished: string[] = [];
       for (const t of targets) {
@@ -57,20 +51,28 @@ export const runDailyPricesJob = (job: DailyPricesJob): Effect.Effect<void, Erro
         else if (!report.done) unfinished.push(t.tokenId);
       }
 
-      const spent = DAILY_PRICES_CALLS_PER_MESSAGE - budget;
+      const spent = DAILY_PRICES_CALLS_PER_RUN - budget;
       const meta = { targets: targets.length, calls: spent, failed, unfinished: unfinished.length };
       if (spent > 0 || failed > 0) log.info("daily prices filled", meta);
-      // Nothing spent with work left means one message can't cover one window; don't re-enqueue the same message forever.
+      // Nothing spent with work left means one run can't cover one window; don't re-enqueue the same job forever.
       if (unfinished.length === 0 || spent === 0) return;
-      yield* enqueue(jobsFor(job.userId, unfinished));
+      yield* enqueue([jobOf(dailyPricesJob, { userId: job.userId, tokenIds: unfinished })]);
     }),
   );
 
-/** Best effort: a failed enqueue is logged and doesn't fail the already-stored write (the next hourly cron backfills). */
+/** Backfill daily prices / fx for manual accounts. */
+export const dailyPricesJob = defineJob({
+  kind: "daily-prices",
+  payload: DailyPricesPayload,
+  run: backfillDailyPrices,
+});
+
+/** Best effort: a failed enqueue is logged and doesn't fail the already-stored write (the next hourly sweep backfills). */
 export const refillDailyPrices = (accountId: string): Effect.Effect<void, never, UserServices> =>
   Effect.gen(function* () {
     const ids = yield* manualAccountTokenIds(accountId);
-    yield* enqueueForUser((userId) => jobsFor(userId, ids));
+    if (ids.length === 0) return;
+    yield* enqueueForUser((userId) => [jobOf(dailyPricesJob, { userId, tokenIds: ids })]);
   }).pipe(
     Effect.catchCause((cause) =>
       Effect.sync(() =>

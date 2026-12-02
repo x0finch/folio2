@@ -1,6 +1,6 @@
 import { useLocale } from "use-intl";
+import type { Locale } from "@/lib/core/locale";
 import { storeLocale } from "@/lib/i18n/locale-preference";
-import type { Locale } from "@/lib/i18n/messages";
 
 const OPTIONS: { value: Locale; label: string }[] = [
   { value: "en", label: "EN" },

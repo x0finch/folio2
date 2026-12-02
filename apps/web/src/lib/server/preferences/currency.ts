@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { PreferCurrency } from "@/lib/hooks/use-prefer-currency";
+import type { PreferCurrency } from "@/lib/core/prefer-currency";
 import { serverFn } from "@/lib/server/server-fn";
 import { resolveCurrency } from "./currency-detect";
 import { displayRate } from "./fx";

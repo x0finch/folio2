@@ -1,106 +1,122 @@
-import { isFinalAttempt, JOB_LEASE_MS, jobRetryDelayMs } from "./constants";
-import type { JobMessage } from "./consume";
+import type { ClaimedJob } from "@folio/db";
+import { getLogger } from "@logtape/logtape";
+import { Cause, Effect, Exit, Result } from "effect";
+import { JOB_DEFAULT_TIMEOUT_MS, jobRetryDelayMs } from "./constants";
+import type { BoundJob } from "./define";
 import type { JobStore } from "./store";
 
-// One step runs one job. Rows are wrapped as `JobMessage`: ack() deletes, retry() backs off or buries.
-// A job claimed with its final attempt already spent (the process died mid-run) is abandoned and
-// buried, so a job that keeps killing the process can't loop forever.
+// One step runs one job, and only here is it decided what happens to it: done, retry later, or
+// bury. A job claimed with its final attempt already spent (the process died mid-run) is buried
+// without running, so a job that keeps killing the process can't loop forever.
+const log = getLogger(["folio", "jobs"]);
 
 export interface JobHandlers {
-  /** `signal` aborts when the run must stop: the lease ran out, or the process is shutting down. */
-  readonly consume: (message: JobMessage, signal: AbortSignal) => Promise<void>;
-  /** Give-up only; the runner buries the job afterwards. */
-  readonly abandon: (message: Omit<JobMessage, "ack" | "retry">, reason: string) => Promise<void>;
+  /** The body bound to its definition, or why it can't run. */
+  resolve(body: string): Result.Result<BoundJob, string>;
+  /** Runs at the process edge; rejects with the failure, or when `signal` interrupts it. */
+  execute<A>(effect: Effect.Effect<A, Error>, signal?: AbortSignal): Promise<A>;
 }
 
-/** `interrupted`: stopped by the signal before settling; the row is left exactly as the claim wrote it. */
-type Outcome = "done" | "retry" | "buried" | "interrupted";
+const LEASE_EXPIRED = "lease expired";
 
-/** `abandonError`: the give-up step itself threw; the job is buried anyway. */
+/**
+ * `dropped`: undecodable, deleted without running. `interrupted`: stopped by the signal or the
+ * timeout before settling; the row is left exactly as the claim wrote it.
+ */
+type Outcome = "done" | "dropped" | "retry" | "buried" | "interrupted";
+
+/** `giveUpError`: the give-up step itself failed; the job is buried anyway. */
 export interface StepResult {
   readonly ran: {
     readonly id: number;
     readonly attempts: number;
     readonly outcome: Outcome;
-    readonly abandonError?: string;
+    readonly interruptedBy?: string;
+    readonly giveUpError?: string;
   } | null;
 }
-
-// Undecodable bodies pass through; the consumer's `decodeJob` rejects and acks them.
-const parse = (body: string): unknown => {
-  try {
-    return JSON.parse(body);
-  } catch {
-    return body;
-  }
-};
 
 export const errorText = (err: unknown): string =>
   err instanceof Error ? err.message : String(err);
 
+// Shown on the round panel: one sentence, not a Cause tree.
+const reasonOf = (cause: Cause.Cause<unknown>): string => errorText(Cause.squash(cause));
+
+const NEVER_ABORTED = new AbortController().signal;
+
 export async function runOneDueJob(
   store: JobStore,
   handlers: JobHandlers,
-  signal: AbortSignal = new AbortController().signal,
+  signal: AbortSignal = NEVER_ABORTED,
 ): Promise<StepResult> {
-  const job = await store.claimNext(Date.now(), JOB_LEASE_MS);
-  if (!job) return { ran: null };
-  const step = (outcome: Outcome, abandonError?: string): StepResult => ({
-    ran: { id: job.id, attempts: job.attempts, outcome, abandonError },
-  });
+  const claimed = await store.claimNext(Date.now(), JOB_DEFAULT_TIMEOUT_MS);
+  return { ran: claimed && (await runClaimed(store, claimed, handlers, signal)) };
+}
 
-  // Backoff counts from settle time: a job that failed after 80s would otherwise retry immediately.
-  const fail = async (error: string): Promise<Outcome> => {
-    const now = Date.now();
-    if (isFinalAttempt(job.attempts)) {
-      await store.bury(job.id, now, error);
-      return "buried";
-    }
-    await store.retryAt(job.id, now + jobRetryDelayMs(job.attempts), error);
-    return "retry";
+/** Settles one claimed job; never rejects for the job's own failures, only for the ledger's. */
+export async function runClaimed(
+  store: JobStore,
+  claimed: ClaimedJob,
+  handlers: JobHandlers,
+  signal: AbortSignal = NEVER_ABORTED,
+): Promise<NonNullable<StepResult["ran"]>> {
+  const { id, attempts } = claimed;
+  const resolved = handlers.resolve(claimed.body);
+  if (Result.isFailure(resolved)) {
+    log.warn("invalid job dropped", { jobId: id, error: resolved.failure });
+    await store.done(id);
+    return { id, attempts, outcome: "dropped" };
+  }
+  const job = resolved.success;
+  const meta = { kind: job.kind, jobId: id, attempts };
+
+  const bury = async (reason: string): Promise<NonNullable<StepResult["ran"]>> => {
+    const giveUpError = await handlers.execute(job.giveUp(reason)).then(
+      () => undefined,
+      (err: unknown) => errorText(err),
+    );
+    if (giveUpError !== undefined) log.error("job give-up failed", { ...meta, error: giveUpError });
+    await store.bury(id, Date.now(), reason);
+    return { id, attempts, outcome: "buried", giveUpError };
   };
 
-  const base = { id: String(job.id), body: parse(job.body), attempts: job.attempts };
-
-  // The previous (final) attempt never finished: give up and bury, even if give-up throws.
-  if (isFinalAttempt(job.attempts - 1)) {
-    const reason = `attempt ${job.attempts - 1} never finished (runner died mid-job)`;
-    let abandonError: string | undefined;
-    try {
-      await handlers.abandon(base, reason);
-    } catch (err) {
-      abandonError = errorText(err);
-    }
-    await store.bury(job.id, Date.now(), reason);
-    return step("buried", abandonError);
+  if (attempts > job.maxAttempts) {
+    log.error("job never finished its final attempt, burying it", meta);
+    return bury(`attempt ${attempts - 1} never finished (runner died mid-job)`);
   }
+  // Every claim starts with the default lease; a kind allowed longer must not be claimed again mid-run.
+  if (job.timeoutMs > JOB_DEFAULT_TIMEOUT_MS)
+    await store.extendLease(id, Date.now() + job.timeoutMs);
 
-  // ack() / retry() only record the consumer's verdict; the ledger write happens after it returns,
-  // so a verdict is written once and never from inside the consumer's own fiber.
-  const verdict: { settled: "ack" | "retry" | null } = { settled: null };
-  let thrown: string | undefined;
+  const timeout = new AbortController();
+  const timer = setTimeout(() => timeout.abort(LEASE_EXPIRED), job.timeoutMs);
+  const stop = AbortSignal.any([signal, timeout.signal]);
+  let exit: Exit.Exit<void, Error>;
   try {
-    await handlers.consume(
-      {
-        ...base,
-        ack: () => {
-          verdict.settled ??= "ack";
-        },
-        retry: () => {
-          verdict.settled ??= "retry";
-        },
-      },
-      signal,
-    );
+    exit = await handlers.execute(Effect.exit(job.run), stop);
   } catch (err) {
-    thrown = errorText(err);
+    // Past its timeout nothing else bounds a job on a long-lived process: it is cut off and left
+    // claimed, which the next claim reads as an attempt that never finished.
+    if (stop.aborted)
+      return { id, attempts, outcome: "interrupted", interruptedBy: String(stop.reason) };
+    exit = Exit.die(err);
+  } finally {
+    clearTimeout(timer);
   }
-  if (verdict.settled === "ack") {
-    await store.done(job.id);
-    return step("done");
+
+  if (Exit.isSuccess(exit)) {
+    // One line per job with its kind, so the log shows what the worker spent its time on.
+    log.info("job done", meta);
+    await store.done(id);
+    return { id, attempts, outcome: "done" };
   }
-  if (verdict.settled === "retry") return step(await fail("job failed"));
-  if (signal.aborted) return step("interrupted");
-  // Neither ack nor retry, or a throw → failure, so a job never silently disappears.
-  return step(await fail(thrown ?? "consumer settled neither ack nor retry"));
+  const error = Cause.pretty(exit.cause);
+  if (attempts < job.maxAttempts) {
+    log.warn("job failed, will retry", { ...meta, error });
+    // Backoff counts from settle time: a job that failed after 80s would otherwise retry immediately.
+    await store.retryAt(id, Date.now() + jobRetryDelayMs(attempts), reasonOf(exit.cause));
+    return { id, attempts, outcome: "retry" };
+  }
+  log.error("job failed on final attempt, burying it", { ...meta, error });
+  return bury(`failed ${attempts} times: ${reasonOf(exit.cause)}`);
 }

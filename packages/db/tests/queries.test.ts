@@ -522,7 +522,7 @@ describe("snapshots", () => {
     expect(await snapshotsOf(USER_A).listTotals()).toEqual([]);
   });
 
-  it("paginates snapshots (asc takenAt) and fetches balances by id (export)", async () => {
+  it("pages one account's snapshots after a cursor (asc takenAt) and fetches balances by id (export)", async () => {
     const a = await accounts(USER_A).create({ connectorId: "manual", label: "A", creds: "x" });
     const b1 = await accounts(USER_B).create({
       connectorId: "manual",
@@ -540,11 +540,12 @@ describe("snapshots", () => {
     }
     await snapshotsOf(USER_B).write(b1.id, { takenAt: 9, totalUsd: 9, balances: [] });
 
-    const page1 = await snapshotsOf(USER_A).listPage(2, 0);
-    const page2 = await snapshotsOf(USER_A).listPage(2, 2);
-    expect(page1.map((s) => s.takenAt)).toEqual([1000, 2000]); // asc, user A only
+    const page1 = await snapshotsOf(USER_A).listPage(a.id, 2);
+    const page2 = await snapshotsOf(USER_A).listPage(a.id, 2, page1.at(-1));
+    expect(page1.map((s) => s.takenAt)).toEqual([1000, 2000]); // asc
     expect(page2.map((s) => s.takenAt)).toEqual([3000]);
-    expect(page2[0]!.accountId).toBe(a.id); // excludes user B
+    expect(await snapshotsOf(USER_A).listPage(a.id, 2, page2.at(-1))).toEqual([]);
+    expect(await snapshotsOf(USER_A).listPage(b1.id, 2)).toEqual([]); // user B's account isn't A's to page
 
     const bal = await snapshotsOf(USER_A).balancesFor(page1.map((s) => s.id));
     expect(bal).toHaveLength(2);

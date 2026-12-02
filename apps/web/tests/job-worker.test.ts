@@ -1,11 +1,13 @@
 import type { NewJob } from "@folio/db";
+import { Effect, Result } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  JOB_LEASE_MS,
+  JOB_DEFAULT_MAX_ATTEMPTS,
+  JOB_DEFAULT_TIMEOUT_MS,
   WORKER_IDLE_POLL_MS,
   WORKER_SHUTDOWN_GRACE_MS,
 } from "@/lib/server/jobs/constants";
-import type { JobMessage } from "@/lib/server/jobs/consume";
+import type { BoundJob } from "@/lib/server/jobs/define";
 import type { JobHandlers } from "@/lib/server/jobs/runner";
 import type { JobStore } from "@/lib/server/jobs/store";
 import { createJobWorker, type JobWorker } from "@/lib/server/jobs/worker";
@@ -39,6 +41,10 @@ const memoryStore = () => {
       for (const job of jobs) {
         rows.push({ id: nextId++, body: job.body, runAt: job.runAt, attempts: 0, deadAt: null });
       }
+    },
+    extendLease: async (id, until) => {
+      const row = find(id);
+      if (row) row.runAt = until;
     },
     claimNext: async (now, leaseMs) => {
       guard();
@@ -90,48 +96,63 @@ const memoryStore = () => {
 const enqueue = (store: JobStore, name: string, delayMs = 0) =>
   store.add([{ body: JSON.stringify(name), runAt: Date.now() + delayMs }]);
 
-/** A consumer whose jobs finish only when the test says so. */
+/** Binds each body (a job name) to `work`; runs go through Effect like production's. */
+const handlersFor = (
+  work: (name: string) => Effect.Effect<void, Error>,
+  onExecute: (name: string, signal: AbortSignal | undefined) => void = () => {},
+): JobHandlers => {
+  let current = "";
+  return {
+    resolve: (stored) => {
+      const name = JSON.parse(stored) as string;
+      current = name;
+      const job: BoundJob = {
+        kind: "test",
+        maxAttempts: JOB_DEFAULT_MAX_ATTEMPTS,
+        timeoutMs: JOB_DEFAULT_TIMEOUT_MS,
+        run: Effect.suspend(() => work(name)),
+        giveUp: () => Effect.void,
+      };
+      return Result.succeed(job);
+    },
+    execute: (effect, signal) => {
+      onExecute(current, signal);
+      return Effect.runPromise(effect, { signal });
+    },
+  };
+};
+
+/** Jobs that finish only when the test says so. */
 const controlled = () => {
   const started: string[] = [];
   const finish = new Map<string, () => void>();
   const signals = new Map<string, AbortSignal>();
   let concurrent = 0;
   let maxConcurrent = 0;
-  const handlers: JobHandlers = {
-    consume: (message: JobMessage, signal: AbortSignal) =>
-      new Promise<void>((resolve, reject) => {
-        const name = message.body as string;
+  const handlers = handlersFor(
+    (name) =>
+      Effect.callback<void>((resume) => {
         started.push(name);
-        signals.set(name, signal);
         concurrent += 1;
         maxConcurrent = Math.max(maxConcurrent, concurrent);
-        const end = () => {
-          concurrent -= 1;
-        };
         finish.set(name, () => {
-          end();
-          message.ack();
-          resolve();
+          concurrent -= 1;
+          resume(Effect.void);
         });
-        signal.addEventListener("abort", () => {
-          end();
-          reject(new Error("interrupted"));
+        return Effect.sync(() => {
+          concurrent -= 1;
         });
       }),
-    abandon: async () => {},
-  };
+    (name, signal) => {
+      if (signal) signals.set(name, signal);
+    },
+  );
   return { started, finish, signals, handlers, maxConcurrent: () => maxConcurrent };
 };
 
 const instant = () => {
   const ran: string[] = [];
-  const handlers: JobHandlers = {
-    consume: async (message) => {
-      ran.push(message.body as string);
-      message.ack();
-    },
-    abandon: async () => {},
-  };
+  const handlers = handlersFor((name) => Effect.sync(() => void ran.push(name)));
   return { ran, handlers };
 };
 
@@ -244,7 +265,7 @@ describe("job worker", () => {
     const jobs = controlled();
     worker = createJobWorker(store, jobs.handlers);
     worker.start();
-    await vi.advanceTimersByTimeAsync(JOB_LEASE_MS - 1);
+    await vi.advanceTimersByTimeAsync(JOB_DEFAULT_TIMEOUT_MS - 1);
     const firstRun = jobs.signals.get("hangs");
     expect(firstRun?.aborted).toBe(false);
 

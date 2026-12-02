@@ -8,7 +8,7 @@ import { serverFn } from "@/lib/server/server-fn";
 import { modelBaseUrls, withProviderHttp } from "./http";
 import { openAllModelKeys } from "./model-keys";
 import { PROVIDER_LABELS } from "./readiness";
-import { resumeIfStalled } from "./state";
+import { asHandlerFailure, resumeIfStalled } from "./state";
 
 // The models an owner can pick, listed with their own keys. Lists are cached per key set: a saved
 // or removed key changes the set, so it is listed afresh without anyone clearing the cache.
@@ -97,4 +97,4 @@ export const handleSetDefaultModel = serverFn("setDefaultModel")(function* (
   yield* (yield* Database).assistant.updateSettings({ defaultModel: data.ref });
   yield* resumeIfStalled;
   return { defaultModel: data.ref };
-});
+}, asHandlerFailure);

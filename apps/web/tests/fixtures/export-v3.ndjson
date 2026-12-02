@@ -1,0 +1,13 @@
+{"type":"meta","version":3,"app":"folio","exportedAt":1796170989795}
+{"type":"token","id":"6451c7bc-2613-4b41-9da6-16f60b2c2a93","symbol":"ETH","name":"Ethereum","refs":[{"namer":"coingecko","localName":"issued:ethereum"},{"namer":"evm:1","localName":"native"}]}
+{"type":"token","id":"bb23642f-f6cc-4741-8d18-ffc51bbf6306","symbol":"BTC","name":"Bitcoin","logo":"https://l/btc.png","marketCapRank":1,"refs":[{"namer":"coingecko","localName":"issued:bitcoin"}]}
+{"type":"token","id":"ca86c16c-1c60-41ef-8924-dbb36914cc73","symbol":"MINE","name":"My Coin","refs":[{"namer":"manual","localName":"custom:MINE"}]}
+{"type":"account","id":"a28842ab-8879-4328-8dcc-842dee266f30","connectorId":"evm","platform":"evm:1","label":"Wallet","creds":{"address":"0xabc"}}
+{"type":"account","id":"21d5f0e8-58e2-4471-9463-1a8f9c6f6617","connectorId":"manual","platform":"manual","label":"Cash","creds":{}}
+{"type":"account","id":"5abaf7c6-0473-4a16-8d43-05b13de56f41","connectorId":"binance","platform":"binance","label":"Binance","creds":{"apiKey":"ABCD…5678"}}
+{"type":"account","id":"1b214ff3-d4d1-4572-af3b-23b527f9afcc","connectorId":"evm","platform":"evm:1","label":"Old","archivedAt":1796170989761,"creds":{"address":"0xold"}}
+{"type":"snapshot","accountId":"5abaf7c6-0473-4a16-8d43-05b13de56f41","takenAt":1700000000000,"totalUsd":10,"balances":[{"tokenId":"6451c7bc-2613-4b41-9da6-16f60b2c2a93","amount":0.004,"usdValue":10,"kind":"spot","platform":"binance"}]}
+{"type":"snapshot","accountId":"a28842ab-8879-4328-8dcc-842dee266f30","takenAt":1700000000000,"totalUsd":100,"balances":[{"tokenId":"bb23642f-f6cc-4741-8d18-ffc51bbf6306","amount":0.001,"usdValue":60,"kind":"spot","platform":"evm:1"},{"tokenId":"6451c7bc-2613-4b41-9da6-16f60b2c2a93","amount":0.02,"usdValue":40,"kind":"spot","platform":"evm:1"}]}
+{"type":"snapshot","accountId":"a28842ab-8879-4328-8dcc-842dee266f30","takenAt":1700003600000,"totalUsd":150,"note":[{"title":"Wallet note","content":"hi"}],"balances":[{"tokenId":"bb23642f-f6cc-4741-8d18-ffc51bbf6306","amount":0.001,"usdValue":90,"kind":"spot","selfPrice":90000,"platform":"evm:1","meta":{"foo":"bar"},"note":{"title":"Locked","content":"x"}},{"tokenId":"6451c7bc-2613-4b41-9da6-16f60b2c2a93","amount":0.02,"usdValue":60,"kind":"defi","platform":"evm:1"}]}
+{"type":"manualActivity","accountId":"21d5f0e8-58e2-4471-9463-1a8f9c6f6617","tokenId":"ca86c16c-1c60-41ef-8924-dbb36914cc73","kind":"add","amount":10,"price":5,"occurredAt":1690000000000,"createdAt":1690000000100}
+{"type":"manualActivity","accountId":"21d5f0e8-58e2-4471-9463-1a8f9c6f6617","tokenId":"ca86c16c-1c60-41ef-8924-dbb36914cc73","kind":"reduce","amount":2,"fee":0.1,"occurredAt":1690000100000,"memo":"sold","createdAt":1690000100100}

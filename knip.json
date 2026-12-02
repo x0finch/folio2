@@ -7,8 +7,7 @@
       "entry": [
         "src/server.ts",
         "e2e/fixtures/binance-server.mjs",
-        "e2e/fixtures/anthropic-server.mjs",
-        "scripts/gen-icons.mjs"
+        "e2e/fixtures/anthropic-server.mjs"
       ]
     },
     "packages/ui": {

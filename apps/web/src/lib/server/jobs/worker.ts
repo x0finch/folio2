@@ -1,5 +1,5 @@
 import { getLogger } from "@logtape/logtape";
-import { JOB_LEASE_MS, WORKER_IDLE_POLL_MS } from "./constants";
+import { WORKER_IDLE_POLL_MS } from "./constants";
 import { errorText, type JobHandlers, runOneDueJob } from "./runner";
 import type { JobStore } from "./store";
 
@@ -20,7 +20,6 @@ export interface JobWorker {
 }
 
 const SHUTDOWN = "shutdown";
-const LEASE_EXPIRED = "lease expired";
 
 export function createJobWorker(store: JobStore, handlers: JobHandlers): JobWorker {
   let stopping = false;
@@ -43,21 +42,16 @@ export function createJobWorker(store: JobStore, handlers: JobHandlers): JobWork
   const step = async (): Promise<boolean> => {
     const controller = new AbortController();
     running = controller;
-    // Nothing else bounds a job on a long-lived process: past its lease it is cut off and left
-    // claimed, which the next claim reads as an attempt that never finished.
-    const lease = setTimeout(() => controller.abort(LEASE_EXPIRED), JOB_LEASE_MS);
     try {
       const { ran } = await runOneDueJob(store, handlers, controller.signal);
       if (!ran) return false;
-      // The consumer already logged the burial; only a failed give-up step is left to report.
-      if (ran.abandonError) log.error("job give-up could not run", { ...ran });
       if (ran.outcome === "interrupted") {
-        if (controller.signal.reason === SHUTDOWN) await store.release(ran.id, Date.now());
-        log.warn("job interrupted", { ...ran, reason: String(controller.signal.reason) });
+        // A timed-out job stays claimed (an attempt that never finished); one cut off by shutdown goes back unspent.
+        if (ran.interruptedBy === SHUTDOWN) await store.release(ran.id, Date.now());
+        log.warn("job interrupted", { ...ran });
       }
       return true;
     } finally {
-      clearTimeout(lease);
       running = undefined;
     }
   };
@@ -76,7 +70,7 @@ export function createJobWorker(store: JobStore, handlers: JobHandlers): JobWork
         if (await step()) continue;
         wait = await untilNextJob();
       } catch (err) {
-        // Only the ledger can throw here (consumer errors are settled by the runner): the database is unreachable.
+        // Only the ledger can throw here (job errors are settled by the runner): the database is unreachable.
         log.error("job worker step threw", { error: errorText(err) });
       }
       if (!stopping) await sleep(wait);

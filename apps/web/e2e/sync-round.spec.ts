@@ -22,7 +22,7 @@ import {
 // is overridable in production (provider creds), so pointing it at a local fake server gives an offline, always-succeeding upstream with
 // controllable speed, via a mechanism production also runs, with no test branch in production code.
 // The core promise: running and watching are separate, so closing the tab doesn't stop the sync. Even the watching half is polling of the round
-// record, not a stream, so after the page closes what remains is a background job tied to no connection (one job per account, run by the server's job worker).
+// record, not a stream, so after the page closes what remains is a background job tied to no connection (one job per round, run by the server's job worker).
 
 /** A snapshot with a balance whose quantity is exactly amount. Asserts balance quantity, not totalUsd: quantity comes straight from the provider, without revaluation. */
 const holds = (amount: number) => (s: { balances: { amount: number }[] }) =>
@@ -89,7 +89,7 @@ test.describe("sync round", () => {
   });
 
   // This case is the reason for the whole file: if it fails, the core promise (running and watching are separate) is false.
-  // It pins "when the connection is gone the round is unaffected": `POST /api/sync` already returned, and each account is a background job run by the runner
+  // It pins "when the connection is gone the round is unaffected": `POST /api/sync` already returned, and the round is a background job run by the worker
   // with results written to the DB, not pushed to a connection. It runs a real disconnect + real persistence (the built server's own worker and database), which
   // unit tests can't. It guards against design regressions (going pull-based / tying the run to a connection or request).
   test("close the tab mid-sync -> the server still finishes the round", async ({
@@ -135,11 +135,10 @@ test.describe("sync round", () => {
     ).toBeGreaterThan(closedAt);
   });
 
-  // The case above shows a round already started isn't cut off; this goes further: it keeps picking up new jobs after the page closes. The account count is
-  // deliberately SYNC_CONCURRENCY + 2: even with SYNC_CONCURRENCY running at once, at least two queued ones at close time haven't sent a single upstream request,
-  // and they still produce snapshots, showing the server drains queued work rather than stopping at what's in hand. The worker is single-threaded (one job
-  // at a time), so even more are "not yet up" and "<= concurrency cap" below still holds; the cost is a slower round, hence the relaxed wait cap. Unit tests can't
-  // replace this: it needs the property to hold under a real disconnect. The constant comes from @folio/sync, not hard-coded, so a changed cap changes this case too
+  // The case above shows a round already started isn't cut off; this goes further: accounts not yet started when the page closes still run. The account
+  // count is deliberately SYNC_CONCURRENCY + 2: the round's job runs SYNC_CONCURRENCY accounts at once, so at close time at least two haven't sent a single
+  // upstream request, and they still produce snapshots, showing the server drains the round rather than stopping at what's in hand. Unit tests can't replace
+  // this: it needs the property to hold under a real disconnect. The constant comes from @folio/sync, not hard-coded, so a changed cap changes this case too
   // instead of quietly degrading into "all 8 concurrent" (which would test nothing).
   const ACCOUNT_COUNT = SYNC_CONCURRENCY + 2;
   test(`accounts still queued when the tab closes (${ACCOUNT_COUNT} > concurrency ${SYNC_CONCURRENCY}) -> they finish too`, async ({
@@ -147,8 +146,8 @@ test.describe("sync round", () => {
     context,
     request,
   }) => {
-    // Eight accounts are added one by one from the UI, so this is the file's slowest case; the runner running eight slow accounts serially also takes time.
-    test.setTimeout(300_000);
+    // Eight accounts are added one by one from the UI, so this is the file's slowest case.
+    test.setTimeout(240_000);
     await setUpstream(request, { delayMs: 0, spotBtc: "7.00000000", hits: 0 });
     await signUpAndLogin(page);
     await dismissPasskeyPrompt(page);
@@ -185,8 +184,8 @@ test.describe("sync round", () => {
       reader,
       ids,
       holds(7),
-      `${ACCOUNT_COUNT} accounts didn't all finish -- the server stops taking new jobs after the page closes`,
-      180_000,
+      `${ACCOUNT_COUNT} accounts didn't all finish -- the server stops working on the round after the page closes`,
+      60_000,
     );
 
     for (const [i, snapshot] of snapshots.entries()) {
@@ -200,9 +199,9 @@ test.describe("sync round", () => {
     const finalHits = (await upstream(request)).hits;
     expect(
       hitsAtClose,
-      "no new request was sent after the page closed -- so there's no such thing as 'keep taking new jobs'",
+      "no new request was sent after the page closed -- so the round stopped at what was in flight",
     ).toBeLessThan(finalHits);
-    // Each account's round hits a fixed set of endpoints -> the number of "touched" accounts at close time shouldn't exceed the concurrency cap,
+    // Each account hits a fixed set of endpoints -> the number of "touched" accounts at close time shouldn't exceed the concurrency cap,
     // i.e. at least two haven't made a single call. Failing here usually means the cap changed and this case needs its numbers reworked.
     const perAccount = finalHits / ACCOUNT_COUNT;
     expect(

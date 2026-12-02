@@ -1,7 +1,7 @@
-import type { Locale } from "./messages";
+export type Locale = "en" | "zh";
 
-// Pure (unit-testable) locale choice: user's pick, else browser language, else `en`. Shared by the browser
-// (./locale-preference) and the server (validating the locale param), so it must not import anything one side lacks.
+// User's pick, else browser language, else `en`. Shared by the browser (i18n/locale-preference) and the
+// server (validating the locale param), so it must not import anything one side lacks.
 export const DEFAULT_LOCALE: Locale = "en";
 
 function isLocale(v: string | undefined | null): v is Locale {

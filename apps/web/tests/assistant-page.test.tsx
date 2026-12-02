@@ -89,6 +89,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
   document.body.innerHTML = "";
+  // The thread decides "today" from the clock; only `Date` is faked so `waitFor` keeps real timers.
+  vi.useFakeTimers({ toFake: ["Date"], now: AT });
 });
 afterEach(() => vi.useRealTimers());
 

@@ -1,17 +1,18 @@
 import { Effect, Option } from "effect";
 import { beforeEach, describe, expect, it } from "vitest";
 import { runForUser } from "@/lib/server/runtime";
-import { startSyncRound } from "@/lib/server/sync/round";
+import { startSyncRound } from "@/lib/server/sync/round-start";
 import { handleSyncAccount, SyncAccountInput, type SyncAccountStart } from "@/lib/server/sync/run";
 import { db } from "../_kit/db";
+import { clearJobs } from "../_kit/ledger";
 import { blockOutbound, json, stubOutbound } from "../_kit/outbound";
-import { captureQueue, consumeJob } from "../_kit/queue";
+import { captureQueue, consumeJob, tableKinds, takeRoundJobs } from "../_kit/queue";
 import { seedManualAccount } from "../_kit/seed";
 import { freshUser, otherUser } from "../_kit/user";
 
 describe("sync/run", () => {
-  // The messages it enqueues carry a userId, filled by the assembly point via `enqueueForUser`; the handler takes no userId.
-  // This runs the kernel `runForUser` beneath `runEffect`, with delivery swapped for a fake queue (`captureQueue`) collecting into an array.
+  // The job it commits carries a userId, filled by the assembly point via `jobBodiesForUser`; the handler takes no userId.
+  // This runs the kernel `runForUser` beneath `runEffect`; the job lands in the real `jobs` table, and the worker's wake-up in a fake queue.
   const USER = "h-sync-run";
   let queue: ReturnType<typeof captureQueue>;
 
@@ -25,6 +26,7 @@ describe("sync/run", () => {
   beforeEach(async () => {
     blockOutbound();
     queue = captureQueue();
+    await clearJobs();
     await freshUser(USER);
     await freshUser(otherUser(USER));
   });
@@ -45,7 +47,7 @@ describe("sync/run", () => {
         result: { accountId: acc.id, ok: false, skipped: true, skipReason: "manual" },
       });
       expect(outbound.calls).toEqual([]);
-      expect(queue.sent).toEqual([]);
+      expect(await tableKinds()).toEqual([]);
     });
 
     it("account doesn't exist -> NotFound, no request sent", async () => {
@@ -92,8 +94,8 @@ describe("sync/run", () => {
       });
     });
 
-    it("incomplete credentials -> no upstream call, no message enqueued", async () => {
-      // Answerable on the spot, so it isn't even queued: not worth a message.
+    it("incomplete credentials -> no upstream call, no job", async () => {
+      // Answerable on the spot, so it isn't even queued.
       const outbound = blockOutbound();
       const acc = await db(USER).accounts.create({
         connectorId: "binance",
@@ -104,10 +106,10 @@ describe("sync/run", () => {
       await run(USER, handleSyncAccount({ accountId: acc.id }));
 
       expect(outbound.calls).toEqual([]);
-      expect(queue.sent).toEqual([]);
+      expect(await tableKinds()).toEqual([]);
     });
 
-    // -- queued into a round, one message enqueued, returns at once --
+    // -- queued into a round with its job, returns at once --
 
     const cex = (label: string) =>
       db(USER).accounts.create({
@@ -122,7 +124,7 @@ describe("sync/run", () => {
       return out;
     };
 
-    it("account with full credentials -> opens a round holding only it, enqueues one sync-account + the reference-layer jobs; no upstream calls", async () => {
+    it("account with full credentials -> opens a round holding only it, with one sync-round job; no upstream calls", async () => {
       const outbound = blockOutbound();
       await cex("Other account");
       const acc = await cex("Binance");
@@ -134,31 +136,20 @@ describe("sync/run", () => {
       expect(out.portfolioId).toBe(def.id);
       expect(out.round.state).toBe("running");
       expect(out.round.statuses).toEqual({ [acc.id]: "pending" });
-      expect(queue.syncJobs()).toEqual([
-        {
-          kind: "sync-account",
-          userId: USER,
-          portfolioId: def.id,
-          roundId: out.roundId,
-          accountId: acc.id,
-        },
+      expect(await takeRoundJobs()).toEqual([
+        { kind: "sync-round", userId: USER, portfolioId: def.id, roundId: out.roundId },
       ]);
-      expect(queue.sent.map((m) => m.job.kind)).toEqual([
-        "sync-account",
-        "prices",
-        "daily-prices",
-        "fx",
-        "platforms",
-        "defi-logos",
-      ]);
+      // Follow-ups come with the round's finish, not with its start.
+      expect(await tableKinds()).toEqual([]);
+      expect(queue.wakes.count).toBe(1);
     });
 
-    it("consuming that message -> this account is recorded and the round finishes (the frontend waits on this cell)", async () => {
+    it("running that job -> this account is recorded and the round finishes (the frontend waits on this cell)", async () => {
       const acc = await cex("Binance");
       const out = await queued(acc.id);
 
-      const [job] = queue.syncJobs();
-      expect(await consumeJob(job)).toEqual({ acked: true, retried: false });
+      const [job] = await takeRoundJobs();
+      expect((await consumeJob(job)).outcome).toBe("done");
 
       const round = Option.getOrNull(await db(USER).syncRounds.get(out.portfolioId));
       expect(round?.roundId).toBe(out.roundId);
@@ -174,7 +165,7 @@ describe("sync/run", () => {
       const out = await queued(acc.id);
 
       expect(out.portfolioId).toBe(watch.id);
-      expect(queue.syncJobs()[0]?.portfolioId).toBe(watch.id);
+      expect((await takeRoundJobs())[0]?.portfolioId).toBe(watch.id);
     });
 
     // A round is already running for the same portfolio (another device clicked full sync, cron just opened one): don't overwrite it, pull this account in.
@@ -183,20 +174,18 @@ describe("sync/run", () => {
       const full = await run(USER, startSyncRound({ auto: false }));
       if (!full.round) throw new Error("no round");
       const late = await cex("Added after round opened");
-      queue = captureQueue();
+      await clearJobs();
 
       const out = await queued(late.id);
 
       expect(out.roundId).toBe(full.round.roundId);
       expect(Object.keys(out.round.statuses)).toHaveLength(2);
       expect(out.round.statuses[late.id]).toBe("pending");
-      expect(queue.syncJobs().map((j) => [j.roundId, j.accountId])).toEqual([
-        [full.round.roundId, late.id],
-      ]);
+      expect((await takeRoundJobs()).map((j) => j.roundId)).toEqual([full.round.roundId]);
     });
 
-    // Idempotent: a double click (or a manual hit colliding with cron's) -> two messages for one account, but synced only once.
-    it("same account enqueued twice -> the first message syncs and records, the second is a no-op (no outbound, no rewrite)", async () => {
+    // A double click (or a manual hit colliding with cron's) -> two jobs for one round, but the account syncs only once.
+    it("same account queued twice -> the first job syncs and records, the second is a no-op (no outbound, no rewrite)", async () => {
       const BTC_ADDRESS = "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq";
       const acc = await db(USER).accounts.create({
         connectorId: "bitcoin",
@@ -206,7 +195,7 @@ describe("sync/run", () => {
       const first = await queued(acc.id);
       const second = await queued(acc.id);
       expect(second.roundId).toBe(first.roundId);
-      const [a, b] = queue.syncJobs();
+      const [a, b] = await takeRoundJobs();
       expect(b).toEqual(a);
 
       const outbound = stubOutbound([

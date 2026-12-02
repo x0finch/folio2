@@ -1,6 +1,6 @@
 import { getLogger } from "@logtape/logtape";
 import { createFileRoute } from "@tanstack/react-router";
-import { exportData } from "@/lib/server/io/export-stream";
+import { exportStream } from "@/lib/server/io/export-stream";
 import { runForUser } from "@/lib/server/runtime";
 import { requireUserId } from "@/lib/server/session/route-auth";
 
@@ -16,7 +16,7 @@ export const Route = createFileRoute("/api/export")({
           return userId;
         }
         log.info("export started", { userId });
-        const body = await runForUser(userId, exportData());
+        const body = await runForUser(userId, exportStream());
         return new Response(body, {
           headers: {
             "content-type": "application/x-ndjson; charset=utf-8",

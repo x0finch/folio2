@@ -22,6 +22,8 @@ services:
       args:
         APP_VERSION: ${FOLIO_VERSION:-local}
     restart: unless-stopped
+    # The app exits on its own within 35 s of SIGTERM (drain, running job, pool); Docker's default 10 s would cut that short.
+    stop_grace_period: 45s
     env_file: .env
     environment:
       # The app applies pending migrations itself before it starts listening.

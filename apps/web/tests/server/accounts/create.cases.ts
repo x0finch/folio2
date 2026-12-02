@@ -6,7 +6,7 @@ import { handleGetManualAccount } from "@/lib/server/manual-tokens/get-account";
 import { countRows, db } from "../_kit/db";
 import { fakeRegistry, validateFails } from "../_kit/fakes";
 import { blockOutbound } from "../_kit/outbound";
-import { callWithRegistry, callWithRegistryExit, failureOf } from "../_kit/run";
+import { callWithRegistry, callWithRegistryExit } from "../_kit/run";
 import { freshUser, otherUser } from "../_kit/user";
 
 describe("accounts/create", () => {
@@ -114,7 +114,7 @@ describe("accounts/create", () => {
     it("bad address / fake key → probe fails, nothing written, message reaches the frontend", async () => {
       const { registry } = await fakeRegistry({ validate: validateFails("这个地址不对") });
 
-      const exit = await callWithRegistryExit(
+      const shown = await callWithRegistry(
         USER,
         registry,
         handleCreateAccount({
@@ -122,17 +122,16 @@ describe("accounts/create", () => {
           label: "冷钱包",
           values: { addressOrXpub: "垃圾" },
         }),
-      );
+      ).catch((error: Error) => error.message);
 
-      expect(exit._tag).toBe("Failure");
-      // Typed failure, not a defect: the frontend gets this message, not a FiberFailure.
-      expect((failureOf(exit) as Error | undefined)?.message).toContain("这个地址不对");
+      // What the add-account form renders: the reason, not the generic internal message.
+      expect(shown).toBe("credentials: 这个地址不对");
       expect(await countRows("accounts", USER)).toBe(0);
       expect(await callWithRegistry(USER, registry, handleListAccounts())).toEqual([]);
     });
 
     it("empty optional field → treated as unset, not sealed", async () => {
-      // A stored empty string would count as "filled" in `isComplete` and sync would use an empty key.
+      // A stored empty string would count as "filled" in `credsComplete` and sync would use an empty key.
       const { registry, validated } = await fakeRegistry();
 
       await callWithRegistry(
@@ -164,7 +163,7 @@ describe("accounts/create", () => {
       expect(await countRows("accounts", USER)).toBe(2);
     });
 
-    it("someone else's portfolioId → account not filed under it", async () => {
+    it("someone else's portfolioId → rejected, no account written anywhere", async () => {
       const { registry } = await fakeRegistry();
       const theirPf = await db(otherUser(USER)).portfolios.ensureDefault();
 
@@ -181,6 +180,7 @@ describe("accounts/create", () => {
 
       expect(exit._tag).toBe("Failure");
       expect(await db(otherUser(USER)).portfolios.listMemberships()).toEqual([]);
+      expect(await countRows("accounts", USER)).toBe(0);
     });
 
     it("empty / whitespace label or empty connectorId → schema rejects", () => {

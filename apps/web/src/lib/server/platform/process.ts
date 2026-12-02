@@ -3,20 +3,21 @@ import { getLogger } from "@logtape/logtape";
 import { Effect } from "effect";
 import { serve } from "srvx";
 import { ASSISTANT_TICK_MS, makeAssistantHost } from "@/lib/server/assistant/host";
-import { refreshStaleRefIndex, runCron } from "@/lib/server/entry/cron";
 import { configureLogging } from "@/lib/server/entry/log";
-import { SCHEDULES } from "@/lib/server/entry/schedules";
 import { WORKER_SHUTDOWN_GRACE_MS } from "@/lib/server/jobs/constants";
-import { abandonMessage, consumeMessage } from "@/lib/server/jobs/consume";
+import { resolveJob } from "@/lib/server/jobs/registry";
 import { databaseJobStore } from "@/lib/server/jobs/store";
 import { createJobWorker } from "@/lib/server/jobs/worker";
-import { runAtEdge, withGlobalDb } from "@/lib/server/runtime";
+import { runBackground, withGlobalDb } from "@/lib/server/runtime";
+import { SCHEDULES } from "@/lib/server/schedules/list";
+import { refreshStaleRefIndex } from "@/lib/server/sync/ref-index";
 import { afterResponseSettled } from "./after-response";
 import { startAssistant, stopAssistant } from "./assistant";
 import { config, validateConfig } from "./config";
 import { closeDatabase, openDatabase } from "./database";
 import { connectWorker } from "./job-queue";
 import { createScheduler } from "./scheduler";
+import { createShutdown, watchProcess } from "./shutdown";
 import { createStaticFiles } from "./static-files";
 
 // The process: database, background worker, assistant host, schedules and the HTTP listener, started and stopped
@@ -27,10 +28,16 @@ const DEFAULT_PORT = 3000;
 const DEFAULT_HOST = "0.0.0.0";
 /** How long open requests get to finish before their connections are closed. */
 const HTTP_DRAIN_MS = 10_000;
+/** Kept back from the worker's grace so an interrupted job's claim is released before the shutdown deadline. */
+const CLAIM_RELEASE_MS = 5_000;
 
 interface Background {
-  stop(): Promise<void>;
+  /** Stops everything in order; the running job is cut off in time to release its claim by `deadlineAt`. */
+  stop(deadlineAt: number): Promise<void>;
 }
+
+const workerGraceUntil = (deadlineAt: number): number =>
+  Math.max(0, Math.min(WORKER_SHUTDOWN_GRACE_MS, deadlineAt - CLAIM_RELEASE_MS - Date.now()));
 
 const tickLedger = {
   lastTick: (schedule: string) =>
@@ -49,24 +56,34 @@ const startBackground = async (migrationsDir?: string): Promise<Background> => {
   await openDatabase(migrationsDir);
 
   const worker = createJobWorker(databaseJobStore(), {
-    consume: (message, signal) => runAtEdge(consumeMessage(message), signal),
-    abandon: (message, reason) => runAtEdge(abandonMessage(message, reason)),
+    resolve: resolveJob,
+    execute: runBackground,
   });
   connectWorker(worker.wake);
   worker.start();
   startAssistant(makeAssistantHost(), ASSISTANT_TICK_MS);
 
-  const scheduler = createScheduler(SCHEDULES, tickLedger, (schedule, cron) =>
-    runCron(schedule.name, cron),
+  const scheduler = createScheduler(SCHEDULES, tickLedger, (schedule) =>
+    runBackground(schedule.run),
   );
-  await scheduler.start();
-  await refreshStaleRefIndex();
+  // Not awaited: catch-up runs and the ref index check must not hold up listening (Fly's health-check grace).
+  let stopping = false;
+  const catchUp = scheduler
+    .start()
+    .then(() => (stopping ? undefined : refreshStaleRefIndex()))
+    .catch((err: unknown) => {
+      log.error("start-up catch-up failed", {
+        error: err instanceof Error ? err.message : String(err),
+      });
+    });
 
   return {
-    stop: async () => {
+    stop: async (deadlineAt) => {
+      stopping = true;
       await scheduler.stop();
+      await catchUp;
       await stopAssistant();
-      await worker.stop(WORKER_SHUTDOWN_GRACE_MS);
+      await worker.stop(workerGraceUntil(deadlineAt));
       await afterResponseSettled();
       await closeDatabase();
     },
@@ -92,8 +109,10 @@ export interface StartOptions {
 }
 
 /**
- * The production entry: migrate, start the worker and schedules, then listen. SIGTERM / SIGINT stop
- * taking requests, let the running job finish (or release it), and close the pool.
+ * The production entry: migrate, start the worker, listen, then catch up on schedules. SIGTERM /
+ * SIGINT stop taking requests, let the running job finish (or release it), and close the pool; an
+ * uncaught exception or unhandled rejection does the same and exits 1. Past `SHUTDOWN_DEADLINE_MS`
+ * the process exits regardless.
  */
 export async function start(
   handle: (request: Request) => Response | Promise<Response>,
@@ -113,24 +132,17 @@ export async function start(
   await server.ready();
   log.info("listening", { url: server.url });
 
-  let stopping = false;
-  const shutdown = async (signal: string): Promise<void> => {
-    if (stopping) return;
-    stopping = true;
-    log.info("shutting down", { signal });
-    const forceClose = setTimeout(() => void server.close(true), HTTP_DRAIN_MS);
-    try {
-      await server.close();
-      await background.stop();
-      log.info("stopped");
-    } catch (err) {
-      log.error("shutdown failed", { error: err instanceof Error ? err.message : String(err) });
-      process.exitCode = 1;
-    } finally {
-      clearTimeout(forceClose);
-    }
-    process.exit();
-  };
-  process.once("SIGTERM", () => void shutdown("SIGTERM"));
-  process.once("SIGINT", () => void shutdown("SIGINT"));
+  const shutdown = createShutdown({
+    stopListening: async () => {
+      const forceClose = setTimeout(() => void server.close(true), HTTP_DRAIN_MS);
+      try {
+        await server.close();
+      } finally {
+        clearTimeout(forceClose);
+      }
+    },
+    stopBackground: (deadlineAt) => background.stop(deadlineAt),
+    exit: (code) => process.exit(code),
+  });
+  watchProcess(process, shutdown);
 }

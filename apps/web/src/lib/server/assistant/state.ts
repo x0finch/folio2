@@ -1,6 +1,6 @@
-import { type Bot, KERNEL_NAMESPACE, STATE_KEY, type StoreError } from "@folio/bot";
+import { type Bot, type InboxFull, KERNEL_NAMESPACE, STATE_KEY, type StoreError } from "@folio/bot";
 import { Database, type DbRequest, InvalidInput } from "@folio/db";
-import { Effect } from "effect";
+import { Effect, Predicate } from "effect";
 import { currentAssistant, type UserAssistant } from "@/lib/server/runtime";
 import { type KernelState, OWNER_PAUSE_REASON, parseKernelState, readinessOf } from "./readiness";
 
@@ -50,3 +50,23 @@ export const resumeIfStalled: Effect.Effect<
   const bot = yield* currentAssistant;
   yield* bot.resume;
 });
+
+/**
+ * For a handler's pipe: the kernel's failures in the terms a page can show. A store failure's
+ * detail is database text, so it is a defect; a full inbox is the owner's to wait out.
+ */
+export const asHandlerFailure = <A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, Exclude<E, StoreError | InboxFull> | InvalidInput, R> =>
+  Effect.catch(
+    effect,
+    (error): Effect.Effect<never, Exclude<E, StoreError | InboxFull> | InvalidInput> => {
+      if (Predicate.isTagged(error, "bot/StoreError")) return Effect.die(error);
+      if (Predicate.isTagged(error, "bot/InboxFull")) {
+        return Effect.fail(
+          new InvalidInput({ what: "message", why: "too many are waiting; try again shortly" }),
+        );
+      }
+      return Effect.fail(error as Exclude<E, StoreError | InboxFull>);
+    },
+  );

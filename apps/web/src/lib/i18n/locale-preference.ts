@@ -1,5 +1,5 @@
+import { DEFAULT_LOCALE, pickLocale } from "@/lib/core/locale";
 import { storedPreference } from "@/lib/hooks/stored-preference";
-import { DEFAULT_LOCALE, pickLocale } from "./detect";
 
 // Stored in localStorage, defaulting to the browser language (static document: no server-readable cookie).
 const KEY = "folio_locale";

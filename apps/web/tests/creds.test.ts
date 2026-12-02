@@ -4,8 +4,8 @@ import { z } from "zod";
 import {
   carryOverCreds,
   categorizeFields,
+  credsComplete,
   type InputSpec,
-  isComplete,
   openCreds,
   publicValues,
   SEMI_PREFIX,
@@ -57,21 +57,21 @@ describe("safeView (export / hint projection)", () => {
   });
 });
 
-describe("isComplete (needs-credentials)", () => {
+describe("credsComplete (needs-credentials)", () => {
   it("true when every non-public field has a real value", async () => {
     const sealed = await sealCreds(okx, { apiKey: "K", secret: "S", passphrase: "P" }, key);
-    expect(isComplete(okx, sealed)).toBe(true);
-    expect(isComplete(onchain, { address: "0xabc" })).toBe(true); // public only
-    expect(isComplete([], {})).toBe(true); // manual has no inputs
+    expect(credsComplete(okx, sealed)).toBe(true);
+    expect(credsComplete(onchain, { address: "0xabc" })).toBe(true); // public only
+    expect(credsComplete([], {})).toBe(true); // manual has no inputs
   });
 
   it("false when a semi_ placeholder or a secret field is missing (imported)", () => {
-    expect(isComplete(okx, { [`${SEMI_PREFIX}apiKey`]: "ABCD…5678" })).toBe(false); // placeholder, no real value
-    expect(isComplete(okx, { apiKey: "K", secret: "S" })).toBe(false); // passphrase missing
+    expect(credsComplete(okx, { [`${SEMI_PREFIX}apiKey`]: "ABCD…5678" })).toBe(false); // placeholder, no real value
+    expect(credsComplete(okx, { apiKey: "K", secret: "S" })).toBe(false); // passphrase missing
   });
 
   it("false when a required public field is missing (an import without it)", () => {
-    expect(isComplete(onchain, {})).toBe(false);
+    expect(credsComplete(onchain, {})).toBe(false);
   });
 
   it("an optional field the connector needs counts as required", () => {
@@ -79,9 +79,23 @@ describe("isComplete (needs-credentials)", () => {
       { key: "config", type: "public", label: "Config" },
       { key: "apiKey", type: "secret", label: "Key", optional: true },
     ];
-    expect(isComplete(specs, { config: "{}" })).toBe(true);
-    expect(isComplete(specs, { config: "{}" }, ["apiKey"])).toBe(false);
-    expect(isComplete(specs, { config: "{}", apiKey: "sealed" }, ["apiKey"])).toBe(true);
+    const needsKey = () => ["apiKey"];
+    expect(credsComplete(specs, { config: "{}" })).toBe(true);
+    expect(credsComplete(specs, { config: "{}" }, needsKey)).toBe(false);
+    expect(credsComplete(specs, { config: "{}", apiKey: "sealed" }, needsKey)).toBe(true);
+  });
+
+  it("`needs` sees only the public creds", () => {
+    const specs: InputSpec[] = [
+      { key: "config", type: "public", label: "Config" },
+      { key: "apiKey", type: "secret", label: "Key", optional: true },
+    ];
+    const seen: Record<string, string>[] = [];
+    credsComplete(specs, { config: "{}", apiKey: "sealed" }, (pub) => {
+      seen.push(pub);
+      return [];
+    });
+    expect(seen).toEqual([{ config: "{}" }]);
   });
 });
 
@@ -103,7 +117,7 @@ describe("optional fields", () => {
   });
 
   it("an optional secret doesn't hold back completeness", () => {
-    expect(isComplete(custom, { config: "{}" })).toBe(true);
+    expect(credsComplete(custom, { config: "{}" })).toBe(true);
   });
 });
 

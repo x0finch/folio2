@@ -3,6 +3,7 @@ import { Effect, Layer } from "effect";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { makeAssistantHost } from "@/lib/server/assistant/host";
 import { startAssistant, stopAssistant } from "@/lib/server/platform/assistant";
+import { SHUTDOWN_DEADLINE_MS } from "@/lib/server/platform/shutdown";
 import { sql } from "../_kit/database";
 import { freshUser } from "../_kit/user";
 import { enableAssistant } from "./_rig";
@@ -70,7 +71,7 @@ describe("process", () => {
     const background = await ensureBackground();
     expect(steps).toEqual(["open database", "start worker", "start assistant", "start scheduler"]);
     steps.length = 0;
-    await background.stop();
+    await background.stop(Date.now() + SHUTDOWN_DEADLINE_MS);
     expect(steps).toEqual(["stop scheduler", "stop assistant", "stop worker", "close database"]);
   });
 

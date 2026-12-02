@@ -1,22 +1,21 @@
 import { FIAT_NAMER, MS_PER_DAY, tokenTicket } from "@folio/oracle-basic";
 import { tokenRef } from "@folio/oracle-ref";
-import { Effect, Result } from "effect";
+import { Result } from "effect";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { handleCreateAccountAndRefill } from "@/lib/server/accounts/create";
 import { handleGetAccountHistory } from "@/lib/server/accounts/history";
-import { DAILY_PRICES_CALLS_PER_MESSAGE } from "@/lib/server/jobs/constants";
-import { consumeMessage, type JobMessage } from "@/lib/server/jobs/consume";
-import { decodeJob, type Job } from "@/lib/server/jobs/message";
-import { type Enqueued, JobQueue } from "@/lib/server/jobs/queue";
+import { DAILY_PRICES_CALLS_PER_RUN } from "@/lib/server/jobs/constants";
+import { decodeJob, type Job } from "@/lib/server/jobs/registry";
 import { loadManualAccountSeries } from "@/lib/server/manual/store";
 import { handleCreateManualActivitiesAndRefill } from "@/lib/server/manual-activities/create";
 import { handleUpdateManualActivityAndRefill } from "@/lib/server/manual-activities/update";
 import { handleGetPortfolioHistory } from "@/lib/server/portfolio/get-history";
 import { handleGetSnapshots } from "@/lib/server/portfolio/snapshots";
+import { dailyPricesJob } from "@/lib/server/prices/daily";
 import { db } from "../_kit/db";
 import { fakeRegistry } from "../_kit/fakes";
 import { blockOutbound, json } from "../_kit/outbound";
-import { captureQueue } from "../_kit/queue";
+import { bodiesOf, captureQueue, consumeJob } from "../_kit/queue";
 import { call, callWithRegistry } from "../_kit/run";
 import { freshUser } from "../_kit/user";
 import { oracleDbFor } from "../db-effect";
@@ -30,31 +29,8 @@ const YEARS_3 = 3 * 365;
 describe("jobs/daily-prices", () => {
   const USER = "h-jobs-daily-prices";
 
-  /** Runs one message and collects the follow-up messages it enqueues. */
-  const consume = async (body: Job) => {
-    const sent: Enqueued[] = [];
-    const state = { acked: false, retried: false };
-    const message: JobMessage = {
-      id: `m-${Math.random()}`,
-      body,
-      attempts: 1,
-      ack: () => {
-        state.acked = true;
-      },
-      retry: () => {
-        state.retried = true;
-      },
-    };
-    await Effect.runPromise(
-      consumeMessage(message).pipe(
-        Effect.provideService(JobQueue, {
-          poke: Effect.void,
-          send: (batch) => Effect.sync(() => void sent.push(...batch)),
-        }),
-      ),
-    );
-    return { state, sent };
-  };
+  /** Runs one job and collects the follow-up jobs it enqueues. */
+  const consume = (body: Job) => consumeJob(body);
 
   // `/coins/{id}/market_chart/range`: one point per UTC day start in the range (coin price = 100, BTC's EUR price = 80).
   // `failFirst`: the first k calls to the same URL answer 503 (retryable), then it succeeds; see the worst-case case.
@@ -136,19 +112,20 @@ describe("jobs/daily-prices", () => {
     return { account, queue };
   };
 
-  /** Runs a message and its follow-ups to completion, returning each message's real fetch count. */
+  /** Runs a job and its follow-ups to completion, returning each run's real fetch count. */
   const drain = async (first: Job) => {
     const perMessage: number[] = [];
     const queue: Job[] = [first];
     while (queue.length > 0) {
       const job = queue.shift() as Job;
       const outbound = rangeUpstream();
-      const { state, sent } = await consume(job);
-      expect(state).toEqual({ acked: true, retried: false });
+      const { outcome, sent } = await consume(job);
+      expect(outcome).toBe("done");
       perMessage.push(outbound.calls.length);
       for (const m of sent) {
-        expect(Result.isSuccess(decodeJob(m.job))).toBe(true);
-        queue.push(m.job);
+        const decoded = decodeJob(m.job);
+        if (Result.isFailure(decoded)) throw new Error(decoded.failure);
+        queue.push(decoded.success);
       }
       expect(perMessage.length).toBeLessThan(20); // the relay chain must converge
     }
@@ -163,8 +140,8 @@ describe("jobs/daily-prices", () => {
 
   it("no manual account -> zero outbound, nothing enqueued further", async () => {
     const outbound = rangeUpstream();
-    const { state, sent } = await consume({ kind: "daily-prices", userId: USER });
-    expect(state).toEqual({ acked: true, retried: false });
+    const { outcome, sent } = await consume({ kind: "daily-prices", userId: USER });
+    expect(outcome).toBe("done");
     expect(outbound.calls).toEqual([]);
     expect(sent).toEqual([]);
   });
@@ -176,7 +153,7 @@ describe("jobs/daily-prices", () => {
 
     // 3 coins x 3 windows + EUR 3 windows x 2 (two legs) = 15 calls > one message's 8 -> at least two messages.
     expect(perMessage.length).toBeGreaterThanOrEqual(2);
-    for (const n of perMessage) expect(n).toBeLessThanOrEqual(DAILY_PRICES_CALLS_PER_MESSAGE);
+    for (const n of perMessage) expect(n).toBeLessThanOrEqual(DAILY_PRICES_CALLS_PER_RUN);
 
     // The table has prices (coins) / rates (EUR = BTC USD / BTC EUR = 100 / 80) for every day from the first activity to yesterday.
     const holdings = await db(USER).manual.listHoldings(account.id, "coingecko");
@@ -202,14 +179,14 @@ describe("jobs/daily-prices", () => {
   it("upstream down -> this message acks and enqueues nothing further (no spinning in place), retry at the next hour", async () => {
     await manualAccount(10);
     rangeUpstream({ fail: true });
-    const { state, sent } = await consume({ kind: "daily-prices", userId: USER });
-    expect(state).toEqual({ acked: true, retried: false });
+    const { outcome, sent } = await consume({ kind: "daily-prices", userId: USER });
+    expect(outcome).toBe("done");
     expect(sent).toEqual([]);
   });
 
   // Other cases' upstream succeeds at once. This one measures with an always-down upstream how many attempts the adapter makes
   // (N, how many times one URL is hit), then fails each URL's first (N - 1) attempts: one message spends all
-  // `DAILY_PRICES_CALLS_PER_MESSAGE` windows, each tried N times, and nothing more.
+  // `DAILY_PRICES_CALLS_PER_RUN` windows, each tried N times, and nothing more.
   it("worst case (every window uses up its retries) -> one message makes windows x attempts calls", async () => {
     // Four coins only this case uses (the daily price table is global and a full window in it means no outbound, so common coins would measure others' fills).
     // 4 coins x 3 windows = 12 windows > one message's 8 -> the message certainly runs out.
@@ -222,10 +199,10 @@ describe("jobs/daily-prices", () => {
     expect(attempts).toBeGreaterThan(1); // really retrying
 
     const flaky = rangeUpstream({ failFirst: attempts - 1 });
-    const { state, sent } = await consume({ kind: "daily-prices", userId: USER });
-    expect(state).toEqual({ acked: true, retried: false });
+    const { outcome, sent } = await consume({ kind: "daily-prices", userId: USER });
+    expect(outcome).toBe("done");
     expect(sent.length).toBeGreaterThan(0); // three years don't fit in one message
-    expect(rangeCalls(flaky.calls)).toBe(DAILY_PRICES_CALLS_PER_MESSAGE * attempts);
+    expect(rangeCalls(flaky.calls)).toBe(DAILY_PRICES_CALLS_PER_RUN * attempts);
   }, 60_000);
 
   it("the three chart-reading endpoints make no outbound call for manual accounts (filled or not)", async () => {
@@ -256,16 +233,15 @@ describe("jobs/daily-prices", () => {
 
   it("after adding an activity -> enqueues one targeted `daily-prices` carrying this account's coin ids", async () => {
     const { account, queue } = await manualAccount(3);
-    const daily = queue.sent.filter((m) => m.job.kind === "daily-prices");
+    const daily = bodiesOf(dailyPricesJob, queue.sent);
     expect(daily).toHaveLength(1);
-    const [msg] = daily;
-    if (msg?.job.kind !== "daily-prices") throw new Error("no daily-prices job");
+    const [body] = daily;
+    if (!body) throw new Error("no daily-prices job");
     const activities = await db(USER).manual.listActivityByAccount(account.id);
     const ids = [...new Set(activities.map((a) => a.tokenId))].sort();
-    expect([...(msg.job.tokenIds ?? [])].sort()).toEqual(ids);
+    expect([...(body.tokenIds ?? [])].sort()).toEqual(ids);
     expect(ids).toHaveLength(4);
-    expect(msg.job.userId).toBe(USER);
-    expect(msg.delaySeconds).toBeUndefined();
+    expect(body.userId).toBe(USER);
   });
 
   it("after editing an activity / creating a manual account also enqueues; an oversell rejection doesn't", async () => {

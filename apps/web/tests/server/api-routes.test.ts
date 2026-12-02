@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { IMPORT_MAX_BYTES, IMPORT_MAX_LINE_BYTES } from "@/lib/server/io/import-data";
 import { Route as ExportRoute } from "@/routes/api/export";
 import { Route as ImportRoute } from "@/routes/api/import";
 import { Route as SyncRoute } from "@/routes/api/sync";
@@ -54,7 +55,7 @@ beforeEach(async () => {
 describe("not logged in", () => {
   it("all three endpoints return 401 and touch nobody's data", async () => {
     await db(alice.userId).accounts.create({ connectorId: "manual", label: "A", creds: null });
-    const body = ndjson([{ type: "meta", version: 3 }]);
+    const body = ndjson([{ type: "meta", version: 4 }]);
 
     const res = await Promise.all([
       exportGet({ request: appRequest("/api/export") }),
@@ -119,7 +120,18 @@ describe("POST /api/import", () => {
 
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
-      imported: { tokens: 0, accounts: 2, snapshots: 0, activities: 0 },
+      imported: {
+        tokens: 0,
+        portfolios: 1,
+        accounts: 2,
+        memberships: 2,
+        tags: 0,
+        accountTags: 0,
+        snapshots: 0,
+        activities: 0,
+        tabPins: 0,
+        settings: 0,
+      },
     });
     const mine = await db(bob.userId).accounts.list();
     expect(mine.map((a) => a.label).sort()).toEqual(["Cash", "Wallet"]);
@@ -157,9 +169,8 @@ describe("POST /api/import", () => {
     expect(await res.text()).toContain("unsupported export version");
   });
 
-  it("the DB write step blows up (bad snapshot) -> 500, internal error not returned to the client", async () => {
-    const file = await exportOf(alice);
-    const meta = file.split("\n")[0];
+  it("a record that doesn't decode -> 400 naming the line, field and issue", async () => {
+    const meta = (await exportOf(alice)).split("\n")[0];
     const body = [
       meta,
       JSON.stringify({ type: "account", id: "a1", connectorId: "manual", label: "M" }),
@@ -176,8 +187,96 @@ describe("POST /api/import", () => {
       request: appRequest("/api/import", { method: "POST", body }, bob),
     });
 
+    expect(res.status).toBe(400);
+    expect(await res.text()).toBe("line 3 (snapshot): takenAt: InvalidType");
+  });
+
+  it("the DB write step blows up -> 500, internal error not returned to the client", async () => {
+    const meta = (await exportOf(alice)).split("\n")[0];
+    // Decodes, but the bigint column refuses a fractional millisecond.
+    const body = [
+      meta,
+      JSON.stringify({ type: "account", id: "a1", connectorId: "manual", label: "M" }),
+      JSON.stringify({
+        type: "snapshot",
+        accountId: "a1",
+        takenAt: 1.5,
+        totalUsd: 1,
+        balances: [],
+      }),
+    ].join("\n");
+
+    const res = await importPost({
+      request: appRequest("/api/import", { method: "POST", body }, bob),
+    });
+
     expect(res.status).toBe(500);
     expect(await res.text()).toBe("import failed");
+  });
+
+  it("a declared size over the cap -> 413 before the body is read", async () => {
+    const request = appRequest(
+      "/api/import",
+      {
+        method: "POST",
+        body: chunkedBody("{}"),
+        headers: { "content-length": String(IMPORT_MAX_BYTES + 1) },
+      },
+      bob,
+    );
+
+    const res = await importPost({ request });
+
+    expect(res.status).toBe(413);
+    expect(await res.text()).toBe("file too large: imports are limited to 64 MB");
+    expect(request.bodyUsed).toBe(false);
+  });
+
+  it("a stream that runs past the total cap -> 413 with the reason, nothing past the cap is read", async () => {
+    const meta = new TextEncoder().encode(`${(await exportOf(alice)).split("\n")[0]}\n`);
+    // 1 MiB of blank lines: each parses to nothing, so only the byte count matters.
+    const blank = new TextEncoder().encode(`${" ".repeat(1023)}\n`.repeat(1024));
+    const blanksToCap = IMPORT_MAX_BYTES / blank.byteLength;
+    let pulls = 0;
+    // Two chunks past the cap, then the end: without the cap this imports nothing and answers 200.
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls++;
+        if (pulls > blanksToCap + 3) return controller.close();
+        controller.enqueue(pulls === 1 ? meta : blank);
+      },
+    });
+
+    const res = await importPost({
+      request: appRequest("/api/import", { method: "POST", body }, bob),
+    });
+
+    expect(res.status).toBe(413);
+    expect(await res.text()).toBe("file too large: imports are limited to 64 MB");
+    // Stopped at the first chunk over the cap, before the stream's end.
+    expect(pulls).toBeLessThanOrEqual(blanksToCap + 2);
+  });
+
+  it("one line over the line cap -> 413 with the reason, nothing written", async () => {
+    const meta = (await exportOf(alice)).split("\n")[0];
+    const huge = JSON.stringify({
+      type: "account",
+      id: "a1",
+      connectorId: "manual",
+      label: "x".repeat(IMPORT_MAX_LINE_BYTES),
+    });
+
+    const res = await importPost({
+      request: appRequest(
+        "/api/import",
+        { method: "POST", body: chunkedBody(`${meta}\n${huge}`, 64 * 1024) },
+        bob,
+      ),
+    });
+
+    expect(res.status).toBe(413);
+    expect(await res.text()).toBe("a line is longer than 1 MB: is this a Folio export?");
+    expect(await db(bob.userId).accounts.list()).toEqual([]);
   });
 
   it("no request body -> 400", async () => {
@@ -197,7 +296,7 @@ describe("POST /api/sync", () => {
       creds: JSON.stringify({ address: "0xabc" }),
     });
 
-  it("opens a round: returns the round's current state (uncacheable), one sync job per own account", async () => {
+  it("opens a round: returns the round's current state (uncacheable), one sync-round job for it", async () => {
     const wallet = await seedWallet(alice);
     await seedWallet(bob);
 
@@ -209,15 +308,22 @@ describe("POST /api/sync", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toBe("no-store");
     const view = (await res.json()) as {
+      roundId: string;
       state: string;
       total: number;
       statuses: Record<string, string>;
     };
     expect(view.state).toBe("running");
     expect(view.statuses).toEqual({ [wallet.id]: "pending" });
-    const syncJobs = (await queuedJobs()).filter((job) => job.kind === "sync-account");
-    expect(syncJobs).toHaveLength(1);
-    expect(syncJobs[0]).toMatchObject({ userId: alice.userId, accountId: wallet.id });
+    const syncJobs = (await queuedJobs()).filter((job) => job.kind === "sync-round");
+    expect(syncJobs).toEqual([
+      {
+        kind: "sync-round",
+        userId: alice.userId,
+        portfolioId: expect.any(String),
+        roundId: view.roundId,
+      },
+    ]);
   });
 
   it("clicking again while the round is still running -> returns that round as is, no second batch of jobs", async () => {

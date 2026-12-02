@@ -1,5 +1,5 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { SYNC_RETRY_CHAIN_MS } from "@/lib/server/jobs/constants";
+import { JOB_DEFAULT_MAX_ATTEMPTS, SYNC_ROUND_TTL_MS } from "@/lib/server/jobs/constants";
 import { syncAccount } from "@/lib/server/sync";
 import type { SyncAccountStart } from "@/lib/server/sync/run";
 import type { SyncRoundView } from "@/lib/server/sync/status";
@@ -13,14 +13,16 @@ import { syncRoundQuery } from "./sync-round";
 
 export type AccountSyncOutcome = Extract<SyncAccountStart, { queued: false }>["result"];
 
-/** Slack for queue dispatch and polling on top of the retry chain's worst case. */
+/** Slack for polling on top of the server's own bound. */
 const ACCOUNT_SYNC_TIMEOUT_MARGIN_MS = 60_000;
 
 /**
- * Must exceed the whole server retry chain (~560s): otherwise the client gives up with a generic
- * error before the server settles the account. Beyond this the job is stuck; stop waiting.
+ * Backstop only: a round whose job stops renewing it reads "interrupted" after `SYNC_ROUND_TTL_MS`,
+ * which ends the wait first. Outlasts that for every attempt of the job, so a live round is never
+ * given up on early.
  */
-export const ACCOUNT_SYNC_TIMEOUT_MS = SYNC_RETRY_CHAIN_MS + ACCOUNT_SYNC_TIMEOUT_MARGIN_MS;
+export const ACCOUNT_SYNC_TIMEOUT_MS =
+  JOB_DEFAULT_MAX_ATTEMPTS * SYNC_ROUND_TTL_MS + ACCOUNT_SYNC_TIMEOUT_MARGIN_MS;
 
 /**
  * `null` = not settled yet. A missing or replaced round → skipped (results were overwritten, data

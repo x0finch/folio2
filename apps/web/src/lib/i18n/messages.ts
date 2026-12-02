@@ -466,7 +466,6 @@ const en = {
 };
 
 type Messages = typeof en;
-export type Locale = "en" | "zh";
 
 const zh: Messages = {
   Common: {

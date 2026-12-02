@@ -1,17 +1,25 @@
 import { getLogger } from "@logtape/logtape";
-import { cronOf, lastTickAt, nextTickAt, type Schedule } from "@/lib/server/entry/schedules";
+import { cronOf, lastTickAt, nextTickAt, type ScheduleTiming } from "@/lib/server/schedules/ticks";
 
-// The in-process replacement for platform cron triggers: one timer per schedule, with the last
-// finished tick kept in the database.
-//   - A tick is recorded only after its run succeeded, so a failed or interrupted one is run again
-//     (at the next check); the runs only enqueue idempotent jobs, so a repeat is harmless.
+// One timer per schedule, with the last finished tick kept in the database.
+//   - A tick is recorded only after its run succeeded. A failed run is retried with backoff until
+//     it succeeds or the next tick replaces it; the runs only enqueue idempotent jobs, so a repeat
+//     is harmless.
 //   - Ticks that fell while the process was down collapse into one catch-up run at start.
 //   - A schedule the database has never seen runs once at start: a new deployment gets its
 //     reference data without waiting up to a day.
-const log = getLogger(["folio", "cron"]);
+const log = getLogger(["folio", "schedules"]);
 
 /** Node clamps longer timers to 1 ms; a day is the longest wait here anyway. */
 const MAX_TIMER_MS = 2 ** 31 - 1;
+
+/** First retry after a failed run; doubles with each further failure. */
+const RETRY_BASE_MS = 60_000;
+/** Well inside an hour, so even an hourly run gets several tries before its next tick. */
+const RETRY_MAX_MS = 10 * 60_000;
+
+const retryDelayMs = (failures: number): number =>
+  Math.min(RETRY_BASE_MS * 2 ** (failures - 1), RETRY_MAX_MS);
 
 export interface TickLedger {
   lastTick(schedule: string): Promise<number | null>;
@@ -26,44 +34,62 @@ export interface Scheduler {
   stop(): Promise<void>;
 }
 
-export function createScheduler(
-  schedules: readonly Schedule[],
+export function createScheduler<S extends ScheduleTiming>(
+  schedules: readonly S[],
   ledger: TickLedger,
-  run: (schedule: Schedule, cron: string) => Promise<void>,
+  run: (schedule: S) => Promise<void>,
 ): Scheduler {
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
+  const failures = new Map<string, number>();
   const inFlight = new Set<Promise<void>>();
   let stopped = false;
 
-  const check = async (schedule: Schedule): Promise<void> => {
+  const check = async (schedule: S): Promise<void> => {
     const tick = lastTickAt(schedule, Date.now());
     const last = await ledger.lastTick(schedule.name);
     if (last !== null && tick <= last) return;
-    await run(schedule, cronOf(schedule));
+    await run(schedule);
     await ledger.advance(schedule.name, tick);
   };
 
-  const arm = (schedule: Schedule): void => {
+  const arm = (schedule: S, wait: number): void => {
     if (stopped) return;
-    const wait = Math.min(nextTickAt(schedule, Date.now()) - Date.now(), MAX_TIMER_MS);
     timers.set(
       schedule.name,
-      setTimeout(() => void fire(schedule), wait),
+      setTimeout(() => void fire(schedule), Math.min(wait, MAX_TIMER_MS)),
     );
   };
 
-  // Never rejects: a failed run is logged by `run` itself and retried at the next check.
-  const fire = (schedule: Schedule): Promise<void> => {
+  // Never rejects: a failure is logged here and retried, never sooner than backoff allows and never
+  // later than the next tick, which runs anyway.
+  const fire = (schedule: S): Promise<void> => {
     const done: Promise<void> = check(schedule)
-      .catch((err: unknown) => {
-        log.error("schedule check failed", {
-          schedule: schedule.name,
-          error: err instanceof Error ? err.message : String(err),
-        });
+      .then(
+        (): number | undefined => {
+          failures.delete(schedule.name);
+          return undefined;
+        },
+        (err: unknown) => {
+          const failed = (failures.get(schedule.name) ?? 0) + 1;
+          failures.set(schedule.name, failed);
+          const retryInMs = retryDelayMs(failed);
+          log.error("scheduled run failed, will retry", {
+            schedule: schedule.name,
+            cron: cronOf(schedule),
+            failures: failed,
+            retryInMs,
+            error: err instanceof Error ? err.message : String(err),
+            code: (err as { code?: string })?.code,
+          });
+          return retryInMs;
+        },
+      )
+      .then((retryInMs) => {
+        const untilNextTick = nextTickAt(schedule, Date.now()) - Date.now();
+        arm(schedule, Math.min(retryInMs ?? untilNextTick, untilNextTick));
       })
       .finally(() => {
         inFlight.delete(done);
-        arm(schedule);
       });
     inFlight.add(done);
     return done;

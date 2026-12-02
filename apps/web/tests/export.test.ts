@@ -1,24 +1,31 @@
+import { Schema } from "effect";
 import { describe, expect, it } from "vitest";
 import {
+  AccountRecord,
   accountRecord,
   EXPORT_VERSION,
+  ManualActivityRecord,
   manualActivityRecord,
   metaRecord,
   ndjsonLine,
+  parseImportLine,
+  SnapshotRecord,
   snapshotRecord,
+  TokenRecord,
   tokenRecord,
-} from "@/lib/server/io/export";
+} from "@/lib/server/io/records";
 
-// Redaction is safeView's job (covered in creds.test); this only checks v3 record shapes.
+// Redaction is safeView's job (covered in creds.test); this checks record shapes, and that what the builders
+// write is what the import decoder reads.
 
 const line = (rec: unknown) => JSON.parse(ndjsonLine(rec)); // round-trip through JSON: undefined fields disappear
 
 describe("metaRecord", () => {
-  it("v3: version=3 + app + exportedAt (first line)", () => {
-    expect(EXPORT_VERSION).toBe(3);
+  it("v4: version=4 + app + exportedAt (first line)", () => {
+    expect(EXPORT_VERSION).toBe(4);
     expect(metaRecord(1700000000000)).toEqual({
       type: "meta",
-      version: 3,
+      version: 4,
       app: "folio",
       exportedAt: 1700000000000,
     });
@@ -46,7 +53,7 @@ describe("tokenRecord", () => {
 });
 
 describe("accountRecord", () => {
-  it("v3 emits a platform field (not network); creds as-is", () => {
+  it("emits a platform field (not network); creds as-is", () => {
     const rec = accountRecord(
       { id: "m", connectorId: "manual", platform: "manual", label: "M", archivedAt: null },
       { symbol: "BTC", amount: "0.5", usdValue: "32000" },
@@ -85,7 +92,7 @@ describe("accountRecord", () => {
 });
 
 describe("snapshotRecord", () => {
-  it("v3: balances keyed by tokenId (no symbol), metaJson parsed, selfPrice included", () => {
+  it("balances keyed by tokenId (no symbol), metaJson parsed, selfPrice included", () => {
     const rec = snapshotRecord({ accountId: "a1", takenAt: 1000, totalUsd: 50, note: null }, [
       {
         tokenId: "tk-eth",
@@ -108,7 +115,7 @@ describe("snapshotRecord", () => {
       platform: "evm:1",
       meta: { chain: "ethereum" },
     });
-    expect(line(rec).balances[0]).not.toHaveProperty("symbol"); // v3 balances have no symbol
+    expect(line(rec).balances[0]).not.toHaveProperty("symbol");
   });
 
   it("account-level note parsed back from JSON", () => {
@@ -146,5 +153,62 @@ describe("manualActivityRecord", () => {
     const parsed = line(rec);
     expect(parsed).not.toHaveProperty("fee");
     expect(parsed).not.toHaveProperty("memo");
+  });
+});
+
+describe("builders and decoder share one schema", () => {
+  const decodes = (schema: Schema.Top, rec: unknown) =>
+    Schema.decodeUnknownSync(schema as Schema.Codec<unknown>)(JSON.parse(ndjsonLine(rec)));
+
+  it("every built record decodes after a trip through NDJSON", () => {
+    const token = tokenRecord({
+      id: "t",
+      symbol: "BTC",
+      name: "Bitcoin",
+      logo: null,
+      providerLogo: null,
+      marketCapRank: null,
+      refs: [{ namer: "coingecko", localName: "issued:bitcoin" }],
+    });
+    const account = accountRecord(
+      { id: "a", connectorId: "evm", platform: null, label: "W", archivedAt: 5 },
+      { address: "0x1" },
+    );
+    const snapshot = snapshotRecord({ accountId: "a", takenAt: 1, totalUsd: 2, note: "not json" }, [
+      {
+        tokenId: "t",
+        amount: 1,
+        usdValue: 2,
+        kind: "perp_position",
+        selfPrice: null,
+        platform: null,
+        metaJson: '{"coin":"BTC"}',
+        note: null,
+      },
+    ]);
+    const activity = manualActivityRecord({
+      accountId: "a",
+      tokenId: null,
+      kind: "set",
+      amount: 1,
+      price: null,
+      fee: null,
+      occurredAt: 1,
+      memo: null,
+      createdAt: 1,
+    });
+    expect(decodes(TokenRecord, token)).toEqual(line(token));
+    expect(decodes(AccountRecord, account)).toEqual(line(account));
+    expect(decodes(SnapshotRecord, snapshot)).toEqual(line(snapshot));
+    expect(decodes(ManualActivityRecord, activity)).toEqual(line(activity));
+  });
+});
+
+describe("parseImportLine", () => {
+  it("parses a JSON object line; blanks/garbage -> null", () => {
+    expect(parseImportLine('{"type":"meta"}')).toEqual({ type: "meta" });
+    expect(parseImportLine("  ")).toBeNull();
+    expect(parseImportLine("not json")).toBeNull();
+    expect(parseImportLine("123")).toBeNull();
   });
 });

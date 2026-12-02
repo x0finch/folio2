@@ -2,7 +2,8 @@
 # SECRETS_KEY) are set with `fly secrets set`; see apps/web/DEPLOY.md.
 app = "my-folio"
 
-# Shutdown drains requests (10 s), lets the running job finish (20 s), then closes the pool.
+# Shutdown drains requests (10 s), lets the running job finish (20 s), then closes the pool; the
+# app exits on its own by 35 s (SHUTDOWN_DEADLINE_MS), so the kill comes only if that fails.
 kill_signal = "SIGTERM"
 kill_timeout = "45s"
 

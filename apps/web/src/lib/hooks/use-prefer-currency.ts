@@ -1,12 +1,7 @@
 import { type Currency, DEFAULT_CURRENCY, SUPPORTED_CURRENCIES } from "@folio/oracle-basic";
 import { createContext, useContext } from "react";
+import type { PreferCurrency } from "@/lib/core/prefer-currency";
 import { storedPreference } from "./stored-preference";
-
-// rate = USD price of one unit of the currency (USD is 1); displayed value = usdValue / rate.
-export interface PreferCurrency {
-  currency: Currency;
-  rate: number;
-}
 
 const USD = SUPPORTED_CURRENCIES.find((c) => c.code === DEFAULT_CURRENCY) as Currency;
 const FALLBACK: PreferCurrency = { currency: USD, rate: 1 };

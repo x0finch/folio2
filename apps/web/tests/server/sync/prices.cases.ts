@@ -2,12 +2,12 @@ import { Database } from "@folio/db";
 import { Oracle } from "@folio/oracle";
 import { Effect, Result } from "effect";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { PRICES_IDS_PER_MESSAGE } from "@/lib/server/jobs/constants";
-import { consumeMessage, type JobMessage } from "@/lib/server/jobs/consume";
-import { decodeJob, type Job } from "@/lib/server/jobs/message";
-import { type Enqueued, JobQueue } from "@/lib/server/jobs/queue";
+import { PRICES_IDS_PER_RUN } from "@/lib/server/jobs/constants";
+import { decodeJob, type Job } from "@/lib/server/jobs/registry";
+import { pricesJob } from "@/lib/server/prices/job";
 import { db } from "../_kit/db";
 import { blockOutbound, json } from "../_kit/outbound";
+import { bodiesOf, consumeJob } from "../_kit/queue";
 import { call } from "../_kit/run";
 import { seedAccount, seedSnapshot } from "../_kit/seed";
 import { freshUser } from "../_kit/user";
@@ -18,31 +18,8 @@ import { freshUser } from "../_kit/user";
 describe("jobs/prices", () => {
   const USER = "h-jobs-prices";
 
-  /** Runs one message and collects the follow-up messages it enqueues. */
-  const consume = async (body: Job) => {
-    const sent: Enqueued[] = [];
-    const state = { acked: false, retried: false };
-    const message: JobMessage = {
-      id: `m-${Math.random()}`,
-      body,
-      attempts: 1,
-      ack: () => {
-        state.acked = true;
-      },
-      retry: () => {
-        state.retried = true;
-      },
-    };
-    await Effect.runPromise(
-      consumeMessage(message).pipe(
-        Effect.provideService(JobQueue, {
-          poke: Effect.void,
-          send: (batch) => Effect.sync(() => void sent.push(...batch)),
-        }),
-      ),
-    );
-    return { state, sent };
-  };
+  /** Runs one job and collects the follow-up jobs it enqueues. */
+  const consume = (body: Job) => consumeJob(body);
 
   /** Builds n recognized coins (CoinGecko refs) that appear in the latest snapshot -- that is "held". */
   const hold = async (n: number): Promise<string[]> => {
@@ -104,9 +81,9 @@ describe("jobs/prices", () => {
     const tokenIds = await hold(250);
     const outbound = pricedUpstream();
 
-    const { state, sent } = await consume({ kind: "prices", userId: USER });
+    const { outcome, sent } = await consume({ kind: "prices", userId: USER });
 
-    expect(state).toEqual({ acked: true, retried: false });
+    expect(outcome).toBe("done");
     expect(count(outbound.calls, "/simple/price")).toBe(3);
     expect(sent).toEqual([]);
     const priced = await call(
@@ -153,22 +130,22 @@ describe("jobs/prices", () => {
   });
 
   it("more than one message's ids -> refreshes the first 1000 itself, enqueues the rest in chunks", async () => {
-    const n = PRICES_IDS_PER_MESSAGE + 200;
+    const n = PRICES_IDS_PER_RUN + 200;
     const tokenIds = await hold(n);
     const first = pricedUpstream();
 
     const { sent } = await consume({ kind: "prices", userId: USER });
 
-    expect(count(first.calls, "/simple/price")).toBe(PRICES_IDS_PER_MESSAGE / 100);
+    expect(count(first.calls, "/simple/price")).toBe(PRICES_IDS_PER_RUN / 100);
     expect(sent).toHaveLength(1);
-    const [follow] = sent;
-    if (follow?.job.kind !== "prices" || !follow.job.tokenIds) throw new Error("no follow-up");
-    expect(follow.job.tokenIds).toHaveLength(200);
-    // The enqueued messages pass their own schema (the consumer side can decode them).
-    expect(Result.isSuccess(decodeJob(follow.job))).toBe(true);
+    const [follow] = bodiesOf(pricesJob, sent);
+    if (!follow?.tokenIds) throw new Error("no follow-up");
+    expect(follow.tokenIds).toHaveLength(200);
+    // The enqueued jobs pass their own schema (the runner can decode them).
+    expect(Result.isSuccess(decodeJob(follow))).toBe(true);
 
     const second = pricedUpstream();
-    const tail = await consume(follow.job);
+    const tail = await consume(follow);
     expect(tail.sent).toEqual([]); // the chunk-carrying message enqueues nothing further
     expect(count(second.calls, "/simple/price")).toBe(2);
 
@@ -184,36 +161,36 @@ describe("jobs/prices", () => {
   // how many attempts the adapter makes (how many times one URL is hit), then fail each URL's first (N - 1) attempts and succeed on
   // the Nth. 1000 coins -> (10 + 10) x N calls, and no more: retries stay per batch.
   it("worst case (every call uses up its retries) -> one message makes (10 + 10) x attempts calls", async () => {
-    await hold(PRICES_IDS_PER_MESSAGE);
+    await hold(PRICES_IDS_PER_RUN);
 
     const down = pricedUpstream({ failFirst: Number.POSITIVE_INFINITY });
     const probe = await consume({ kind: "prices", userId: USER });
-    expect(probe.state).toEqual({ acked: true, retried: false }); // upstream down isn't a message failure
+    expect(probe.outcome).toBe("done"); // upstream down isn't a message failure
     const [firstUrl] = down.calls;
     const attempts = down.calls.filter((u) => u === firstUrl).length;
     expect(attempts).toBeGreaterThan(1); // really retrying (otherwise this can't test what it means to)
 
     const flaky = pricedUpstream({ failFirst: attempts - 1 });
-    const { state, sent } = await consume({ kind: "prices", userId: USER });
-    expect(state).toEqual({ acked: true, retried: false });
+    const { outcome, sent } = await consume({ kind: "prices", userId: USER });
+    expect(outcome).toBe("done");
     expect(sent).toEqual([]);
-    const batches = PRICES_IDS_PER_MESSAGE / 100;
+    const batches = PRICES_IDS_PER_RUN / 100;
     expect(count(flaky.calls, "/simple/price")).toBe(batches * attempts);
     expect(count(flaky.calls, "/coins/markets")).toBe(batches * attempts);
     // Building 1000 coin rows + a real wait for each call's backoff (from 250ms).
   }, 60_000);
 
-  it("no holdings -> no calls at all, still acks", async () => {
+  it("no holdings -> no calls at all, still done", async () => {
     const outbound = blockOutbound();
-    const { state } = await consume({ kind: "prices", userId: USER });
-    expect(state).toEqual({ acked: true, retried: false });
+    const { outcome } = await consume({ kind: "prices", userId: USER });
+    expect(outcome).toBe("done");
     expect(outbound.calls).toEqual([]);
   });
 
-  it("a chunk over the per-message cap is rejected at decode", () => {
+  it("a chunk over the per-run cap is rejected at decode", () => {
     const ids = (k: number) => Array.from({ length: k }, (_, i) => `t${i}`);
     const body = (k: number) => ({ kind: "prices", userId: USER, tokenIds: ids(k) });
-    expect(Result.isSuccess(decodeJob(body(PRICES_IDS_PER_MESSAGE)))).toBe(true);
-    expect(Result.isFailure(decodeJob(body(PRICES_IDS_PER_MESSAGE + 1)))).toBe(true);
+    expect(Result.isSuccess(decodeJob(body(PRICES_IDS_PER_RUN)))).toBe(true);
+    expect(Result.isFailure(decodeJob(body(PRICES_IDS_PER_RUN + 1)))).toBe(true);
   });
 });

@@ -10,6 +10,10 @@ import {
   handleGetAssistantSettings,
   handleGetAssistantStatus,
 } from "@/lib/server/assistant/settings";
+import {
+  handleGetConnectorCredentialSpecs,
+  handleListConnectors,
+} from "@/lib/server/connectors/read";
 import type { AppError } from "@/lib/server/errors";
 import { handleGetTokenValueHistory } from "@/lib/server/holdings/history";
 import { createManualAccount } from "@/lib/server/manual/store";
@@ -26,7 +30,7 @@ import { handleGetDataStats } from "@/lib/server/settings/data-stats";
 import { handleGetDataVersion } from "@/lib/server/settings/data-version";
 import { handleGetProviderKeyStatus } from "@/lib/server/settings/provider-keys";
 import { handleGetValuationSettings } from "@/lib/server/settings/valuation";
-import { handleGetSyncRound } from "@/lib/server/sync/round";
+import { handleGetSyncRound } from "@/lib/server/sync/get-round";
 import { handleGetPortfolioTabPins } from "@/lib/server/tab-pins/read";
 import { handleListAccountTags } from "@/lib/server/tags/account-tags";
 import { handleListTags } from "@/lib/server/tags/list";
@@ -77,16 +81,13 @@ const ALLOWED: Record<string, string> = {
  */
 const COLD_CACHE_FILL: Record<string, string> = {
   listTokenCatalogue:
-    "token catalogue (top N by market cap): fetches CoinGecko /coins/markets once when both the catalogue cache and the edge cache are cold.",
+    "token catalogue (top N by market cap): fetches CoinGecko /coins/markets once when both the catalogue cache and the process-wide shared cache are cold.",
 };
 
 /** Cannot run here (no Effect runtime, no upstream to reach); reasons are explicit, not missing coverage. */
 const NOT_RUN_HERE: Record<string, string> = {
   getSession:
     "better-auth reads the session (cookie + database) and needs a real request's headers; no outbound path. Covered by the require-auth cases.",
-  listConnectors: "inline in connectors/index.ts, reads only the static ConnectorRegistry.catalog.",
-  getConnectorCredentialSpecs:
-    "inline in connectors/index.ts, reads only the static ConnectorRegistry.specs.",
 };
 
 type Run = () => Effect.Effect<unknown, AppError, UserServices>;
@@ -219,6 +220,12 @@ const cases = (f: Fixture): Case[] => [
         ),
       ]
     : []),
+  { name: "listConnectors", fn: "listConnectors", run: () => handleListConnectors() },
+  {
+    name: "getConnectorCredentialSpecs",
+    fn: "getConnectorCredentialSpecs",
+    run: () => handleGetConnectorCredentialSpecs(),
+  },
   { name: "listTags", fn: "listTags", run: () => handleListTags({}) },
   { name: "listAccountTags", fn: "listAccountTags", run: () => handleListAccountTags({}) },
   { name: "getModelKeys", fn: "getModelKeys", run: () => handleGetModelKeys() },

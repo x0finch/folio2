@@ -11,7 +11,7 @@ import {
 } from "./constants";
 import { parsePositions } from "./parse";
 
-const zerion = defineUpstream({
+export const zerion = defineUpstream({
   id: ID,
   label: "Zerion",
   base: ZERION_API_BASE,
