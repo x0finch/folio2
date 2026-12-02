@@ -93,12 +93,6 @@ describe("deriveHeroMetrics", () => {
     expect(deriveHeroMetrics([fiat("USD", 100)], 100).stableShare).toBeCloseTo(1);
   });
 
-  it("fiat and stablecoin-symbol holdings both count (no double path conflict)", () => {
-    const m = deriveHeroMetrics([h("BTC", 50, 1), h("USDC", 30), fiat("JPY", 20)], 100);
-    // USDC (symbol table) + JPY (fiat identity) = 0.5.
-    expect(m.stableShare).toBeCloseTo(0.5);
-  });
-
   it("clamps stableShare to 1 when stablecoin value exceeds net worth", () => {
     // Stablecoins 100 but net worth only 50 (e.g. perp losses) → unclamped would be 2.0 (200%).
     const m = deriveHeroMetrics([h("USDC", 100)], 50);

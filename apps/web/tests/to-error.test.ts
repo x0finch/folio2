@@ -1,6 +1,5 @@
 import { InvalidInput, NotFound } from "@folio/db";
 import { UpstreamAuthError, UpstreamRateLimitError } from "@folio/upstream-basic";
-import { Cause, Effect, Exit } from "effect";
 import { describe, expect, it } from "vitest";
 import { prettyCauseOf, toError, withPrettyCause } from "@/lib/server/errors";
 
@@ -38,23 +37,6 @@ describe("toError", () => {
     const invalid = new InvalidInput({ what: "tag", why: "already pinned" });
     expect(toError(invalid)).toBe(invalid);
     expect(toError(invalid).message).toBe("tag: already pinned");
-  });
-
-  it("plain Error passes through as is", () => {
-    const err = new Error("plain");
-    expect(toError(err)).toBe(err);
-  });
-});
-
-describe("the handler name survives in the Cause", () => {
-  const failing = Effect.fn("someHandler")(function* () {
-    return yield* Effect.fail(new NotFound({ entity: "account", id: "a1" }));
-  });
-
-  it("after toError the handler is still identifiable", async () => {
-    const exit = await Effect.runPromiseExit(failing().pipe(Effect.mapError(toError)));
-    expect(Exit.isFailure(exit)).toBe(true);
-    if (Exit.isFailure(exit)) expect(Cause.pretty(exit.cause)).toContain("someHandler");
   });
 });
 

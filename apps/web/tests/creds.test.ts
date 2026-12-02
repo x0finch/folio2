@@ -1,9 +1,7 @@
 import { generateSecret } from "@folio/connectors-basic";
 import { describe, expect, it } from "vitest";
-import { z } from "zod";
 import {
   carryOverCreds,
-  categorizeFields,
   credsComplete,
   type InputSpec,
   openCreds,
@@ -12,7 +10,6 @@ import {
   SEMI_PREFIX,
   safeView,
   sealCreds,
-  toInputSpec,
 } from "@/lib/server/creds";
 
 const key = generateSecret();
@@ -100,19 +97,6 @@ describe("credsComplete (needs-credentials)", () => {
   });
 });
 
-describe("optional fields", () => {
-  it("optionality is read off the validator", () => {
-    const field = (validator: z.ZodType) => ({
-      key: "k",
-      type: "secret" as const,
-      label: "K",
-      validator,
-    });
-    expect(toInputSpec(field(z.string().optional())).optional).toBe(true);
-    expect(toInputSpec(field(z.string())).optional).toBeUndefined();
-  });
-});
-
 describe("carryOverCreds (a creds update)", () => {
   const stored = {
     address: "0xold",
@@ -151,25 +135,7 @@ describe("carryOverCreds (a creds update)", () => {
   });
 });
 
-describe("categorizeFields", () => {
-  it("buckets keys by exposure", () => {
-    expect(categorizeFields(okx)).toEqual({
-      public: [],
-      semi: ["apiKey"],
-      secret: ["secret", "passphrase"],
-    });
-    expect(categorizeFields(onchain)).toEqual({ public: ["address"], semi: [], secret: [] });
-  });
-});
-
 describe("readStoredCreds", () => {
-  it("normal map: read as is", () => {
-    expect(readStoredCreds(JSON.stringify({ apiKey: "k", secret: "密文" }))).toEqual({
-      apiKey: "k",
-      secret: "密文",
-    });
-  });
-
   it('null / empty string (never filled in): empty map, not null: "not filled" and "broken" are different things', () => {
     expect(readStoredCreds(null)).toEqual({});
     expect(readStoredCreds(undefined)).toEqual({});

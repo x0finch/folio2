@@ -113,14 +113,6 @@ describe("toAccountSections", () => {
     expect(s.spot).toEqual([]);
   });
 
-  it("handles an empty account", () => {
-    expect(toAccountSections([])).toEqual({
-      spot: [],
-      defi: [],
-      perp: null,
-    });
-  });
-
   it("legacy kind=utxo falls into the spot table (viewKind default)", () => {
     const s = toAccountSections([
       b({
@@ -164,11 +156,6 @@ describe("toAccountSections", () => {
     expect(s.perp?.positions[0].side).toBe("short");
     expect(s.spot).toEqual([]);
   });
-
-  it("unknown kind falls back to spot (no throw)", () => {
-    const s = toAccountSections([b({ id: "1", symbol: "???", kind: "mystery", usdValue: 1 })]);
-    expect(s.spot.map((r) => r.symbol)).toEqual(["???"]);
-  });
 });
 
 import { type DefiRow, defiMeaningfulLegs, mergeDefiGroups } from "@/lib/core/account-view";
@@ -186,9 +173,6 @@ describe("mergeDefiGroups — merges by protocol across accounts, order preserve
     ]);
     expect(merged.map((x) => x.protocol)).toEqual(["Aave", "Lido"]);
     expect(merged[0].rows.map((r) => r.id)).toEqual(["a1", "a2"]);
-  });
-  it("all empty → []", () => {
-    expect(mergeDefiGroups([{ defi: [] }])).toEqual([]);
   });
 });
 

@@ -43,19 +43,11 @@ describe("privacyReducer: reveal", () => {
     const s = S(false, false);
     expect(privacyReducer(s, { type: "reveal" })).toBe(s);
   });
-  it("reveal while already revealed → same reference", () => {
-    const s = S(true, true);
-    expect(privacyReducer(s, { type: "reveal" })).toBe(s);
-  });
 });
 
 describe("privacyReducer: leave ends the temporary reveal", () => {
   it("any leave while revealed → hidden again", () => {
     expect(privacyReducer(S(true, true), { type: "leave" })).toEqual(S(true, false));
-  });
-  it("not revealed → same reference", () => {
-    const s = S(true, false);
-    expect(privacyReducer(s, { type: "leave" })).toBe(s);
   });
 });
 

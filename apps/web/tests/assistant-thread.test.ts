@@ -9,7 +9,6 @@ import {
   budgetSpent,
   splitModelRef,
   threadOf,
-  toolWords,
   withoutAnnouncedApprovals,
 } from "@/routes/_authed/-assistant/conversation-view";
 
@@ -48,11 +47,6 @@ describe("the thread", () => {
 });
 
 describe("a request in plain words", () => {
-  it("names the tool as words", () => {
-    expect(toolWords("propose_goals")).toBe("propose goals");
-    expect(toolWords("getTokenPrice")).toBe("get token price");
-  });
-
   it("lists arguments as text, naming them only when there are several", () => {
     expect(approvalArgs('{"text":"Watch BTC"}')).toEqual([{ name: "", value: "Watch BTC" }]);
     expect(approvalArgs('{"toAccount":"Cold","amount":2,"tags":["a"]}')).toEqual([

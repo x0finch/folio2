@@ -62,7 +62,14 @@ describe("buildAllocation", () => {
     expect(a.reduce((s, x) => s + x.value, 0)).toBe(many.reduce((s, h) => s + h.totalValue, 0));
   });
 
-  it("empty holdings → empty", () => {
-    expect(buildAllocation([], "token")).toEqual([]);
+  // A net-debt position or a negative holding would draw a negative arc and skew every share.
+  it("non-positive slices are dropped", () => {
+    const withDebt: Holding[] = [
+      ...holdings,
+      holding("token:debt", "DEBT", [src("evm:1", "Ethereum", "d1", -40)]),
+      holding("token:dust", "ZERO", [src("evm:1", "Ethereum", "d1", 0)]),
+    ];
+    expect(buildAllocation(withDebt, "token").map((s) => s.label)).toEqual(["BTC", "USDC"]);
+    expect(buildAllocation(withDebt, "account").map((s) => s.key)).toEqual(["m1", "z1", "b1"]);
   });
 });

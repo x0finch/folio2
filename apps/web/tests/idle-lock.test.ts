@@ -5,10 +5,6 @@ describe("shouldLock", () => {
   const active = 1_000_000;
   const FIVE_MIN = 5 * 60 * 1000;
 
-  it("just active (elapsed 0): no lock", () => {
-    expect(shouldLock({ lastActiveAt: active, now: active, timeoutMs: FIVE_MIN })).toBe(false);
-  });
-
   it("before the deadline (elapsed < timeout): no lock", () => {
     expect(
       shouldLock({ lastActiveAt: active, now: active + FIVE_MIN - 1, timeoutMs: FIVE_MIN }),

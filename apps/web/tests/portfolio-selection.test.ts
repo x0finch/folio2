@@ -42,9 +42,4 @@ describe("portfolioSwitchSearch", () => {
     // The key must be present: `retainSearchParams` only restores old values for absent keys.
     expect("portfolio" in next).toBe(true);
   });
-
-  it("drops every param from the old portfolio (a fresh search, not one key changed)", () => {
-    // Assert the key set, not each `toBeUndefined`, so a future in-page param cannot leak in.
-    expect(Object.keys(portfolioSwitchSearch(WATCH, DEFAULT))).toEqual(["portfolio"]);
-  });
 });

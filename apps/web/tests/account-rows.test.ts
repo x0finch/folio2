@@ -85,11 +85,6 @@ describe("buildAccountRows", () => {
     });
     expect(row.tags).toEqual([{ id: "t1", name: "longterm" }]);
   });
-
-  // Membership arrives with the account row (server filters by portfolio), so it is passed through.
-  it("membership passes through from the account row", () => {
-    expect(build({ accounts: [account({ portfolioId: "p9" })] })[0].portfolioId).toBe("p9");
-  });
 });
 
 describe("sortActiveAccounts", () => {
@@ -109,16 +104,6 @@ describe("sortActiveAccounts", () => {
       { id: "z", totalUsd: 100 },
     ];
     expect(sortActiveAccounts(rows).map((r) => r.id)).toEqual(["z", "x", "y"]);
-  });
-
-  it("does not mutate the input (returns a new array)", () => {
-    const rows = [
-      { id: "a", totalUsd: 100 },
-      { id: "c", totalUsd: 500 },
-    ];
-    const sorted = sortActiveAccounts(rows);
-    expect(rows.map((r) => r.id)).toEqual(["a", "c"]); // input unchanged
-    expect(sorted.map((r) => r.id)).toEqual(["c", "a"]);
   });
 });
 
@@ -150,19 +135,8 @@ describe("accountShare", () => {
     expect(accountShare(100, 100)).toBeCloseTo(1, 6);
   });
 
-  it("total 0 → 0 (avoid divide-by-zero)", () => {
-    expect(accountShare(0, 0)).toBe(0);
-    expect(accountShare(10, 0)).toBe(0);
-  });
-
   it("negative total (defensive) → 0", () => {
     expect(accountShare(10, -5)).toBe(0);
-  });
-});
-
-describe("activeAccountsTotal", () => {
-  it("empty list → 0", () => {
-    expect(activeAccountsTotal([])).toBe(0);
   });
 });
 

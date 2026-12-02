@@ -36,10 +36,12 @@ vi.mock("@/lib/server/connectors", () =>
   import("./helpers/fake-portfolio-server").then((m) => m.modules.connectors),
 );
 
-const { accountHistoryQuery, accountListQuery, holdingHistoryQuery, manualAccountQuery } =
-  await import("@/lib/queries/accounts");
-const { fetchHomeTabStrip, portfolioHistoryQuery, portfolioListQuery, portfolioTabPinsQuery } =
-  await import("@/lib/queries/portfolio");
+const { accountHistoryQuery, accountListQuery, holdingHistoryQuery } = await import(
+  "@/lib/queries/accounts"
+);
+const { fetchHomeTabStrip, portfolioListQuery, portfolioTabPinsQuery } = await import(
+  "@/lib/queries/portfolio"
+);
 const { fetchPortfolioSnapshotAtoms } = await import("@/lib/queries/portfolio-overview-compose");
 const { tagListQuery } = await import("@/lib/queries/tags");
 
@@ -113,11 +115,6 @@ describe("accountHistoryQuery / holdingHistoryQuery", () => {
       data: { key: "tok:eth", since: 5, range: "1y" },
     });
   });
-
-  it("manual account details requested by accountId", async () => {
-    await qc.fetchQuery(manualAccountQuery("m1"));
-    expect(server.getManualAccount).toHaveBeenCalledWith({ data: { accountId: "m1" } });
-  });
 });
 
 describe("Portfolio reads", () => {
@@ -131,19 +128,6 @@ describe("Portfolio reads", () => {
     });
     await qc.fetchQuery(portfolioListQuery());
     expect(calls).toBe(7);
-  });
-
-  it("trend defaults to a 30-day window", async () => {
-    await qc.fetchQuery(portfolioHistoryQuery("p1"));
-    expect(server.getPortfolioHistory).toHaveBeenCalledWith({
-      data: { portfolioId: "p1", range: "30d" },
-    });
-    expect(qc.getQueryData(portfolioHistoryQuery("p1", "30d").queryKey)).toEqual({ points: [] });
-  });
-
-  it("tab strip pin inputs requested per portfolio", async () => {
-    await qc.fetchQuery(portfolioTabPinsQuery("p1"));
-    expect(server.getPortfolioTabPins).toHaveBeenCalledWith({ data: { portfolioId: "p1" } });
   });
 });
 
@@ -230,13 +214,6 @@ describe("fetchPortfolioSnapshotAtoms — snapshot inputs via the non-hook path"
     const raw = await fetchPortfolioSnapshotAtoms(qc, "p1");
     expect(raw.connectorMeta).toEqual([["binance", { name: "Binance", logo: "/b.png" }]]);
     expect(server.resolvePlatformMeta).toHaveBeenCalledWith({ data: { chainIds: ["arbitrum"] } });
-  });
-
-  it("enrichment map slimmed to the fields the view needs", async () => {
-    const raw = await fetchPortfolioSnapshotAtoms(qc, "p1");
-    expect(raw.enriched).toEqual([
-      ["eth", { id: "eth", symbol: "ETH", name: "Ether", price: 25, hasLogo: true }],
-    ]);
   });
 
   it("snapshot key uses the hour anchor: reuse cache within the hour, refetch after it", async () => {

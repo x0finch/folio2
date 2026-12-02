@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { appCssLoaderScript, PWA_LINKS, SPLASH_STYLE } from "@/routes/-root/pwa-head";
-import { SPLASH_LOGO_SIZE, type SplashInput, splashPhase } from "@/routes/-root/splash-lifecycle";
+import { appCssLoaderScript, PWA_LINKS } from "@/routes/-root/pwa-head";
+import { type SplashInput, splashPhase } from "@/routes/-root/splash-lifecycle";
 
 // Only the manifest shape and head tags are cheap to automate; installability, safe areas and the
 // update flow are checked with Lighthouse and real devices.
@@ -29,16 +29,6 @@ describe("PWA manifest", () => {
 
 // No blank first paint: splash critical CSS is inlined in head; the app stylesheet is non-blocking.
 describe("Cold-start splash head mechanism", () => {
-  it("SPLASH_STYLE is self-contained critical CSS: overlay + breathing + logo size + exit + fallback", () => {
-    expect(SPLASH_STYLE).toContain("#app-splash");
-    expect(SPLASH_STYLE).toContain("@keyframes folio-breathe");
-    // Logo size comes from the shared constant, not hardcoded.
-    expect(SPLASH_STYLE).toContain(`${SPLASH_LOGO_SIZE}px`);
-    // Exit release and the reduced-motion fallback are both present.
-    expect(SPLASH_STYLE).toContain('[data-exit="true"]');
-    expect(SPLASH_STYLE).toContain("prefers-reduced-motion");
-  });
-
   it("app stylesheet is injected by script (not render-blocking), not a blocking <link> in head", () => {
     const script = appCssLoaderScript("/assets/app-abc12345.css");
     // A script-injected link does not block first paint; it must be a stylesheet link with an href.

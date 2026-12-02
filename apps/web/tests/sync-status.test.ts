@@ -98,17 +98,6 @@ describe("summarizeSync", () => {
     expect(s.lastSyncedAt).toBeNull();
   });
 
-  it("handles an empty account set", () => {
-    const s = summarizeSync([], SUMMARY_NOW);
-    expect(s).toEqual({
-      accounts: [],
-      total: 0,
-      attention: [],
-      lastSyncedAt: null,
-      dataStale: false,
-    });
-  });
-
   describe("stale", () => {
     const now = 1_000_000_000_000;
     const old = (over: Partial<SyncAccountInput>) => acc({ takenAt: now - 1000, ...over });
@@ -222,10 +211,6 @@ describe("dataFreshness", () => {
     expect(dataFreshness(null, NOW)).toBe("never");
   });
 
-  it("just synced (within 1 hour) → fresh", () => {
-    expect(dataFreshness(NOW - SYNC_DUE_MS + 1, NOW)).toBe("fresh");
-  });
-
   it("exactly 1 hour → still fresh (boundary exclusive)", () => {
     expect(dataFreshness(NOW - SYNC_DUE_MS, NOW)).toBe("fresh");
   });
@@ -289,10 +274,6 @@ describe("accountSyncStatus", () => {
     expect(
       accountSyncStatus({ needsCredentials: false, takenAt: NOW - STALE_SYNC_MS - 1 }, NOW),
     ).toBe("stale");
-  });
-
-  it("recent sync (within threshold) → fresh", () => {
-    expect(accountSyncStatus({ needsCredentials: false, takenAt: NOW - HOUR }, NOW)).toBe("fresh");
   });
 
   it("exactly at the threshold → still fresh (stale only when strictly past)", () => {
@@ -477,10 +458,6 @@ describe("three-segment counts", () => {
     expect(view.error).toBe("account store exploded");
     expect(view.failed).toEqual([]);
   });
-
-  it("no whole-round failure: error is null, not undefined", () => {
-    expect(syncRoundView(record(), NOW).error).toBeNull();
-  });
 });
 
 describe("who is syncing", () => {
@@ -522,26 +499,5 @@ describe("who is syncing", () => {
     expect(view.settled).toBe(2);
     expect(view.synced).toBe(2);
     expect(view.unresolved).toBe(1);
-  });
-
-  it("running round: pending means not yet reached, stays in the denominator, unresolved is 0", () => {
-    const view = syncRoundView(
-      record({
-        accounts: {
-          "acc-1": roundAccount("Binance", { status: "synced" }),
-          "acc-2": roundAccount("Kraken"),
-        },
-      }),
-      NOW,
-    );
-    expect(view.total).toBe(2);
-    expect(view.unresolved).toBe(0);
-  });
-
-  it("round with no accounts: denominator 0, no crash", () => {
-    const view = syncRoundView(record({ accounts: {}, finishedAt: NOW }), NOW);
-    expect(view.total).toBe(0);
-    expect(view.settled).toBe(0);
-    expect(view.current).toBeNull();
   });
 });

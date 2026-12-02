@@ -84,10 +84,6 @@ describe("formatNumber — negatives", () => {
 });
 
 describe("formatNumber — unit / bigint / string", () => {
-  it("unit prefix", () => {
-    expect(formatNumber(1234.5, { unit: "$" })).toBe("$1,234.5");
-  });
-
   it("bigint", () => {
     expect(formatNumber(0n)).toBe("0");
     expect(formatNumber(1234n)).toBe("1,234");

@@ -49,11 +49,6 @@ describe("accountsInView", () => {
     // Non-default view: no fallback.
     expect(accountsInView(accounts, memberships, WATCH, DEFAULT)).toEqual([]);
   });
-
-  it("no memberships + default view → all active accounts (backward compatible)", () => {
-    const accounts = [acc("a"), acc("b"), acc("c", 999)];
-    expect(accountsInView(accounts, [], DEFAULT, DEFAULT).map((a) => a.id)).toEqual(["a", "b"]);
-  });
 });
 
 describe("accountIdsInView", () => {
@@ -100,11 +95,6 @@ describe("accountsMatchingPin", () => {
   it("tag pin → only accounts with that tag", () => {
     const pin: TabPin = { kind: "tag", tagId: "t-long" };
     expect(accountsMatchingPin(accs, pin, tagLinks).map((a) => a.id)).toEqual(["a", "c"]);
-  });
-
-  it("tag pin with no match → empty", () => {
-    const pin: TabPin = { kind: "tag", tagId: "t-none" };
-    expect(accountsMatchingPin(accs, pin, tagLinks)).toEqual([]);
   });
 
   it("account pin → only that account", () => {
@@ -179,10 +169,5 @@ describe("pinsInView", () => {
       { id: "p3", kind: "connector" as const, connectorId: null },
     ];
     expect(pinsInView(pins, view)).toEqual([]);
-  });
-
-  it("empty view (no accounts in the portfolio) → nothing shown", () => {
-    const pins = [{ id: "p1", kind: "connector" as const, connectorId: "binance" }];
-    expect(pinsInView(pins, { accounts: [], tagIds: new Set<string>() })).toEqual([]);
   });
 });

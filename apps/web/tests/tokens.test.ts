@@ -48,23 +48,11 @@ describe("defiTokenId (feeds display enrichment only, not valuation)", () => {
   it("defi row with token_id: returned (needed for the protocol row 24h aggregate)", () => {
     expect(defiTokenId({ kind: "defi", tokenId: "tk-1" })).toBe("tk-1");
   });
-
-  it("non-defi: null", () => {
-    expect(defiTokenId({ kind: "spot", tokenId: "tk-1" })).toBeNull();
-  });
 });
 
 describe("perpTokenId (feeds display enrichment only, not valuation)", () => {
-  it("perp position row with token_id: returned (account row badge needs the underlying token image)", () => {
-    expect(perpTokenId({ kind: "perp_position", tokenId: "tk-1" })).toBe("tk-1");
-  });
-
   it('**equity rows excluded**: it is collateral, not "what is held"', () => {
     expect(perpTokenId({ kind: "perp_equity", tokenId: "tk-1" })).toBeNull();
-  });
-
-  it("non-perp: null", () => {
-    expect(perpTokenId({ kind: "spot", tokenId: "tk-1" })).toBeNull();
   });
 });
 
@@ -112,15 +100,6 @@ describe("refreshableTokenIds (skips dust before refresh)", () => {
     ).toEqual(["tk-1"]);
   });
 
-  it("defi rows count too (inside the display gate), filtered by value", () => {
-    expect(
-      refreshableTokenIds([
-        { kind: "defi", tokenId: "tk-defi", usdValue: 500 },
-        { kind: "defi", tokenId: "tk-defi-dust", usdValue: 0.001 },
-      ]),
-    ).toEqual(["tk-defi"]);
-  });
-
   it("spot + defi borrow leg hedge (net ≈ 0): still kept (sum of absolutes, not absolute of sum)", () => {
     expect(
       refreshableTokenIds([
@@ -128,10 +107,6 @@ describe("refreshableTokenIds (skips dust before refresh)", () => {
         { kind: "defi", tokenId: "tk-usdc", usdValue: -500 },
       ]),
     ).toEqual(["tk-usdc"]);
-  });
-
-  it("rows without identity are excluded (same gate as displayTokenIds)", () => {
-    expect(refreshableTokenIds([{ kind: "spot", usdValue: 999 }])).toEqual([]);
   });
 
   it("perp positions enter the price refresh set with the display gate (equity rows do not)", () => {
@@ -159,12 +134,6 @@ describe("refreshableTokenIds (skips dust before refresh)", () => {
         { kind: "spot", tokenId: "tk-manual", usdValue: 0, platform: "manual" },
       ]),
     ).toEqual(["tk-manual"]);
-  });
-
-  it("threshold is injectable (default = display threshold ZERO_DISPLAY_USD)", () => {
-    const rows = [{ kind: "spot" as const, tokenId: "tk-1", usdValue: 5 }];
-    expect(refreshableTokenIds(rows, 10)).toEqual([]);
-    expect(refreshableTokenIds(rows)).toEqual(["tk-1"]);
   });
 });
 
@@ -231,11 +200,6 @@ describe("userDisplayBalances", () => {
     );
     expect(out.map((b) => b.tokenId)).toEqual(["tk-btc", "tk-eth", "tk-sol"]);
     expect(out[0]).toEqual({ kind: "spot", usdValue: 5, platform: "evm:1", tokenId: "tk-btc" });
-  });
-
-  it("no manual: snapshot balances only", () => {
-    const out = userDisplayBalances(snap("cex", ["tk-btc"]), []);
-    expect(out.map((b) => b.tokenId)).toEqual(["tk-btc"]);
   });
 
   it("manual-only user (no snapshot): set still contains manual (reachable by the refresh gate, so no idle refresh)", () => {

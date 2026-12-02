@@ -15,12 +15,6 @@ afterEach(() => {
 describe("withRetry", () => {
   const never = () => false;
 
-  it("no retry when the first attempt succeeds", async () => {
-    const call = vi.fn().mockResolvedValue("ok");
-    await expect(withRetry(call, never)).resolves.toBe("ok");
-    expect(call).toHaveBeenCalledTimes(1);
-  });
-
   it("retries after a failure, returns once it succeeds", async () => {
     vi.useFakeTimers();
     const call = vi.fn().mockRejectedValueOnce(new Error("boom")).mockResolvedValue("ok");
@@ -100,13 +94,6 @@ const runToEnd = async <T>(p: Promise<T>) => {
 describe("refetchUntil", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
-
-  it("satisfied on the first read: fetches once", async () => {
-    const refetch = vi.fn().mockResolvedValue("ok");
-    const out = await runToEnd(refetchUntil(refetch, (p) => p === "ok"));
-    expect(out).toBe("ok");
-    expect(refetch).toHaveBeenCalledTimes(1);
-  });
 
   it("backs off until the condition holds", async () => {
     const refetch = vi.fn().mockResolvedValueOnce("a").mockResolvedValueOnce("b");

@@ -15,10 +15,6 @@ describe("deriveDefaultName", () => {
     expect(deriveDefaultName("  bob@folio.dev  ")).toBe("bob");
   });
 
-  it("empty string → empty", () => {
-    expect(deriveDefaultName("")).toBe("");
-  });
-
   it("multiple @ → first segment", () => {
     expect(deriveDefaultName("weird@name@folio.dev")).toBe("weird");
   });

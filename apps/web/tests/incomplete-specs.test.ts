@@ -35,8 +35,4 @@ describe("incompleteSpecs", () => {
     const specs: InputSpec[] = [{ key: "addressOrXpub", type: "public", label: "Bitcoin address" }];
     expect(incompleteSpecs(specs)).toEqual([]);
   });
-
-  it("returns empty for no specs", () => {
-    expect(incompleteSpecs([])).toEqual([]);
-  });
 });

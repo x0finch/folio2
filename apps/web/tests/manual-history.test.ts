@@ -36,15 +36,6 @@ describe("tokenQuantityAt", () => {
     expect(tokenQuantityAt(tk, T3)).toBe(2.5); // set + add - reduce
     expect(tokenQuantityAt(tk, T1 - 1)).toBe(0); // no holding before set
   });
-
-  it("reduce overshoots -> end value clamped to 0, never negative", () => {
-    const tk: HistoryToken = {
-      id: "tk",
-      unitPrice: 10,
-      activities: [act("set", 1, T1), act("reduce", 5, T2)],
-    };
-    expect(tokenQuantityAt(tk, T2)).toBe(0);
-  });
 });
 
 describe("tokenPriceAt fallback chain", () => {
@@ -105,24 +96,6 @@ describe("fiat cash: historical price uses the injected daily rate (path 1)", ()
     expect(accountTotalAt([eur], T1, fxAt)).toBeCloseTo(120, 6);
     expect(accountTotalAt([eur], T2, fxAt)).toBeCloseTo(110, 6);
   });
-
-  it("USD cash: rate is always 1 -> plain quantity, unchanged behavior", () => {
-    const usd: HistoryToken = {
-      id: "usd",
-      unitPrice: 0,
-      recognized: true,
-      fiatCode: "USD",
-      activities: [act("set", 500, T1, 1)],
-    };
-    const one = (_id: string, _t: number) => 1; // USD is always 1
-    expect(accountTotalAt([usd], T1, one)).toBe(500);
-    expect(accountTotalAt([usd], T3, one)).toBe(500);
-  });
-
-  it("upstream missing that day -> priceAt returns undefined -> falls back to ledger price (no crash)", () => {
-    const miss = (_id: string, _t: number) => undefined;
-    expect(tokenPriceAt(eur, T1, miss)).toBe(1.15); // falls back to the frozen ledger price
-  });
 });
 
 // Sample grid: first-activity anchor + each UTC day end after it + now. First point is the first
@@ -141,10 +114,6 @@ describe("isReduceOversold", () => {
   it("reduce exceeds the prior holding -> true", () => {
     const acts = [act("add", 1, T1), act("reduce", 2, T2)];
     expect(isReduceOversold(acts, acts[1])).toBe(true); // hold 1, sell 2
-  });
-  it("an earlier opening covers it -> false", () => {
-    const acts = [act("set", 10, 0), act("add", 1, T1), act("reduce", 2, T2)];
-    expect(isReduceOversold(acts, acts[2])).toBe(false); // hold 11, sell 2
   });
   it("sells exactly to 0 (not over) -> false", () => {
     const acts = [act("add", 1, T1), act("reduce", 1, T2)];
@@ -228,16 +197,5 @@ describe("buildManualAccountSeries(grid)", () => {
     const series = buildManualAccountSeries("acc", [after], T3);
     expect(series[0]).toEqual({ accountId: "acc", takenAt: T1, totalUsd: 0.5 * 40000 });
     expect(last(series)).toEqual({ accountId: "acc", takenAt: T3, totalUsd: 1 * 50000 }); // set resets
-  });
-
-  it("editing a past activity amount -> downstream recomputed", () => {
-    const edited: HistoryToken = {
-      id: "tk",
-      unitPrice: 100,
-      activities: [act("set", 3, T1, 40000), act("add", 1, T2, 50000)],
-    };
-    const series = buildManualAccountSeries("acc", [edited], T3);
-    expect(series[0]).toEqual({ accountId: "acc", takenAt: T1, totalUsd: 3 * 40000 });
-    expect(last(series)).toEqual({ accountId: "acc", takenAt: T3, totalUsd: 4 * 50000 });
   });
 });

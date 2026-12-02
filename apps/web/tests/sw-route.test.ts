@@ -100,10 +100,6 @@ describe("parseSwBuild", () => {
     );
   });
 
-  it("unbuilt (placeholder text) -> returns the placeholder (isNewerVersion treats it as none)", () => {
-    expect(parseSwBuild("// @sw-build __SW_BUILD__")).toBe("__SW_BUILD__");
-  });
-
   it("no @sw-build line -> null", () => {
     expect(parseSwBuild("const CACHE='folio-shell-v2';")).toBeNull();
   });

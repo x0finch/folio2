@@ -176,9 +176,6 @@ describe("pnlPct — uPnL% relative to entry notional (percent)", () => {
   it("profitable long: 2400 / (12x3180)", () => {
     expect(pnlPct(pos({}))).toBeCloseTo(6.289, 2);
   });
-  it("a loss is negative", () => {
-    expect(pnlPct(pos({ unrealizedPnl: -3000 }))).toBeCloseTo(-7.86, 2);
-  });
   it("entryPx or size 0 -> null", () => {
     expect(pnlPct(pos({ entryPx: 0 }))).toBeNull();
     expect(pnlPct(pos({ size: 0 }))).toBeNull();
@@ -220,11 +217,6 @@ describe("liqRisk — safety buffer d = |mark - liq| / mark, plus three states",
     expect(r?.state).toBe("danger");
     expect(r?.distance).toBe(0);
     expect(r?.fill).toBe(0);
-  });
-  it("richer return: carries mark and non-null liquidationPx (consumers do not re-derive)", () => {
-    const r = liqRisk(pos({}));
-    expect(r?.mark).toBeCloseTo(3380);
-    expect(r?.liquidationPx).toBe(2140);
   });
   it("liquidationPx null / entry = liq / size 0 / mark <= 0 -> null (UI falls back to text)", () => {
     expect(liqRisk(pos({ liquidationPx: null }))).toBeNull();

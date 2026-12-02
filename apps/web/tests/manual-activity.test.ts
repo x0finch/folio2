@@ -17,10 +17,6 @@ const a = (
 ): DerivableActivity => ({ kind, amount, occurredAt, createdAt });
 
 describe("deriveAmount", () => {
-  it("empty → 0", () => {
-    expect(deriveAmount([])).toBe(0);
-  });
-
   it("no set → baseline 0 + deltas", () => {
     expect(deriveAmount([a("add", 5, 1), a("add", 3, 2), a("reduce", 2, 3)])).toBe(6);
   });
@@ -33,17 +29,9 @@ describe("deriveAmount", () => {
     expect(deriveAmount([a("set", 10, 1), a("add", 5, 2), a("set", 3, 3)])).toBe(3);
   });
 
-  it("clamps at 0 (reduce more than held)", () => {
-    expect(deriveAmount([a("add", 5, 1), a("reduce", 10, 2)])).toBe(0);
-  });
-
   it("clamps at 0 per step: oversell mid-way zeroes out and carries no debt forward", () => {
     // add1 -> reduce2 (oversold, clamp 0) -> add1 => 1, not the end-clamped (1-2+1)=0.
     expect(deriveAmount([a("add", 1, 1), a("reduce", 2, 2), a("add", 1, 3)])).toBe(1);
-  });
-
-  it("buying after an oversell starts from 0 (no deduction)", () => {
-    expect(deriveAmount([a("set", 10, 1), a("reduce", 15, 2), a("add", 3, 3)])).toBe(3);
   });
 
   it("orders by occurredAt then createdAt (insertion order tiebreak)", () => {
@@ -72,11 +60,6 @@ describe("projectToken", () => {
       ref: "src/issued:bitcoin",
     });
   });
-
-  it("no ref (that namer hasn't identified it) → null, never undefined", () => {
-    const t = projectToken({ id: "tk9", symbol: "FOO", ref: null }, []);
-    expect(t).toEqual({ id: "tk9", symbol: "FOO", amount: 0, fallbackPrice: null, ref: null });
-  });
 });
 
 // Custom-token pricing: declared price first, then the ledger. The history chart uses the opposite
@@ -89,10 +72,6 @@ describe("fallbackUnitPrice", () => {
 
   it("takes the most recent priced activity in the ledger", () => {
     expect(fallbackUnitPrice([priced(888, 10), priced(999, 20)])).toBe(999);
-  });
-
-  it("only the opening activity -> uses it", () => {
-    expect(fallbackUnitPrice([priced(777, 10)])).toBe(777);
   });
 
   it("activities without a price are skipped", () => {

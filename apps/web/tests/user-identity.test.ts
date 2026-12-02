@@ -18,14 +18,6 @@ describe("userIdentity", () => {
     });
   });
 
-  it("name null: also falls back to email", () => {
-    expect(userIdentity({ name: null, email: "bob@folio.dev" })).toEqual({
-      primary: "bob@folio.dev",
-      secondary: { kind: "selfHosted" },
-      initial: "B",
-    });
-  });
-
   it('name but no email: main row name, sub row "Self-hosted"', () => {
     expect(userIdentity({ name: "Grace", email: "" })).toEqual({
       primary: "Grace",

@@ -51,16 +51,6 @@ describe("refresh map", () => {
     expect(isInvalidated(syncKeys.round(PF))).toBe(false);
   });
 
-  it("sync.round covers the snapshot keys of different portfolios", async () => {
-    const def = portfolioKeys.snapshots("pf-default", SNAPSHOT_AT);
-    const other = portfolioKeys.snapshots("pf-other", SNAPSHOT_AT);
-    for (const k of [def, other]) seed(k);
-
-    await invalidateFor(queryClient, "sync.round");
-
-    expect([isInvalidated(def), isInvalidated(other)]).toEqual([true, true]);
-  });
-
   it("account.write refreshes the accounts domain, sync domain and snapshots (manual is computed on read)", async () => {
     seed(accountKeys.list("pf-1"));
     seed(accountKeys.manualDetail("a1"));

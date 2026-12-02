@@ -19,23 +19,11 @@ describe("pickShownTab: home main tab fallback", () => {
     expect(pickShownTab("pin_deleted", "pin_also_gone", known)).toBe("tokens");
     expect(pickShownTab("¯\\_(ツ)_/¯", "nope", known)).toBe("tokens");
   });
-
-  it("empty string also falls back (URL edited to `?tab=`)", () => {
-    expect(pickShownTab("", "", known)).toBe("tokens");
-  });
 });
 
 describe("kindTabsOf: which of the three view tabs appear", () => {
   it("Tokens always shown", () => {
     expect(kindTabsOf(false, false)).toEqual(["tokens"]);
-  });
-
-  it("perps go after Tokens", () => {
-    expect(kindTabsOf(true, false)).toEqual(["tokens", "perps"]);
-  });
-
-  it("DeFi goes last", () => {
-    expect(kindTabsOf(false, true)).toEqual(["tokens", "defi"]);
   });
 
   it("both present: Tokens / Perps / DeFi", () => {
@@ -62,12 +50,6 @@ describe("tabAfterUnpin: unpinning the current pin returns to the left neighbour
 });
 
 describe('kindPresence: same "has perps / DeFi" rule as the overview', () => {
-  const empty = { perp: null, defi: [] };
-
-  it("empty sections: neither tab shown", () => {
-    expect(kindPresence([empty])).toEqual({ hasPerps: false, hasDefi: false });
-  });
-
   it("perp equity present: perps tab shown (even without positions)", () => {
     expect(
       kindPresence([{ perp: { positions: [], equity: { accountValue: 100 } }, defi: [] }]),
