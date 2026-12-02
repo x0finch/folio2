@@ -382,6 +382,22 @@ describe("tokenValueHistoryFromRaw", () => {
     ]);
   });
 
+  it("the last point shows the live holding value above the chart; an empty curve stays empty", () => {
+    const rows = [
+      { accountId: "A", takenAt: 100 * H, totalUsd: 10 },
+      { accountId: "B", takenAt: 200 * H, totalUsd: 5 },
+    ];
+    expect(tokenValueHistoryFromRaw({ rows, sampled: false }, 42)).toEqual([
+      { t: 100 * H, total: 10 },
+      { t: 200 * H, total: 42 },
+    ]);
+    expect(tokenValueHistoryFromRaw({ rows, sampled: true }, 42).at(-1)).toEqual({
+      t: 200 * H,
+      total: 42,
+    });
+    expect(tokenValueHistoryFromRaw({ rows: [], sampled: false }, 42)).toEqual([]);
+  });
+
   it("short window: rebuild + adaptive downsampling (same rule as the account / overview short window)", () => {
     const rows = Array.from({ length: 48 }, (_, i) => ({
       accountId: "A",

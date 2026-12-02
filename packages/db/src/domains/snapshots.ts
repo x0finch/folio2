@@ -28,6 +28,7 @@ import {
 } from "./daily-totals";
 import {
   ACCOUNT_SAMPLED_BUCKETS,
+  extraStepsSql,
   HISTORY_SAMPLED_BUCKETS,
   queryCarryInTotals,
   queryDailyTotalsInScope,
@@ -434,25 +435,32 @@ export const makeSnapshotStore = (client: DbClient["Service"], userId: string) =
      * `bucket`: "snapshot" = one row per snapshot (windows <= 7 days); "day" = last row per UTC day;
      * "sampled" = `querySampledSteps` on the cross-account timeline (1y / all).
      * Only `accountIds` count (the caller's portfolio view); an empty list reads nothing.
+     * `extra` carries manual accounts' steps: passed through for "snapshot" / "day" (already one
+     * point per day), joined into candidate picking for "sampled", as in `listSampledTotals`.
      */
     listTokenValueTotals: (
       tokenId: string,
       accountIds: readonly string[],
       since: number | undefined,
       bucket: "snapshot" | "day" | "sampled",
+      extra: readonly SnapshotTotal[] = [],
     ): Effect.Effect<SnapshotTotal[]> =>
       client.query(async (db) => {
-        if (accountIds.length === 0) return [];
+        if (accountIds.length === 0 && extra.length === 0) return [];
+        const inScope =
+          accountIds.length === 0
+            ? sql`false`
+            : sql`a.id IN (${sql.join(
+                accountIds.map((id) => sql`${id}`),
+                sql`, `,
+              )})`;
         const perSnapshot = sql`
           SELECT s.account_id, s.taken_at, SUM(b.usd_value) AS total
           FROM ${snapshotBalances} b
           JOIN ${snapshots} s ON s.id = b.snapshot_id
           JOIN ${accounts} a ON a.id = s.account_id
           WHERE a.user_id = ${userId}
-            AND a.id IN (${sql.join(
-              accountIds.map((id) => sql`${id}`),
-              sql`, `,
-            )})
+            AND ${inScope}
             AND b.token_id = ${tokenId}
             AND b.kind NOT IN (${sql.join(
               NON_SPOT_KINDS.map((k) => sql`${k}`),
@@ -464,7 +472,7 @@ export const makeSnapshotStore = (client: DbClient["Service"], userId: string) =
           return querySampledSteps(
             db,
             sql`tp AS (${perSnapshot}),
-            p AS (SELECT account_id, taken_at AS t, total AS v, 1 AS ord FROM tp)`,
+            p AS (SELECT account_id, taken_at AS t, total AS v, 1 AS ord FROM tp${extraStepsSql(extra)})`,
             HISTORY_SAMPLED_BUCKETS,
           );
         }
@@ -486,11 +494,14 @@ export const makeSnapshotStore = (client: DbClient["Service"], userId: string) =
         `,
         );
         // `execute` skips drizzle's decoders, and postgres.js hands a `bigint` back as a string.
-        return rows.map((r) => ({
-          accountId: r.account_id,
-          takenAt: Number(r.taken_at),
-          totalUsd: r.total,
-        }));
+        return [
+          ...rows.map((r) => ({
+            accountId: r.account_id,
+            takenAt: Number(r.taken_at),
+            totalUsd: r.total,
+          })),
+          ...extra,
+        ].sort((a, b) => a.takenAt - b.takenAt);
       }),
 
     /** Totals only (no balances); the browser rebuilds the step series. */

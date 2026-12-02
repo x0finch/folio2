@@ -201,8 +201,9 @@ function TokenSheetContent({ holding }: { holding: Holding }) {
   });
   // The curve is drawn in the browser from the raw balance rows in the window.
   const series = useMemo(
-    () => (historyQuery.data == null ? [] : tokenValueHistoryFromRaw(historyQuery.data)),
-    [historyQuery.data],
+    () =>
+      historyQuery.data == null ? [] : tokenValueHistoryFromRaw(historyQuery.data, totalValue),
+    [historyQuery.data, totalValue],
   );
 
   return (

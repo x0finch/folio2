@@ -401,13 +401,16 @@ export const manualAccountTokenIds = (
 ): Effect.Effect<string[], NotFound, Database | DbRequest> =>
   Effect.map(loadTokensWithActivities(accountId), (perToken) => perToken.map((t) => t.token.id));
 
-// `now` is passed so the series ends where the caller's live point is.
+// `now` is passed so the series ends where the caller's live point is. `tokenId` narrows the
+// series to that one holding's value.
 export const loadManualAccountSeries = (
   accountId: string,
   now: number = Date.now(),
+  tokenId?: string,
 ): Effect.Effect<SnapshotTotalRow[], NotFound, Database | Oracle | DbRequest> =>
   Effect.gen(function* () {
-    const tokens = yield* loadHistoryTokens(accountId);
+    const held = yield* loadHistoryTokens(accountId);
+    const tokens = tokenId == null ? held : held.filter((tk) => tk.id === tokenId);
     const priceAt = yield* buildHistoricalPriceAt(tokens, now);
     return buildManualAccountSeries(accountId, tokens, now, priceAt);
   });
@@ -430,13 +433,17 @@ export const loadManualAccountLiveTotal = (
 export const loadManualHistoryRows = (
   accounts: AccountSafe[],
   now: number = Date.now(),
-  opts?: { since?: number },
+  opts?: { since?: number; tokenId?: string },
 ): Effect.Effect<SnapshotTotalRow[], NotFound, Database | Oracle | DbRequest> =>
   Effect.map(
     Effect.forEach(
       accounts.filter((a) => isManual(a.connectorId)),
       (a) =>
-        loadManualAccountSeries(a.id, a.archivedAt == null ? now : Math.min(a.archivedAt, now)),
+        loadManualAccountSeries(
+          a.id,
+          a.archivedAt == null ? now : Math.min(a.archivedAt, now),
+          opts?.tokenId,
+        ),
       { concurrency: "unbounded" },
     ),
     (perAccount) =>

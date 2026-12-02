@@ -186,7 +186,7 @@ export async function querySampledTotalsInScope(
  * would otherwise spend thousands of the statement's bind parameters. Repeated values are dropped,
  * since steps don't change anything there.
  */
-function extraStepsSql(extra: readonly HistoryMinMaxAccountRow[]): SQL {
+export function extraStepsSql(extra: readonly HistoryMinMaxAccountRow[]): SQL {
   const byAccount = new Map<string, [number, number][]>();
   for (const r of [...extra].sort((a, b) => a.takenAt - b.takenAt)) {
     const steps = byAccount.get(r.accountId) ?? [];
