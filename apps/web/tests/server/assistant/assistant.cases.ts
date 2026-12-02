@@ -12,6 +12,7 @@ import {
   handlePauseAssistant,
   handleResumeAssistant,
   handleSendMessage,
+  SendMessageInput,
 } from "@/lib/server/assistant/conversation";
 import { makeAssistantHost } from "@/lib/server/assistant/host";
 import {
@@ -34,6 +35,7 @@ import {
   stopAssistant,
 } from "@/lib/server/platform/assistant";
 import { sql } from "../_kit/database";
+import { db } from "../_kit/db";
 import { json, stubOutbound } from "../_kit/outbound";
 import { call, callExit, failureOf } from "../_kit/run";
 import { seedManualAccount } from "../_kit/seed";
@@ -235,6 +237,28 @@ describe("assistant/assistant", () => {
       await call(ALICE, handleListModels({ refresh: true }));
       expect(outbound.calls.length - before).toBe(2);
     });
+
+    it("stores a key it could not check while the provider is down, marked unchecked", async () => {
+      stubOutbound([["api.anthropic.com/v1/models", () => json({}, 503)]]);
+      const saved = await call(
+        ALICE,
+        handleSaveModelKey({ provider: "anthropic", key: ANTHROPIC_KEY }),
+      );
+      expect(saved).toEqual({
+        provider: "anthropic",
+        saved: true,
+        ok: false,
+        last4: "9f3k",
+        detail: "provider unavailable (HTTP 503)",
+      });
+      const [shown] = await call(ALICE, handleGetModelKeys());
+      expect(shown).toMatchObject({
+        provider: "anthropic",
+        set: true,
+        ok: false,
+        detail: "provider unavailable (HTTP 503)",
+      });
+    });
   });
 
   describe("a deployment's own provider origin", () => {
@@ -362,6 +386,15 @@ describe("assistant/assistant", () => {
       }
     });
 
+    it("refuses a blank message and a model that is not a model reference", () => {
+      expect(SendMessageInput.safeParse({ text: "   " }).success).toBe(false);
+      expect(SendMessageInput.safeParse({ text: "hi", model: "claude-test" }).success).toBe(false);
+      expect(SendMessageInput.parse({ text: "  hi  ", model: PICKED })).toEqual({
+        text: "hi",
+        model: PICKED,
+      });
+    });
+
     it("refuses a message while the assistant cannot run", async () => {
       const exit = await callExit(ALICE, handleSendMessage({ text: "hi" }));
       expect(failureOf(exit)?._tag).toBe("db/InvalidInput");
@@ -465,6 +498,29 @@ describe("assistant/assistant", () => {
       expect(JSON.stringify(seen.get(BOB))).not.toContain("BTC");
     });
 
+    it("leaves archived accounts out, as the home page does", async () => {
+      await setUpAlice();
+      await seedManualAccount(ALICE, "Cold", { symbol: "BTC", unitPrice: 50_000, amount: 2 });
+      const old = await seedManualAccount(ALICE, "Old", {
+        symbol: "ETH",
+        unitPrice: 3_000,
+        amount: 10,
+      });
+      await db(ALICE).accounts.setArchived(old.id, true);
+      const seen: unknown[] = [];
+      scripted.script((input) =>
+        Effect.gen(function* () {
+          seen.push(yield* callTool(input, "get_overview"), yield* callTool(input, "get_holdings"));
+          return { text: "", usage: { inputTokens: 0, outputTokens: 0 }, summary: "Looked." };
+        }),
+      );
+      await tick();
+      expect(seen).toMatchObject([
+        { net_worth_usd: 100_000, accounts: 1 },
+        { holdings: [{ symbol: "BTC", value_usd: 100_000 }], holdings_total: 1 },
+      ]);
+    });
+
     it("validates tool arguments", async () => {
       await setUpAlice();
       let result: unknown;
@@ -505,6 +561,33 @@ describe("assistant/assistant", () => {
     await call(ALICE, handleSendMessage({ text: "hi" }));
     await tick();
     expect(await versionOf()).toBe(before);
+  });
+
+  it("no tool it is offered changes the owner's Folio data", async () => {
+    await setUpAlice();
+    await seedManualAccount(ALICE, "Cold", { symbol: "BTC", unitPrice: 50_000, amount: 2 });
+    const versionBefore = await sql(
+      "SELECT version FROM user_data_version WHERE user_id = ?",
+      ALICE,
+    );
+    let offered: string[] = [];
+    scripted.script((input) =>
+      Effect.gen(function* () {
+        offered = input.tools.map((tool) => tool.name);
+        for (const tool of input.tools) {
+          yield* callTool(input, tool.name, {});
+          yield* callTool(input, tool.name, { token: "btc", range: "all", limit: 5 });
+        }
+        return { text: "", usage: { inputTokens: 0, outputTokens: 0 }, summary: "Tried all." };
+      }),
+    );
+    await tick();
+    expect(offered).toEqual(
+      expect.arrayContaining(["get_overview", "get_holdings", "get_history", "get_token_price"]),
+    );
+    expect(await sql("SELECT version FROM user_data_version WHERE user_id = ?", ALICE)).toEqual(
+      versionBefore,
+    );
   });
 
   it("never hands a key to the model", async () => {

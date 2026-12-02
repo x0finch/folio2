@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { IntlProvider } from "use-intl";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LockScreen } from "@/components/lock-screen";
+import { signIn } from "@/lib/core/auth-client";
 import { messages } from "@/lib/i18n/messages";
 
 const { signOutSpy, navigateSpy } = vi.hoisted(() => ({
@@ -189,6 +190,29 @@ describe("LockScreen unmounts children while locked", () => {
     expect(container.querySelector("input[type=password]")).toBeNull();
     expect(container.querySelector("input[autocomplete=current-password]")).toBeNull();
     expect(container.querySelector("input[autocomplete=username]")).toBeNull();
+  });
+
+  it("a passkey that fails to verify: says so and stays locked", async () => {
+    localStorage.setItem("folio_lock_timeout", "1");
+    armDevice();
+    armSwitch();
+    localStorage.setItem("folio_lock_locked", "1");
+    vi.mocked(signIn.passkey).mockResolvedValueOnce({
+      data: null,
+      error: { message: "verification failed", status: 400, statusText: "BAD_REQUEST" },
+    });
+    const { queryByText, findByText, getByRole } = render(
+      withIntl(
+        <LockScreen>
+          <span>secret-content</span>
+        </LockScreen>,
+      ),
+    );
+    fireEvent.click(getByRole("button", { name: /unlock with passkey/i }));
+
+    await findByText("Couldn't verify — try again.");
+    expect(queryByText("secret-content")).toBeNull();
+    expect(localStorage.getItem("folio_lock_locked")).not.toBeNull();
   });
 
   it("idle timeout locks (stale lastActive): children removed from the DOM", () => {

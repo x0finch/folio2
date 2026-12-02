@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { handleUpdatePrivacySettings } from "@/lib/server/settings/privacy";
 import {
   handleGetValuationSettings,
   handleUpdateValuationSettings,
@@ -67,6 +68,21 @@ describe("settings/valuation", () => {
       expect((await call(otherUser(USER), handleGetValuationSettings())).valuationMode).toBe(
         "source-first",
       );
+    });
+  });
+
+  describe("updatePrivacySettings", () => {
+    it("hide balances is saved and read back, on and off, leaving the valuation mode alone", async () => {
+      await call(USER, handleUpdateValuationSettings({ mode: "source-first" }));
+
+      await call(USER, handleUpdatePrivacySettings({ hideBalances: true }));
+      expect(await call(USER, handleGetValuationSettings())).toMatchObject({
+        hideBalances: true,
+        valuationMode: "source-first",
+      });
+
+      await call(USER, handleUpdatePrivacySettings({ hideBalances: false }));
+      expect((await call(USER, handleGetValuationSettings())).hideBalances).toBe(false);
     });
   });
 });

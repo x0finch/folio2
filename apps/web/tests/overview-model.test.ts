@@ -153,6 +153,35 @@ describe("buildOverview", () => {
     expect(view.sections).toHaveLength(0); // no defi/perp
   });
 
+  it("valuation mode: self-first keeps the holding's own price, source-first takes the market's, in rows and total alike", async () => {
+    const accounts = [account("a1", "Cold", "manual")];
+    // 2 tokens bought at 60000 each; the market says 65000.
+    const byAccount = new Map([
+      ["a1", snap("a1", 120_000, [bal({ amount: 2, usdValue: 120_000, selfPrice: 60_000 })])],
+    ]);
+    const priced = {
+      enrich: (ids: readonly string[]) =>
+        Effect.succeed(
+          new Map(
+            ids.map((id) => [
+              id,
+              { ...record(id), price: { unitPrice: 65_000, asOf: 1000, stale: false } },
+            ]),
+          ),
+        ),
+    };
+    const valued = async (mode: "self-first" | "source-first") => {
+      const view = await runWithOracle(
+        { ...stub, tokens: priced },
+        overviewEffect(accounts, byAccount, { mode }),
+      );
+      return [view.holdings[0].totalValue, view.totalUsd];
+    };
+
+    expect(await valued("self-first")).toEqual([120_000, 120_000]);
+    expect(await valued("source-first")).toEqual([130_000, 130_000]);
+  });
+
   it("venue key (= connectorId) is decorated via connectorMeta, not platforms.resolve", async () => {
     // A binance CEX account reports platform = "binance" (the venue key is the connectorId).
     const accounts = [account("cex", "Binance", "binance")];

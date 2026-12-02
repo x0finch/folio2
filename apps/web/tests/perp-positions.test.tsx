@@ -1,9 +1,11 @@
+import { type Currency, SUPPORTED_CURRENCIES } from "@folio/oracle-basic";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { IntlProvider } from "use-intl";
 import { afterEach, describe, expect, it } from "vitest";
 import type { PerpPositionView, PerpView } from "@/lib/core/account-view";
 import { BalancePrivacyProvider } from "@/lib/hooks/use-balance-privacy";
+import { CurrencyProvider } from "@/lib/hooks/use-prefer-currency";
 import { messages } from "@/lib/i18n/messages";
 import {
   PerpPositions,
@@ -75,6 +77,20 @@ describe("Account equity bar", () => {
     expect(stat("Withdrawable")).toBe("$400.00");
     expect(stat("Notional")).toBe("$3,000.00");
     expect(stat("Acct. leverage")).toBe("3.00x"); // 3000 / 1000
+  });
+
+  it("money follows the display currency; ratios do not", () => {
+    const EUR = SUPPORTED_CURRENCIES.find((c) => c.code === "EUR") as Currency;
+    // 0.5 USD per EUR: every USD figure doubles in EUR.
+    wrap(
+      <CurrencyProvider value={{ currency: EUR, rate: 0.5 }}>
+        <PerpPositions view={view()} />
+      </CurrencyProvider>,
+    );
+    expect(stat("Equity")).toBe("€2,000.00");
+    expect(stat("Withdrawable")).toBe("€800.00");
+    expect(stat("Margin usage")).toBe("25%");
+    expect(stat("Acct. leverage")).toBe("3.00x");
   });
 
   it("zero equity -> no margin usage or account leverage (no divide by zero)", () => {
