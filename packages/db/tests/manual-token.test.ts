@@ -55,8 +55,6 @@ describe("manual holdings (= tokens rows + ledger)", () => {
     const acc = await manualAccount(USER_A);
     const btc = await mintToken(USER_A, "BTC", "bitcoin");
     const eth = await mintToken(USER_A, "ETH");
-    await manualOf(USER_A).setHoldingDef(btc, { symbol: "BTC" });
-    await manualOf(USER_A).setHoldingDef(eth, { symbol: "ETH" });
     // BTC opened first, so it comes first (ordered by when holding began).
     await manualOf(USER_A).recordActivity(acc.id, btc, {
       kind: "set",
@@ -144,17 +142,6 @@ describe("manual holdings (= tokens rows + ledger)", () => {
     expect(rows.every((r) => r.tokenId === btc && r.accountId === acc.id)).toBe(true);
   });
 
-  // Editing the declaration touches only symbol: name / logo / upstream ref belong to the reference layer, and price comes only from the ledger (`tokens.self_price` has no writer).
-  it("editing the declaration changes only symbol: name / logo / upstream ref belong to the reference layer", async () => {
-    const acc = await manualAccount(USER_A);
-    const foo = await mintToken(USER_A, "FOO", "foo-token");
-    await manualOf(USER_A).recordActivity(acc.id, foo, { kind: "set", amount: 1, occurredAt: 1 });
-    await manualOf(USER_A).setHoldingDef(foo, { symbol: "FOO" });
-
-    const [row] = await manualOf(USER_A).listHoldings(acc.id, NAMER);
-    expect([row.symbol, row.ref]).toEqual(["FOO", `${NAMER}/issued:foo-token`]); // ref untouched
-  });
-
   // Clearing a holding deletes this account's activity; the token row stays (it carries the upstream ref / name / logo, and other accounts may use it).
   it("clearing a holding deletes only this account's activity; the token row and other accounts are unaffected", async () => {
     const a1 = await manualAccount(USER_A);
@@ -198,7 +185,6 @@ describe("ownership: both gates must block", () => {
     await manualOf(USER_A).recordActivity(acc.id, btc, { kind: "set", amount: 1, occurredAt: 1 });
 
     await expect(manualOf(USER_B).listHoldings(acc.id, NAMER)).rejects.toThrow();
-    await expect(manualOf(USER_B).setHoldingDef(btc, { symbol: "X" })).rejects.toThrow();
     await expect(manualOf(USER_B).detachHolding(acc.id, btc)).rejects.toThrow();
     expect(await manualOf(USER_A).listHoldings(acc.id, NAMER)).toHaveLength(1);
   });

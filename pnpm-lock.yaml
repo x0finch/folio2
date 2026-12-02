@@ -353,9 +353,6 @@ importers:
 
   packages/db:
     dependencies:
-      '@folio/connectors':
-        specifier: workspace:*
-        version: link:../connectors/entry
       '@folio/connectors-basic':
         specifier: workspace:*
         version: link:../connectors/basic
@@ -371,6 +368,9 @@ importers:
       drizzle-orm:
         specifier: ^0.45.2
         version: 0.45.2(@cloudflare/workers-types@4.20260626.1)(@electric-sql/pglite@0.6.1)(@prisma/client@5.22.0)(@types/pg@8.20.0)(better-sqlite3@12.11.1)(kysely@0.29.2)(pg@8.22.0)(postgres@4.2.0)
+      effect:
+        specifier: 'catalog:'
+        version: 4.1.7
       postgres:
         specifier: ^4.2.0
         version: 4.2.0
@@ -384,9 +384,6 @@ importers:
       drizzle-kit:
         specifier: ^0.31.10
         version: 0.31.10
-      effect:
-        specifier: 'catalog:'
-        version: 4.1.7
       typescript:
         specifier: 'catalog:'
         version: 7.0.2

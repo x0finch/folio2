@@ -1,8 +1,7 @@
-import { Effect } from "effect";
 import { beforeEach, describe, expect, it } from "vitest";
-import { consumeMessage } from "@/lib/server/jobs/consume";
 import { handleListFiatOptions } from "@/lib/server/tokens/list-fiat-options";
 import { json, stubOutbound } from "../_kit/outbound";
+import { consumeJob } from "../_kit/queue";
 import { call } from "../_kit/run";
 import { freshUser } from "../_kit/user";
 
@@ -25,16 +24,7 @@ describe("tokens/list-fiat-options", () => {
     options.find((o) => o.symbol === symbol);
 
   // Rates are warmed only by the queue's `fx` job and the handler reads only the cache, so cases needing rates run one first.
-  const warmFx = () =>
-    Effect.runPromise(
-      consumeMessage({
-        id: "m-fx",
-        body: { kind: "fx", userId: USER },
-        attempts: 1,
-        ack: () => {},
-        retry: () => {},
-      }),
-    );
+  const warmFx = () => consumeJob({ kind: "fx", userId: USER });
 
   beforeEach(async () => {
     await freshUser(USER);

@@ -13,7 +13,7 @@ import { WARM_KEY, type WarmRow, warmBlob } from "./warm";
 export interface TokenCatalogue {
   // Picker showcase: top-N by market cap from the warm blob (warms when cold; refreshes stale prices since the user is looking).
   topTokens(limit: number): Effect.Effect<UpstreamToken[], never, DbRequest>;
-  // Search by keyword; always fetched from upstream (results are user-independent, edge cache handles it). Surfaces upstream errors.
+  // Search by keyword; always fetched from upstream (results are user-independent; the app caches them process-wide). Surfaces upstream errors.
   search(query: string): Effect.Effect<UpstreamToken[], UpstreamError>;
   // Background warm: refreshes the whole catalogue when older than WARM_TTL_MS (one week), otherwise zero requests; returns the entry count.
   // The only path that proactively refreshes the catalogue; call it best-effort (after a sync).

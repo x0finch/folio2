@@ -226,7 +226,7 @@ for (const name of shells) {
 
 if (failed) {
   console.error(
-    "[shell-gate] The prerendered document shell is public and edge-cacheable and must carry zero data. " +
+    "[shell-gate] The prerendered document shell is public and shared-cacheable and must carry zero data. " +
       "To allow something new, edit the allowlist in scripts/check-shell-is-zero-data.mjs and state why it is public.",
   );
   process.exit(1);

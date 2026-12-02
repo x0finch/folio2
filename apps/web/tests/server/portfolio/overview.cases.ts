@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { handleGetManualAccount } from "@/lib/server/manual-tokens/get-account";
-import { PortfolioScopeInput } from "@/lib/server/portfolio/scope";
 import { db } from "../_kit/db";
 import { blockOutbound } from "../_kit/outbound";
 import { call, readOverview, readSnapshotData } from "../_kit/run";
@@ -155,16 +154,6 @@ describe("portfolio/overview", () => {
       expect(raw.accounts.map((a) => a.label)).toEqual(["链上"]);
       expect(raw.snapshots.map(([id]) => id)).toEqual([btcAcc.id]);
       expect((await readOverview(USER, scope)).totalUsd).toBe(100);
-    });
-  });
-
-  describe("input schema", () => {
-    it("missing input → schema defaults, loader can call without args", () => {
-      expect(PortfolioScopeInput.parse(undefined)).toEqual({});
-    });
-
-    it("unknown pin kind → schema rejects", () => {
-      expect(PortfolioScopeInput.safeParse({ pin: { kind: "portfolio" } }).success).toBe(false);
     });
   });
 });

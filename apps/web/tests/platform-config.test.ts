@@ -1,5 +1,8 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { DEPLOYMENT_ENV_NAMES } from "@folio/upstreams";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { config, upstreamKeys, validateConfig } from "@/lib/server/platform/config";
+import { CONFIG_KEYS, config, upstreamKeys, validateConfig } from "@/lib/server/platform/config";
 import { openDatabase } from "@/lib/server/platform/database";
 
 const SECRET_URL = "postgres://folio:hunter2-db-password@db.internal:5432/folio";
@@ -63,6 +66,9 @@ describe("validateConfig", () => {
     ["DATABASE_POOL_MAX", "2.5"],
     ["PORT", "70000"],
     ["DATABASE_PREPARE", "no"],
+    ["LOG_LEVEL", "warn"],
+    ["LOG_PRETTY", "yes"],
+    ["NODE_ENV", "prod"],
   ])("%s malformed (%s) is reported by name", (key, value) => {
     expect(problemsOf({ ...valid, [key]: value })).toMatch(
       new RegExp(`^ {2}${key}: malformed \\(`, "m"),
@@ -116,9 +122,38 @@ describe("config", () => {
     expect(() => config("BETTER_AUTH_URL")).not.toThrow(/secret-xyz/);
   });
 
-  it("upstreamKeys exposes the environment for the names upstreams declare", () => {
+  it("upstreamKeys exposes only the names upstreams declare", () => {
     vi.stubEnv("COINSTATS_API_KEY", "ck");
+    vi.stubEnv("BINANCE_API_BASE", "http://127.0.0.1:9000");
     expect(upstreamKeys().COINSTATS_API_KEY).toBe("ck");
+    expect(upstreamKeys().BINANCE_API_BASE).toBe("http://127.0.0.1:9000");
+    expect(upstreamKeys()).not.toHaveProperty("SECRETS_KEY");
+    expect(upstreamKeys()).not.toHaveProperty("DATABASE_URL");
+  });
+});
+
+describe(".env.example", () => {
+  const ROOT = join(import.meta.dirname, "../../..");
+  const namesIn = (text: string, pattern: RegExp) =>
+    new Set([...text.matchAll(pattern)].map((match) => match[1]));
+  const documented = namesIn(
+    readFileSync(join(ROOT, ".env.example"), "utf8"),
+    /^#? ?([A-Z][A-Z0-9_]*)=/gm,
+  );
+  const readByCompose = namesIn(
+    readFileSync(join(ROOT, "docker-compose.yml"), "utf8"),
+    /\$\{([A-Z][A-Z0-9_]*)/g,
+  );
+  const readByApp = new Set<string>([...CONFIG_KEYS, ...DEPLOYMENT_ENV_NAMES]);
+
+  it("lists every name the app reads", () => {
+    expect([...readByApp].filter((name) => !documented.has(name))).toEqual([]);
+  });
+
+  it("lists nothing that neither the app nor compose reads", () => {
+    expect(
+      [...documented].filter((name) => !readByApp.has(name) && !readByCompose.has(name)),
+    ).toEqual([]);
   });
 });
 

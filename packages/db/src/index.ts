@@ -72,6 +72,8 @@ export type { TabPinInput } from "./domains/tab-pins";
 export type { AccountTagLink, CreateTagInput } from "./domains/tags";
 export type { ExportToken, ImportTokenInput } from "./domains/transfer";
 export { InvalidInput, NotFound } from "./errors";
+// Plain data: which section of the export file carries each owned table, or why none does.
+export { type BackupClass, TABLE_BACKUP } from "./schema/tables";
 export type {
   Account,
   AccountSafe,

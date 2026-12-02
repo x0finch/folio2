@@ -7,6 +7,5 @@ export const DeleteTagInput = z.object({ tagId: z.string().min(1) });
 export const handleDeleteTag = serverFn("deleteTag")(function* (
   data: z.infer<typeof DeleteTagInput>,
 ) {
-  const out = yield* (yield* Database).tags.remove(data.tagId);
-  return out;
+  return yield* (yield* Database).tags.remove(data.tagId);
 });

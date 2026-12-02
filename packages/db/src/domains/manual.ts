@@ -161,22 +161,6 @@ export const makeManualStore = (client: DbClient["Service"], userId: string) => 
         }));
       }),
 
-    // Only the user's symbol: name / logo / upstream refs belong to the reference layer, and price
-    // comes solely from the ledger.
-    setHoldingDef: (tokenId: string, input: { symbol?: string }): Effect.Effect<void, NotFound> =>
-      Effect.gen(function* () {
-        yield* assertTokenOwned(client, userId, tokenId);
-        const set: Record<string, unknown> = {};
-        if (input.symbol !== undefined) set.symbol = input.symbol;
-        if (Object.keys(set).length === 0) return;
-        yield* client.query((db) =>
-          db
-            .update(tokens)
-            .set(set)
-            .where(and(eq(tokens.id, tokenId), eq(tokens.userId, userId))),
-        );
-      }),
-
     // The `tokens` row stays: other accounts may use it, and it carries refs and price history.
     detachHolding: (accountId: string, tokenId: string): Effect.Effect<void, NotFound> =>
       Effect.gen(function* () {

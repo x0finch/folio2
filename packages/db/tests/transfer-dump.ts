@@ -3,7 +3,7 @@ import type { Effect } from "effect";
 import type { Database } from "../src/database";
 
 // A user's data as the export endpoints read it, with ids replaced by stable names: the shape of the committed
-// fixture (`fixtures/d1-export.json`, an export written by the D1 build), which is the path old deployments' data takes.
+// fixture (`fixtures/export-v1.json`, the oldest deployments' export, frozen), which is the path their data takes.
 
 type Ops<S> = {
   [K in keyof S]: S[K] extends (...args: infer P) => Effect.Effect<infer A, infer _E, infer _R>
@@ -94,32 +94,38 @@ export async function readDump(h: TransferHandles): Promise<TransferDump> {
     names.get(id) ?? `unknown:${id}`;
 
   const snapshots: TransferDump["snapshots"] = [];
-  for (let offset = 0; ; offset += EXPORT_PAGE) {
-    const page = await h.snapshots.listPage(EXPORT_PAGE, offset);
-    if (page.length === 0) break;
-    const balances = await h.snapshots.balancesFor(page.map((s) => s.id));
-    for (const s of page) {
-      snapshots.push({
-        accountId: nameOf(accountNames, s.accountId),
-        takenAt: s.takenAt,
-        totalUsd: s.totalUsd,
-        note: s.note,
-        balances: balances
-          .filter((b) => b.snapshotId === s.id)
-          .map((b) => ({
-            tokenId: nameOf(tokenNames, b.tokenId),
-            amount: b.amount,
-            usdValue: b.usdValue,
-            kind: b.kind,
-            selfPrice: b.selfPrice,
-            platform: b.platform,
-            metaJson: b.metaJson,
-            note: b.note,
-          }))
-          .sort(
-            (a, b) => byText(a.tokenId, b.tokenId) || byText(a.kind, b.kind) || a.amount - b.amount,
-          ),
-      });
+  for (const account of accounts) {
+    let page = await h.snapshots.listPage(account.id, EXPORT_PAGE);
+    for (
+      ;
+      page.length > 0;
+      page = await h.snapshots.listPage(account.id, EXPORT_PAGE, page.at(-1))
+    ) {
+      const balances = await h.snapshots.balancesFor(page.map((s) => s.id));
+      for (const s of page) {
+        snapshots.push({
+          accountId: nameOf(accountNames, s.accountId),
+          takenAt: s.takenAt,
+          totalUsd: s.totalUsd,
+          note: s.note,
+          balances: balances
+            .filter((b) => b.snapshotId === s.id)
+            .map((b) => ({
+              tokenId: nameOf(tokenNames, b.tokenId),
+              amount: b.amount,
+              usdValue: b.usdValue,
+              kind: b.kind,
+              selfPrice: b.selfPrice,
+              platform: b.platform,
+              metaJson: b.metaJson,
+              note: b.note,
+            }))
+            .sort(
+              (a, b) =>
+                byText(a.tokenId, b.tokenId) || byText(a.kind, b.kind) || a.amount - b.amount,
+            ),
+        });
+      }
     }
   }
   snapshots.sort((a, b) => byText(a.accountId, b.accountId) || a.takenAt - b.takenAt);

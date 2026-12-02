@@ -19,19 +19,18 @@
     "db:triggers": "node scripts/data-version-triggers.ts"
   },
   "dependencies": {
-    "@folio/connectors": "workspace:*",
     "@folio/connectors-basic": "workspace:*",
     "@folio/oracle-basic": "workspace:*",
     "@folio/oracle-ref": "workspace:*",
     "better-auth": "catalog:",
     "drizzle-orm": "^0.45.2",
+    "effect": "catalog:",
     "postgres": "^4.2.0"
   },
   "devDependencies": {
     "@electric-sql/pglite": "catalog:",
     "@types/node": "catalog:",
     "drizzle-kit": "^0.31.10",
-    "effect": "catalog:",
     "typescript": "catalog:",
     "vitest": "catalog:"
   }

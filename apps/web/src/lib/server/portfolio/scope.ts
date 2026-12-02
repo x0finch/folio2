@@ -1,30 +1,13 @@
 import { type AccountSafe, Database, type DbRequest, type PortfolioMembership } from "@folio/db";
 import { Effect } from "effect";
 import { z } from "zod";
-import { inView, type TabPinScope } from "@/lib/core/accounts-in-view";
+import { inView } from "@/lib/core/accounts-in-view";
 
 // `portfolioId` is optional (falls back to the default); `{}` default lets loaders call it without args.
 export const PortfolioSelectInput = z.object({ portfolioId: z.string().optional() }).default({});
 
-// Adds a custom-tab pin on top of the selected portfolio; narrows the overview list only, not the curve.
-// The pin's TS shape lives in core/accounts-in-view (`TabPinScope`).
-export const PortfolioScopeInput = z
-  .object({
-    portfolioId: z.string().optional(),
-    pin: z
-      .object({
-        kind: z.enum(["connector", "tag", "account"]),
-        connectorId: z.string().optional(),
-        tagId: z.string().optional(),
-        accountId: z.string().optional(),
-      })
-      .optional(),
-  })
-  .default({});
-
 export interface PortfolioScope {
   portfolioId?: string;
-  pin?: NonNullable<TabPinScope>;
 }
 
 // A requested id that isn't the user's falls back to the default (empty view otherwise, no leak).

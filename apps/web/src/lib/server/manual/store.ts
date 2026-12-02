@@ -32,8 +32,6 @@ import { NAMER } from "@/lib/server/oracle";
 import { type BatchDraft, planManualBatch, runningOk, type Token } from "./batch";
 import { buildManualSnapshot, manualUnitPrices } from "./snapshot";
 
-const AMOUNT_EPS = 1e-9;
-
 // Holdings are always computed on read from the ledger; nothing is materialised back into creds.
 
 // Server-side on purpose: keeps the tokenRef grammar out of the client bundle.
@@ -202,20 +200,6 @@ export const manualBalancesForWarm = (
     list.flatMap(({ id, tokens }) => buildManualSnapshot(id, tokens, [], 0).balances),
   );
 
-export interface CreateTokenInput {
-  accountId: string;
-  symbol: string;
-  unitPrice: number;
-  ticket?: string | null;
-  amount: number;
-}
-export interface UpdateTokenInput {
-  accountId: string; // a token can be held by several manual accounts
-  tokenId: string;
-  symbol: string;
-  unitPrice: number;
-  amount: number;
-}
 export type ManualWriteResult = { ok: true } | { ok: false; reason: "overdraw"; symbol?: string };
 
 // Single loader for a manual account's holdings + activities (one read each, no N+1).
@@ -474,56 +458,6 @@ export const loadManualHistoryRows = (
       }),
   );
 
-// Adds a holding with an opening `set`. Mint returns the same id for a known token, so adding it
-// again just resets the amount.
-export const createToken = (
-  input: CreateTokenInput,
-): Effect.Effect<{ id: string }, NotFound, Database | Oracle | DbRequest> =>
-  Effect.gen(function* () {
-    const tokenId = yield* mintHolding(input);
-    yield* (yield* Database).manual.commitBatch({
-      accountId: input.accountId,
-      declare: [{ id: tokenId, symbol: input.symbol.trim().toUpperCase() }],
-      activities: [
-        {
-          tokenId,
-          kind: "set",
-          amount: input.amount,
-          price: input.unitPrice > 0 ? input.unitPrice : null,
-          occurredAt: Date.now(),
-        },
-      ],
-    });
-    return { id: tokenId };
-  });
-
-// Re-binding to a different upstream token is not supported here.
-export const updateToken = (
-  input: UpdateTokenInput,
-): Effect.Effect<void, NotFound, Database | DbRequest> =>
-  Effect.gen(function* () {
-    const store = (yield* Database).manual;
-    yield* store.setHoldingDef(input.tokenId, { symbol: input.symbol.trim().toUpperCase() });
-    const current = deriveAmount(yield* store.listActivityByToken(input.accountId, input.tokenId));
-    // Only when the amount changed; carry the price, since the ledger is the only place it lives.
-    if (Math.abs(current - input.amount) > AMOUNT_EPS) {
-      yield* store.recordActivity(input.accountId, input.tokenId, {
-        kind: "set",
-        amount: input.amount,
-        price: input.unitPrice > 0 ? input.unitPrice : null,
-        occurredAt: Date.now(),
-      });
-    }
-  });
-
-// Removes the account's activities for the token. The `tokens` row stays: it is shared reference
-// data other accounts may use.
-export const deleteToken = (
-  accountId: string,
-  tokenId: string,
-): Effect.Effect<void, NotFound, Database | DbRequest> =>
-  Effect.flatMap(Database, (db) => db.manual.detachHolding(accountId, tokenId));
-
 export const addManualActivities = (
   accountId: string,
   drafts: BatchDraft[],
@@ -546,13 +480,6 @@ export const addManualActivities = (
     yield* store.commitBatch({ accountId, declare: plan.declare, activities: plan.activities });
     return { ok: true };
   });
-
-// No oversell check: deleting only removes activity, and the derived amount clamps at 0.
-export const deleteManualActivity = (
-  accountId: string,
-  activityId: string,
-): Effect.Effect<void, NotFound, Database | DbRequest> =>
-  Effect.flatMap(Database, (db) => db.manual.removeActivity(accountId, activityId));
 
 // Edits can cause an oversell, so re-check the token's timeline with the patch applied.
 export const editManualActivity = (

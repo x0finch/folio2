@@ -6,14 +6,12 @@ import { dbFor } from "./db-effect";
 import {
   addManualActivities,
   createManualAccount,
-  createToken,
   deleteToken,
   editManualActivity,
-  updateToken,
 } from "./manual-fns";
 import { ticketOf } from "./ticket";
 
-// Server write-path integration: holding CRUD + batch activities (atomic) + delete/edit activities, all persisted. A real database;
+// Server write-path integration: holding removal + batch activities (atomic) + delete/edit activities, all persisted. A real database;
 // storage not isolated per test, so beforeEach resets. Assertions read holding definitions + ledger fold (compute-on-read).
 const USER = "user-manual-t3";
 // seedAccount's opening set has occurredAt = Date.now(); later activities must come after it or the set resets the baseline.
@@ -51,69 +49,12 @@ async function seedAccount() {
   return account;
 }
 
-describe("createToken", () => {
-  it("create token + opening set activity -> token appears, amount === initial", async () => {
-    const account = await seedAccount();
-    await createToken(USER, {
-      accountId: account.id,
-      symbol: "ETH",
-      unitPrice: 3000,
-      amount: 2,
-      ticket: ticketOf("ethereum"),
-    });
-    const tokens = await readTokens(account.id);
-    expect(tokens.map((t) => [t.symbol, t.amount]).sort()).toEqual([
-      ["BTC", 1],
-      ["ETH", 2],
-    ]);
-    expect(tokens.find((t) => t.symbol === "ETH")?.ref).toBe(`${NAMER}/issued:ethereum`);
-  });
-});
-
-describe("updateToken", () => {
-  it("price/identity edits reflect immediately; changing the target amount appends an aligning set, derived === new value", async () => {
-    const account = await seedAccount();
-    const [btc] = await dbFor(USER).manual.listHoldings(account.id, NAMER);
-    await updateToken(USER, {
-      accountId: account.id,
-      tokenId: btc.id,
-      symbol: "BTC",
-      unitPrice: 65000,
-      amount: 3, // from 1 to 3
-    });
-    const tokens = await readTokens(account.id);
-    expect(tokens[0].amount).toBe(3);
-    // An aligning set is appended (opening set + aligning set = 2), and the price edit lands on that entry:
-    // the ledger is the only source of price, so a price edit needs a place in it.
-    const activities = await dbFor(USER).manual.listActivityByToken(account.id, btc.id);
-    const sets = activities.filter((a) => a.kind === "set");
-    expect(sets).toHaveLength(2);
-    expect(sets.at(-1)?.price).toBe(65000);
-  });
-
-  it("target amount unchanged -> no activity appended", async () => {
-    const account = await seedAccount();
-    const [btc] = await dbFor(USER).manual.listHoldings(account.id, NAMER);
-    await updateToken(USER, {
-      accountId: account.id,
-      tokenId: btc.id,
-      symbol: "BTC",
-      unitPrice: 61000,
-      amount: 1, // unchanged
-    });
-    expect(await dbFor(USER).manual.listActivityByToken(account.id, btc.id)).toHaveLength(1);
-  });
-});
-
 describe("deleteToken", () => {
   it("delete token -> gone from holdings (activities cascade)", async () => {
     const account = await seedAccount();
-    await createToken(USER, {
-      accountId: account.id,
-      symbol: "ETH",
-      unitPrice: 3000,
-      amount: 2,
-    });
+    await addManualActivities(USER, account.id, [
+      { token: { symbol: "ETH", unitPrice: 3000 }, kind: "add", amount: 2, occurredAt: LATER },
+    ]);
     const eth = (await dbFor(USER).manual.listHoldings(account.id, NAMER)).find(
       (t) => t.symbol === "ETH",
     );
@@ -177,21 +118,6 @@ describe("authorization defense (cross-user / cross-account)", () => {
   async function ensureOther(): Promise<void> {
     await freshUser(OTHER);
   }
-
-  it("cross-user edit of a holding -> throws (token ownership check)", async () => {
-    await ensureOther();
-    const account = await seedAccount(); // owned by USER
-    const [btc] = await dbFor(USER).manual.listHoldings(account.id, NAMER);
-    await expect(
-      updateToken(OTHER, {
-        accountId: account.id,
-        tokenId: btc.id,
-        symbol: "BTC",
-        unitPrice: 1,
-        amount: 1,
-      }),
-    ).rejects.toThrow();
-  });
 
   it("cross-user clearing of a holding -> throws", async () => {
     await ensureOther();

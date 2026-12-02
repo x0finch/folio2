@@ -1,3 +1,4 @@
+import { DEPLOYMENT_ENV_NAMES } from "@folio/upstreams";
 import { Result, Schema } from "effect";
 
 // The process environment, read by name. Each key has a schema and a description of a valid value,
@@ -56,9 +57,15 @@ const OPTIONAL = {
   TRUSTED_PROXIES: { schema: Text, expects: "comma-separated addresses or CIDR ranges" },
   /** Comma-separated hostnames whose private addresses user-supplied destinations may reach. */
   OUTBOUND_ALLOW_PRIVATE_HOSTS: { schema: Text, expects: "comma-separated hostnames" },
-  LOG_LEVEL: { schema: Text, expects: "trace | debug | info | warning | error | fatal" },
-  LOG_PRETTY: { schema: Text, expects: "true or false" },
-  NODE_ENV: { schema: Text, expects: "production | development | test" },
+  LOG_LEVEL: {
+    schema: Schema.Literals(["trace", "debug", "info", "warning", "error", "fatal"]),
+    expects: "trace | debug | info | warning | error | fatal",
+  },
+  LOG_PRETTY: { schema: Schema.Literals(["true", "false"]), expects: "true or false" },
+  NODE_ENV: {
+    schema: Schema.Literals(["production", "development", "test"]),
+    expects: "production | development | test",
+  },
   /** Another origin for a model provider's API: a gateway, or a fake in tests. Anthropic's is a bare origin. */
   ANTHROPIC_BASE_URL: {
     schema: HttpUrl,
@@ -75,8 +82,11 @@ const OPTIONAL = {
 
 const KEYS = { ...REQUIRED, ...OPTIONAL };
 
-type RequiredKey = keyof typeof REQUIRED;
 type ConfigKey = keyof typeof KEYS;
+
+export const CONFIG_KEYS = Object.keys(KEYS) as ConfigKey[];
+
+type RequiredKey = keyof typeof REQUIRED;
 type ValueOf<K extends ConfigKey> = (typeof KEYS)[K]["schema"]["Type"];
 type AppConfig = { [K in ConfigKey]: K extends RequiredKey ? ValueOf<K> : ValueOf<K> | undefined };
 
@@ -120,7 +130,7 @@ export const pgliteRefusal = (url: string, nodeEnv: string | undefined): string 
 
 /** Start-up check of every key at once. Throws one error naming each bad key and what it should hold, never a value. */
 export const validateConfig = (env: NodeJS.ProcessEnv = process.env): void => {
-  const problems = (Object.keys(KEYS) as ConfigKey[]).flatMap((key) => {
+  const problems = CONFIG_KEYS.flatMap((key) => {
     const result = read(key, env);
     return result.ok ? [] : [`${key}: ${result.problem}`];
   });
@@ -133,7 +143,8 @@ export const validateConfig = (env: NodeJS.ProcessEnv = process.env): void => {
 };
 
 /**
- * Deployment keys whose names are declared elsewhere: by upstreams (`defineUpstream` `keys`) and
- * connector providers (`creds`). Callers look up only the names those declare.
+ * The environment names upstreams declare (`defineUpstream` keys and base overrides), and nothing
+ * else: their values are free-form, so an upstream checks its own at `connect`.
  */
-export const upstreamKeys = (): Readonly<Record<string, string | undefined>> => process.env;
+export const upstreamKeys = (): Readonly<Record<string, string | undefined>> =>
+  Object.fromEntries(DEPLOYMENT_ENV_NAMES.map((name) => [name, process.env[name]]));

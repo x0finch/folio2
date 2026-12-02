@@ -35,3 +35,8 @@ interface DeploymentKey {
 export const REQUIRED_DEPLOYMENT_KEYS: readonly DeploymentKey[] = UPSTREAMS.flatMap((upstream) =>
   (upstream.keys ?? []).map((key) => ({ key, label: upstream.label })),
 );
+
+/** Every environment name an upstream reads (keys and base overrides): all the app passes them. */
+export const DEPLOYMENT_ENV_NAMES: readonly string[] = [
+  ...new Set(UPSTREAMS.flatMap((upstream) => upstream.envNames)),
+];

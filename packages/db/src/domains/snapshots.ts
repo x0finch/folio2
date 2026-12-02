@@ -60,7 +60,7 @@ export interface SnapshotBalanceInput {
   platform?: string;
   selfPrice?: number; // provider-reported unit price
   // Token row id resolved before writing; display name is read from the token row. Optional only
-  // because older import files lack it.
+  // because the import path's balance type is; import drops balances it can't map.
   tokenId?: string;
   meta?: Record<string, unknown>;
   note?: Note;
@@ -137,6 +137,11 @@ export interface SnapshotRawRows {
 }
 
 // The public columns of a snapshot row: `seq` stays inside the package.
+interface SnapshotPageCursor {
+  takenAt: number;
+  id: string;
+}
+
 const snapshotColumns = {
   id: snapshots.id,
   accountId: snapshots.accountId,
@@ -300,8 +305,8 @@ export const makeSnapshotStore = (client: DbClient["Service"], userId: string) =
           kind: b.kind,
           selfPrice: b.selfPrice ?? null,
           platform: b.platform ?? null,
-          // Column is NOT NULL; the input type stays nullable so legacy imports compile, and their
-          // null intentionally fails the constraint. The cast moves enforcement to the DB.
+          // Column is NOT NULL while the input type is optional: a missing id fails the constraint
+          // instead of being written.
           tokenId: (b.tokenId ?? null) as string,
           metaJson: b.meta ? JSON.stringify(b.meta) : null,
           note: b.note ? JSON.stringify(b.note) : null,
@@ -522,17 +527,31 @@ export const makeSnapshotStore = (client: DbClient["Service"], userId: string) =
     asOfRaw: (t: number, floor: number): Effect.Effect<SnapshotRawRows> =>
       latestRawRows({ upTo: t, floor }),
 
-    /** For export: pages through snapshots with constant memory; ordered by takenAt, then id. */
-    listPage: (limit: number, offset: number): Effect.Effect<Snapshot[]> =>
+    /**
+     * For export: one account's snapshots after `after`, ordered by takenAt, then id. Keyset paging
+     * per account walks the (account_id, taken_at) index, so each page costs the same however deep.
+     */
+    listPage: (
+      accountId: string,
+      limit: number,
+      after?: SnapshotPageCursor,
+    ): Effect.Effect<Snapshot[]> =>
       client.query((db) =>
         db
           .select(snapshotColumns)
           .from(snapshots)
           .innerJoin(accounts, eq(accounts.id, snapshots.accountId))
-          .where(eq(accounts.userId, userId))
+          .where(
+            and(
+              eq(snapshots.accountId, accountId),
+              eq(accounts.userId, userId),
+              after
+                ? sql`(${snapshots.takenAt}, ${snapshots.id}) > (${after.takenAt}, ${after.id})`
+                : undefined,
+            ),
+          )
           .orderBy(asc(snapshots.takenAt), asc(snapshots.id))
-          .limit(limit)
-          .offset(offset),
+          .limit(limit),
       ),
 
     /**

@@ -94,6 +94,6 @@ const spanTracer: Layer.Layer<never> = spanTracerTo((tree) =>
   log.debug("span tree\n{tree}", { tree }),
 );
 
-/** Wraps `runForUser` and cron's `runAtEdge`; installs the tree only when debug will be logged. */
+/** Wraps `runForUser` and `runBackground`; installs the tree only when debug will be logged. */
 export const withSpanTree = <A, E, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<A, E, R> =>
   log.isEnabledFor("debug") ? Effect.provide(effect, spanTracer) : effect;

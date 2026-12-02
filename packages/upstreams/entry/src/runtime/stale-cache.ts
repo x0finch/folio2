@@ -3,8 +3,8 @@ import { Clock, Effect, Semaphore } from "effect";
 
 // TTL cache for near-static data (chain slug → chainId) that falls back to the stale value when a
 // refresh fails and coalesces concurrent misses into one fetch.
-// Module-level state, not scoped: each request builds its own layers, so a scoped cache would reset
-// every request. No reset — tests isolate via `scope`.
+// Module-level: callers build the cache inline on every call, so the buckets must outlive them.
+// No reset — tests isolate via `scope`.
 const buckets = new Map<string, unknown>();
 
 export interface StaleTolerantCache<A> {

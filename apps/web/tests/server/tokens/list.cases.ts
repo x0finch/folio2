@@ -9,7 +9,7 @@ import { freshUser } from "../_kit/user";
 // Runs inside tokens/index.test.ts: each vitest file gets its own database and import graph, so cases are merged per directory.
 describe("tokens/list", () => {
   // The most important thing here is that clicking a candidate creates no row: picking a coin is a read, so browsing ten candidates
-  // must not leave ten junk rows. The upstream is stubbed with fixed answers; both endpoints' results are user-independent (no userId in the edge cache key).
+  // must not leave ten junk rows. The upstream is stubbed with fixed answers; both endpoints' results are user-independent (no userId in the shared cache key).
   const USER = "h-tok-list";
 
   const MARKETS = [

@@ -138,7 +138,7 @@ export const enqueueForUser = (
   build: (userId: string) => readonly Enqueued[],
 ): Effect.Effect<void, never, UserJobs> => Effect.flatMap(UserJobs, (jobs) => jobs.enqueue(build));
 
-// The connection is looked up when the effect runs: module-level effects (cron's user listing) are
+// The connection is looked up when the effect runs: module-level effects (a schedule's user listing) are
 // built before the database is open.
 const withDatabase = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
@@ -173,7 +173,7 @@ const inRequest = <A, E, R extends UserServices>(
 > => effect.pipe(asUser(userId), Effect.annotateLogs({ userId }), Effect.annotateSpans({ userId }));
 
 /**
- * An assembled-but-unrun effect, for cron, jobs and the assistant to compose and run at their own
+ * An assembled-but-unrun effect, for schedules, jobs and the assistant to compose and run at their own
  * edge. Its errors stay on the server, so any `Error` may pass.
  */
 export const forUser = <A, E extends Error>(
@@ -186,7 +186,7 @@ export const runForUser = <A, E extends AppError>(
   userId: string,
   effect: Effect.Effect<A, E, UserServices>,
 ): Promise<A> =>
-  // The span tree is installed here, not in `forUser`: cron composes N users into one effect and installs it at its edge.
+  // The span tree is installed here, not in `forUser`: a schedule composes N users into one effect and installs it when it runs.
   runForClient(withSpanTree(inRequest(userId, effect)));
 
 /**
@@ -199,8 +199,13 @@ export const runEffect =
   // Declares only `userId`: the rest of the injected `AuthContext` should stay out of handlers' reach.
   ({ data, context }: { data: D; context: { userId: string } }): Promise<A> => {
     const name = handler.name || "anonymous";
+    // The type only holds when `requireAuth` ran; without it every op would run for no user.
+    const userId: unknown = context?.userId;
+    if (typeof userId !== "string" || userId === "") {
+      return Promise.reject(new Error(`${name}: no authenticated user; is requireAuth missing?`));
+    }
     const effect = withServerFnTiming<A, E>(name)(handler(data));
-    return runForUser(context.userId, effect);
+    return runForUser(userId, effect);
   };
 
 /** `runEffect` variant for pure-JSON reads: skips seroval and writes the Response with native `JSON.stringify`. */
@@ -213,12 +218,15 @@ export const runEffectJson =
     }) as JsonResponse<A>;
   };
 
-/** System-level work without a user (cron enumerating users); `R` has no `CurrentUser`. */
+/** System-level work without a user (a schedule enumerating users); `R` has no `CurrentUser`. */
 export const withGlobalDb = <A, E>(
   effect: Effect.Effect<A, E, GlobalDatabase | DbClient>,
 ): Effect.Effect<A, E> => withApp(withDatabase(effect));
 
-/** Runs an already-assembled effect (cron, jobs). Aborting `signal` interrupts the run, which then rejects. */
-export const runAtEdge = <A>(effect: Effect.Effect<A, Error>, signal?: AbortSignal): Promise<A> =>
-  // Cron is one trip, so the span tree covers the whole run (debug only).
+/** Runs an already-assembled effect (schedules, jobs). Aborting `signal` interrupts the run, which then rejects. */
+export const runBackground = <A>(
+  effect: Effect.Effect<A, Error>,
+  signal?: AbortSignal,
+): Promise<A> =>
+  // A scheduled run or a job is one trip, so the span tree covers the whole run (debug only).
   run(withSpanTree(effect), signal);

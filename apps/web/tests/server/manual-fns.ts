@@ -3,6 +3,8 @@ import type { Effect } from "effect";
 import { createAccountFor as createAccountForE } from "@/lib/server/accounts/create";
 import type { AppError } from "@/lib/server/errors";
 import * as M from "@/lib/server/manual/store";
+import { handleRemoveManualActivity } from "@/lib/server/manual-activities/remove";
+import { handleRemoveManualToken } from "@/lib/server/manual-tokens/remove";
 import { runForUser, type UserServices } from "@/lib/server/runtime";
 
 // Production handler for each call (`runForUser`, the same core server fns and routes use), kept in
@@ -45,14 +47,8 @@ export const sealManualAccount = (userId: string, account: AccountSafe, takenAt?
 export const manualBalancesForWarm = (userId: string, accounts: AccountSafe[]) =>
   run(userId, M.manualBalancesForWarm(accounts));
 
-export const createToken = (userId: string, input: M.CreateTokenInput) =>
-  run(userId, M.createToken(input));
-
-export const updateToken = (userId: string, input: M.UpdateTokenInput) =>
-  run(userId, M.updateToken(input));
-
 export const deleteToken = (userId: string, accountId: string, tokenId: string) =>
-  run(userId, M.deleteToken(accountId, tokenId));
+  run(userId, handleRemoveManualToken({ accountId, tokenId }));
 
 export const addManualActivities = (
   userId: string,
@@ -60,7 +56,7 @@ export const addManualActivities = (
 ) => run(userId, M.addManualActivities(...args));
 
 export const deleteManualActivity = (userId: string, accountId: string, activityId: string) =>
-  run(userId, M.deleteManualActivity(accountId, activityId));
+  run(userId, handleRemoveManualActivity({ accountId, activityId }));
 
 export const editManualActivity = (
   userId: string,

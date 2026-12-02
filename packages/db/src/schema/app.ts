@@ -1,5 +1,4 @@
-import type { ConnectorId } from "@folio/connectors";
-import type { BalanceKind } from "@folio/connectors-basic";
+import type { BalanceKind, ConnectorId } from "@folio/connectors-basic";
 import { sql } from "drizzle-orm";
 import {
   bigint,
@@ -176,7 +175,7 @@ export const snapshotBalances = pgTable(
     selfPrice: doublePrecision("self_price"),
     // Chain or venue (Platform) reported by the provider; nullable for older rows, where readers fall back to the account's connectorId.
     platform: text("platform"),
-    // Token row id minted before the snapshot write; display names live on the Token row. Required: only the v2 import writes empty values and is meant to fail the constraint.
+    // Token row id minted before the snapshot write; display names live on the Token row. Required: a balance with no identity can't be merged or priced.
     //
     // Deliberately no FK: merge re-points history before deleting the old token, and user-delete cascades (tokens via user_id, snapshot_balances via snapshots) run in unspecified order, so an FK would break them. Snapshots are immutable history and shouldn't block reference-layer maintenance; merge tests guard dangling ids.
     tokenId: text("token_id").notNull(),

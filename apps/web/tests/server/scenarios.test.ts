@@ -16,12 +16,7 @@ import { runForUser, type UserServices } from "@/lib/server/runtime";
 import { sql } from "./_kit/database";
 import { freshUser } from "./_kit/user";
 import { dbFor, globalDb } from "./db-effect";
-import {
-  addManualActivities,
-  createManualAccount,
-  createToken,
-  injectManualSnapshots,
-} from "./manual-fns";
+import { addManualActivities, createManualAccount, injectManualSnapshots } from "./manual-fns";
 import { syncOne } from "./sync-fns";
 import { ticketOf } from "./ticket";
 
@@ -291,11 +286,11 @@ describe("scenario: add a coin manually, not picked, typed USDC", () => {
 });
 
 // -- scenario 2, second half: the other write paths --
-// Three entry points add a coin: (1) createManualAccount (first coin when creating; form has a unit-price field), (2) createToken
-// (drawer "add a coin"; has a unit-price field), (3) addManualActivities (drawer "log an activity", mints the coin; no unit-price field).
+// Two entry points add a coin: (1) createManualAccount (first coin when creating; form has a unit-price field) and
+// (3) addManualActivities (drawer "log an activity", mints the coin; no unit-price field).
 // (3) is the risky one: the form only has the trade price and the unit price is backfilled asynchronously after picking a coin; a typed
 // coin has no ticket so the backfill never runs and unitPrice stays 0. Every path needs a test.
-describe("scenario: the other two write paths for adding a coin manually", () => {
+describe("scenario: the other write path for adding a coin manually", () => {
   async function manualAccount() {
     const a = await createManualAccount(
       USER,
@@ -304,14 +299,6 @@ describe("scenario: the other two write paths for adding a coin manually", () =>
     );
     return a.id;
   }
-
-  it("2 adding a coin in the drawer (createToken): typed name + unit price -> list uses that price", async () => {
-    const accountId = await manualAccount();
-    await createToken(USER, { accountId, symbol: "SSGS", unitPrice: 888, amount: 22 });
-
-    const h = holdingOf(await overview(), "SSGS");
-    expect(h?.totalValue).toBe(22 * 888);
-  });
 
   // This path's form has no unit-price field, only the trade price. Check 2 expects `self_price` to stay NULL:
   // copying the trade price in would store a derived value; the price is computed at display time from the ledger.
@@ -364,7 +351,15 @@ describe("scenario: the other two write paths for adding a coin manually", () =>
   // The ledger is the only price source, so the latest entry always wins, even if far below the opening price.
   it("3 the opening price is just one ledger entry -- a later trade price takes over", async () => {
     const accountId = await manualAccount();
-    await createToken(USER, { accountId, symbol: "SSGS", unitPrice: 888, amount: 10 });
+    await addManualActivities(USER, accountId, [
+      {
+        token: { symbol: "SSGS", unitPrice: 0 },
+        kind: "add",
+        amount: 10,
+        occurredAt: Date.now(),
+        price: 888,
+      },
+    ]);
     await addManualActivities(USER, accountId, [
       {
         token: { symbol: "SSGS", unitPrice: 0 },

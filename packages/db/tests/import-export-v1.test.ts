@@ -1,15 +1,15 @@
 import { eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import { user } from "../src/schema/auth";
-import fixture from "./fixtures/d1-export.json";
+import fixture from "./fixtures/export-v1.json";
 import { db, forDomain, rows } from "./harness";
 import { rebuildDailyTotals } from "./seed";
 import { importDump, readDump, type TransferDump, type TransferHandles } from "./transfer-dump";
 
-// The path production data takes: a user's export written by the D1 build (`./fixtures/d1-export.json`, written by the last D1 build and frozen since) imported here. What comes back out of the export ops must be the file, value for value.
+// The path the oldest deployments' data takes: a user's export (`./fixtures/export-v1.json`, frozen) imported here. What comes back out of the export ops must be the file, value for value.
 
-const USER = "import-d1-user";
-const OTHER = "import-d1-other";
+const USER = "import-v1-user";
+const OTHER = "import-v1-other";
 const dump = fixture as TransferDump;
 
 const handles = (userId: string): TransferHandles => ({
@@ -33,7 +33,7 @@ beforeEach(async () => {
   }
 });
 
-describe("importing a D1 export", () => {
+describe("importing a v1 export", () => {
   it("into an empty user: everything is created and reads back identical to the file", async () => {
     const h = handles(USER);
     expect(await importDump(h, dump)).toEqual({

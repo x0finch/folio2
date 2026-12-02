@@ -67,7 +67,7 @@ describe("checkForUpdate", () => {
     expect(await sw.checkForUpdate()).toBe(false);
   });
 
-  it("each probe carries a unique param to bypass the edge cache and skips the browser cache", async () => {
+  it("each probe carries a unique param to bypass any shared cache and skips the browser cache", async () => {
     const sw = await load();
     deploy("v1.0.0-3-gabc123");
     await sw.checkForUpdate();

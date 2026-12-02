@@ -156,14 +156,12 @@ describe("behaviour", () => {
     ).toBe(1);
   });
 
-  it("token rows: a user rename bumps; rewriting the same value / price refresh doesn't", async () => {
+  it("token rows: a rename bumps; rewriting the same value / price refresh doesn't", async () => {
     const tokenId = await tokensOf(USER_A, NAMER).create({ symbol: "BTC" }, []);
-    expect(
-      await bumpOf(USER_A, () => manual(USER_A).setHoldingDef(tokenId, { symbol: "XBT" })),
-    ).toBe(1);
-    expect(
-      await bumpOf(USER_A, () => manual(USER_A).setHoldingDef(tokenId, { symbol: "XBT" })),
-    ).toBe(0);
+    const rename = () =>
+      db.update(tokensTable).set({ symbol: "XBT" }).where(eq(tokensTable.id, tokenId));
+    expect(await bumpOf(USER_A, rename)).toBe(1);
+    expect(await bumpOf(USER_A, rename)).toBe(0);
     expect(
       await bumpOf(USER_A, () =>
         pricesOf(USER_A, NAMER).put([{ tokenId, unitPrice: 42, asOf: 1 }], 60_000),

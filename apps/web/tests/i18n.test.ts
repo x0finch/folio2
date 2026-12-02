@@ -1,6 +1,6 @@
 import { createTranslator } from "use-intl/core";
 import { describe, expect, it } from "vitest";
-import { pickLocale } from "@/lib/i18n/detect";
+import { pickLocale } from "@/lib/core/locale";
 import { messages } from "@/lib/i18n/messages";
 
 describe("pickLocale", () => {

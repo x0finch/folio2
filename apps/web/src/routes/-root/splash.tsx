@@ -2,7 +2,8 @@ import { useRouterState } from "@tanstack/react-router";
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
 import { useTranslations } from "use-intl";
 import { Logo } from "@/components/logo";
-import { type Locale, messages } from "@/lib/i18n/messages";
+import type { Locale } from "@/lib/core/locale";
+import { messages } from "@/lib/i18n/messages";
 import { useSplashUpdating } from "@/lib/pwa/service-worker";
 import {
   SPLASH_EXIT_MS,

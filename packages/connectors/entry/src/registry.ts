@@ -1,4 +1,4 @@
-import type { Balance } from "@folio/connectors-basic";
+import type { Balance, ConnectorId } from "@folio/connectors-basic";
 import type { BalanceUpstream } from "@folio/upstream-basic";
 import type { ConnectorManifest } from "./connector";
 import { binance } from "./connectors/binance";
@@ -51,7 +51,7 @@ export const connectors = [
   hyperliquid,
   manual,
   custom,
-] as const satisfies readonly ConnectorManifest[];
+] as const satisfies readonly (ConnectorManifest & { readonly id: ConnectorId })[];
 export const registry: ConnectorRegistry = buildRegistry(connectors);
 
-export type ConnectorId = (typeof connectors)[number]["id"];
+export type { ConnectorId };

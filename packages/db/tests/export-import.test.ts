@@ -274,3 +274,91 @@ describe("listManualActivityByUser", () => {
     expect(await manualOf(USER_B).listAllActivity()).toEqual([]);
   });
 });
+
+const portfoliosOf = forDomain((db) => db.portfolios);
+const tagsOf = forDomain((db) => db.tags);
+const settingsOf = forDomain((db) => db.settings);
+
+describe("importPortfolio: find-or-create (natural key = name, as the unique index compares it)", () => {
+  const named = { isDefault: false, sortOrder: 2, createdAt: 1_000 };
+
+  it("a new name creates the portfolio with the file's order and creation time; the same name again reuses it", async () => {
+    const first = await transferOf(USER_A).importPortfolio({ name: " Long term ", ...named });
+    const again = await transferOf(USER_A).importPortfolio({ name: "LONG TERM", ...named });
+    expect(first.created).toBe(true);
+    expect(again).toEqual({ id: first.id, created: false });
+    expect(await portfoliosOf(USER_A).list()).toEqual([
+      {
+        id: first.id,
+        userId: USER_A,
+        name: "Long term",
+        isDefault: false,
+        sortOrder: 2,
+        createdAt: 1_000,
+      },
+    ]);
+  });
+
+  it("the file's default: becomes the default of a user who has none, else maps onto theirs, which keeps its name", async () => {
+    const fresh = await transferOf(USER_A).importPortfolio({
+      name: "Alice's",
+      isDefault: true,
+      sortOrder: 0,
+      createdAt: 5,
+    });
+    expect((await portfoliosOf(USER_A).ensureDefault()).id).toBe(fresh.id);
+
+    const mine = await portfoliosOf(USER_B).ensureDefault();
+    expect(
+      await transferOf(USER_B).importPortfolio({
+        name: "Alice's",
+        isDefault: true,
+        sortOrder: 0,
+        createdAt: 5,
+      }),
+    ).toEqual({ id: mine.id, created: false });
+    expect((await portfoliosOf(USER_B).list()).map((p) => p.name)).toEqual([mine.name]);
+  });
+});
+
+describe("importTag: find-or-create (natural key = portfolio + name)", () => {
+  it("creates once per portfolio, matches case-insensitively, and refuses a portfolio that isn't the user's", async () => {
+    const pf = await portfoliosOf(USER_A).ensureDefault();
+    const input = { portfolioId: pf.id, name: "Cold", sortOrder: 1, createdAt: 7 };
+    const first = await transferOf(USER_A).importTag(input);
+    expect(await transferOf(USER_A).importTag({ ...input, name: "cold " })).toEqual({
+      id: first.id,
+      created: false,
+    });
+    expect(await tagsOf(USER_A).list()).toEqual([
+      {
+        id: first.id,
+        userId: USER_A,
+        portfolioId: pf.id,
+        name: "Cold",
+        sortOrder: 1,
+        createdAt: 7,
+      },
+    ]);
+    await expect(transferOf(USER_B).importTag(input)).rejects.toMatchObject({
+      _tag: "db/NotFound",
+    });
+  });
+});
+
+describe("settings: only a stored row is exported, and import never overrides one", () => {
+  it("nothing stored -> nothing to export; import writes the file's; a second import changes nothing", async () => {
+    expect(await transferOf(USER_A).storedSettings()).toBeUndefined();
+    const file = { valuationMode: "source-first", hideBalances: true } as const;
+    expect(await transferOf(USER_A).importSettings(file)).toEqual({ created: true });
+    expect(await settingsOf(USER_A).get()).toEqual(file);
+    expect(await transferOf(USER_A).storedSettings()).toEqual(file);
+
+    await settingsOf(USER_B).update({ hideBalances: false });
+    expect(await transferOf(USER_B).importSettings(file)).toEqual({ created: false });
+    expect(await settingsOf(USER_B).get()).toEqual({
+      valuationMode: "self-first",
+      hideBalances: false,
+    });
+  });
+});

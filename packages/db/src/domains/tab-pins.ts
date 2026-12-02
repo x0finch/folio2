@@ -1,4 +1,4 @@
-import type { ConnectorId } from "@folio/connectors";
+import type { ConnectorId } from "@folio/connectors-basic";
 import { and, asc, eq } from "drizzle-orm";
 import { Effect } from "effect";
 import type { DbClient } from "../client";
