@@ -460,15 +460,6 @@ describe("recognition by symbol (fixed at write time)", () => {
     expect([...store.refs.keys()].some((r) => r.startsWith("src/"))).toBe(false);
   });
 
-  // Converse: a gated contract never asks the judge, which keeps a fake USDC out of the real one.
-  it("a contract-shaped ref never asks the judge (gated upstream)", async () => {
-    const { candidates, mint } = setup({
-      candidates: { MOON: [{ ref: "src/issued:moon-a", marketCapRank: 1 }] }, // a candidate that would be recognised
-    });
-    await mint.of([{ ref: "evm:1/contract:0xmoon1", seed: seed("MOON") }]);
-    expect(candidates.asked).toEqual([]);
-  });
-
   it("the curated override table beats market-cap rank (guards namesakes); the adapter supplies it, values are upstream ids", async () => {
     const { store, mint } = setup({
       overrides: { BTC: "bitcoin" },

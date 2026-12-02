@@ -458,17 +458,11 @@ describe("finish when settled (finishIfSettled)", () => {
       jobs: followUps,
     });
 
-  it("does not finish while any account is pending", async () => {
+  it("does not finish, nor insert its follow-up jobs, while any account is pending", async () => {
     await open(USER_A, "r1");
     await settle("acc-1", NOW + 1);
-    expect(Option.isNone(await finishIfSettled(NOW + 2))).toBe(true);
+    expect(Option.isNone(await finishIfSettled(NOW + 2, "r1", ["follow-up"]))).toBe(true);
     expect((await read(USER_A)).finishedAt).toBeNull();
-  });
-
-  it("does not insert its follow-up jobs while the round stays open", async () => {
-    await open(USER_A, "r1");
-    await settle("acc-1", NOW + 1);
-    await finishIfSettled(NOW + 2, "r1", ["follow-up"]);
     expect(await queued()).toEqual([]);
   });
 

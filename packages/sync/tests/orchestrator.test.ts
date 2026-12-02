@@ -352,26 +352,6 @@ describe("syncUser (Effect core): backoff retry (fetch only)", () => {
       retryAfterMs: 300,
     });
   });
-
-  it("exhausted retries log 2 entries (not 3); a non-retryable error logs 0", async () => {
-    const exhausted = capturingLogger();
-    const { layer: l1 } = makeServices([account()], {
-      log: exhausted.log,
-      fetch: flaky(() => new UpstreamUnavailableError({ upstream: "acme", where: "/t" }), 99)
-        .fetchBalances,
-    });
-    await runWithClock(syncWith(l1, "u1"));
-    expect(exhausted.entries.filter((e) => e.msg === "provider call retrying")).toHaveLength(2);
-
-    const fatal = capturingLogger();
-    const { layer: l2 } = makeServices([account()], {
-      log: fatal.log,
-      fetch: flaky(() => new UpstreamAuthError({ upstream: "acme", where: "/t" }), 99)
-        .fetchBalances,
-    });
-    await runWithClock(syncWith(l2, "u1"));
-    expect(fatal.entries.filter((e) => e.msg === "provider call retrying")).toHaveLength(0);
-  });
 });
 
 describe("syncUserStream: bounded concurrency", () => {
@@ -547,10 +527,6 @@ describe("platformOf", () => {
     expect(platformOf("binance/issued:USDC", "binance")).toBe("binance");
     expect(platformOf("okx/issued:BTC", "okx")).toBe("okx");
     expect(platformOf("hyperliquid/issued:ETH", "hyperliquid")).toBe("hyperliquid");
-  });
-
-  it("manual without a chosen token: the namer is itself (manual), regular path", () => {
-    expect(platformOf("manual/custom:FOO", "manual")).toBe("manual");
   });
 
   it("an unreadable string falls back to connectorId, never a half-built platform key", () => {

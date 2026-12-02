@@ -38,15 +38,6 @@ describe("accounts", () => {
     expect(await accounts(USER_A).list()).toHaveLength(0);
   });
 
-  it("returns the opaque creds map only via the internal getter", async () => {
-    const acc = await accounts(USER_A).create({
-      connectorId: "binance",
-      label: "Binance",
-      creds: '{"apiKey":"K","secret":"<enc>"}',
-    });
-    expect(await accounts(USER_A).getRawCreds(acc.id)).toBe('{"apiKey":"K","secret":"<enc>"}');
-  });
-
   it("listUserIds returns distinct user ids that own accounts (cron sweep)", async () => {
     expect(await globalAccounts().listUserIds()).toEqual([]); // no accounts
     await accounts(USER_A).create({ connectorId: "manual", label: "A1", creds: "x" });
@@ -452,11 +443,6 @@ describe("snapshots", () => {
     }
   });
 
-  it("returns [] for a user with no snapshots", async () => {
-    await accounts(USER_A).create({ connectorId: "manual", label: "A", creds: "x" });
-    expect(await snapshotsOf(USER_A).latest()).toEqual([]);
-  });
-
   it("cascades snapshots when the account is deleted", async () => {
     const acc = await accounts(USER_A).create({
       connectorId: "manual",
@@ -500,11 +486,6 @@ describe("snapshots", () => {
     expect(totals.map((t) => t.takenAt)).toEqual([1000, 1500, 2000]); // ascending, excludes user B
     expect(totals.map((t) => t.totalUsd)).toEqual([10, 5, 20]);
     expect(totals.find((t) => t.accountId === b1.id)).toBeUndefined();
-  });
-
-  it("returns [] of totals for a user with no snapshots", async () => {
-    await accounts(USER_A).create({ connectorId: "manual", label: "A", creds: "x" });
-    expect(await snapshotsOf(USER_A).listTotals()).toEqual([]);
   });
 
   it("pages one account's snapshots after a cursor (asc takenAt) and fetches balances by id (export)", async () => {

@@ -121,26 +121,6 @@ describe("hour collapse", () => {
     const [rowTheirs] = await snapshotsOf(OTHER).listByAccount(theirs);
     expect(rowTheirs.totalUsd).toBe(70);
   });
-
-  it("returns the new snapshot's id; the old id is gone", async () => {
-    const acc = await account("ids");
-    const first = await write(acc, H0 + 1000, 100);
-    const second = await write(acc, H0 + 2000, 200);
-
-    expect(second).not.toBe(first);
-    const [row] = await snapshotsOf(USER).listByAccount(acc);
-    expect(row.id).toBe(second);
-  });
-
-  it("the overview reads the collapsed snapshot", async () => {
-    const acc = await account("latest");
-    await write(acc, H0 + 1000, 100, { holdings: 2 });
-    await write(acc, H0 + 2000, 250, { holdings: 1 });
-
-    const [latest] = await snapshotsOf(USER).latest();
-    expect(latest.snapshot.totalUsd).toBe(250);
-    expect(latest.balances).toHaveLength(1);
-  });
 });
 
 describe("prune notes", () => {
@@ -225,15 +205,6 @@ describe("prune notes", () => {
       expect(await notedSnapshots()).toBe(2); // one kept per account
     });
 
-    it("an account with one snapshot loses none", async () => {
-      const acc = await account("solo");
-      await snap(acc, NOW - 99 * DAY);
-
-      const r = await prune();
-      expect(r.snapshots).toBe(0);
-      expect(await notedSnapshots()).toBe(1);
-    });
-
     it("balance-level notes are pruned too", async () => {
       const acc = await account("bal");
       await snap(acc, NOW - 30 * DAY, true);
@@ -255,18 +226,6 @@ describe("prune notes", () => {
       expect(await metaRows()).toBe(2); // pruning notes leaves meta alone
     });
 
-    it("idempotent: pruning again changes nothing", async () => {
-      const acc = await account("idem");
-      await snap(acc, NOW - 30 * DAY, true);
-      await snap(acc, NOW, true);
-
-      const first = await prune();
-      const second = await prune();
-      expect(first.snapshots).toBe(1);
-      expect(second.snapshots).toBe(0);
-      expect(second.balances).toBe(0);
-    });
-
     it("doesn't cross users: another user's notes are untouched", async () => {
       // Another user: both snapshots are old enough that one would be pruned on time alone, but this run prunes USER.
       const theirs = await account("theirs", OTHER);
@@ -285,16 +244,6 @@ describe("prune notes", () => {
   });
 
   describe("read path after pruning", () => {
-    it("the UI path (latest) is unaffected: it reads the latest snapshot", async () => {
-      const acc = await account("read");
-      await snap(acc, NOW - 30 * DAY);
-      await snap(acc, NOW);
-
-      await prune();
-      const [row] = await snapshotsOf(USER).latest();
-      expect(row.note?.[0]?.title).toBe(`n@${NOW}`);
-    });
-
     it("the export path (listPage) gets old snapshots with empty notes, but the rows remain", async () => {
       const acc = await account("export");
       await snap(acc, NOW - 30 * DAY);

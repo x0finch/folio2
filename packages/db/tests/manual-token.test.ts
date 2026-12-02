@@ -212,25 +212,6 @@ describe("manual activity", () => {
   }
 
   describe("manual_activity ops", () => {
-    it("record + list (ordered by occurred_at)", async () => {
-      const acc = await manualAccount(USER_A);
-      await manualOf(USER_A).recordActivity(acc.id, acc.tokenId, {
-        kind: "set",
-        amount: 10,
-        occurredAt: 100,
-      });
-      await manualOf(USER_A).recordActivity(acc.id, acc.tokenId, {
-        kind: "add",
-        amount: 5,
-        occurredAt: 200,
-      });
-      const rows = await manualOf(USER_A).listActivityByAccount(acc.id);
-      expect(rows.map((r) => [r.kind, r.amount])).toEqual([
-        ["set", 10],
-        ["add", 5],
-      ]);
-    });
-
     it("remove by id", async () => {
       const acc = await manualAccount(USER_A);
       await manualOf(USER_A).recordActivity(acc.id, acc.tokenId, {

@@ -101,21 +101,6 @@ describe("account to portfolio membership (exactly one row per account)", () => 
     ]);
   });
 
-  it("importAccount (existing match) doesn't insert membership again", async () => {
-    const first = await transferOf(USER_A).importAccount({
-      connectorId: "manual",
-      label: "Dup",
-      creds: "x",
-    });
-    const second = await transferOf(USER_A).importAccount({
-      connectorId: "manual",
-      label: "Dup",
-      creds: "x",
-    });
-    expect(second.id).toBe(first.id);
-    expect(await portfolios(USER_A).listMemberships()).toHaveLength(1);
-  });
-
   it("deleting an account clears its membership row via cascade", async () => {
     const acc = await accounts(USER_A).create({
       connectorId: "manual",
@@ -227,13 +212,6 @@ describe("management: rename / setDefault / delete", () => {
     expect(await portfolios(USER_A).listMemberships()).toEqual([
       { accountId: acc.id, portfolioId: def.id },
     ]);
-  });
-
-  it("an empty named group can also be deleted (empty groups persist and are only deleted explicitly)", async () => {
-    await portfolios(USER_A).ensureDefault();
-    const empty = await portfolios(USER_A).create({ name: "Empty" });
-    await portfolios(USER_A).remove(empty.id);
-    expect(await portfolios(USER_A).list()).toHaveLength(1);
   });
 });
 

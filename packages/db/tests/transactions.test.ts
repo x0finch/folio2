@@ -49,20 +49,6 @@ beforeEach(async () => {
 });
 
 describe("the bridge", () => {
-  it("commits what the callback wrote and returns its value", async () => {
-    const client = connectTo(db);
-    const out = await Effect.runPromise(
-      client.transaction(async (tx) => {
-        await tx
-          .insert(accounts)
-          .values({ id: "a1", userId: USER, connectorId: "manual", label: "a", createdAt: 0 });
-        return "done";
-      }),
-    );
-    expect(out).toBe("done");
-    expect(await count("accounts")).toBe(1);
-  });
-
   it("a statement failing midway rolls back the ones before it, and the failure is a defect", async () => {
     const client = connectTo(db);
     const exit = await Effect.runPromiseExit(

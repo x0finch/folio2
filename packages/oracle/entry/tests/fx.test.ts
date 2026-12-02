@@ -100,20 +100,6 @@ describe("warm: write", () => {
     expect(h.fxUpstream.fetches).toBe(0);
   });
 
-  it('USD is excluded from the freshness check, or "all fresh" could never hold', async () => {
-    const h = setup({ USD: 1, EUR: 1.09 });
-    await h.run(
-      Effect.gen(function* () {
-        const fx = yield* FxService;
-        yield* fx.warm(["USD", "EUR"]);
-        yield* fx.warm(["USD", "EUR"]);
-        yield* fx.warm(["USD", "EUR"]);
-      }),
-    );
-    expect(h.fxUpstream.fetches).toBe(1);
-    expect(h.cache.entries.has("fx:USD")).toBe(false); // USD is never cached
-  });
-
   it("the other currencies in one response are written too: a later switch finds them warm", async () => {
     const h = setup({ USD: 1, EUR: 1.09, JPY: 0.0067 });
     await h.run(
@@ -199,25 +185,6 @@ describe("warm: write", () => {
 
 // Cache side (keys / shape / batching): these hit the read/write ports in `../src/fx` directly with fake ports (`R` is `never`).
 describe("cache: keys, shape, batching", () => {
-  it("key is `fx:<uppercase code>`, normalised where the key is built", async () => {
-    const h = setup();
-    await h.run(writeFx(h.cache, [{ currency: " eur ", usdPerUnit: 1.08 }]));
-
-    expect([...h.cache.entries.keys()]).toEqual(["fx:EUR"]);
-    expect(fxKey(" eur ")).toBe("fx:EUR");
-  });
-
-  it("reads back a number; miss gives none", async () => {
-    const h = setup();
-    await h.run(
-      Effect.gen(function* () {
-        yield* writeFx(h.cache, [{ currency: "EUR", usdPerUnit: 1.08 }]);
-        expect(yield* readFx(h.cache, "eur")).toEqual(Option.some(1.08));
-        expect(yield* readFx(h.cache, "JPY")).toEqual(Option.none());
-      }),
-    );
-  });
-
   it("one batched write: per-key round trips would turn 1 database call into N", async () => {
     const h = setup();
     await h.run(

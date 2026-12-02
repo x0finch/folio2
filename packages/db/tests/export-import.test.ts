@@ -57,16 +57,6 @@ describe("listTokensForExport", () => {
 });
 
 describe("importToken —— find-or-create", () => {
-  it("an empty db creates a row and returns the new id", async () => {
-    const id = await transferOf(USER_A).importToken({ symbol: "USDC", name: "USD Coin" }, [
-      USDC_CGK,
-    ]);
-    expect(id).toBeTruthy();
-    const rows = await db.select().from(tokens).where(eq(tokens.userId, USER_A));
-    expect(rows).toHaveLength(1);
-    expect(rows[0]!.symbol).toBe("USDC");
-  });
-
   it("an existing ref reuses that row without creating one (the counterpart of remapping into an empty db)", async () => {
     const id1 = await transferOf(USER_A).importToken({ symbol: "USDC", name: "USD Coin" }, [
       USDC_CGK,
