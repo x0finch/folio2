@@ -126,6 +126,21 @@ describe("list and small-holdings fold", () => {
     expect(rowNames()).not.toContain("Token 8");
   });
 
+  it("a coin nobody prices: listed (not folded) with its quantity and `—` for value", () => {
+    const unpriced: Holding = {
+      ...coin(9, 0),
+      token: { symbol: "NOPX", name: "No Price" },
+      totalAmount: 42,
+      unpriced: true,
+    };
+    mount([...Array.from({ length: 8 }, (_, i) => coin(i, 100 + i)), coin(8, 0.5), unpriced]);
+    expect(rowNames()).toContain("No Price");
+    const row = screen.getByText("No Price", { selector: "span" }).closest("button");
+    expect(row?.textContent).toContain("42 NOPX");
+    expect(row?.textContent).toContain("—");
+    expect(row?.textContent).not.toContain("$0.00");
+  });
+
   it("10 or more but no small holdings: no fold control", () => {
     mount(Array.from({ length: 10 }, (_, i) => coin(i, 100)));
     expect(rowNames()).toHaveLength(10);

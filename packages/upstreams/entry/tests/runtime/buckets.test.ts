@@ -1,10 +1,11 @@
 import type { UpstreamError } from "@folio/upstream-basic";
+import { FetchMemo } from "@folio/upstream-basic/ports";
 import { Effect, Result } from "effect";
 import { describe, expect, it } from "vitest";
 import { bestEffortVerdict, failedBucketsNote, fetchBuckets } from "../../src/runtime/buckets";
 
 // Verdict for multi-bucket best-effort fetches, shared by binance / okx / bybit: each splits an account into isolated buckets fetched
-// concurrently, and on failure must answer one question: hand this round to retry, or degrade to a partial snapshot.
+// concurrently, and on failure must answer one question: fail the whole account, or degrade to a partial snapshot.
 const err = (tag: string) => ({ _tag: tag }) as unknown as UpstreamError;
 const AUTH = "UpstreamAuthError"; // permission not granted: waiting does not help
 const SHAPE = "UpstreamParseError"; // upstream changed shape: waiting does not help
@@ -21,20 +22,16 @@ describe("bestEffortVerdict", () => {
     if (Result.isSuccess(v)) expect(v.success.map((f) => f.name)).toEqual(["Savings", "Staking"]);
   });
 
-  it("transient mixed with permission errors: fails with the transient one (the reason to retry)", () => {
-    const transient = err(LIMIT);
-    const v = bestEffortVerdict([
-      ko("Savings", AUTH),
-      { name: "Trading", result: Result.fail(transient) },
-      ok("Funding"),
-    ]);
-    expect(Result.isFailure(v)).toBe(true);
-    if (Result.isFailure(v)) expect(v.failure).toBe(transient);
+  it("a transient failure next to a success degrades too: one blinking wallet doesn't fail the account", () => {
+    const v = bestEffortVerdict([ko("Savings", AUTH), ko("Trading", LIMIT), ok("Funding")]);
+    expect(Result.isSuccess(v)).toBe(true);
+    if (Result.isSuccess(v)) expect(v.success.map((f) => f.name)).toEqual(["Savings", "Trading"]);
   });
 
-  it("several transient errors: fails with the rate-limit one first (it may carry Retry-After for retry)", () => {
+  it("everything failed, transiently among others: fails with the rate-limit one (it may carry Retry-After for retry)", () => {
     const limit = err(LIMIT);
     const v = bestEffortVerdict([
+      ko("Savings", AUTH),
       ko("Trading", DOWN),
       { name: "Funding", result: Result.fail(limit) },
     ]);
@@ -62,31 +59,61 @@ describe("bestEffortVerdict", () => {
 describe("fetchBuckets", () => {
   const fail = (tag: string) => Effect.fail(err(tag));
 
-  it("degrades: successes by name, failed buckets named with whether it was a permission", async () => {
+  it("degrades: successes by name, failed buckets named by kind, transient ones' wallets left unread", async () => {
     const out = await Effect.runPromise(
-      fetchBuckets({ Trading: Effect.succeed(1), Savings: fail(AUTH), Staking: fail(SHAPE) }),
+      fetchBuckets(
+        {
+          Trading: Effect.succeed(1),
+          Savings: fail(AUTH),
+          Staking: fail(SHAPE),
+          Funding: fail(DOWN),
+        },
+        { Trading: "spot", Savings: "earn", Staking: "earn", Funding: "funding" },
+      ),
     );
     expect(out.ok).toEqual({ Trading: 1 });
     expect(out.failed).toEqual([
-      { name: "Savings", auth: true },
-      { name: "Staking", auth: false },
+      { name: "Savings", auth: true, transient: false },
+      { name: "Staking", auth: false, transient: false },
+      { name: "Funding", auth: false, transient: true },
     ]);
+    expect(out.unread.map(({ wallet, name }) => ({ wallet, name }))).toEqual([
+      { wallet: "funding", name: "Funding" },
+    ]);
+  });
+
+  it("with a memo, a bucket that succeeded on an earlier try is not run again; a failed one is", async () => {
+    let tradingRuns = 0;
+    let fundingRuns = 0;
+    const buckets = {
+      Trading: Effect.sync(() => ++tradingRuns),
+      Funding: Effect.suspend(() => (++fundingRuns === 1 ? fail(DOWN) : Effect.succeed(7))),
+    };
+    const memo = new Map<string, unknown>();
+    const twice = Effect.gen(function* () {
+      yield* fetchBuckets(buckets, { Trading: "spot", Funding: "funding" });
+      return yield* fetchBuckets(buckets, { Trading: "spot", Funding: "funding" });
+    }).pipe(Effect.provideService(FetchMemo, memo));
+    const second = await Effect.runPromise(twice);
+    expect([tradingRuns, fundingRuns]).toEqual([1, 2]);
+    expect(second.ok).toEqual({ Trading: 1, Funding: 7 });
+    expect(second.unread).toEqual([]);
   });
 });
 
 describe("failedBucketsNote", () => {
-  it("names every failed bucket; a permission failure asks to check the key", () => {
+  it("names every failed bucket with what it means: carried, permission, or not read", () => {
     const failed = [
-      { name: "Savings", auth: true },
-      { name: "Staking", auth: false },
+      { name: "Savings", auth: true, transient: false },
+      { name: "Staking", auth: false, transient: false },
+      { name: "Funding", auth: false, transient: true },
+      { name: "Spot", auth: false, transient: true },
     ];
     expect(failedBucketsNote("Buckets not synced", failed)).toEqual({
       title: "Buckets not synced",
       icon: "warning",
-      content: "Savings / Staking — check the API key's permissions",
+      content:
+        "Funding / Spot — showing the last balances read; Savings — check the API key's permissions; Staking — couldn't be read this round",
     });
-    expect(failedBucketsNote("Wallets not synced", [failed[1]])?.content).toBe(
-      "Staking — couldn't be read this round",
-    );
   });
 });

@@ -11,7 +11,8 @@ import type {
 
 export type Account = InferSelectModel<typeof accounts>;
 // Public-safe shape: never includes creds (the client gets the safeView projection).
-export type AccountSafe = Omit<Account, "creds">;
+// The sync issue has its own reads (`listSyncIssues`).
+export type AccountSafe = Omit<Account, "creds" | "syncIssue">;
 
 export type Portfolio = InferSelectModel<typeof portfolios>;
 

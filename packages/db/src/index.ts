@@ -23,6 +23,7 @@ export {
 } from "./database";
 export type {
   AccountRawCreds,
+  AccountSyncIssue,
   AccountWithPortfolio,
   CreateAccountInput,
 } from "./domains/accounts";

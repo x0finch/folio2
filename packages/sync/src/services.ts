@@ -1,5 +1,10 @@
 import type { Balance } from "@folio/connectors-basic";
-import type { AccountRawCreds, AccountSafe, WriteSnapshotInput } from "@folio/db";
+import type {
+  AccountRawCreds,
+  AccountSafe,
+  SnapshotBalanceInput,
+  WriteSnapshotInput,
+} from "@folio/db";
 import type { UpstreamError, UpstreamNeeds } from "@folio/upstream-basic";
 import { Context, type Effect, Layer, Logger, References } from "effect";
 import type { SyncDepError } from "./errors";
@@ -34,6 +39,13 @@ export class SnapshotStore extends Context.Service<
       accountId: string,
       input: WriteSnapshotInput,
     ) => Effect.Effect<string, SyncDepError>;
+    // The account's newest snapshot rows, for wallets a fetch couldn't read; undefined = none yet.
+    readonly latest: (
+      accountId: string,
+    ) => Effect.Effect<
+      { readonly takenAt: number; readonly balances: SnapshotBalanceInput[] } | undefined,
+      SyncDepError
+    >;
   }
 >()("sync/SnapshotStore") {}
 

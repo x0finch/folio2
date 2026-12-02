@@ -10,7 +10,7 @@ import {
 import { HttpFailure, type HttpFailureKind, SigningFailure } from "./errors";
 import { disableBuiltInTracing } from "./http-client";
 import { guardedDispatcher, isPrivateAddressRefusal } from "./outbound-guard";
-import type { RateLimit } from "./ratelimit";
+import type { Cooldown, RateLimit } from "./ratelimit";
 import { classifyFailure } from "./upstream-error";
 
 // Thin HTTP layer: rate-limit → send → classify the failure. Retries are the caller's
@@ -60,6 +60,8 @@ export interface HttpConfig {
     options: RequestOptions | undefined,
   ) => Effect.Effect<HeadersInit, SigningFailure>;
   readonly limit?: RateLimit; // omitted = unlimited
+  // The host's Retry-After hold, shared by every requester on it; omitted = never held.
+  readonly cooldown?: Cooldown;
   readonly rateLimitedStatuses?: readonly number[]; // default [429]
   // A 3xx is `refused` instead of followed, so the request can only reach the host it names.
   readonly refuseRedirects?: boolean;
@@ -264,11 +266,13 @@ export function makeRequester(config: HttpConfig): Requester {
         yield* release(res);
         if (rateLimited.has(res.status)) {
           const now = yield* Clock.currentTimeMillis;
+          const retryAfterMs = parseRetryAfter(res.headers["retry-after"], now);
+          if (retryAfterMs !== undefined) config.cooldown?.holdUntil(now + retryAfterMs);
           return yield* new HttpFailure({
             kind: "rate-limited",
             where,
             status: res.status,
-            retryAfterMs: parseRetryAfter(res.headers["retry-after"], now),
+            retryAfterMs,
           });
         }
         if (res.status === 401 || res.status === 403) {
@@ -315,7 +319,14 @@ export function makeRequester(config: HttpConfig): Requester {
     const gated: Effect.Effect<unknown, HttpFailure | SigningFailure, Outbound> = config.limit
       ? config.limit(once)
       : once;
-    return gated.pipe(
+    // Checked before the gate, so a held host doesn't spend a slot either.
+    const held = Effect.flatMap(Clock.currentTimeMillis, (now) => {
+      const wait = config.cooldown?.remaining(now) ?? 0;
+      return wait > 0
+        ? Effect.fail(new HttpFailure({ kind: "rate-limited", where, retryAfterMs: wait }))
+        : Effect.void;
+    });
+    return Effect.andThen(held, gated).pipe(
       Effect.mapError(classify),
       Effect.map((body) => body as A),
     );

@@ -1,5 +1,5 @@
 import type { ConnectorId } from "@folio/connectors-basic";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNotNull } from "drizzle-orm";
 import { Effect } from "effect";
 import type { DbClient } from "../client";
 import type { Drizzle } from "../connect";
@@ -8,6 +8,47 @@ import { accounts, portfolioAccounts } from "../schema";
 import type { AccountSafe } from "../schema/types";
 import { assertPortfolioOwned } from "./ownership";
 import { ensureDefault } from "./portfolios";
+import type { SyncFailure } from "./sync-rounds";
+
+/** What went wrong in an account's last sync; cleared by a clean sync or new credentials. */
+export interface AccountSyncIssue {
+  /** When the sync that hit it ended. */
+  at: number;
+  failure: SyncFailure;
+  /**
+   * Only when that sync still wrote a snapshot: the wallets it couldn't read, which show their last
+   * known balances, read at `since` (absent: there were none).
+   */
+  wallets?: { name: string; since?: number }[];
+}
+
+const parseIssue = (raw: string | null): AccountSyncIssue | null => {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as AccountSyncIssue;
+    return typeof parsed?.at === "number" && typeof parsed.failure?.tier === "string"
+      ? parsed
+      : null;
+  } catch {
+    return null;
+  }
+};
+
+// A wallet unread in the previous sync too still shows the rows read back then.
+const keepEarliestSince = (
+  next: AccountSyncIssue,
+  previous: AccountSyncIssue | null,
+): AccountSyncIssue => {
+  if (!next.wallets || !previous?.wallets) return next;
+  const since = new Map(previous.wallets.map((w) => [w.name, w.since]));
+  return {
+    ...next,
+    wallets: next.wallets.map((w) => {
+      const earlier = since.get(w.name);
+      return earlier === undefined ? w : { ...w, since: earlier };
+    }),
+  };
+};
 
 // Excludes creds (holds secret ciphertext); regular reads use only these columns.
 const accountSafeColumns = {
@@ -113,12 +154,13 @@ export const makeAccountStore = (client: DbClient["Service"], userId: string) =>
         (rows) => rows[0] ?? null,
       ),
 
+    /** New credentials void the last sync's issue: it was about the old ones. */
     setCredentials: (id: string, creds: string): Effect.Effect<void> =>
       Effect.asVoid(
         client.query((db) =>
           db
             .update(accounts)
-            .set({ creds })
+            .set({ creds, syncIssue: null })
             .where(and(eq(accounts.id, id), eq(accounts.userId, userId))),
         ),
       ),
@@ -133,6 +175,45 @@ export const makeAccountStore = (client: DbClient["Service"], userId: string) =>
             .where(and(eq(accounts.id, id), eq(accounts.userId, userId))),
         ),
         (rows) => rows[0]?.creds ?? null,
+      ),
+
+    /** Accounts whose last sync had an issue; an unreadable value counts as none. */
+    listSyncIssues: (): Effect.Effect<{ id: string; issue: AccountSyncIssue }[]> =>
+      Effect.map(
+        client.query((db) =>
+          db
+            .select({ id: accounts.id, syncIssue: accounts.syncIssue })
+            .from(accounts)
+            .where(and(eq(accounts.userId, userId), isNotNull(accounts.syncIssue))),
+        ),
+        (rows) =>
+          rows.flatMap((r) => {
+            const issue = parseIssue(r.syncIssue);
+            return issue ? [{ id: r.id, issue }] : [];
+          }),
+      ),
+
+    /**
+     * Records the outcome of a sync: `null` for a clean one. Writes only on a change, so a clean
+     * sync after a clean sync doesn't bump the data version.
+     */
+    recordSyncIssue: (id: string, issue: AccountSyncIssue | null): Effect.Effect<void> =>
+      Effect.asVoid(
+        client.transaction(async (tx) => {
+          const mine = and(eq(accounts.id, id), eq(accounts.userId, userId));
+          const rows = await tx
+            .select({ syncIssue: accounts.syncIssue })
+            .from(accounts)
+            .where(mine);
+          if (rows.length === 0) return;
+          const previous = rows[0].syncIssue;
+          const next = issue && JSON.stringify(keepEarliestSince(issue, parseIssue(previous)));
+          if ((next ?? null) === previous) return;
+          await tx
+            .update(accounts)
+            .set({ syncIssue: next ?? null })
+            .where(mine);
+        }),
       ),
 
     listRawCreds: (): Effect.Effect<AccountRawCreds[]> =>

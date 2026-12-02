@@ -22,9 +22,10 @@ function RowContent({ h, gainPending }: { h: Holding; gainPending: boolean }) {
         name: h.token.name,
         symbol: h.token.symbol,
         amount: h.totalAmount,
-        value: h.totalValue,
-        // The home path always carries gain24h (null = not computable); pass it through.
-        gain24h: h.gain24h,
+        value: h.unpriced ? null : h.totalValue,
+        // The home path always carries gain24h (null = not computable); pass it through. An
+        // unpriced holding has no value to change.
+        gain24h: h.unpriced ? undefined : h.gain24h,
       }}
       // Where this token is spread (one slot per account x platform). Sorted by value via
       // buildStack, no dust drop (`dust: 0`): a small source is still a source, and with the dust
@@ -66,8 +67,11 @@ export function TokenHoldings({
   const canFold = holdings.length >= MIN_FOLD_COUNT;
   // Dust = small value and little PnL that day: a sold-out token has value 0 but may have just lost
   // 3000, and folding it would hide that.
+  // An unpriced holding isn't small, its value is unknown: it stays in the main list.
   const isDust = (h: Holding) =>
-    h.totalValue < DUST_THRESHOLD && Math.abs(h.gain24h?.amount ?? 0) < DUST_THRESHOLD;
+    !h.unpriced &&
+    h.totalValue < DUST_THRESHOLD &&
+    Math.abs(h.gain24h?.amount ?? 0) < DUST_THRESHOLD;
   const main = canFold ? holdings.filter((h) => !isDust(h)) : holdings;
   const dust = canFold ? holdings.filter(isDust) : [];
   const rows = showDust ? [...main, ...dust] : main;

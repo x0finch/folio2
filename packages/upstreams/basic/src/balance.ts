@@ -3,6 +3,23 @@ import type { Effect } from "effect";
 import type { HttpClient } from "effect/http";
 import type { UpstreamError } from "./errors";
 
+/**
+ * A wallet a fetch couldn't read for a passing reason (rate limit, outage) while others answered.
+ * `wallet` is the `walletOf` key of its rows, so the caller can carry its last known rows over;
+ * `name` is what the account note calls it.
+ */
+export interface UnreadWallet {
+  readonly wallet: string;
+  readonly name: string;
+  readonly error: UpstreamError;
+}
+
+export interface FetchedBalances<B extends Balance> {
+  readonly balances: B[];
+  readonly note?: Note[];
+  readonly unread?: readonly UnreadWallet[];
+}
+
 // Outbound HTTP is a requirement in `R` rather than provided inside each upstream, so tests can
 // swap it.
 export type UpstreamNeeds = HttpClient.HttpClient;
@@ -25,7 +42,7 @@ export interface BalanceUpstream<
   // and TestClock.
   fetchBalances(
     ctx: FetchContext<CredsOf<AC>, CredsOf<PC>>,
-  ): Effect.Effect<{ balances: B[]; note?: Note[] }, UpstreamError, UpstreamNeeds>;
+  ): Effect.Effect<FetchedBalances<B>, UpstreamError, UpstreamNeeds>;
   // Succeeds with `false` only when the upstream rejects the credentials or they're malformed.
   // Unreachable upstream (429 / 5xx / network / bad response) goes to the error channel so callers
   // can retry; collapsing it to `false` would show a transient 429 as "bad credentials".

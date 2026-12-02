@@ -10,6 +10,16 @@ export interface SnapshotsWire {
 }
 
 // A corrupt note yields undefined rather than breaking the whole page.
+function parseBalanceNote(raw: string | null | undefined): Note | undefined {
+  if (!raw) return undefined;
+  try {
+    const r = Note.safeParse(JSON.parse(raw));
+    return r.success ? r.data : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function parseAccountNote(raw: string | null): Note[] | undefined {
   if (!raw) return undefined;
   try {
@@ -33,7 +43,9 @@ export function snapshotsFromWire(wire: SnapshotsWire): AccountSnapshotEntry[] {
     platform,
     tokenId,
     metaJson,
+    note,
   ] of wire.balances) {
+    const parsedNote = parseBalanceNote(note);
     const view: BalanceView = {
       id,
       amount,
@@ -43,6 +55,7 @@ export function snapshotsFromWire(wire: SnapshotsWire): AccountSnapshotEntry[] {
       platform,
       tokenId,
       metaJson,
+      ...(parsedNote ? { note: parsedNote } : {}),
     };
     const arr = byAccount.get(accountId);
     if (arr) arr.push(view);

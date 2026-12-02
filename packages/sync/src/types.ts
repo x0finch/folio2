@@ -1,8 +1,15 @@
 import type { Balance, Note } from "@folio/connectors-basic";
 import type { SyncFailure } from "@folio/db";
+import type { UnreadWallet, UpstreamFailure } from "@folio/upstream-basic";
 
 export type FetchOutcome =
-  | { status: "ok"; balances: Balance[]; totalUsd: number; note?: Note[] }
+  | {
+      status: "ok";
+      balances: Balance[];
+      totalUsd: number;
+      note?: Note[];
+      unread?: readonly UnreadWallet[];
+    }
   | { status: "needs-credentials" };
 
 export type OkOutcome = Extract<FetchOutcome, { status: "ok" }>;
@@ -25,4 +32,13 @@ export interface AccountSyncResult {
   snapshotId?: string;
   totalUsd?: number;
   failure?: SyncFailure;
+  /** On ok: wallets not read this time, whose last known rows were written again. */
+  unread?: UnreadWalletResult[];
+}
+
+export interface UnreadWalletResult {
+  name: string;
+  /** When the carried rows were read; absent when there were none to carry. */
+  since?: number;
+  failure: UpstreamFailure;
 }

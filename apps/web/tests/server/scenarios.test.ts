@@ -1,12 +1,21 @@
+import { registry as connectorRegistry, getConnector } from "@folio/connectors";
 import { Oracle } from "@folio/oracle";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { handleReplaceAccountCredentials } from "@/lib/server/accounts/credentials";
+import { handleListAccounts } from "@/lib/server/accounts/list";
+import { sealCreds, toInputSpec } from "@/lib/server/creds";
 import { NAMER } from "@/lib/server/oracle";
 import { handleUpdateValuationSettings } from "@/lib/server/settings/valuation";
+import { startSyncRound } from "@/lib/server/sync/round-start";
 import { sql } from "./_kit/database";
 import { dbFor, globalDb } from "./_kit/db-effect";
+import { fakeRegistry } from "./_kit/fakes";
+import { clearJobs } from "./_kit/ledger";
 import { addManualActivities, createManualAccount } from "./_kit/manual-fns";
-import { call, readOverview } from "./_kit/run";
+import { captureQueue, consumeJob, takeRoundJobs } from "./_kit/queue";
+import { call, callWithRegistry, readAccountHoldingsView, readOverview } from "./_kit/run";
+import { HOUR } from "./_kit/seed";
 import { syncOne } from "./_kit/sync-fns";
 import { ticketOf } from "./_kit/ticket";
 import { freshUser } from "./_kit/user";
@@ -528,5 +537,152 @@ describe("scenario: a custom source reports a coin with its own price", () => {
     await syncCustom();
     const view = await overview();
     expect(holdingOf(view, "PTS")?.totalValue).toBe(42 * 7);
+  });
+});
+
+// -- scenario: an exchange account whose key is rejected, or one of whose wallets blinks --
+describe("scenario: a Binance account syncs against a failing exchange", () => {
+  type Reply = (path: string) => Response | undefined;
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  const healthy: Reply = (path) => {
+    if (path === "/api/v3/account")
+      return json({ balances: [{ asset: "BTC", free: "1", locked: "0" }] });
+    if (path === "/api/v3/ticker/price") return json([{ symbol: "BTCUSDT", price: "60000" }]);
+    if (path === "/fapi/v2/account")
+      return json({ totalMarginBalance: "500", maxWithdrawAmount: "500", positions: [] });
+    if (path === "/dapi/v1/account") return json({ assets: [], positions: [] });
+    if (path === "/sapi/v1/asset/get-funding-asset")
+      return json([{ asset: "BTC", free: "0.5", locked: "0", freeze: "0", withdrawing: "0" }]);
+    if (path.startsWith("/sapi/v1/simple-earn/")) return json({ rows: [], total: 0 });
+    return undefined;
+  };
+  const exchange = (reply: Reply) => {
+    const hits: string[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if (!url.hostname.endsWith("binance.com")) throw new Error(`not stubbed: ${url.hostname}`);
+      hits.push(url.pathname);
+      return reply(url.pathname) ?? healthy(url.pathname) ?? json({}, 404);
+    });
+    return hits;
+  };
+
+  const binanceAccount = async () => {
+    const specs = getConnector(connectorRegistry, "binance")?.account.creds.map(toInputSpec) ?? [];
+    const creds = await sealCreds(
+      specs,
+      { apiKey: "the-key", secret: "the-secret" },
+      process.env.SECRETS_KEY ?? "",
+    );
+    return dbFor(USER).accounts.create({
+      connectorId: "binance",
+      label: "Main Binance",
+      creds: JSON.stringify(creds),
+    });
+  };
+
+  const syncRound = async () => {
+    const queue = captureQueue();
+    await call(USER, queue.provide(startSyncRound({ auto: false })));
+    for (const job of await takeRoundJobs()) expect((await consumeJob(job)).outcome).toBe("done");
+  };
+
+  const listed = async (accountId: string) => {
+    const { registry } = await fakeRegistry();
+    const rows = await callWithRegistry(USER, registry, handleListAccounts());
+    return rows.find((r) => r.id === accountId);
+  };
+
+  const latestRows = (accountId: string) =>
+    sql<{ kind: string; amount: number; usdValue: number }>(
+      `SELECT b.kind, b.amount, b.usd_value AS "usdValue" FROM snapshot_balances b
+       JOIN snapshots s ON s.id = b.snapshot_id
+       WHERE s.account_id = ? AND s.taken_at = (SELECT max(taken_at) FROM snapshots WHERE account_id = ?)
+       ORDER BY b.kind, b.amount`,
+      accountId,
+      accountId,
+    );
+
+  beforeEach(async () => {
+    await clearJobs();
+  });
+
+  it("key rejected (401): the account needs credentials, says why, and new credentials clear it", async () => {
+    const account = await binanceAccount();
+    exchange(() => json({ code: -2015, msg: "Invalid API-key" }, 401));
+
+    await syncRound();
+
+    const row = await listed(account.id);
+    expect(row?.needsCredentials).toBe(true);
+    expect(row?.replaceableCreds).toBe(true);
+    expect(row?.syncIssue).toMatchObject({
+      failure: { tier: "auth", upstream: "Binance", status: 401 },
+    });
+    expect(row?.syncIssue?.wallets).toBeUndefined();
+
+    const { registry } = await fakeRegistry();
+    await callWithRegistry(
+      USER,
+      registry,
+      handleReplaceAccountCredentials({
+        accountId: account.id,
+        creds: { apiKey: "new-key", secret: "new-secret" },
+      }),
+    );
+    const replaced = await listed(account.id);
+    expect(replaced?.needsCredentials).toBe(false);
+    expect(replaced?.syncIssue).toBeNull();
+  });
+
+  it("futures down through every try: spot and funding are stored, futures keep their last balance, the account names the wallet; a clean sync clears it", async () => {
+    const account = await binanceAccount();
+    const before = Date.now() - 2 * HOUR;
+    await dbFor(USER).snapshots.write(account.id, {
+      takenAt: before,
+      totalUsd: 50_400,
+      balances: [
+        { amount: 1, usdValue: 50_000, kind: "spot", tokenId: "old-btc", platform: "binance" },
+        {
+          amount: 400,
+          usdValue: 400,
+          kind: "perp_equity",
+          tokenId: "old-usdt",
+          platform: "binance",
+          meta: { withdrawable: 400, totalMarginUsed: 0, totalNtlPos: 0 },
+        },
+      ],
+    });
+    const hits = exchange((path) => (path === "/fapi/v2/account" ? json({}, 500) : undefined));
+
+    await syncRound();
+
+    // Each try asked only for what had failed.
+    expect(hits.filter((p) => p === "/fapi/v2/account")).toHaveLength(3);
+    expect(hits.filter((p) => p === "/api/v3/account")).toHaveLength(1);
+    // 1 BTC spot and 0.5 BTC funding at 60,000 fresh; the 400 USDT equity carried, not dropped.
+    expect(await latestRows(account.id)).toEqual([
+      { kind: "perp_equity", amount: 400, usdValue: 400 },
+      { kind: "spot", amount: 0.5, usdValue: 30_000 },
+      { kind: "spot", amount: 1, usdValue: 60_000 },
+    ]);
+    const shown = (await readAccountHoldingsView(USER)).rows.find(
+      (r) => r.account.id === account.id,
+    );
+    expect(shown?.note?.[0]?.content).toBe("USDⓈ-M Futures — showing the last balances read");
+    // The funding row keeps its wallet note on the way to the screen, so the drawer can tell it apart.
+    expect(shown?.balances.find((b) => b.amount === 0.5)?.note?.group).toBe("funding");
+
+    const row = await listed(account.id);
+    expect(row?.needsCredentials).toBe(false);
+    expect(row?.syncIssue).toMatchObject({
+      failure: { tier: "unavailable", upstream: "Binance", status: 500 },
+      wallets: [{ name: "USDⓈ-M Futures", since: before }],
+    });
+
+    exchange(() => undefined);
+    await syncRound();
+    expect((await listed(account.id))?.syncIssue).toBeNull();
   });
 });

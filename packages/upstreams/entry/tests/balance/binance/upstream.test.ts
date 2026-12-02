@@ -201,8 +201,19 @@ describe("fetchBalances", () => {
     ]);
   });
 
-  it("a transient wallet failure fails the whole account into retry", async () => {
-    const stub = upstream({ "/fapi/v2/account": () => json({}, { status: 503 }) });
+  it("a futures blink leaves only the futures wallet unread; the other wallets are returned", async () => {
+    const stub = upstream({
+      "/fapi/v2/account": () => json({}, { status: 503 }),
+      "/api/v3/account": () => json(account),
+    });
+    const { balances, note, unread } = await run(stub, binanceBalance.fetchBalances(ctx()));
+    expect(balances.filter((b) => b.kind === "spot")).toHaveLength(4);
+    expect(unread?.map(({ wallet, name }) => [wallet, name])).toEqual([["perp", "USDⓈ-M Futures"]]);
+    expect(note?.[0]?.content).toBe("USDⓈ-M Futures — showing the last balances read");
+  });
+
+  it("every wallet down: the whole account fails, retryable", async () => {
+    const stub = upstream({ "/": () => json({}, { status: 503 }) });
     expect(isRetryable(await failing(stub, binanceBalance.fetchBalances(ctx())))).toBe(true);
   });
 

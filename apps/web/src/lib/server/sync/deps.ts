@@ -68,10 +68,10 @@ const fetchViaConnector = (
       creds: providerCreds,
     };
     // No cast: it would hide a change to the `fetchBalances` contract from the compiler.
-    const { balances: rows, note } = yield* provider.fetchBalances(ctx);
+    const { balances: rows, note, unread } = yield* provider.fetchBalances(ctx);
     const totalUsd = rows.reduce((sum, b) => sum + b.value, 0);
     seeds.collect(rows);
-    return { status: "ok", balances: rows, totalUsd, note } satisfies FetchOutcome;
+    return { status: "ok", balances: rows, totalUsd, note, unread } satisfies FetchOutcome;
   });
 
 // Snapshots don't keep provider name/logo, but mint needs them for new tokens. Collect them when
@@ -158,6 +158,8 @@ const makeSyncServices = (
           snapshots
             .write(accountId, input, { collapseSameHour: true })
             .pipe(Effect.provide(request), Effect.orDie, asDep("writeSnapshot")),
+        latest: (accountId: string) =>
+          snapshots.latestOf(accountId).pipe(Effect.provide(request), asDep("readSnapshot")),
       }),
       Context.add(BalanceSource, {
         // A missing manifest is a data error, isolated per account.

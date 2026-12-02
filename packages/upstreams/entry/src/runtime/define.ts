@@ -1,9 +1,9 @@
-import type { Balance, Note } from "@folio/connectors-basic";
-import type { UpstreamError, UpstreamNeeds } from "@folio/upstream-basic";
+import type { Balance } from "@folio/connectors-basic";
+import type { FetchedBalances, UpstreamError, UpstreamNeeds } from "@folio/upstream-basic";
 import { UpstreamAuthError } from "@folio/upstream-basic";
 import { type Duration, Effect, type Schema } from "effect";
 import { makeRequester, type Requester } from "./http";
-import { make as makeRateLimit, type RateLimit } from "./ratelimit";
+import { type Cooldown, cooldown, make as makeRateLimit, type RateLimit } from "./ratelimit";
 
 // What a quota is metered on, which decides who shares the bucket:
 //   key        — one deployment API key (all users share it),
@@ -85,7 +85,7 @@ export interface BalanceCapability<K extends string, O extends string, A, B exte
   readonly fetch: (
     call: Call<K, O>,
     target: BalanceTarget<A>,
-  ) => Effect.Effect<{ balances: B[]; note?: Note[] }, UpstreamError, UpstreamNeeds>;
+  ) => Effect.Effect<FetchedBalances<B>, UpstreamError, UpstreamNeeds>;
   // The cheapest call that proves the account readable; defaults to `fetch`.
   readonly verify?: (
     call: Call<K, O>,
@@ -175,12 +175,24 @@ export function defineUpstream<const K extends string = never, const O extends s
         ...(spec.userAgent ? { "user-agent": spec.userAgent } : {}),
         ...spec.headers?.(keys),
       };
+      const hostBases = new Map(
+        hosts.map(([name, h]) => [
+          name,
+          (h.baseOverride && stringOf(env, h.baseOverride)) || h.base,
+        ]),
+      );
+      // One hold per base, shared by its gates: a 429 on the futures host leaves spot alone.
+      const cooldowns = new Map<string, Cooldown>();
+      for (const base of new Set([...bases, ...hostBases.values()])) {
+        cooldowns.set(base, yield* cooldown(`${spec.id} ${base}`));
+      }
       const requesterFor = (limit: RateLimit | undefined, baseUrl = bases[0]): Requester =>
         makeRequester({
           baseUrl,
           upstream: spec.id,
           headers: () => Effect.succeed(fixed),
           limit,
+          cooldown: cooldowns.get(baseUrl),
           rateLimitedStatuses: spec.rateLimitedStatuses,
           refuseRedirects: spec.refuseRedirects,
           maxBodyBytes: spec.maxBodyBytes,
@@ -202,13 +214,7 @@ export function defineUpstream<const K extends string = never, const O extends s
         return gated;
       };
       const hostRequesters = new Map(
-        hosts.map(([name, h]) => [
-          name,
-          requesterFor(
-            limits.get("default"),
-            (h.baseOverride && stringOf(env, h.baseOverride)) || h.base,
-          ),
-        ]),
+        [...hostBases].map(([name, base]) => [name, requesterFor(limits.get("default"), base)]),
       );
       const host = (name: string): Requester => {
         const requester = hostRequesters.get(name);

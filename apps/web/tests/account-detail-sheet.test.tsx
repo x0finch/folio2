@@ -101,6 +101,8 @@ const row = (over: Partial<AccountRow> = {}): AccountRow => ({
   needsCredentials: false,
   credsSafe: {},
   missingCreds: [],
+  replaceableCreds: false,
+  syncIssue: null,
   portfolioId: "p1",
   tags: [],
   ...over,
@@ -213,6 +215,37 @@ describe("header", () => {
     expect(onComplete).toHaveBeenCalledWith(account);
   });
 
+  it("key rejected: says why, and 'update credentials' hands back this account", () => {
+    const account = row({
+      connectorId: "binance",
+      needsCredentials: true,
+      syncIssue: { at: NOW, failure: { tier: "auth", upstream: "Binance", status: 401 } },
+    });
+    const { onComplete } = mount(account);
+    expect(screen.getByText("Binance rejected the API key (401)")).toBeTruthy();
+    expect(screen.queryByText("Click to add credentials")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Update credentials" }));
+
+    expect(onComplete).toHaveBeenCalledWith(account);
+  });
+
+  it("a wallet left unread: names it and how old its balances are", () => {
+    mount(
+      row({
+        connectorId: "binance",
+        syncIssue: {
+          at: NOW,
+          failure: { tier: "unavailable", upstream: "Binance", status: 500 },
+          wallets: [{ name: "Earn", since: NOW - 5 * HOUR }],
+        },
+      }),
+    );
+    expect(screen.getByText("Earn not updated")).toBeTruthy();
+    expect(screen.getByText("Earn last read 5 hours ago")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Update credentials" })).toBeNull();
+  });
+
   it("values not loaded → skeleton: no sync time, holdings or share", () => {
     mount(row({ valuesReady: false }));
     expect(screen.queryByText(/Synced/)).toBeNull();
@@ -303,6 +336,23 @@ describe("overflow menu: sync", () => {
     fireEvent.click(await menuItem("Sync"));
 
     await waitFor(() => expect(toastError).toHaveBeenCalledWith("Sync failed."));
+  });
+
+  it("an account with a secret can always get new credentials from the menu", async () => {
+    const account = row({ connectorId: "binance", replaceableCreds: true });
+    const { onComplete } = mount(account);
+    fireEvent.click(await menuItem("Update credentials"));
+    expect(onComplete).toHaveBeenCalledWith(account);
+  });
+
+  it("no secret to replace, or archived → no 'update credentials' item", async () => {
+    const first = mount(row({ replaceableCreds: false }));
+    await menuItem("Sync");
+    expect(screen.queryByRole("button", { name: "Update credentials" })).toBeNull();
+    first.unmount();
+    mount(row({ connectorId: "binance", replaceableCreds: true, archivedAt: SEALED }));
+    await menuItem("Unarchive");
+    expect(screen.queryByRole("button", { name: "Update credentials" })).toBeNull();
   });
 
   it("manual account has no sync item", async () => {

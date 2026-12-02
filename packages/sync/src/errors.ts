@@ -9,6 +9,7 @@ export type SyncDepStep =
   | "readCreds"
   | "resolveSource"
   | "writeSnapshot"
+  | "readSnapshot"
   | "mint"
   | "revalue";
 

@@ -69,3 +69,9 @@ export type PerpPosition = z.infer<typeof PerpPosition>;
 export type DefiMeta = z.infer<typeof DefiMeta>;
 export type PerpEquityMeta = z.infer<typeof PerpEquityMeta>;
 export type PerpPositionMeta = z.infer<typeof PerpPositionMeta>;
+
+// Which wallet of a multi-wallet (CEX) account a row came from: the note's group when the provider
+// set one (funding, earn), futures rows under "perp", everything else under "spot". A wallet that
+// couldn't be read keeps its last known rows, picked by this key.
+export const walletOf = (row: { kind: string; note?: { group?: string } | null }): string =>
+  row.note?.group ?? (row.kind === "perp_equity" || row.kind === "perp_position" ? "perp" : "spot");

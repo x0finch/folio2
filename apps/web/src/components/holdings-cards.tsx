@@ -27,7 +27,10 @@ import { NoteIconGlyph, NoteIndicator, NoteView } from "./notes";
 // <NoteIndicator> beside the spot row title. Spot rows reuse the home <TokenRowContent>, sorted by USD value.
 function SpotCards({ rows, gainPending }: { rows: SpotRow[]; gainPending: boolean }) {
   const fmtNote = useNoteFormatNumber();
-  const sorted = [...rows].sort((a, b) => b.usdValue - a.usdValue);
+  // Unpriced rows last: their value is unknown, not small.
+  const sorted = [...rows].sort(
+    (a, b) => Number(a.unpriced ?? false) - Number(b.unpriced ?? false) || b.usdValue - a.usdValue,
+  );
   return (
     <SharedLayoutBg inset={0} pillClassName="rounded-xl bg-muted">
       {sorted.map((b) => (
@@ -39,10 +42,10 @@ function SpotCards({ rows, gainPending }: { rows: SpotRow[]; gainPending: boolea
               name: b.name ?? b.symbol.toUpperCase(),
               symbol: b.symbol.toUpperCase(),
               amount: b.amount,
-              value: b.usdValue,
+              value: b.unpriced ? null : b.usdValue,
               // No `?? null`: archived accounts' spot rows carry `undefined`, which must not collapse into
               // "uncomputable" and render `—`; pass the three states through (see -home/holdings/value-delta).
-              gain24h: b.gain24h,
+              gain24h: b.unpriced ? undefined : b.gain24h,
             }}
             aside={b.note ? <NoteIndicator note={b.note} formatNumber={fmtNote} /> : undefined}
             gainPending={gainPending}

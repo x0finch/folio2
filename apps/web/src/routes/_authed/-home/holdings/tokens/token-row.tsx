@@ -13,7 +13,8 @@ export interface TokenRowItem {
   name: string;
   symbol: string;
   amount?: number | null;
-  value: number;
+  // null: no price, so the value is unknown.
+  value: number | null;
   // 24h PnL computed server-side; `null` = not computable -> `—`.
   gain24h?: { amount: number; pct: number | null } | null;
 }

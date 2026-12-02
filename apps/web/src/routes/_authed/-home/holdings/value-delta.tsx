@@ -34,7 +34,8 @@ export function ValueDelta({
   align = "right",
   loading = false,
 }: {
-  value: number;
+  /** null: no price, so the value is unknown and shows `—`. */
+  value: number | null;
   delta?: number | null;
   pct?: number | null;
   align?: "left" | "right";
@@ -45,8 +46,13 @@ export function ValueDelta({
   return (
     // select-text: amounts are content and must stay copyable inside the non-selectable row/card button.
     <div className={cn("select-text", align === "right" ? "shrink-0 text-right" : "text-left")}>
-      <div className={cn("font-medium tabular-nums", value < 0 && "text-neg")}>
-        <Sensitive>{usd(value)}</Sensitive>
+      <div
+        className={cn(
+          "font-medium tabular-nums",
+          value == null ? "text-muted-foreground" : value < 0 && "text-neg",
+        )}
+      >
+        {value == null ? NO_VALUE : <Sensitive>{usd(value)}</Sensitive>}
       </div>
       {loading ? (
         <div className={cn("mt-1 flex", align === "right" ? "justify-end" : "justify-start")}>

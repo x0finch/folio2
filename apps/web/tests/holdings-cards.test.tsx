@@ -94,6 +94,18 @@ describe("AccountHoldingsCards — sections", () => {
     expect(text).not.toContain("pepe"); // name slot uses the uppercase symbol, not the raw lowercase
   });
 
+  it("a coin nobody prices → shown last with its quantity and `—` for value, not $0.00", () => {
+    const { container } = mount([
+      spot("nopx", 0, { amount: 42 }),
+      spot("btc", 500, { name: "Bitcoin" }),
+    ]);
+    const text = container.textContent ?? "";
+    expect(text.indexOf("Bitcoin")).toBeLessThan(text.indexOf("NOPX"));
+    expect(text).toContain("42 NOPX");
+    expect(text).toContain("—");
+    expect(text).not.toContain("$0.00");
+  });
+
   it("spot splits by note.group into spot / funding / earn tabs, each with only its own tokens", () => {
     const { tabs, tab, visibleText } = mount([
       spot("btc", 500, { name: "Bitcoin" }),

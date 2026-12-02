@@ -93,6 +93,18 @@ function parseBalanceNote(raw: string | null): Note | undefined {
   }
 }
 
+function parseMeta(raw: string | null): Record<string, unknown> | undefined {
+  if (!raw) return undefined;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return parsed !== null && typeof parsed === "object"
+      ? (parsed as Record<string, unknown>)
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function parseAccountNote(raw: string | null): Note[] | undefined {
   if (!raw) return undefined;
   try {
@@ -120,7 +132,7 @@ export type SnapshotRawRow = [
   totalUsd: number,
   note: string | null,
 ];
-/** First column is the snapshot's account. Balance notes aren't sent: the reader never shows them. */
+/** First column is the snapshot's account. */
 export type BalanceRawRow = [
   accountId: string,
   id: string,
@@ -131,6 +143,8 @@ export type BalanceRawRow = [
   platform: string | null,
   tokenId: string | null,
   metaJson: string | null,
+  // Display-only (a wallet, a lock): tells apart two rows of one token in an account.
+  note?: string | null,
 ];
 export interface SnapshotRawRows {
   snapshots: SnapshotRawRow[];
@@ -205,6 +219,7 @@ export const makeSnapshotStore = (client: DbClient["Service"], userId: string) =
           platform: snapshotBalances.platform,
           tokenId: snapshotBalances.tokenId,
           metaJson: snapshotBalances.metaJson,
+          note: snapshotBalances.note,
         })
         .from(accounts)
         .innerJoinLateral(latest, sql`true`)
@@ -223,6 +238,7 @@ export const makeSnapshotStore = (client: DbClient["Service"], userId: string) =
             b.platform,
             b.tokenId,
             b.metaJson,
+            b.note,
           ],
         ),
       };
@@ -529,6 +545,42 @@ export const makeSnapshotStore = (client: DbClient["Service"], userId: string) =
       }),
 
     latest: (): Effect.Effect<SnapshotWithBalances[]> => latestWithBalances(),
+
+    /** One account's newest snapshot as rows a new snapshot can be written from; undefined = none. */
+    latestOf: (
+      accountId: string,
+    ): Effect.Effect<{ takenAt: number; balances: SnapshotBalanceInput[] } | undefined> =>
+      Effect.gen(function* () {
+        const snaps = yield* client.query((db) =>
+          db
+            .select({ id: snapshots.id, takenAt: snapshots.takenAt })
+            .from(snapshots)
+            .innerJoin(accounts, eq(accounts.id, snapshots.accountId))
+            .where(and(eq(snapshots.accountId, accountId), eq(accounts.userId, userId)))
+            .orderBy(desc(snapshots.takenAt), desc(snapshots.seq))
+            .limit(1),
+        );
+        const snap = snaps[0];
+        if (!snap) return undefined;
+        const rows = yield* client.query((db) =>
+          db.select().from(snapshotBalances).where(eq(snapshotBalances.snapshotId, snap.id)),
+        );
+        return {
+          takenAt: snap.takenAt,
+          balances: rows.map(
+            (b): SnapshotBalanceInput => ({
+              amount: b.amount,
+              usdValue: b.usdValue,
+              kind: b.kind,
+              platform: b.platform ?? undefined,
+              selfPrice: b.selfPrice ?? undefined,
+              tokenId: b.tokenId,
+              meta: parseMeta(b.metaJson),
+              note: parseBalanceNote(b.note),
+            }),
+          ),
+        };
+      }),
 
     /**
      * The 24h P&L baseline: each account's latest snapshot at or before `t` (never after, which would

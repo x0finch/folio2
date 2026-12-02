@@ -269,6 +269,61 @@ describe("row status line", () => {
     expect(screen.getByTestId("add-modal").textContent).toContain('complete:{"accountId":"x"');
     expect(screen.queryByTestId("sheet")).toBeNull();
   });
+
+  it("key rejected → the row says how old its data is and why, and that line opens the creds modal", async () => {
+    holdingsView.current = () => ({ rows: [holdingRow("x", 500, NOW - 3 * 24 * HOUR)] });
+    mount([
+      acct({
+        id: "x",
+        label: "Main",
+        connectorId: "binance",
+        needsCredentials: true,
+        syncIssue: { at: NOW, failure: { tier: "auth", upstream: "Binance", status: 401 } },
+      }),
+    ]);
+
+    const line = await screen.findByRole("button", {
+      name: "Synced 3 days ago · Binance rejected the API key (401)",
+    });
+    expect(within(rowButton("Main")).getByText("Warning")).toBeTruthy();
+    fireEvent.click(line);
+
+    expect(screen.getByTestId("add-modal").textContent).toContain('complete:{"accountId":"x"');
+    expect(screen.queryByTestId("sheet")).toBeNull();
+  });
+
+  it("last sync failed or left a wallet unread → the row warns with the data's age and the reason", async () => {
+    holdingsView.current = () => ({
+      rows: [holdingRow("down", 500, NOW - 2 * HOUR), holdingRow("part", 400)],
+    });
+    mount([
+      acct({
+        id: "down",
+        label: "Down",
+        connectorId: "binance",
+        syncIssue: { at: NOW, failure: { tier: "unavailable", upstream: "Binance", status: 503 } },
+      }),
+      acct({
+        id: "part",
+        label: "Part",
+        connectorId: "binance",
+        syncIssue: {
+          at: NOW,
+          failure: { tier: "unavailable", upstream: "Binance", status: 500 },
+          wallets: [{ name: "USDⓈ-M Futures", since: NOW - 2 * HOUR }],
+        },
+      }),
+    ]);
+
+    await screen.findByText("Down");
+    expect(
+      within(rowButton("Down")).getByText("Synced 2 hours ago · Binance is not responding (503)"),
+    ).toBeTruthy();
+    expect(
+      within(rowButton("Part")).getByText("Synced 1 hour ago · USDⓈ-M Futures not updated"),
+    ).toBeTruthy();
+    expect(within(rowButton("Part")).getByText("Warning")).toBeTruthy();
+  });
 });
 
 describe("opening the sheet and modals", () => {

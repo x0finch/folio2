@@ -20,6 +20,7 @@ export interface FakeOptions {
   fetch?: BalanceSource["Service"]["fetch"];
   mint?: TokenOracle["Service"]["mint"];
   revalue?: TokenOracle["Service"]["revalue"];
+  latest?: SnapshotStore["Service"]["latest"];
   log?: SyncLogger;
 }
 
@@ -51,6 +52,7 @@ export const fakeServices = (options: FakeOptions = {}): Fakes => {
           writes.push({ accountId, input });
           return `snap-${accountId}`;
         }),
+      latest: options.latest ?? (() => Effect.succeed(undefined)),
     }),
     Layer.succeed(BalanceSource, { fetch: options.fetch ?? (() => Effect.succeed(okEmpty)) }),
     Layer.succeed(TokenOracle, {

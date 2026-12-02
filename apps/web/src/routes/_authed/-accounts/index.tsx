@@ -37,6 +37,7 @@ import {
   sortActiveAccounts,
 } from "./list-rows";
 import { accountStackItems } from "./list-stack-items";
+import { useSyncIssueText } from "./use-sync-issue-text";
 
 const accountsRoute = getRouteApi("/_authed/{-$page}");
 
@@ -279,20 +280,28 @@ function AccountStatusLine({
   takenAt,
   connectorId,
   archivedAt,
+  syncIssue,
   onComplete,
 }: {
   status: AccountSyncStatus;
   takenAt: number | null;
   connectorId: ConnectorId;
   archivedAt: number | null;
+  syncIssue: AccountRow["syncIssue"];
   onComplete?: () => void;
 }) {
   const t = useTranslations("Accounts");
   const format = useFormatter();
   const syncedAt = useRelativeSyncedAt();
+  const issueText = useSyncIssueText();
   const archived = archivedAt != null;
-  const warn = !archived && (status === "needsCreds" || status === "stale");
+  const warn = !archived && status !== "never" && status !== "fresh";
   const needsCreds = status === "needsCreds";
+  const synced =
+    takenAt != null ? t("lastSyncedAt", { when: syncedAt(takenAt) }) : t("neverSynced");
+  // The age of what is shown, then why it is that old.
+  const withIssue = syncIssue ? `${synced} · ${issueText(syncIssue)}` : synced;
+  const credsText = syncIssue ? withIssue : t("completePrompt");
   return (
     <span
       className={cn(
@@ -326,16 +335,14 @@ function AccountStatusLine({
           }}
           className="rounded-md underline-offset-2 outline-none hover:underline focus-visible:ring-1 focus-visible:ring-warn"
         >
-          {t("completePrompt")}
+          {credsText}
         </span>
       ) : needsCreds ? (
-        t("completePrompt")
+        credsText
       ) : isManual(connectorId) ? (
         t("liveValue")
-      ) : takenAt != null ? (
-        t("lastSyncedAt", { when: syncedAt(takenAt) })
       ) : (
-        t("neverSynced")
+        withIssue
       )}
     </span>
   );
@@ -388,6 +395,7 @@ function AccountRowContent({
             takenAt={row.takenAt}
             connectorId={row.connectorId}
             archivedAt={row.archivedAt}
+            syncIssue={row.syncIssue}
             onComplete={onComplete}
           />
         ) : (

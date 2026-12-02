@@ -16,6 +16,7 @@ import {
   AlertTriangle,
   Archive,
   FolderInput,
+  Key,
   MoreVertical,
   RefreshCw,
   Tag as TagIcon,
@@ -52,6 +53,7 @@ import { archiveAccount, removeAccount, renameAccount } from "@/lib/server/accou
 import { TrendPanel } from "@/routes/_authed/-home/hero/trend-panel";
 import { deltaTone, GainSkeleton, NO_VALUE } from "@/routes/_authed/-home/holdings/value-delta";
 import { type AccountRow, accountShare, shareLabel } from "./list-rows";
+import { useSyncIssueText } from "./use-sync-issue-text";
 
 // Account detail drawer: desktop Drawer / mobile BottomSheet around one <DetailBody>. The header
 // is a value-history chart backdrop with window switch and a ⋯ menu; holdings reuse the home components.
@@ -244,7 +246,7 @@ function DetailBody({
               scrubLabel={scrub.label}
             />
           </div>
-          {account.needsCredentials && (
+          {account.needsCredentials && !account.syncIssue && (
             <div className="flex items-center gap-2 text-warn text-xs">
               <AlertTriangle className="shrink-0" aria-hidden />
               <button
@@ -256,10 +258,18 @@ function DetailBody({
               </button>
             </div>
           )}
+          {account.syncIssue && !archived && (
+            <SyncIssueLines
+              issue={account.syncIssue}
+              onUpdateCredentials={account.needsCredentials ? onComplete : undefined}
+            />
+          )}
         </div>
         <SheetOverflowMenu
           connectorId={account.connectorId}
           archived={archived}
+          replaceableCreds={account.replaceableCreds}
+          onUpdateCredentials={onComplete}
           syncPending={writes.syncMut.isPending}
           archivePending={writes.archiveMut.isPending}
           onSync={() => writes.syncMut.mutate()}
@@ -315,6 +325,46 @@ function DetailBody({
   );
 }
 
+// What went wrong in the last sync and how old the shown balances are; the age of the account as a
+// whole is on the line under the chart.
+function SyncIssueLines({
+  issue,
+  onUpdateCredentials,
+}: {
+  issue: NonNullable<AccountRow["syncIssue"]>;
+  onUpdateCredentials?: () => void;
+}) {
+  const t = useTranslations("Accounts");
+  const issueText = useSyncIssueText();
+  const syncedAt = useRelativeSyncedAt();
+  return (
+    <div className="flex flex-col gap-1 text-warn text-xs">
+      <div className="flex items-center gap-2">
+        <AlertTriangle className="shrink-0" aria-hidden />
+        <span>{issueText(issue)}</span>
+        {onUpdateCredentials && (
+          <button
+            type="button"
+            onClick={onUpdateCredentials}
+            className="rounded-md underline underline-offset-2 outline-none focus-visible:ring-1 focus-visible:ring-warn"
+          >
+            {t("updateCredentials")}
+          </button>
+        )}
+      </div>
+      {issue.wallets?.flatMap((w) =>
+        w.since === undefined
+          ? []
+          : [
+              <span key={w.name} className="pl-6">
+                {t("walletLastRead", { wallet: w.name, when: syncedAt(w.since) })}
+              </span>,
+            ],
+      )}
+    </div>
+  );
+}
+
 function useAccountSheetWrites(account: AccountRow, onClose: () => void) {
   const t = useTranslations("Accounts");
   const failureText = useSyncFailureText();
@@ -362,6 +412,8 @@ function useAccountSheetWrites(account: AccountRow, onClose: () => void) {
 function SheetOverflowMenu({
   connectorId,
   archived,
+  replaceableCreds,
+  onUpdateCredentials,
   syncPending,
   archivePending,
   onSync,
@@ -372,6 +424,8 @@ function SheetOverflowMenu({
 }: {
   connectorId: AccountRow["connectorId"];
   archived: boolean;
+  replaceableCreds: boolean;
+  onUpdateCredentials: () => void;
   syncPending: boolean;
   archivePending: boolean;
   onSync: () => void;
@@ -412,6 +466,12 @@ function SheetOverflowMenu({
               >
                 <RefreshCw className="shrink-0" />
                 {t("syncThis")}
+              </button>
+            )}
+            {replaceableCreds && !archived && (
+              <button type="button" className={menuItemClass} onClick={onUpdateCredentials}>
+                <Key className="shrink-0" />
+                {t("updateCredentials")}
               </button>
             )}
             <button

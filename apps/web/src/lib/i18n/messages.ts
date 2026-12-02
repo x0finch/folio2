@@ -229,6 +229,9 @@ const en = {
       "These credentials differ from what was exported. If you rotated your key, that's fine — otherwise check the account label.",
     completePrompt: "Click to add credentials",
     credSavedSyncing: "Saved, syncing…",
+    updateCredentials: "Update credentials",
+    walletsNotUpdated: "{wallets} not updated",
+    walletLastRead: "{wallet} last read {when}",
   },
   Activity: {
     title: "Activity",
@@ -730,6 +733,9 @@ const zh: Messages = {
     credMismatch: "凭据与导出时记录的不一致。若你刚轮换过 key 属正常,否则请核对账户 label。",
     completePrompt: "点击补填凭据",
     credSavedSyncing: "已保存,正在同步…",
+    updateCredentials: "更新凭据",
+    walletsNotUpdated: "{wallets} 未更新",
+    walletLastRead: "{wallet} 最后读取于 {when}",
   },
   Activity: {
     title: "活动",
