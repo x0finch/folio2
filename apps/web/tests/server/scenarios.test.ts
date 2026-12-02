@@ -268,31 +268,6 @@ describe("scenario: the other write path for adding a coin manually", () => {
     expect(h?.token.logo).toBeUndefined(); // typed coins have no image
   });
 
-  // A user adding a coin a second time: logging a newer trade price makes the current value follow it.
-  it("3 logging a newer trade price -> current value follows the latest entry", async () => {
-    const accountId = await manualAccount();
-    const base = Date.now();
-    await addManualActivities(USER, accountId, [
-      {
-        token: { symbol: "SSGS", unitPrice: 0 },
-        kind: "add",
-        amount: 22,
-        occurredAt: base,
-        price: 888,
-      },
-    ]);
-    await addManualActivities(USER, accountId, [
-      {
-        token: { symbol: "SSGS", unitPrice: 0 },
-        kind: "add",
-        amount: 1,
-        occurredAt: base + 1,
-        price: 999,
-      },
-    ]);
-    expect(holdingOf(await overview(), "SSGS")?.totalValue).toBe(23 * 999);
-  });
-
   // The ledger is the only price source, so the latest entry always wins, even if far below the opening price.
   it("3 the opening price is just one ledger entry -- a later trade price takes over", async () => {
     const accountId = await manualAccount();

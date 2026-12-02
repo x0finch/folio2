@@ -1,9 +1,9 @@
-import { Brain, BrainError, type BrainInput, WAKE } from "@folio/bot";
+import { Brain, BrainError, type BrainInput, MESSAGE, WAKE } from "@folio/bot";
 import { callTool, makeScriptedBrain, type Script, say } from "@folio/bot/testing";
 import { ModelSource, parseModelRef } from "@folio/bot-effect-ai";
 import { decrypt } from "@folio/connectors-basic";
 import { configure, type LogRecord, reset } from "@logtape/logtape";
-import { Effect, Layer, Option, Redacted } from "effect";
+import { Effect, Layer, Option } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   handleAnswerApproval,
@@ -40,6 +40,7 @@ import { json, stubOutbound } from "../_kit/outbound";
 import { call, callExit, failureOf } from "../_kit/run";
 import { seedManualAccount } from "../_kit/seed";
 import { freshUser } from "../_kit/user";
+import { enableAssistant } from "./_rig";
 
 describe("assistant/assistant", () => {
   // The assistant wired into Folio, through the production host, store, model source and tools; only
@@ -395,6 +396,33 @@ describe("assistant/assistant", () => {
       });
     });
 
+    // Shutdown cuts a brain call in flight; its event stays claimed, so the next start counts the attempt.
+    it("stopping interrupts a brain call in flight and leaves its attempt counted", async () => {
+      await enableAssistant(ALICE);
+      let calls = 0;
+      const hanging = Layer.succeed(
+        Brain,
+        Brain.of({
+          run: () =>
+            Effect.suspend(() => {
+              calls += 1;
+              return Effect.never;
+            }),
+        }),
+      );
+      startAssistant(makeAssistantHost(hanging), 60_000);
+      await vi.waitFor(() => expect(calls).toBe(1));
+      await stopAssistant();
+      const [cut] = await sql<{ status: string; attempts: number; claimed_at: number | null }>(
+        "SELECT status, attempts, claimed_at FROM assistant_events WHERE user_id = ? AND kind <> ?",
+        ALICE,
+        MESSAGE,
+      );
+      expect(cut).toMatchObject({ status: "pending", attempts: 1 });
+      expect(cut?.claimed_at).not.toBeNull();
+      expect(await sql("SELECT * FROM assistant_runs WHERE user_id = ?", ALICE)).toEqual([]);
+    });
+
     it("refuses a message while the assistant cannot run", async () => {
       const exit = await callExit(ALICE, handleSendMessage({ text: "hi" }));
       expect(failureOf(exit)?._tag).toBe("db/InvalidInput");
@@ -602,7 +630,6 @@ describe("assistant/assistant", () => {
       })),
     );
     expect(input).not.toContain(ANTHROPIC_KEY);
-    expect(Redacted.isRedacted(Redacted.make(ANTHROPIC_KEY))).toBe(true);
   });
 
   describe("the owner is in charge", () => {

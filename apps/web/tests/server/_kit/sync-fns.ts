@@ -1,7 +1,6 @@
 import type { Balance } from "@folio/connectors-basic";
 import type { AccountSafe } from "@folio/db";
 import { Account, type AccountSyncResult, BalanceSource } from "@folio/sync";
-import type { UpstreamError } from "@folio/upstream-basic";
 import { Effect, Layer } from "effect";
 import { runForUser } from "@/lib/server/runtime";
 import { makeSyncServicesLayer } from "@/lib/server/sync/deps";
@@ -12,38 +11,27 @@ import { catalogueJob } from "@/lib/server/sync/reference";
 
 export interface SyncJob {
   account: AccountSafe;
-  rawCreds?: string | null;
-  balances?: Balance[];
-  fail?: UpstreamError;
+  balances: Balance[];
 }
 
-const sourceFor = (job: SyncJob) =>
-  Layer.succeed(BalanceSource, {
-    fetch: () =>
-      job.fail
-        ? Effect.fail(job.fail)
-        : Effect.succeed({
-            status: "ok" as const,
-            balances: job.balances ?? [],
-            totalUsd: (job.balances ?? []).reduce((sum, b) => sum + b.value, 0),
-          }),
-  });
-
-/** One sync round: several accounts share one assembly, run serially like the cron sweep. */
-export const syncRound = (userId: string, jobs: SyncJob[]): Promise<AccountSyncResult[]> =>
+/** Syncs one account through the production assembly, with `balances` as what the provider reported. */
+export const syncOne = async (userId: string, job: SyncJob): Promise<AccountSyncResult> =>
   runForUser(
     userId,
-    Effect.forEach(jobs, (job) =>
-      Account.syncAccount(userId, job.account, job.rawCreds ?? null).pipe(
-        Effect.provide(sourceFor(job)),
+    Account.syncAccount(userId, job.account, null).pipe(
+      Effect.provide(
+        Layer.succeed(BalanceSource, {
+          fetch: () =>
+            Effect.succeed({
+              status: "ok" as const,
+              balances: job.balances,
+              totalUsd: job.balances.reduce((sum, b) => sum + b.value, 0),
+            }),
+        }),
       ),
-    ).pipe(Effect.provide(makeSyncServicesLayer())),
+      Effect.provide(makeSyncServicesLayer()),
+    ),
   );
-
-export const syncOne = async (userId: string, job: SyncJob): Promise<AccountSyncResult> => {
-  const [result] = await syncRound(userId, [job]);
-  return result;
-};
 
 /** Runs one `catalogue` job through the same handler production uses. */
 export const refreshCatalogueFor = (userId: string): Promise<void> =>

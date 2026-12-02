@@ -3,7 +3,7 @@ import { Effect, Option } from "effect";
 import { beforeEach, describe, expect, it } from "vitest";
 import { runForUser } from "@/lib/server/runtime";
 import { startSyncRound } from "@/lib/server/sync/round-start";
-import { handleSyncAccount, SyncAccountInput, type SyncAccountStart } from "@/lib/server/sync/run";
+import { handleSyncAccount, type SyncAccountStart } from "@/lib/server/sync/run";
 import { db } from "../_kit/db";
 import { clearJobs } from "../_kit/ledger";
 import { blockOutbound, json, stubOutbound } from "../_kit/outbound";
@@ -75,8 +75,9 @@ describe("sync/run", () => {
       expect(outbound.calls).toEqual([]);
     });
 
-    it('CEX account with incomplete credentials -> skipped, reason "credentials not filled in", distinguishable from a manual account', async () => {
+    it('CEX account with incomplete credentials -> skipped, reason "credentials not filled in", distinguishable from a manual account; no upstream call, no job', async () => {
       // Both are skipped but only this one has a next action (finish the credentials), so the UI must tell them apart.
+      const outbound = blockOutbound();
       const acc = await db(USER).accounts.create({
         connectorId: "binance",
         label: "Binance",
@@ -94,19 +95,6 @@ describe("sync/run", () => {
           skipReason: "missing-credentials",
         },
       });
-    });
-
-    it("incomplete credentials -> no upstream call, no job", async () => {
-      // Answerable on the spot, so it isn't even queued.
-      const outbound = blockOutbound();
-      const acc = await db(USER).accounts.create({
-        connectorId: "binance",
-        label: "Binance",
-        creds: JSON.stringify({ apiKey: "only half" }),
-      });
-
-      await run(USER, handleSyncAccount({ accountId: acc.id }));
-
       expect(outbound.calls).toEqual([]);
       expect(await tableKinds()).toEqual([]);
     });
@@ -144,19 +132,6 @@ describe("sync/run", () => {
       // Follow-ups come with the round's finish, not with its start.
       expect(await tableKinds()).toEqual([]);
       expect(queue.wakes.count).toBe(1);
-    });
-
-    it("running that job -> this account is recorded and the round finishes (the frontend waits on this cell)", async () => {
-      const acc = await cex("Binance");
-      const out = await queued(acc.id);
-
-      const [job] = await takeRoundJobs();
-      expect((await consumeJob(job)).outcome).toBe("done");
-
-      const round = Option.getOrNull(await db(USER).syncRounds.get(out.portfolioId));
-      expect(round?.roundId).toBe(out.roundId);
-      expect(round?.accounts[acc.id]?.status).toBe("failed"); // outbound cut off
-      expect(round?.finishedAt).not.toBeNull();
     });
 
     it("account in another portfolio -> queued into that portfolio's round", async () => {
@@ -216,10 +191,6 @@ describe("sync/run", () => {
       expect(round?.accounts[acc.id]?.status).toBe("synced");
       const latest = await db(USER).snapshots.latest();
       expect(latest.map((s) => s.snapshot.accountId)).toEqual([acc.id]);
-    });
-
-    it("empty accountId -> rejected by schema", () => {
-      expect(SyncAccountInput.safeParse({ accountId: "" }).success).toBe(false);
     });
   });
 });

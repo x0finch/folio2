@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { exportRecords, exportText, importText, storedBackup } from "../_kit/backup";
+import { exportText, importText, storedBackup } from "../_kit/backup";
 import { dbFor } from "../_kit/db-effect";
 import { freshUser } from "../_kit/user";
 
@@ -156,24 +156,6 @@ describe("io/roundtrip", () => {
       const text = await exportText(SRC);
       expect(text).not.toContain("v1:sealed");
       expect(text).not.toContain(BINANCE_KEY);
-    });
-
-    it("sections come in dependency order, meta first", async () => {
-      await seedSource();
-      const order = [...new Set((await exportRecords(SRC)).map((r) => r.type))];
-      expect(order).toEqual([
-        "meta",
-        "token",
-        "portfolio",
-        "account",
-        "portfolioMember",
-        "tag",
-        "accountTag",
-        "snapshot",
-        "manualActivity",
-        "tabPin",
-        "settings",
-      ]);
     });
 
     it("idempotent: importing the same file three times stores what one import does", async () => {

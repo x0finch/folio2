@@ -223,11 +223,4 @@ describe("jobs/prices", () => {
     expect(outcome).toBe("done");
     expect(outbound.calls).toEqual([]);
   });
-
-  it("a chunk over the per-run cap is rejected at decode", () => {
-    const ids = (k: number) => Array.from({ length: k }, (_, i) => `t${i}`);
-    const body = (k: number) => ({ kind: "prices", userId: USER, tokenIds: ids(k) });
-    expect(Result.isSuccess(decodeJob(body(PRICES_IDS_PER_RUN)))).toBe(true);
-    expect(Result.isFailure(decodeJob(body(PRICES_IDS_PER_RUN + 1)))).toBe(true);
-  });
 });

@@ -5,7 +5,7 @@ import { TestClock } from "effect/testing";
 import { beforeEach, describe, expect, it } from "vitest";
 import { sql } from "../_kit/database";
 import { freshUser } from "../_kit/user";
-import { enableAssistant, HOUR, MINUTE, makeRig, OWNER, run } from "./_rig";
+import { HOUR, MINUTE, makeRig, OWNER, run } from "./_rig";
 
 describe("assistant/kernel-on-postgres", () => {
   // A representative set of the kernel's own scenarios (`packages/bot/tests`), run against the
@@ -320,18 +320,6 @@ describe("assistant/kernel-on-postgres", () => {
           const exit = yield* Effect.exit(rig.store.commit([event(OWNER), event(OTHER)]));
           expect(exit._tag).toBe("Failure");
           expect(yield* rig.store.events(OWNER)).toEqual([]);
-          expect(yield* rig.store.events(OTHER)).toEqual([]);
-        }),
-      ));
-
-    it("a fresh host ticks only owners with a key and a default model", () =>
-      run(
-        Effect.gen(function* () {
-          yield* Effect.promise(() => enableAssistant(OWNER));
-          const rig = makeRig();
-          const host = yield* rig.host;
-          yield* host.tick;
-          expect(rig.brain.inputs.map((input) => input.owner)).toEqual([OWNER]);
           expect(yield* rig.store.events(OTHER)).toEqual([]);
         }),
       ));

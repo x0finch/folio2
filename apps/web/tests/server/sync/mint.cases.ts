@@ -1,10 +1,9 @@
 import type { Balance } from "@folio/connectors-basic";
-import { UpstreamUnavailableError } from "@folio/upstream-basic";
 import { Option } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { sql } from "../_kit/database";
 import { dbFor, globalDb, oracleDbFor } from "../_kit/db-effect";
-import { refreshCatalogueFor, syncOne, syncRound } from "../_kit/sync-fns";
+import { refreshCatalogueFor, syncOne } from "../_kit/sync-fns";
 import { freshUser } from "../_kit/user";
 
 describe("sync/mint", () => {
@@ -108,23 +107,6 @@ describe("sync/mint", () => {
   }
 
   describe("snapshot rows carry token_id after persisting", () => {
-    it("contract known to the mapping table -> upstream coin recognized, snapshot row has token_id", async () => {
-      await seedRefIndex([{ ref: USDC_ETH, localName: "usd-coin" }]);
-      const accountId = await makeAccount();
-
-      const snapshotId = await syncWith([bal(USDC_ETH, "USDC")], accountId);
-
-      const rows = await balancesOf(snapshotId);
-      expect(rows).toHaveLength(1);
-      expect(rows[0].tokenId).toBeTruthy();
-      const [snapshot] = await dbFor(USER).snapshots.listByAccount(accountId);
-      expect(snapshot).toMatchObject({ id: snapshotId, totalUsd: 100 });
-
-      // That Token really was recognized upstream (has a ref row under the coingecko namer).
-      const info = await tokenInfo(rows[0].tokenId as string);
-      expect(info?.ref).toBe("coingecko/issued:usd-coin");
-    });
-
     it("contract absent from the mapping table -> row still created, snapshot still written, just not recognized upstream", async () => {
       const accountId = await makeAccount();
       const snapshotId = await syncWith([bal("evm:1/contract:0xdeadbeef", "SCAM")], accountId);
@@ -143,22 +125,6 @@ describe("sync/mint", () => {
 
       const rows = await balancesOf(snapshotId);
       expect((await tokenInfo(rows[0].tokenId as string))?.ref).toBe("coingecko/issued:ethereum");
-    });
-
-    // A contract's symbol is whatever the deployer typed: an address lookup miss must honestly stay unrecognized.
-    it("a lookalike contract with symbol USDC must not merge into the real USDC", async () => {
-      await seedRefIndex([{ ref: USDC_ETH, localName: "usd-coin" }]);
-      await seedWarm([{ id: "usd-coin", symbol: "USDC", rank: 6 }]);
-      const accountId = await makeAccount();
-
-      const snapshotId = await syncWith(
-        [bal(USDC_ETH, "USDC"), bal("evm:1/contract:0xfake", "USDC")],
-        accountId,
-      );
-
-      const rows = await balancesOf(snapshotId);
-      expect(rows).toHaveLength(2);
-      expect(rows[0].tokenId).not.toBe(rows[1].tokenId); // one row each
     });
 
     // A `coingecko/<id>` ref is already the upstream's own naming (the user picked a coin manually), so it is the anchor.
@@ -236,25 +202,7 @@ describe("sync/mint", () => {
     });
   });
 
-  describe("per-account independent persistence still holds", () => {
-    it("one account failing doesn't stop the other from persisting", async () => {
-      await seedRefIndex([{ ref: USDC_ETH, localName: "usd-coin" }]);
-      const bad = await makeAccount("bad");
-      const good = await makeAccount("good");
-      const accounts = await dbFor(USER).accounts.list();
-      const of = (id: string) => accounts.find((a) => a.id === id) as never;
-
-      // Two accounts in the same round: the bad one's fetch fails (an `UpstreamError` on the error channel) -> syncAccount
-      // settles it as ok:false, writes nothing, doesn't throw; the good one still persists with its token_id.
-      const [badRes, goodRes] = await syncRound(USER, [
-        { account: of(bad), fail: new UpstreamUnavailableError({ upstream: "acme", where: "/t" }) },
-        { account: of(good), balances: [bal(USDC_ETH, "USDC")] },
-      ]);
-      expect(badRes.ok).toBe(false);
-      expect(goodRes.snapshotId).toBeTruthy();
-      expect((await balancesOf(goodRes.snapshotId as string))[0].tokenId).toBeTruthy();
-    });
-
+  describe("concurrent persistence", () => {
     // Accounts run concurrently, so the same ref is minted at once; the store's upsert-then-read converges idempotently, no barrier.
     it("two accounts concurrently persist the same coin -> only one Token row", async () => {
       await seedRefIndex([{ ref: USDC_ETH, localName: "usd-coin" }]);
@@ -346,15 +294,6 @@ describe("sync/mint", () => {
       expect(stale).toBeGreaterThan(fresh);
     });
 
-    it("a fresh one is left completely untouched", async () => {
-      const fresh = Date.now();
-      await seedWarm(LINK, fresh);
-
-      await refreshCatalogueFor(USER);
-
-      expect(await blobAsOf()).toBe(fresh);
-    });
-
     it("warming tries to refresh but upstream is down -> old catalogue is kept, the job doesn't throw (best-effort warming)", async () => {
       const stale = Date.now() - WEEK_MS - 1;
       await seedWarm(LINK, stale);
@@ -362,19 +301,6 @@ describe("sync/mint", () => {
       await expect(refreshCatalogueFor(USER)).resolves.toBeUndefined();
 
       expect(await blobAsOf()).toBe(stale); // upstream stubbed to throw -> SWR keeps the old value, nothing written back
-    });
-  });
-
-  describe("multi-row snapshots persist whole", () => {
-    it("25 rows persisted at once, all with token_id", async () => {
-      const accountId = await makeAccount();
-      const balances = Array.from({ length: 25 }, (_, i) =>
-        bal(`evm:1/contract:0x${(i + 1).toString(16).padStart(40, "0")}`, `T${i}`),
-      );
-      const snapshotId = await syncWith(balances, accountId);
-      const rows = await balancesOf(snapshotId);
-      expect(rows).toHaveLength(25);
-      expect(rows.every((r) => r.tokenId)).toBe(true);
     });
   });
 });

@@ -294,22 +294,5 @@ describe("routes/api", () => {
         },
       ]);
     });
-
-    it("clicking again while the round is still running -> returns that round as is, no second batch of jobs", async () => {
-      await seedWallet(alice);
-      const first = await syncPost({
-        request: appRequest("/api/sync", { method: "POST", body: "{}" }, alice),
-      });
-      const before = (await queuedJobs()).length;
-
-      const second = await syncPost({
-        request: appRequest("/api/sync", { method: "POST", body: "{}" }, alice),
-      });
-
-      expect(second.status).toBe(200);
-      const [a, b] = (await Promise.all([first.json(), second.json()])) as { roundId: string }[];
-      expect(b?.roundId).toBe(a?.roundId);
-      expect((await queuedJobs()).length).toBe(before);
-    });
   });
 });

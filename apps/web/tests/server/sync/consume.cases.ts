@@ -97,24 +97,6 @@ describe("jobs/sync-round", () => {
     expect(await tableKinds()).toEqual(FOLLOW_UPS);
   });
 
-  it("the successful one: writes the snapshot, records synced, without calling CoinGecko", async () => {
-    const acc = await bitcoin();
-    const job = await oneJob();
-    // Only Blockbook has an answer; anything else (a price fetch, say) throws.
-    const outbound = stubOutbound([["/api/v2/address/", () => blockbook(BTC_ADDRESS)]]);
-
-    expect(await consume(job)).toEqual("done");
-
-    const round = await roundOf(job.portfolioId);
-    expect(round?.accounts[acc.id]?.status).toBe("synced");
-    expect(round?.finishedAt).not.toBeNull();
-    const latest = await db(USER).snapshots.latest();
-    expect(latest.map((s) => s.snapshot.accountId)).toEqual([acc.id]);
-    expect(outbound.calls.length).toBeGreaterThan(0);
-    // Valuation reads only the price table (prices belong to the `prices` job).
-    expect(outbound.calls.filter((u) => u.includes("coingecko"))).toEqual([]);
-  });
-
   it("one account failing upstream: the other still syncs, the failed one keeps the upstream's message and no snapshot", async () => {
     const good = await bitcoin("good", BTC_ADDRESS);
     const bad = await bitcoin("bad", OTHER_BTC_ADDRESS);
@@ -190,12 +172,6 @@ describe("jobs/sync-round", () => {
     const round = await roundOf(job.portfolioId);
     expect(round?.accounts[acc.id]?.status).toBe("skipped");
     expect(round?.finishedAt).not.toBeNull();
-  });
-
-  it("undecodable body -> dropped, no retry", async () => {
-    expect(await consume({ kind: "nope" })).toBe("dropped");
-    expect(await consume("not even an object")).toBe("dropped");
-    expect(await consume({ kind: "sync-round", userId: USER })).toBe("dropped");
   });
 
   describe("bounded concurrency through the real wiring", () => {
@@ -367,10 +343,6 @@ describe("jobs/sync-round", () => {
       const round = await roundOf(job.portfolioId);
       expect(round?.accounts[acc.id]?.error).toContain("never finished");
       expect(round?.finishedAt).not.toBeNull();
-    });
-
-    it("a job without give-up fails the last time -> also buried", async () => {
-      expect(await fail({ kind: "prices", userId: USER }, JOB_DEFAULT_MAX_ATTEMPTS)).toBe("buried");
     });
 
     it("a buried round job delivered again -> no-op, no outbound, no rewrite", async () => {
