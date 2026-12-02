@@ -165,6 +165,13 @@ describe("auto catch-up sync on entering home", () => {
     vi.fn(
       async () => new Response(JSON.stringify(view({ roundId: "auto" })), { status: 200 }),
     ) as unknown as typeof fetch;
+  // The decision waits for the round query, so settle it before asserting that nothing was sent.
+  const roundLoaded = async () => {
+    await waitFor(() => expect(getSyncRound).toHaveBeenCalled());
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 20));
+    });
+  };
 
   it("data stale (latest snapshot > 1 hour): starts a round automatically", async () => {
     getSyncRound.mockResolvedValue(null);
@@ -187,7 +194,7 @@ describe("auto catch-up sync on entering home", () => {
     getSyncRound.mockResolvedValue(null);
     global.fetch = okFetch();
     mountHook("auto-fresh", 3, { lastSyncedAt: Date.now() - 1000 });
-    await Promise.resolve();
+    await roundLoaded();
     expect(global.fetch).not.toHaveBeenCalled();
   });
 
@@ -195,7 +202,7 @@ describe("auto catch-up sync on entering home", () => {
     getSyncRound.mockResolvedValue(null);
     global.fetch = okFetch();
     mountHook("auto-off", 3);
-    await Promise.resolve();
+    await roundLoaded();
     expect(global.fetch).not.toHaveBeenCalled();
   });
 
@@ -203,7 +210,7 @@ describe("auto catch-up sync on entering home", () => {
     getSyncRound.mockResolvedValue(view({ state: "running" })); // busy
     global.fetch = okFetch();
     mountHook("auto-busy", 3, { lastSyncedAt: Date.now() - 2 * HOUR });
-    await Promise.resolve();
+    await roundLoaded();
     expect(global.fetch).not.toHaveBeenCalled();
   });
 
@@ -211,7 +218,7 @@ describe("auto catch-up sync on entering home", () => {
     getSyncRound.mockResolvedValue(null);
     global.fetch = okFetch();
     mountHook("auto-empty", 0, { lastSyncedAt: Date.now() - 2 * HOUR });
-    await Promise.resolve();
+    await roundLoaded();
     expect(global.fetch).not.toHaveBeenCalled();
   });
 
@@ -221,7 +228,7 @@ describe("auto catch-up sync on entering home", () => {
     mountHook("auto-cooldown", 3, { lastSyncedAt: Date.now() - 2 * HOUR });
     await waitFor(() => expect(global.fetch).toHaveBeenCalledTimes(1));
     mountHook("auto-cooldown", 3, { lastSyncedAt: Date.now() - 2 * HOUR });
-    await Promise.resolve();
+    await roundLoaded();
     expect(global.fetch).toHaveBeenCalledTimes(1);
   });
 });

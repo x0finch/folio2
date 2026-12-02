@@ -328,9 +328,15 @@ export interface TokenValueHistoryRaw {
   sampled?: boolean;
 }
 
-export function tokenValueHistoryFromRaw(raw: TokenValueHistoryRaw): HistoryPoint[] {
-  const series = buildPortfolioHistory(raw.rows);
-  return raw.sampled ? minMaxDownsampleHistory(series) : downsampleSeries(series);
+// `live` replaces the last point, like `toPortfolioCurve`: history prices are daily closes and frozen
+// snapshot values, while the holding value above the chart is repriced now.
+export function tokenValueHistoryFromRaw(raw: TokenValueHistoryRaw, live?: number): HistoryPoint[] {
+  const rebuilt = buildPortfolioHistory(raw.rows);
+  const series = raw.sampled ? minMaxDownsampleHistory(rebuilt) : downsampleSeries(rebuilt);
+  const last = series.at(-1);
+  if (live == null || last == null) return series;
+  series[series.length - 1] = { t: last.t, total: live };
+  return series;
 }
 
 // Input is `toAccountSections` output.

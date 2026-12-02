@@ -23,9 +23,9 @@ import {
 } from "./records";
 
 // One entry per record type, in file order: a record only references ids of sections above it, because
-// the import is single-pass. Ids are the exporting database's; import maps each to the row it created or
-// matched here. Every import is find-or-create on a natural key, so a re-import adds nothing and a second
-// file merges. Adding a section = one entry here plus its table's `TABLE_BACKUP` line in @folio/db.
+// the import applies the file in one pass. Ids are the exporting database's; import maps each to the row
+// it created or matched here. Every import is find-or-create on a natural key, so a re-import adds
+// nothing and a second file merges. Adding a section = one entry here plus its table's `TABLE_BACKUP` line in @folio/db.
 
 type Services = Database | DbRequest | ConnectorRegistry;
 
@@ -44,6 +44,8 @@ interface Section<Count extends string> {
   readonly count: Count;
   readonly schema: Schema.Top;
   readonly export: Stream.Stream<unknown, never, Services>;
+  /** Decodes one record without writing anything. */
+  readonly check: (record: unknown) => Effect.Effect<void, Schema.SchemaError>;
   /** Decodes and applies one record; false = skipped (its references didn't land, or it would break a rule here). */
   readonly import: (
     record: unknown,
@@ -65,13 +67,15 @@ const section = <
     record: S["Type"],
     state: ImportState,
   ) => Effect.Effect<boolean, never, Services>;
-}): Section<Count> => ({
-  ...def,
-  import: (record, state) =>
-    Effect.flatMap(Schema.decodeUnknownEffect(def.schema, ALL_ISSUES)(record), (decoded) =>
-      def.import(decoded, state),
-    ),
-});
+}): Section<Count> => {
+  const decode = Schema.decodeUnknownEffect(def.schema, ALL_ISSUES);
+  return {
+    ...def,
+    check: (record) => Effect.asVoid(decode(record)),
+    import: (record, state) =>
+      Effect.flatMap(decode(record), (decoded) => def.import(decoded, state)),
+  };
+};
 
 const fromDb = <A>(
   read: (db: Database["Service"]) => Effect.Effect<Iterable<A>, never, DbRequest>,

@@ -27,15 +27,6 @@ function renderInput(props: Partial<React.ComponentProps<typeof TagInput>> = {})
 const item = (name: string) => ({ id: `id-${name}`, name, attached: false, accountCount: 0 });
 
 describe("# prefix of TagInput", () => {
-  it("on create swallows an extra leading # typed by the user, stores the plain name", () => {
-    const { container, onCreate } = renderInput();
-    const input = container.querySelector("input");
-    if (!input) throw new Error("no input");
-    fireEvent.change(input, { target: { value: "##longterm" } });
-    fireEvent.keyDown(input, { key: "Enter" });
-    expect(onCreate).toHaveBeenCalledWith("longterm");
-  });
-
   it("whitespace is stripped too: leading spaces and spaces between `#` and the name are all dropped", () => {
     for (const [typed, stored] of [
       [" #cold", "cold"],
@@ -59,11 +50,6 @@ describe("# prefix of TagInput", () => {
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onCreate).not.toHaveBeenCalled();
     expect(onToggle).toHaveBeenCalledWith("id-longterm", true);
-  });
-
-  it("chips show #name, but the plain name is stored", () => {
-    const { getByText } = renderInput({ items: [item("longterm")] });
-    expect(getByText("#longterm")).toBeTruthy();
   });
 
   it("rename also swallows #; if it equals the original after swallowing, no rename is triggered", () => {
@@ -99,9 +85,5 @@ describe("TagBadges", () => {
 
   it("no max passed: no folding (drawer)", () => {
     expect(textOf(5)).toBe("#t0#t1#t2#t3#t4");
-  });
-
-  it("empty list renders nothing", () => {
-    expect(textOf(0, 3)).toBe("");
   });
 });

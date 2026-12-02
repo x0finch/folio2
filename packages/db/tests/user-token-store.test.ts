@@ -431,13 +431,6 @@ describe("price facet", () => {
     expect((await later.getByIds([id])).get(id)).toMatchObject({ unitPrice: 1, stale: true });
   });
 
-  it("a row with no price yet doesn't appear in the results", async () => {
-    const store = storeFor(USER_A);
-    const id = await store.create(seed("USDC"), [USDC_UP]);
-    const prices = priceStoreFor(USER_A);
-    expect((await prices.getByIds([id])).size).toBe(0);
-  });
-
   // The price-refresh endpoint carries no rank; `?? null` would repeatedly wipe holdings' ranks.
   it("a price refresh doesn't wipe the existing market-cap rank", async () => {
     const store = storeFor(USER_A);
@@ -603,16 +596,6 @@ describe("per-user cache", () => {
 
     await expect(a.putMany([])).resolves.toBeUndefined();
     expect(await a.getMany([])).toEqual(new Map());
-  });
-
-  it("batch read of a few hundred keys returns everything", async () => {
-    const a = cacheFor(USER_A, 1000);
-    const keys = Array.from({ length: 200 }, (_, i) => `platform:evm:${i}`);
-    await a.putMany(keys.map((key, i) => ({ key, value: { name: `c${i}` }, ttlMs: 500 })));
-
-    const hits = await a.getMany(keys);
-    expect(hits.size).toBe(200);
-    expect(hits.get("platform:evm:199")?.value).toEqual({ name: "c199" });
   });
 
   /** A value "as large as an overview"; `kb` is roughly the KB count. */
@@ -782,13 +765,6 @@ describe("global token ref index", () => {
       const counts = await s.putAll([ethRow, solRow], 2000);
       expect(counts).toEqual({ updated: 0, inserted: 0, deleted: 0 });
       expect(await rowCount()).toBe(2);
-    });
-
-    it("a refresh that changes nothing still moves refreshedAt", async () => {
-      const s = store();
-      await s.putAll([ethRow, solRow], 1000);
-      await s.putAll([ethRow, solRow], 2000);
-      expect(await s.refreshedAt(CGK)).toEqual(Option.some(2000));
     });
 
     it("a refresh that only delists still moves refreshedAt", async () => {

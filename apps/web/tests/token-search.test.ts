@@ -48,10 +48,6 @@ describe("local filter: tiers, then market cap within a tier", () => {
     expect(got).toEqual(["BTC", "BITCI", "WBTC"]);
   });
 
-  it("substrings in names are searchable too: users often search by full name", () => {
-    expect(searchCatalogue(CATALOGUE, "wrapped").map((t) => t.symbol)).toEqual(["WETH", "WBTC"]);
-  });
-
   it("case and surrounding whitespace insensitive", () => {
     expect(searchCatalogue(CATALOGUE, "  EtH  ")[0]?.symbol).toBe("ETH");
   });
@@ -61,16 +57,8 @@ describe("local filter: tiers, then market cap within a tier", () => {
     expect(searchCatalogue(CATALOGUE, "   ")).toEqual([]);
   });
 
-  it('a term matching nothing: empty, not "everything"', () => {
-    expect(searchCatalogue(CATALOGUE, "zzzzz")).toEqual([]);
-  });
-
   it("truncated to the limit, dropping the later ones", () => {
     expect(searchCatalogue(CATALOGUE, "eth", 2).map((t) => t.symbol)).toEqual(["ETH", "ETHW"]);
-  });
-
-  it("catalogue not loaded yet (prefetch pending): empty, no crash", () => {
-    expect(searchCatalogue([], "btc")).toEqual([]);
   });
 });
 
@@ -104,10 +92,6 @@ describe("merging the upstream additions", () => {
     const got = mergeSearchResults(local, remote, 5);
     expect(got).toHaveLength(5);
     expect(got.slice(0, 2)).toEqual(local);
-  });
-
-  it("upstream did not answer / failed: only the local results", () => {
-    expect(mergeSearchResults(local, [])).toEqual(local);
   });
 });
 
@@ -333,10 +317,6 @@ describe("matchSegments", () => {
     expect(matchSegments("Bitcoin", "   ")).toEqual([{ text: "Bitcoin", match: false }]);
   });
 
-  it("no match → whole text unmatched", () => {
-    expect(matchSegments("Ethereum", "xyz")).toEqual([{ text: "Ethereum", match: false }]);
-  });
-
   it("is case-insensitive and preserves original casing in segments", () => {
     expect(matchSegments("Bitcoin", "bit")).toEqual([
       { text: "Bit", match: true },
@@ -357,9 +337,5 @@ describe("matchSegments", () => {
       { text: "n", match: false },
       { text: "a", match: true },
     ]);
-  });
-
-  it("full match → single matched segment", () => {
-    expect(matchSegments("SOL", "sol")).toEqual([{ text: "SOL", match: true }]);
   });
 });

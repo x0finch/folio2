@@ -37,21 +37,24 @@ const TAGS = [tag("t1", "longterm"), tag("t2", "cold")];
 
 function mount(attachedTagIds: string[] = []) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const utils = render(
+  const tree = (portfolioTags: Tag[]) => (
     <QueryClientProvider client={client}>
       <IntlProvider locale="en" messages={messages.en} timeZone="UTC" now={new Date(0)}>
         <AccountTagsModal
           accountId="a1"
           portfolioId="p1"
-          portfolioTags={TAGS}
+          portfolioTags={portfolioTags}
           attachedTagIds={attachedTagIds}
-          tagAccountCounts={{ t1: 1, t2: 1 }}
+          tagAccountCounts={{ t1: 1, t2: 3 }}
           open
           onClose={vi.fn()}
         />
       </IntlProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  const utils = render(tree(TAGS));
+  // The tag list as the next refetch delivers it.
+  const refetched = (portfolioTags: Tag[]) => utils.rerender(tree(portfolioTags));
   // A chip's "attached" state is its aria-pressed (see TagInput).
   const chip = (name: string) =>
     [...document.querySelectorAll("[aria-pressed]")].find((e) =>
@@ -61,7 +64,7 @@ function mount(attachedTagIds: string[] = []) {
   const input = () => document.querySelector("input") as HTMLInputElement;
   const names = () =>
     [...document.querySelectorAll("[aria-pressed]")].map((e) => e.textContent?.trim() ?? "");
-  return { ...utils, chip, attached, input, names };
+  return { ...utils, chip, attached, input, names, refetched };
 }
 
 // Never resolves: freezes the "server hasn't answered yet" moment.
@@ -138,7 +141,7 @@ describe("tag modal optimistic layer", () => {
   it("create ok but attach fails → placeholder and optimistic attach both undone (no fake attached)", async () => {
     createTag.mockResolvedValue({ id: "t3", name: "newtag" });
     attachTag.mockRejectedValue(new Error("boom"));
-    const { input, names, attached } = mount([]);
+    const { input, names, attached, refetched } = mount([]);
 
     fireEvent.change(input(), { target: { value: "newtag" } });
     fireEvent.keyDown(input(), { key: "Enter" });
@@ -148,9 +151,12 @@ describe("tag modal optimistic layer", () => {
     expect(names().some((n) => n.includes("#newtag"))).toBe(false);
     expect(attached("longterm")).toBe(false);
     expect(attached("cold")).toBe(false);
+    // The created tag arrives with the refetch: listed, but not attached.
+    refetched([...TAGS, tag("t3", "newtag")]);
+    expect(attached("newtag")).toBe(false);
   });
 
-  it("delete: gone from the list right after confirm; restored on failure", async () => {
+  it("delete: confirm names how many accounts carry it; gone right after confirm; restored on failure", async () => {
     deleteTag.mockRejectedValue(new Error("boom"));
     const { getByText } = mount([]);
 
@@ -166,6 +172,8 @@ describe("tag modal optimistic layer", () => {
     );
     if (!trash) throw new Error("delete button for #cold not found");
     fireEvent.click(trash); // enter confirmation (the row becomes a confirm bar, no input)
+    // The confirm says how many accounts lose the tag, not just this one.
+    expect(document.body.textContent).toContain("Removed from 3 accounts");
     const confirm = [...document.querySelectorAll("button")].find(
       (b) => b.getAttribute("aria-label") === messages.en.Common.delete,
     );

@@ -9,7 +9,7 @@ import { hourlyUserJobs } from "@/lib/server/jobs/user-jobs";
 import { forUser } from "@/lib/server/runtime";
 import { makeSyncServicesLayer } from "./deps";
 import { outcomeOf, ROUND_RETENTION_MS, SYNC_ROUND_ACCOUNTS_PER_RUN } from "./round-policy";
-import { syncRoundView } from "./status";
+import { GENERIC_FAILURE, syncRoundView } from "./status";
 
 // The job that runs a round: it syncs the round's pending accounts through `@folio/sync`, settling
 // each one as it finishes. Per-account failures settle in the round; the job itself fails (and is
@@ -121,14 +121,17 @@ const runRound = (job: RoundRef): Effect.Effect<void, Error> =>
     yield* finishRound(job);
   }).pipe((work) => forUser(job.userId, work));
 
-/** Final attempt failed: whatever is still pending is recorded failed, so no round stays pending. */
-const giveUpRound = (job: RoundRef, reason: string): Effect.Effect<void, Error> =>
+/**
+ * Final attempt failed: whatever is still pending is recorded failed, so no round stays pending.
+ * The reason can be a database error's text: it stays with the buried job and the log.
+ */
+const giveUpRound = (job: RoundRef): Effect.Effect<void, Error> =>
   Effect.gen(function* () {
     const db = yield* Database;
     const abandoned = yield* db.syncRounds.abandon({
       portfolioId: job.portfolioId,
       roundId: job.roundId,
-      error: reason,
+      failure: GENERIC_FAILURE,
       retentionMs: ROUND_RETENTION_MS,
       jobs: hourlyUserJobs(job.userId).map(bodyOf),
     });

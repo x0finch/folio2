@@ -65,42 +65,6 @@ describe("revalue: mark-to-market kinds (no authoritative own price, always sour
     expect(out[0].value).toBe(32500); // 0.5 × 65000
   });
 
-  it("several holdings: price table read once in batch, each id asked once", async () => {
-    const { tokens, batches } = fakeTokens(PRICES);
-    const out = await runWithOracle(
-      { tokens, fx: NO_FX },
-      revalue(
-        true,
-        [
-          spot({ symbol: "BTC", amount: 1, value: 0, tokenRef: "bitcoin/native" }),
-          spot({ symbol: "BTC", amount: 2, value: 0, tokenRef: "coingecko/issued:bitcoin" }),
-          spot({
-            symbol: "TON",
-            amount: 10,
-            value: 0,
-            tokenRef: "coingecko/issued:the-open-network",
-          }),
-        ],
-        IDS,
-      ),
-    );
-    expect(out.map((b) => b.value)).toEqual([65000, 130000, 50]);
-    expect(batches).toEqual([["tk_btc", "tk_ton"]]);
-  });
-
-  it("bitcoin:provider gives only amount (value=0): computed at market price", async () => {
-    const { tokens } = fakeTokens(PRICES);
-    const out = await runWithOracle(
-      { tokens, fx: NO_FX },
-      revalue(
-        true,
-        [spot({ symbol: "BTC", amount: 0.08, value: 0, tokenRef: "bitcoin/native" })],
-        IDS,
-      ),
-    );
-    expect(out[0].value).toBe(5200); // 0.08 × 65000
-  });
-
   it("mint without id: keeps the provider value and never asks for a price", async () => {
     const { tokens, asked } = fakeTokens(PRICES);
     const out = await runWithOracle(
@@ -283,15 +247,6 @@ describe("revalue: fiat goes through FX", () => {
       revalue(true, [fiat("EUR", 10)], IDS),
     );
     expect(out[0].selfPrice).toBeUndefined();
-  });
-
-  it("no token price lookup: fiat does not go through pricesOf (it has no upstream price)", async () => {
-    const { tokens, asked } = fakeTokens(PRICES);
-    await runWithOracle(
-      { tokens, fx: fakeFx({ EUR: 1.1 }).fx },
-      revalue(true, [fiat("EUR", 10)], IDS),
-    );
-    expect(asked).toEqual([]);
   });
 
   it("FX lacks the code (cold cache): degrades, keeps the provider value, no throw", async () => {

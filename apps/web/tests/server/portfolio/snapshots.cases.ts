@@ -86,6 +86,20 @@ describe("portfolio/snapshots", () => {
       const rows = await call(USER, getSnapshotsDecoded({ portfolioId: watch.id, at: NOW }));
       expect(rows.map((r) => r.accountId)).toEqual([watched.id]);
     });
+
+    it("portfolio-scoped: another portfolio's manual account is not synthesized", async () => {
+      const watch = await db(USER).portfolios.create({ name: "Watch" });
+      const elsewhere = await seedManualAccount(USER, "手记", {
+        symbol: "BTC",
+        unitPrice: 100,
+        amount: 2,
+      });
+      await db(USER).portfolios.assignAccount(elsewhere.id, watch.id);
+
+      expect(await call(USER, getSnapshotsDecoded({ at: NOW }))).toEqual([]);
+      const inWatch = await call(USER, getSnapshotsDecoded({ portfolioId: watch.id, at: NOW }));
+      expect(inWatch.map((r) => r.accountId)).toEqual([elsewhere.id]);
+    });
   });
 });
 

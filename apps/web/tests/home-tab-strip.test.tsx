@@ -391,21 +391,6 @@ function mountSelection(initialPins: { id: string }[]) {
 }
 
 describe("useHomeTabSelection", () => {
-  it("defaults to Tokens", () => {
-    const { api } = mountSelection([]);
-    expect(api.current.active).toBe("tokens");
-    expect(api.current.shownActive).toBe("tokens");
-  });
-
-  it("switches to a view tab / an existing pin", () => {
-    const { api } = mountSelection([{ id: "pin-1" }]);
-    act(() => api.current.selectTab("perps"));
-    expect(api.current.shownActive).toBe("perps");
-    act(() => api.current.selectTab("pin-1"));
-    expect(api.current.active).toBe("pin-1");
-    expect(api.current.shownActive).toBe("pin-1");
-  });
-
   it("fresh pin not yet mounted: stays on the last valid tab, switches once it mounts", () => {
     const { api, setPins } = mountSelection([]);
     act(() => api.current.selectTab("defi"));

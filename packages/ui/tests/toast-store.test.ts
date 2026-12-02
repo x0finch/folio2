@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { __toastStore, toast } from "../src/components/motion/toast-store";
 
@@ -28,8 +29,9 @@ describe("toast store", () => {
     expect(__toastStore.snapshot().map((t) => t.status)).toEqual(["loading", "success", "error"]);
   });
 
-  it("passes action / description through", () => {
+  it("passes action / description through, also when replacing a toast in place", () => {
     const onClick = () => {};
+    toast.success("Up to date", { id: "sw-update" });
     const id = toast.message("Update available", {
       id: "sw-update",
       description: "Click update to load the latest version",

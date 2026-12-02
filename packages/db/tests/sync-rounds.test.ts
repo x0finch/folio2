@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import { Option } from "effect";
 import { beforeEach, describe, expect, it } from "vitest";
-import type { SyncRoundRecord } from "../src/domains/sync-rounds";
+import type { SyncFailure, SyncRoundRecord } from "../src/domains/sync-rounds";
 import { jobs, scheduleTicks, userCache } from "../src/schema";
 import { db, forDomain, forGlobal, NOW, resetUser } from "./harness";
 
@@ -14,6 +14,7 @@ const USER_B = "user-b";
 const PF = "pf-1";
 const TTL = 120_000;
 const RETENTION = 7 * 24 * 60 * 60 * 1000;
+const GAVE_UP: SyncFailure = { tier: "internal" };
 
 /** Writes a raw value straight onto the key; a "bad value blocks opening a round" case can only be built by bypassing the store. */
 async function seedRawValue(userId: string, v: string, expiresAt: number): Promise<void> {
@@ -59,7 +60,7 @@ const finish = (userId: string, at: number, roundId = "r1") =>
   rounds(userId, at).abandon({
     portfolioId: PF,
     roundId,
-    error: "given up",
+    failure: GAVE_UP,
     retentionMs: RETENTION,
     jobs: [],
   });
@@ -236,14 +237,14 @@ describe("read round", () => {
 });
 
 describe("per-account result", () => {
-  it("stores the status and the original error text, and renews the heartbeat to now + ttl", async () => {
+  it("stores the status and the failure's facts, and renews the heartbeat to now + ttl", async () => {
     await open(USER_A, "r1");
     await rounds(USER_A, NOW + 5).settle({
       portfolioId: PF,
       roundId: "r1",
       accountId: "acc-2",
       status: "failed",
-      error: "401 from upstream",
+      failure: { tier: "auth", upstream: "Kraken", status: 401 },
       ttlMs: TTL,
     });
 
@@ -251,7 +252,7 @@ describe("per-account result", () => {
     expect(round.accounts["acc-2"]).toEqual({
       label: "Kraken",
       status: "failed",
-      error: "401 from upstream",
+      failure: { tier: "auth", upstream: "Kraken", status: 401 },
     });
     expect(round.accounts["acc-1"]?.status).toBe("pending");
     expect(round.expiresAt).toBe(NOW + 5 + TTL);
@@ -301,17 +302,17 @@ describe("per-account result", () => {
   // Two messages for one account racing past the consumer's pending check (at-least-once redelivery): the first settle counts, the later one doesn't rewrite it.
   it("an already settled account: a second settle is a no-op and keeps status and text", async () => {
     await open(USER_A, "r1");
-    const settle = (at: number, status: "synced" | "failed", error?: string) =>
+    const settle = (at: number, status: "synced" | "failed", failure?: SyncFailure) =>
       rounds(USER_A, at).settle({
         portfolioId: PF,
         roundId: "r1",
         accountId: "acc-1",
         status,
-        error,
+        failure,
         ttlMs: TTL,
       });
     await settle(NOW + 1, "synced");
-    await settle(NOW + 2, "failed", "flake");
+    await settle(NOW + 2, "failed", { tier: "unavailable", upstream: "Binance" });
     const round = await read(USER_A);
     expect(round.accounts["acc-1"]).toEqual({ label: "Binance spot", status: "synced" });
     expect(round.expiresAt).toBe(NOW + 1 + TTL);
@@ -326,14 +327,14 @@ describe("per-account result", () => {
       roundId: "r1",
       accountId: "acc-1",
       status: "failed",
-      error: "late",
+      failure: { tier: "parse", upstream: "Binance" },
       ttlMs: TTL,
     });
     const round = await read(USER_A);
     expect(round.accounts["acc-1"]).toEqual({
       label: "Binance spot",
       status: "failed",
-      error: "given up",
+      failure: GAVE_UP,
     });
     expect(round.expiresAt).toBe(NOW + 1 + RETENTION);
   });
@@ -388,7 +389,7 @@ describe("resume (a job picks the round up)", () => {
 });
 
 describe("abandon (give-up)", () => {
-  it("records every pending account failed with the reason, keeps settled ones, finishes with retention", async () => {
+  it("records every pending account failed with the given failure, keeps settled ones, finishes with retention", async () => {
     await open(USER_A, "r1");
     await rounds(USER_A, NOW + 1).settle({
       portfolioId: PF,
@@ -400,7 +401,7 @@ describe("abandon (give-up)", () => {
     const got = await rounds(USER_A, NOW + 9).abandon({
       portfolioId: PF,
       roundId: "r1",
-      error: "failed 4 times: db down",
+      failure: GAVE_UP,
       retentionMs: RETENTION,
       jobs: ['{"kind":"prices"}'],
     });
@@ -409,7 +410,7 @@ describe("abandon (give-up)", () => {
     const round = await read(USER_A);
     expect(round.accounts).toEqual({
       "acc-1": { label: "Binance spot", status: "synced" },
-      "acc-2": { label: "Kraken", status: "failed", error: "failed 4 times: db down" },
+      "acc-2": { label: "Kraken", status: "failed", failure: GAVE_UP },
     });
     expect(round.expiresAt).toBe(NOW + 9 + RETENTION);
     expect(await queued()).toEqual([{ body: '{"kind":"prices"}', runAt: NOW + 9 }]);
@@ -420,7 +421,7 @@ describe("abandon (give-up)", () => {
     const stale = await rounds(USER_A, NOW + 9).abandon({
       portfolioId: PF,
       roundId: "STALE",
-      error: "x",
+      failure: GAVE_UP,
       retentionMs: RETENTION,
       jobs: ["follow-up"],
     });
@@ -430,7 +431,7 @@ describe("abandon (give-up)", () => {
     const again = await rounds(USER_A, NOW + 11).abandon({
       portfolioId: PF,
       roundId: "r1",
-      error: "x",
+      failure: GAVE_UP,
       retentionMs: RETENTION,
       jobs: ["follow-up"],
     });
@@ -458,17 +459,11 @@ describe("finish when settled (finishIfSettled)", () => {
       jobs: followUps,
     });
 
-  it("does not finish while any account is pending", async () => {
+  it("does not finish, nor insert its follow-up jobs, while any account is pending", async () => {
     await open(USER_A, "r1");
     await settle("acc-1", NOW + 1);
-    expect(Option.isNone(await finishIfSettled(NOW + 2))).toBe(true);
+    expect(Option.isNone(await finishIfSettled(NOW + 2, "r1", ["follow-up"]))).toBe(true);
     expect((await read(USER_A)).finishedAt).toBeNull();
-  });
-
-  it("does not insert its follow-up jobs while the round stays open", async () => {
-    await open(USER_A, "r1");
-    await settle("acc-1", NOW + 1);
-    await finishIfSettled(NOW + 2, "r1", ["follow-up"]);
     expect(await queued()).toEqual([]);
   });
 
@@ -551,7 +546,7 @@ describe("enlist into a live round (enlist)", () => {
       roundId: "r1",
       accountId: "acc-1",
       status: "failed",
-      error: "boom",
+      failure: GAVE_UP,
       ttlMs: TTL,
     });
     await enlist(NOW + 2, "acc-1");
@@ -625,7 +620,7 @@ describe("edits keep the document intact", () => {
       roundId: "r1",
       accountId: "b",
       status: "failed",
-      error: 'upstream said: {"code": 429, "msg": "slow \\ down"}',
+      failure: { tier: "rate-limited", upstream: 'said "slow \\ down"', status: 429 },
       ttlMs: TTL,
     });
     await r.enlist({
@@ -645,7 +640,7 @@ describe("edits keep the document intact", () => {
     await r.abandon({
       portfolioId: PF,
       roundId: "r1",
-      error: 'given up: "quoted"',
+      failure: GAVE_UP,
       retentionMs: RETENTION,
       jobs: [],
     });
@@ -668,14 +663,14 @@ describe("edits keep the document intact", () => {
         b: {
           label: "Binance",
           status: "failed",
-          error: 'upstream said: {"code": 429, "msg": "slow \\ down"}',
+          failure: { tier: "rate-limited", upstream: 'said "slow \\ down"', status: 429 },
         },
         "aaa-first-by-name": {
           label: "Wallet 🚀",
           status: "failed",
-          error: 'given up: "quoted"',
+          failure: GAVE_UP,
         },
-        "m-new": { label: "New 'one'", status: "failed", error: 'given up: "quoted"' },
+        "m-new": { label: "New 'one'", status: "failed", failure: GAVE_UP },
       },
       expiresAt: NOW + RETENTION,
     });

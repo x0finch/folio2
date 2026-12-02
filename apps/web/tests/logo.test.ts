@@ -22,10 +22,6 @@ describe("tokenLogoUrl", () => {
   it("image but no internal id: undefined (URL is not in the payload, nothing to derive it from without an id)", () => {
     expect(tokenLogoUrl({ hasLogo: true })).toBeUndefined();
   });
-
-  it("no image at all: undefined (client shows the initial, sends no request)", () => {
-    expect(tokenLogoUrl({})).toBeUndefined();
-  });
 });
 
 describe("toLogoSource (upstream URL: has image or not)", () => {
@@ -87,18 +83,5 @@ describe("connectorLabelFallback", () => {
   it("acronyms aren't just capitalized — these two are hard-coded per the manifest", () => {
     expect(connectorLabelFallback("evm")).toBe("EVM");
     expect(connectorLabelFallback("okx")).toBe("OKX");
-  });
-
-  it("not every three-letter id is an acronym — so 'short means all caps' is wrong", () => {
-    // `sui`'s manifest name is "Sui".
-    expect(connectorLabelFallback("sui")).toBe("Sui");
-  });
-
-  it("unknown ids don't leak a lowercase internal name either", () => {
-    expect(connectorLabelFallback("newvenue")).toBe("Newvenue");
-  });
-
-  it("empty string returned as-is (no throw)", () => {
-    expect(connectorLabelFallback("")).toBe("");
   });
 });

@@ -17,6 +17,7 @@ export {
   type DbRequest,
   GlobalDatabase,
   type GlobalRefIndexStore,
+  inOneTransaction,
   type TokenPriceStore,
   type TokenStore,
 } from "./database";
@@ -63,6 +64,7 @@ export type {
 } from "./domains/snapshots";
 export type {
   OpenSyncRoundResult,
+  SyncFailure,
   SyncRoundAccount,
   SyncRoundAccountStatus,
   SyncRoundEntry,

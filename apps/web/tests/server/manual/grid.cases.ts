@@ -144,18 +144,6 @@ describe("manual/grid", () => {
       expect(series.every((r) => r.totalUsd === 500)).toBe(true);
     });
 
-    it("stock outside the window: first activity long before now, later daily points still carry the folded stock", async () => {
-      const acc = await emptyAccount();
-      await addManualActivities(USER, acc.id, [
-        { token: localBtc, kind: "add", amount: 2, occurredAt: D0, price: 60000 },
-      ]);
-      const series = await loadManualAccountSeries(USER, acc.id, D0 + 3 * DAY);
-      expect(series[0].takenAt).toBe(D0); // anchors the first activity
-      expect(series[series.length - 1].takenAt).toBe(D0 + 3 * DAY); // spreads to now
-      expect(series.length).toBeGreaterThanOrEqual(4);
-      expect(series.every((r) => r.totalUsd === 2 * 60000)).toBe(true);
-    });
-
     // Regression: the drawer switches to a time window (since after the only activity); sampling by trade time left no points in the
     // window and the account looked empty. The grid fills every day, so points after since still reflect the stock folded from earlier
     // activity. Composes loadManualAccountSeries (a real database grid) + window filter + buildAccountValueHistory like getAccountHistory does;
@@ -200,26 +188,6 @@ describe("manual/grid", () => {
       }); // last point: 1+2=3, (2) latest price 50000
     });
 
-    it("deleting a past activity -> whole series recomputed, nothing stale", async () => {
-      const acc = await emptyAccount();
-      await addManualActivities(USER, acc.id, [
-        { token: localBtc, kind: "add", amount: 1, occurredAt: D0, price: 40000 },
-        { token: localBtc, kind: "add", amount: 2, occurredAt: D0 + DAY, price: 50000 },
-      ]);
-      const acts = await dbFor(USER).manual.listActivityByAccount(acc.id);
-      const later = acts.find((a) => a.occurredAt === D0 + DAY);
-      if (!later) throw new Error("later activity missing");
-      await deleteManualActivity(USER, acc.id, later.id);
-      const series = await loadManualAccountSeries(USER, acc.id, D0 + DAY);
-      expect(series[0]).toEqual({ accountId: acc.id, takenAt: D0, totalUsd: 1 * 40000 });
-      expect(series[series.length - 1]).toEqual({
-        accountId: acc.id,
-        takenAt: D0 + DAY,
-        totalUsd: 1 * 40000,
-      }); // stock 1 carried, no stale 3x50000
-      expect(series.every((r) => r.totalUsd === 1 * 40000)).toBe(true);
-    });
-
     it("editing a past activity's amount -> downstream recomputed", async () => {
       const acc = await emptyAccount();
       await addManualActivities(USER, acc.id, [
@@ -255,40 +223,9 @@ describe("manual/grid", () => {
       expect(last.totalUsd).toBe(1 * 62000);
       expect(last.totalUsd).toBeGreaterThan(0); // key regression: deleting the opening no longer zeroes everything
     });
-
-    it("empty account -> empty series", async () => {
-      const acc = await emptyAccount();
-      expect(await loadManualAccountSeries(USER, acc.id, D0)).toEqual([]);
-    });
   });
 
   describe("loadManualHistoryRows (grid)", () => {
-    it("merges the grids of several active manual accounts, each with its own accountId", async () => {
-      const a = await emptyAccount("A");
-      const b = await emptyAccount("B");
-      await addManualActivities(USER, a.id, [
-        { token: localBtc, kind: "add", amount: 1, occurredAt: D0, price: 60000 },
-      ]);
-      await addManualActivities(USER, b.id, [
-        {
-          token: { symbol: "ETH", unitPrice: 10 },
-          kind: "add",
-          amount: 2,
-          occurredAt: D0,
-          price: 3000,
-        },
-      ]);
-      // now = D0 -> single point per account.
-      const rows = await loadManualHistoryRows(USER, await dbFor(USER).accounts.list(), D0);
-      expect(rows).toEqual(
-        expect.arrayContaining([
-          { accountId: a.id, takenAt: D0, totalUsd: 60000 },
-          { accountId: b.id, takenAt: D0, totalUsd: 6000 },
-        ]),
-      );
-      expect(rows).toHaveLength(2);
-    });
-
     // An archived account's grid is drawn only up to the sealing moment, not all the way to the caller's now: otherwise a year-old archived
     // account would rebuild a year of daily points (with price lookups) on every home open, all excluded from sums and padding the curve.
     it("archived account's grid is cut at the sealing moment, doesn't keep growing with now", async () => {

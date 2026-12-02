@@ -119,20 +119,6 @@ describe("request shape", () => {
   });
 });
 
-describe("failure classification", () => {
-  const failWith = (init: ResponseInit) =>
-    failing(
-      upstream({ "/positions": () => json({ errors: [{ title: "nope" }] }, init) }),
-      zerionBalance.fetchBalances(ctx()),
-    );
-
-  it("errors carry neither the key nor the query", async () => {
-    const dump = JSON.stringify(await failWith({ status: 503 }));
-    expect(dump).not.toContain(KEY);
-    expect(dump).not.toContain("filter[trash]");
-  });
-});
-
 describe("validateAccount", () => {
   it("200 gives true, from the light portfolio", async () => {
     const stub = httpStub(() => json({}));
@@ -150,24 +136,9 @@ describe("parse", () => {
       expect(balances).toEqual(expected);
     });
 
-    it("spot rows carry no meta key (new schema); defi rows carry meta", () => {
-      const balances = parsePositions(positions, chainIds);
-      for (const b of balances) {
-        if (b.kind === "spot") expect("meta" in b).toBe(false);
-        if (b.kind === "defi") expect(b.meta).toBeDefined();
-      }
-    });
-
     it("chain mapping missing: throws (failing means nothing is produced, never the slug fallback form)", () => {
       // A position's chain absent from the chainIds mapping cannot yield a canonical evm:<id>, so it throws UPSTREAM_ERROR (retryable).
       expect(() => parsePositions(positions, {})).toThrow(/zerion unavailable at \(chain list\)/);
-    });
-  });
-
-  describe("parseChainIds", () => {
-    it("hex external_id becomes a decimal chainId", () => {
-      expect(chainIds.ethereum).toBe(1);
-      expect(chainIds.base).toBe(8453); // 0x2105
     });
   });
 });

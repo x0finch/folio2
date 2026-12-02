@@ -76,8 +76,9 @@ describe("deriveHeroMetrics", () => {
     expect(m.stableShare).toBeCloseTo(0.4);
   });
 
-  it("stableShare is null when total is zero", () => {
+  it("stableShare is null when total is zero or negative (net worth blown through by perps)", () => {
     expect(deriveHeroMetrics([], 0).stableShare).toBeNull();
+    expect(deriveHeroMetrics([h("USDC", 100)], -50).stableShare).toBeNull();
   });
 
   // All fiat (by identity) counts as stable — USD and non-USD — whether or not its symbol is in the table.
@@ -91,12 +92,6 @@ describe("deriveHeroMetrics", () => {
     // Symbol "USD" without isFiat → not stable (no symbol-table hit); only isFiat counts.
     expect(deriveHeroMetrics([h("USD", 100)], 100).stableShare).toBeCloseTo(0);
     expect(deriveHeroMetrics([fiat("USD", 100)], 100).stableShare).toBeCloseTo(1);
-  });
-
-  it("fiat and stablecoin-symbol holdings both count (no double path conflict)", () => {
-    const m = deriveHeroMetrics([h("BTC", 50, 1), h("USDC", 30), fiat("JPY", 20)], 100);
-    // USDC (symbol table) + JPY (fiat identity) = 0.5.
-    expect(m.stableShare).toBeCloseTo(0.5);
   });
 
   it("clamps stableShare to 1 when stablecoin value exceeds net worth", () => {

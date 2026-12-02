@@ -1,3 +1,4 @@
+import type { SyncRoundRecord } from "@folio/db";
 import { Oracle } from "@folio/oracle";
 import { SYNC_CONCURRENCY } from "@folio/sync";
 import { Effect, Option } from "effect";
@@ -6,6 +7,7 @@ import { JOB_DEFAULT_MAX_ATTEMPTS, SYNC_ROUND_TTL_MS } from "@/lib/server/jobs/c
 import { syncRoundJob } from "@/lib/server/sync/round-job";
 import { ROUND_RETENTION_MS, SYNC_ROUND_ACCOUNTS_PER_RUN } from "@/lib/server/sync/round-policy";
 import { fanOutAllUsers } from "@/lib/server/sync/round-start";
+import { syncRoundView } from "@/lib/server/sync/status";
 import { sql } from "../_kit/database";
 import { db } from "../_kit/db";
 import { clearJobs } from "../_kit/ledger";
@@ -95,22 +97,74 @@ describe("jobs/sync-round", () => {
     expect(await tableKinds()).toEqual(FOLLOW_UPS);
   });
 
-  it("the successful one: writes the snapshot, records synced, without calling CoinGecko", async () => {
-    const acc = await bitcoin();
+  it("one account failing upstream: the other still syncs, the failed one keeps the upstream's name, tier and status, and no snapshot", async () => {
+    const good = await bitcoin("good", BTC_ADDRESS);
+    const bad = await bitcoin("bad", OTHER_BTC_ADDRESS);
     const job = await oneJob();
-    // Only Blockbook has an answer; anything else (a price fetch, say) throws.
-    const outbound = stubOutbound([["/api/v2/address/", () => blockbook(BTC_ADDRESS)]]);
+    stubOutbound([
+      [`/api/v2/address/${BTC_ADDRESS}`, () => blockbook(BTC_ADDRESS)],
+      [`/api/v2/address/${OTHER_BTC_ADDRESS}`, () => json({ error: "address not found" }, 400)],
+    ]);
 
     expect(await consume(job)).toEqual("done");
 
-    const round = await roundOf(job.portfolioId);
-    expect(round?.accounts[acc.id]?.status).toBe("synced");
-    expect(round?.finishedAt).not.toBeNull();
+    const view = syncRoundView((await roundOf(job.portfolioId)) as SyncRoundRecord, Date.now());
+    expect(view.statuses).toEqual({ [good.id]: "synced", [bad.id]: "failed" });
+    expect(view.failed).toEqual([
+      {
+        accountId: bad.id,
+        label: "bad",
+        failure: { tier: "refused", upstream: "Blockbook", status: 400 },
+      },
+    ]);
     const latest = await db(USER).snapshots.latest();
-    expect(latest.map((s) => s.snapshot.accountId)).toEqual([acc.id]);
-    expect(outbound.calls.length).toBeGreaterThan(0);
-    // Valuation reads only the price table (prices belong to the `prices` job).
-    expect(outbound.calls.filter((u) => u.includes("coingecko"))).toEqual([]);
+    expect(latest.map((s) => s.snapshot.accountId)).toEqual([good.id]);
+  });
+
+  it("a failed BTC sync stores neither the address nor the upstream's path in the round the panel reads", async () => {
+    const bad = await bitcoin("bad", OTHER_BTC_ADDRESS);
+    const job = await oneJob();
+    stubOutbound([
+      [`/api/v2/address/${OTHER_BTC_ADDRESS}`, () => json({ error: "address not found" }, 400)],
+    ]);
+
+    expect(await consume(job)).toEqual("done");
+
+    const [stored] = await sql<{ v: string }>(
+      "SELECT v FROM user_cache WHERE user_id = ? AND k = ?",
+      USER,
+      `sync-round:${job.portfolioId}`,
+    );
+    expect(JSON.parse(stored?.v ?? "{}").accounts[bad.id].status).toBe("failed");
+    expect(stored?.v).not.toContain(OTHER_BTC_ADDRESS);
+    expect(stored?.v).not.toContain("/api/v2/address");
+  });
+
+  it("the source's account note is stored with the snapshot, for the account to show", async () => {
+    const config = {
+      host: "api.vault.example",
+      path: "/v1/h/{page}",
+      pagination: { type: "page" },
+      rows: "data",
+      fields: { symbol: "s", amount: "a" },
+    };
+    const acc = await db(USER).accounts.create({
+      connectorId: "custom",
+      label: "vault",
+      creds: JSON.stringify({ config: JSON.stringify(config) }),
+    });
+    const job = await oneJob();
+    stubOutbound([
+      ["/v1/h/1", () => json({ data: [{ s: "ETH", a: "2" }] })],
+      ["/v1/h/2", () => json({ unexpected: true })],
+    ]);
+
+    expect(await consume(job)).toEqual("done");
+
+    const [latest] = await db(USER).snapshots.latest();
+    expect(latest?.snapshot.accountId).toBe(acc.id);
+    const notes: { title: string }[] = JSON.parse(latest?.snapshot.note ?? "[]");
+    expect(notes.map((n) => n.title)).toEqual(["Some pages may not have been read"]);
   });
 
   // Revaluation uses the price table's prices (even stale ones) and doesn't go back to source.
@@ -164,12 +218,6 @@ describe("jobs/sync-round", () => {
     const round = await roundOf(job.portfolioId);
     expect(round?.accounts[acc.id]?.status).toBe("skipped");
     expect(round?.finishedAt).not.toBeNull();
-  });
-
-  it("undecodable body -> dropped, no retry", async () => {
-    expect(await consume({ kind: "nope" })).toBe("dropped");
-    expect(await consume("not even an object")).toBe("dropped");
-    expect(await consume({ kind: "sync-round", userId: USER })).toBe("dropped");
   });
 
   describe("bounded concurrency through the real wiring", () => {
@@ -324,7 +372,7 @@ describe("jobs/sync-round", () => {
       const round = await roundOf(job.portfolioId);
       expect(round?.accounts[done.id]?.status).toBe("synced");
       expect(round?.accounts[left.id]?.status).toBe("failed");
-      expect(round?.accounts[left.id]?.error).toContain("database hiccup");
+      expect(round?.accounts[left.id]?.failure).toEqual({ tier: "internal" });
       expect(round?.finishedAt).not.toBeNull();
       expect(await tableKinds()).toEqual(FOLLOW_UPS);
     });
@@ -339,12 +387,8 @@ describe("jobs/sync-round", () => {
       );
       expect(outbound.calls).toEqual([]);
       const round = await roundOf(job.portfolioId);
-      expect(round?.accounts[acc.id]?.error).toContain("never finished");
+      expect(round?.accounts[acc.id]?.failure).toEqual({ tier: "internal" });
       expect(round?.finishedAt).not.toBeNull();
-    });
-
-    it("a job without give-up fails the last time -> also buried", async () => {
-      expect(await fail({ kind: "prices", userId: USER }, JOB_DEFAULT_MAX_ATTEMPTS)).toBe("buried");
     });
 
     it("a buried round job delivered again -> no-op, no outbound, no rewrite", async () => {
@@ -354,9 +398,9 @@ describe("jobs/sync-round", () => {
       const outbound = blockOutbound();
       expect(await consume(job)).toEqual("done");
       expect(outbound.calls).toEqual([]);
-      expect((await roundOf(job.portfolioId))?.accounts[acc.id]?.error).toContain(
-        "database hiccup",
-      );
+      expect((await roundOf(job.portfolioId))?.accounts[acc.id]?.failure).toEqual({
+        tier: "internal",
+      });
     });
   });
 

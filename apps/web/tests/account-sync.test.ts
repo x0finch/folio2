@@ -63,12 +63,22 @@ describe("accountOutcomeIn", () => {
       accountOutcomeIn(
         view({
           statuses: { [ACC]: "failed" },
-          failed: [{ accountId: ACC, label: "Binance", error: "binance 429" }],
+          failed: [
+            {
+              accountId: ACC,
+              label: "Binance",
+              failure: { tier: "rate-limited", upstream: "Binance", status: 429 },
+            },
+          ],
         }),
         "r1",
         ACC,
       ),
-    ).toEqual({ accountId: ACC, ok: false, error: "binance 429" });
+    ).toEqual({
+      accountId: ACC,
+      ok: false,
+      failure: { tier: "rate-limited", upstream: "Binance", status: 429 },
+    });
   });
 
   it("round aborted before reaching it → failure (no upstream message)", () => {

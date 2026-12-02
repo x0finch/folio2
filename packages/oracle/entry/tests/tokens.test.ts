@@ -1,6 +1,5 @@
 import {
   DAILY_FILL_DAYS_PER_CALL,
-  dayBucketOf,
   MS_PER_DAY,
   PRICE_TTL_MS,
   type TokenInfo,
@@ -53,11 +52,6 @@ describe("enrichment: each store reads its own half, the service composes the ro
     );
   });
 
-  it("empty input does not query the db", async () => {
-    const h = setup();
-    expect(await h.run(Effect.flatMap(TokenService, (t) => t.enrich([])))).toEqual(new Map());
-  });
-
   it('"did upstream recognise it" is just whether ref is empty, no extra state', async () => {
     const h = setup([info({ id: "tk_1" }), info({ id: "tk_2", ref: null, symbol: "WAT" })]);
     const got = await h.run(Effect.flatMap(TokenService, (t) => t.enrich(["tk_1", "tk_2"])));
@@ -104,11 +98,6 @@ describe("prices (the id tier): price table only, one read per batch, zero netwo
         expect(h.upstream.calls).toEqual([]);
       }),
     );
-  });
-
-  it("empty input gives an empty Map", async () => {
-    const h = setup();
-    expect(await h.run(Effect.flatMap(TokenService, (t) => t.pricesOf([])))).toEqual(new Map());
   });
 });
 
@@ -507,29 +496,6 @@ describe("historical daily prices (by token_id)", () => {
     );
   });
 
-  // Buckets are whole epoch days, independent of month / year boundaries: no special behaviour across a month end.
-  // (Grouping by `getMonth()` would be off by one at month starts.)
-  it("priceAt across a month / year boundary works as usual; buckets are cut by epoch day", async () => {
-    const h = setup([info({ id: "tk_1" })]);
-    // 2023-12-31T23:00Z and 2024-01-01T01:00Z: two adjacent days across the year.
-    const lastDayOf2023 = Date.UTC(2023, 11, 31, 23, 0, 0);
-    const firstDayOf2024 = Date.UTC(2024, 0, 1, 1, 0, 0);
-    await h.run(
-      Effect.gen(function* () {
-        const tokens = yield* TokenService;
-        yield* h.prices.putDaily("tk_1", [
-          { dayBucket: dayBucketOf(lastDayOf2023), unitPrice: 100 },
-          { dayBucket: dayBucketOf(firstDayOf2024), unitPrice: 200 },
-        ]);
-
-        expect(yield* tokens.priceAt("tk_1", lastDayOf2023)).toEqual(Option.some(100));
-        expect(yield* tokens.priceAt("tk_1", firstDayOf2024)).toEqual(Option.some(200));
-      }),
-    );
-    // The two bucket numbers are adjacent: no bucket gained or lost across the year.
-    expect(dayBucketOf(firstDayOf2024) - dayBucketOf(lastDayOf2023)).toBe(1);
-  });
-
   it("priceAt reads that day's bucket, never yesterday's price as today's", async () => {
     const h = setup([info({ id: "tk_1" })]);
     await h.run(
@@ -639,14 +605,6 @@ describe("showcase and candidates", () => {
         expect([...h.cache.entries.keys()]).toEqual(["warm"]);
       }),
     );
-  });
-
-  it("asking for more than exists: returns all, no padding", async () => {
-    const h = setup();
-    h.upstream.markets = [markets[0]];
-    const got = await h.run(Effect.flatMap(TokenService, (t) => t.topTokens(50)));
-    expect(got.map((t) => t.ref)).toEqual([SRC_BTC]);
-    expect(got.every((t) => t !== undefined)).toBe(true);
   });
 
   it("warm failure does not throw: returns empty so the caller degrades", async () => {

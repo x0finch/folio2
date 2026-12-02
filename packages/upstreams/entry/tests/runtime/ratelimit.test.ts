@@ -1,17 +1,12 @@
-import { Clock, Duration, Effect, Fiber, Layer, Schedule } from "effect";
+import { Clock, Duration, Effect, Fiber, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { describe, expect, it } from "vitest";
-import {
-  make,
-  type RateLimit,
-  type RateLimitOptions,
-  RateLimitScopeOverride,
-  setScopeDefaultForTests,
-} from "../../src/runtime/ratelimit";
+import { defineUpstream } from "../../src/runtime/define";
+import { make, type RateLimit, type RateLimitOptions } from "../../src/runtime/ratelimit";
+import { httpStub, jsonResponse, runClient } from "../../src/runtime/testing";
 
-// Timing asserts run on TestClock, never the wall clock. Both scopes run our GCRA; `memory` keeps
-// its cursor private to the gate, `process` shares it by key. Its cursors are module-level per key, so each
-// case uses a distinct key.
+// Timing asserts run on TestClock, never the wall clock. `process` cursors are module-level per
+// key, so each case uses a distinct key.
 
 let seq = 0;
 const freshKey = () => `test:${seq++}`;
@@ -33,39 +28,9 @@ const settledAfter = (
 const nTimes = (n: number) => (gate: RateLimit) =>
   Effect.all(Array.from({ length: n }, (_, i) => gate(Effect.succeed(i))));
 
-describe("scope: memory — GCRA on a private cursor", () => {
-  // Explicit scope: the default is `process`, whose cursor is shared across `make` calls.
-  it("first `limit` requests burst at full quota", async () => {
-    expect(
-      await settledAfter({ limit: 5, interval: "1 seconds", scope: "memory" }, 0, nTimes(5)),
-    ).toBe(true);
-  });
-
-  it("request limit+1 waits one spacing (interval/limit)", async () => {
-    const opts = { limit: 5, interval: "1 seconds", scope: "memory" } as const;
-    expect(await settledAfter(opts, 199, nTimes(6))).toBe(false);
-    expect(await settledAfter(opts, 200, nTimes(6))).toBe(true);
-  });
-
-  it("bucket is bound to the scope — each make is isolated (even with the same key)", async () => {
-    const opts = { key: "fixed", limit: 1, interval: "1 seconds", scope: "memory" } as const;
-    expect(await settledAfter(opts, 0, nTimes(1))).toBe(true);
-    expect(await settledAfter(opts, 0, nTimes(1))).toBe(true);
-  });
-});
-
 describe("scope: process — GCRA slot cursor", () => {
   const shared = (over: Partial<RateLimitOptions> = {}) =>
     ({ limit: 1, interval: "125 millis", scope: "process", ...over }) as const;
-
-  it("first request passes immediately", async () => {
-    expect(await settledAfter(shared(), 0, nTimes(1))).toBe(true);
-  });
-
-  it("with limit=1 the second request waits one spacing", async () => {
-    expect(await settledAfter(shared(), 124, nTimes(2))).toBe(false);
-    expect(await settledAfter(shared(), 125, nTimes(2))).toBe(true);
-  });
 
   it("burst = (limit-1) spacings", async () => {
     const o = shared({ limit: 5, interval: "1 seconds" });
@@ -91,30 +56,22 @@ describe("scope: process — GCRA slot cursor", () => {
     expect(await settledAfter(shared(), 0, nTimes(1))).toBe(true); // new key
   });
 
-  it("burst refills after idling (idle time is not penalized)", async () => {
-    const key = freshKey();
-    const o = shared({ key, limit: 2, interval: "100 millis" });
-    expect(await settledAfter(o, 0, nTimes(2))).toBe(true); // spend the burst
-    expect(await settledAfter(o, 10_000, nTimes(2))).toBe(true); // long idle → burst again
-  });
-
-  it("retry outside the gate re-queues every attempt", async () => {
-    // `Effect.retry` reruns the whole effect, gate included.
-    const flaky = () => {
-      let n = 0;
-      return (gate: RateLimit) =>
-        Effect.orDie(
-          Effect.retry(
-            gate(
-              Effect.suspend(() => (++n < 3 ? Effect.fail("boom" as const) : Effect.succeed(n))),
-            ),
-            Schedule.recurs(5),
-          ),
-        );
-    };
-    // Three attempts = attempts 2 and 3 each wait one spacing.
-    expect(await settledAfter(shared({ key: freshKey() }), 249, flaky())).toBe(false);
-    expect(await settledAfter(shared({ key: freshKey() }), 250, flaky())).toBe(true);
+  it("idling refills the burst, and only the burst", async () => {
+    const sentAt = await Effect.gen(function* () {
+      const gate = yield* make({ key: freshKey(), limit: 2, interval: "100 millis" });
+      const at: number[] = [];
+      const send = gate(
+        Effect.flatMap(Clock.currentTimeMillis, (t) => Effect.sync(() => at.push(t))),
+      );
+      yield* Effect.all([send, send]);
+      yield* TestClock.adjust(Duration.millis(10_000));
+      const fiber = yield* Effect.forkChild(Effect.all([send, send, send]));
+      yield* TestClock.adjust(Duration.millis(1_000));
+      yield* Fiber.join(fiber);
+      return at;
+    }).pipe(Effect.scoped, Effect.provide(TestClock.layer()), Effect.runPromise);
+    // 50 ms spacing, 50 ms burst: the idle cursor must not let a backlog of slots through at once.
+    expect(sentAt).toEqual([0, 0, 10_000, 10_000, 10_050]);
   });
 });
 
@@ -158,47 +115,31 @@ describe("scope: process — concurrency", () => {
     // 100ms spacing, 200ms burst → first 3 at 0, then one every 100ms.
     expect([...seen].sort((a, b) => a - b)).toEqual([0, 0, 0, 100, 200]);
   });
-});
 
-describe("scope: none — pass-through", () => {
-  // Once the burst is spent `memory` waits on a TestClock that never moves → hung test.
-  it("doesn't wait past the quota; all finish at one TestClock instant", async () => {
-    const done = await Effect.gen(function* () {
-      const gate = yield* make({ key: freshKey(), limit: 1, interval: "1 minutes" });
-      const at: number[] = [];
-      // Quota is 1/minute; fire 5 without advancing the clock.
-      for (let i = 0; i < 5; i++) at.push(yield* gate(Clock.currentTimeMillis));
-      return at;
-    }).pipe(
-      Effect.scoped,
-      Effect.provide(Layer.succeed(RateLimitScopeOverride, "none" as const)),
-      Effect.provide(TestClock.layer()),
-      Effect.runPromise,
+  it("two connections of one upstream (two accounts, two requests) draw from one budget", async () => {
+    const acme = defineUpstream({
+      id: `acme-${seq++}`,
+      label: "Acme",
+      base: "https://api.acme.test",
+      limits: { default: { limit: 1, window: "1 seconds", scope: "egress" } },
+    });
+    const stub = httpStub(() => jsonResponse({}));
+    const settled = await runClient(
+      stub,
+      Effect.gen(function* () {
+        const first = yield* acme.connect({});
+        const second = yield* acme.connect({});
+        yield* first.request("/a", Schema.Unknown);
+        const fiber = yield* Effect.forkChild(second.request("/b", Schema.Unknown));
+        yield* TestClock.adjust(Duration.millis(999));
+        const early = fiber.pollUnsafe() !== undefined;
+        yield* TestClock.adjust(Duration.millis(1));
+        yield* Fiber.join(fiber);
+        return early;
+      }),
+      "process",
     );
-    expect(done).toHaveLength(5);
-    expect(new Set(done).size).toBe(1); // none waited
-  });
-
-  it("the service beats the process-wide default", async () => {
-    setScopeDefaultForTests("none");
-    try {
-      const key = freshKey();
-      const started = await Effect.runPromise(
-        Effect.gen(function* () {
-          const gate = yield* make({ key, limit: 1, interval: "1 minutes" });
-          const fiber = yield* Effect.forkChild(Effect.all([gate(Effect.void), gate(Effect.void)]));
-          yield* TestClock.adjust(Duration.millis(0));
-          return (yield* Effect.sync(() => fiber.pollUnsafe())) === undefined;
-        }).pipe(
-          Effect.scoped,
-          Effect.provide(Layer.succeed(RateLimitScopeOverride, "process" as const)),
-          Effect.provide(TestClock.layer()),
-        ),
-      );
-      // Actually gated → the service's `process` won over the process-wide `none`.
-      expect(started).toBe(true);
-    } finally {
-      setScopeDefaultForTests(undefined);
-    }
+    expect(settled).toBe(false);
+    expect(stub.calls).toHaveLength(2);
   });
 });

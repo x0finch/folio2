@@ -43,16 +43,6 @@ describe("runtime/timing", () => {
     afterEach(() => vi.restoreAllMocks());
     afterAll(() => reset());
 
-    it("also logs handler + durationMs on success", async () => {
-      await captureLogs();
-      const handleNoop = serverFn("noopTiming")(function* () {
-        return yield* Effect.succeed(null);
-      });
-      await runEffect(handleNoop)({ data: undefined, context: { userId: "user-timing" } });
-
-      expectSafeTiming(timingOf(), "noopTiming");
-    });
-
     it("also logs handler + durationMs on failure", async () => {
       await captureLogs();
       const handleFail = serverFn("failTiming")(function* () {

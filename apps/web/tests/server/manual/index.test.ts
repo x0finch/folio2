@@ -7,6 +7,5 @@ import "./create-account.cases";
 import "./detail.cases";
 import "./grid.cases";
 import "./synthesized.cases";
-import "./token-get-account.cases";
 import "./token-remove.cases";
 import "./write-path.cases";

@@ -231,6 +231,20 @@ describe("conditional-UI autofill", () => {
     expect(signInPasskey).toHaveBeenCalledWith({ autoFill: true });
   });
 
+  it("autofill ceremony cancelled or failed: no error shown, the form stays usable", async () => {
+    stubWebAuthn(true);
+    signInPasskey.mockRejectedValue(new Error("AbortError"));
+    const { container } = mount();
+    await waitFor(() => expect(signInPasskey).toHaveBeenCalledWith({ autoFill: true }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(screen.queryByText("Authentication failed")).toBeNull();
+    expect((container.querySelector('button[type="submit"]') as HTMLButtonElement).disabled).toBe(
+      false,
+    );
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
   it("no conditional UI support: not started", async () => {
     stubWebAuthn(false);
     const { passkeyButton } = mount();

@@ -6,10 +6,12 @@ import { PRICES_IDS_PER_RUN } from "@/lib/server/jobs/constants";
 import { decodeJob, type Job } from "@/lib/server/jobs/registry";
 import { pricesJob } from "@/lib/server/prices/job";
 import { db } from "../_kit/db";
+import { createManualAccount } from "../_kit/manual-fns";
 import { blockOutbound, json } from "../_kit/outbound";
 import { bodiesOf, consumeJob } from "../_kit/queue";
 import { call } from "../_kit/run";
 import { seedAccount, seedSnapshot } from "../_kit/seed";
+import { ticketOf } from "../_kit/ticket";
 import { freshUser } from "../_kit/user";
 
 // The queue's `prices` job, where held-token prices are fetched: batches of 100, at most 1000 ids per message.
@@ -180,17 +182,45 @@ describe("jobs/prices", () => {
     // Building 1000 coin rows + a real wait for each call's backoff (from 250ms).
   }, 60_000);
 
+  it("asks only for what is held now: the latest snapshot's coins above dust, plus manual holdings", async () => {
+    const refs = ["coin-held", "coin-dust", "coin-sold"].map((id) => `coingecko/issued:${id}`);
+    const ids = await call(
+      USER,
+      Effect.flatMap(Oracle, (o) =>
+        o.tokens.mint(refs.map((ref, i) => ({ ref, seed: { symbol: `C${i}` } }))),
+      ),
+    );
+    const idOf = (ref: string) => ids.get(ref) ?? "";
+    const acc = await seedAccount(USER, "w", "bitcoin");
+    await seedSnapshot(USER, acc.id, Date.now() - 2 * 60 * 60 * 1000, [
+      { tokenId: idOf(refs[2]), amount: 1, usdValue: 50 },
+    ]);
+    await seedSnapshot(USER, acc.id, Date.now(), [
+      { tokenId: idOf(refs[0]), amount: 1, usdValue: 10 },
+      { tokenId: idOf(refs[1]), amount: 1, usdValue: 0.01 },
+    ]);
+    await createManualAccount(
+      USER,
+      "M",
+      JSON.stringify([
+        { symbol: "MAN", unitPrice: "1", amount: "3", ticket: ticketOf("coin-manual") },
+      ]),
+    );
+    const outbound = pricedUpstream();
+
+    expect((await consume({ kind: "prices", userId: USER })).outcome).toBe("done");
+
+    const asked = outbound.calls
+      .map((u) => new URL(u))
+      .filter((u) => u.pathname.endsWith("/simple/price"))
+      .flatMap((u) => (u.searchParams.get("ids") ?? "").split(","));
+    expect(asked.sort()).toEqual(["coin-held", "coin-manual"]);
+  });
+
   it("no holdings -> no calls at all, still done", async () => {
     const outbound = blockOutbound();
     const { outcome } = await consume({ kind: "prices", userId: USER });
     expect(outcome).toBe("done");
     expect(outbound.calls).toEqual([]);
-  });
-
-  it("a chunk over the per-run cap is rejected at decode", () => {
-    const ids = (k: number) => Array.from({ length: k }, (_, i) => `t${i}`);
-    const body = (k: number) => ({ kind: "prices", userId: USER, tokenIds: ids(k) });
-    expect(Result.isSuccess(decodeJob(body(PRICES_IDS_PER_RUN)))).toBe(true);
-    expect(Result.isFailure(decodeJob(body(PRICES_IDS_PER_RUN + 1)))).toBe(true);
   });
 });

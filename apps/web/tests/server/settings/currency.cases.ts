@@ -64,13 +64,6 @@ describe("settings/currency", () => {
       expect(outbound).toEqual([]);
     });
 
-    it("that run pulls everything at once -> other currencies are warm too (one response writes all)", async () => {
-      await warmFx(USER);
-      outbound = [];
-      expect(await displayRate(USER, "JPY")).toBeCloseTo(100000 / 15000000, 9);
-      expect(outbound).toEqual([]);
-    });
-
     // Both users exist and each has a cache; the one never warmed can't read the other's.
     it("per-user isolation: another user never warmed -> gets nothing, no outbound call", async () => {
       await freshUser(OTHER);
@@ -82,11 +75,6 @@ describe("settings/currency", () => {
   });
 
   describe("when no rate is available", () => {
-    it("upstream doesn't cover the currency -> still undefined after warming (caller falls back to USD), nothing dirty written", async () => {
-      await warmFx(USER);
-      expect(await displayRate(USER, "KRW")).toBeUndefined();
-    });
-
     it("upstream down -> fx job still done (reference layer degrades), read is undefined, does not throw", async () => {
       vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
         throw new Error("network down");

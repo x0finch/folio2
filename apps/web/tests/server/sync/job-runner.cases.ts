@@ -1,13 +1,10 @@
 import { Effect, Result } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  JOB_DEFAULT_MAX_ATTEMPTS,
-  JOB_DEFAULT_TIMEOUT_MS,
-  jobRetryDelayMs,
-} from "@/lib/server/jobs/constants";
+import { JOB_DEFAULT_MAX_ATTEMPTS, JOB_DEFAULT_TIMEOUT_MS } from "@/lib/server/jobs/constants";
 import type { BoundJob } from "@/lib/server/jobs/define";
 import { type JobHandlers, runOneDueJob } from "@/lib/server/jobs/runner";
 import { databaseJobStore } from "@/lib/server/jobs/store";
+import { sql } from "../_kit/database";
 import { clearJobs } from "../_kit/ledger";
 
 describe("sync/job-runner", () => {
@@ -115,24 +112,29 @@ describe("sync/job-runner", () => {
   });
 
   describe("retry: exponential backoff, buried once attempts run out", () => {
-    it("each failure schedules the next at 30s, 60s, 120s; last failure: give-up, then buried and no longer claimed", async () => {
+    it("each failure schedules the next at 30s, 60s, 120s; the fourth failure: give-up, then buried with its reason and no longer claimed", async () => {
       await add({ n: "x" });
       const { ran, givenUp, handlers } = recording(boom);
 
-      for (let attempt = 1; attempt < JOB_DEFAULT_MAX_ATTEMPTS; attempt++) {
+      for (const [attempt, delayMs] of [
+        [1, 30_000],
+        [2, 60_000],
+        [3, 120_000],
+      ]) {
         const { ran: step } = await runOneDueJob(store, handlers);
         expect(step).toMatchObject({ attempts: attempt, outcome: "retry" });
-        expect(await store.nextRunAt()).toBe(Date.now() + jobRetryDelayMs(attempt));
+        expect(await store.nextRunAt()).toBe(Date.now() + delayMs);
         expect(givenUp).toEqual([]);
         setNow((await store.nextRunAt()) ?? Date.now());
       }
       const last = await runOneDueJob(store, handlers);
-      expect(last.ran).toMatchObject({ attempts: JOB_DEFAULT_MAX_ATTEMPTS, outcome: "buried" });
+      expect(last.ran).toMatchObject({ attempts: 4, outcome: "buried" });
 
-      expect(ran).toHaveLength(JOB_DEFAULT_MAX_ATTEMPTS);
-      expect(givenUp).toEqual([
-        { n: "x", reason: `failed ${JOB_DEFAULT_MAX_ATTEMPTS} times: boom` },
-      ]);
+      expect(ran).toHaveLength(4);
+      expect(givenUp).toEqual([{ n: "x", reason: "failed 4 times: boom" }]);
+      expect(
+        await sql<{ lastError: string }>('SELECT last_error AS "lastError" FROM jobs'),
+      ).toEqual([{ lastError: "failed 4 times: boom" }]);
       expect(await store.counts()).toEqual({ pending: 0, dead: 1 });
       expect(await store.nextRunAt()).toBeNull();
       advance(60 * 60_000);
@@ -163,7 +165,7 @@ describe("sync/job-runner", () => {
         }),
       );
       await runOneDueJob(store, handlers);
-      expect(await store.nextRunAt()).toBe(T0 + 80_000 + jobRetryDelayMs(1));
+      expect(await store.nextRunAt()).toBe(T0 + 80_000 + 30_000);
     });
 
     it("a defect, or a run that rejects outright, counts as a failure too: never silently dropped", async () => {

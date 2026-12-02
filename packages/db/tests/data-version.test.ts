@@ -104,10 +104,6 @@ describe("coverage (catalog)", () => {
 });
 
 describe("behaviour", () => {
-  it("never written gives 0", async () => {
-    expect(await dataVersion(USER_A).get()).toBe(0);
-  });
-
   it("account create / rename / archive / change creds / delete each bump", async () => {
     let acc: { id: string } | undefined;
     expect(

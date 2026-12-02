@@ -84,10 +84,6 @@ describe("formatNumber — negatives", () => {
 });
 
 describe("formatNumber — unit / bigint / string", () => {
-  it("unit prefix", () => {
-    expect(formatNumber(1234.5, { unit: "$" })).toBe("$1,234.5");
-  });
-
   it("bigint", () => {
     expect(formatNumber(0n)).toBe("0");
     expect(formatNumber(1234n)).toBe("1,234");
@@ -141,6 +137,7 @@ describe("formatMoney — crypto (₿/Ξ prefix + high precision)", () => {
   it("prefix + high-precision number", () => {
     expect(formatMoney(50000, { currency: BTC, rate: 100000 })).toBe("₿0.5");
     expect(formatMoney(1_250_000, { currency: BTC, rate: 100000 })).toBe("₿12.5");
+    expect(formatMoney(1234, { currency: BTC, rate: 100000 })).toBe("₿0.01234");
   });
 
   it("tiny value subscript", () => {

@@ -1,6 +1,5 @@
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEAD_JOB_RETENTION_MS } from "@/lib/server/jobs/constants";
 import type { Enqueued } from "@/lib/server/jobs/queue";
 import { runBackground } from "@/lib/server/runtime";
 import { SCHEDULES } from "@/lib/server/schedules/list";
@@ -107,17 +106,17 @@ describe("scheduled runs", () => {
     expect((await settle(runSchedule("daily"))).status).toBe("rejected");
   });
 
-  it("prune-dead-jobs: deletes jobs buried longer than the retention, keeps recent dead and live ones", async () => {
+  it("prune-dead-jobs: deletes jobs buried over 7 days ago, keeps a 6-day-old dead one and live ones", async () => {
     const now = Date.now();
     await sql("DELETE FROM jobs");
     await sql(
       "INSERT INTO jobs (body, run_at, dead_at) VALUES (?, ?, ?), (?, ?, ?), (?, ?, NULL)",
       "old",
       0,
-      now - DEAD_JOB_RETENTION_MS - 60_000,
+      now - 7 * 24 * 60 * 60 * 1000 - 60_000,
       "recent",
       0,
-      now - 60_000,
+      now - 6 * 24 * 60 * 60 * 1000,
       "live",
       now,
     );

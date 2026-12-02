@@ -12,6 +12,7 @@ import { handleUpdateManualActivityAndRefill } from "@/lib/server/manual-activit
 import { handleGetPortfolioHistory } from "@/lib/server/portfolio/get-history";
 import { handleGetSnapshots } from "@/lib/server/portfolio/snapshots";
 import { dailyPricesJob } from "@/lib/server/prices/daily";
+import { sql } from "../_kit/database";
 import { db } from "../_kit/db";
 import { oracleDbFor } from "../_kit/db-effect";
 import { fakeRegistry } from "../_kit/fakes";
@@ -70,10 +71,7 @@ describe("jobs/daily-prices", () => {
     ticket: tokenTicket.encode(tokenRef.issued(FIAT_NAMER, "EUR")),
   };
 
-  /**
-   * A manual account with three recognized coins + EUR cash, first activity `daysAgo` days back. `coins` / `cash` are swappable:
-   * the daily price table is global and not cleared per user, so cases measuring real fetches must use coins only they use.
-   */
+  /** A manual account with three recognized coins + EUR cash, first activity `daysAgo` days back. */
   const manualAccount = async (
     daysAgo: number,
     { coins = ["bitcoin", "ethereum", "solana"], cash = true } = {},
@@ -134,6 +132,8 @@ describe("jobs/daily-prices", () => {
 
   beforeEach(async () => {
     blockOutbound();
+    // The table is global, so deleting the user keeps another case's fills, and a filled day is never fetched again.
+    await sql("DELETE FROM token_daily_prices");
     await freshUser(USER);
     await db(USER).portfolios.ensureDefault();
   });
@@ -188,7 +188,6 @@ describe("jobs/daily-prices", () => {
   // (N, how many times one URL is hit), then fails each URL's first (N - 1) attempts: one message spends all
   // `DAILY_PRICES_CALLS_PER_RUN` windows, each tried N times, and nothing more.
   it("worst case (every window uses up its retries) -> one message makes windows x attempts calls", async () => {
-    // Four coins only this case uses (the daily price table is global and a full window in it means no outbound, so common coins would measure others' fills).
     // 4 coins x 3 windows = 12 windows > one message's 8 -> the message certainly runs out.
     await manualAccount(YEARS_3, { coins: ["wa1x", "wb2x", "wc3x", "wd4x"], cash: false });
 

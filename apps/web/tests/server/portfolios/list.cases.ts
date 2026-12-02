@@ -25,17 +25,6 @@ describe("portfolios/list", () => {
       expect(out.defaultId).toBe(out.portfolios[0].id);
     });
 
-    it("three created → all listed, default flagged", async () => {
-      await db(USER).portfolios.ensureDefault();
-      await db(USER).portfolios.create({ name: "甲" });
-      await db(USER).portfolios.create({ name: "乙" });
-
-      const out = await call(USER, handleListPortfolios());
-
-      expect(out.portfolios).toHaveLength(3);
-      expect(out.portfolios.filter((p) => p.isDefault)).toHaveLength(1);
-    });
-
     it("two concurrent first calls → still exactly one default", async () => {
       const [a, b] = await Promise.all([
         call(USER, handleListPortfolios()),

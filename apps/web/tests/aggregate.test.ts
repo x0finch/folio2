@@ -155,6 +155,19 @@ describe("buildCanonicalHoldings", () => {
     expect(hs[0]!.token.symbol).toBe("REAL");
   });
 
+  it("a negative total is a real holding: kept, and rows are ordered by value, largest first", () => {
+    const hs = buildCanonicalHoldings([
+      row({ symbol: "LOW", amount: 1, value: 10, account: binance, tokenId: "tk-low" }),
+      row({ symbol: "NEG", amount: -1, value: -40, account: binance, tokenId: "tk-neg" }),
+      row({ symbol: "TOP", amount: 1, value: 900, account: zerion, tokenId: "tk-top" }),
+    ]);
+    expect(hs.map((h) => [h.token.symbol, h.totalValue])).toEqual([
+      ["TOP", 900],
+      ["LOW", 10],
+      ["NEG", -40],
+    ]);
+  });
+
   it("token kept if its sources sum > 0 even when some source has value=0", () => {
     const hs = buildCanonicalHoldings([
       row({ symbol: "AAA", amount: 1, value: 0, account: binance, tokenId: "tk-a" }),
@@ -162,22 +175,6 @@ describe("buildCanonicalHoldings", () => {
     ]);
     expect(hs).toHaveLength(1);
     expect(hs[0]!.totalValue).toBe(5);
-  });
-
-  it("token carries unitPrice / marketCapRank (for the detail header)", () => {
-    const hs = buildCanonicalHoldings([
-      row({
-        symbol: "BTC",
-        amount: 1,
-        value: 64789,
-        account: binance,
-        tokenId: "tk-btc",
-        unitPrice: 64789,
-        marketCapRank: 1,
-      }),
-    ]);
-    expect(hs[0]!.token.unitPrice).toBe(64789);
-    expect(hs[0]!.token.marketCapRank).toBe(1);
   });
 
   it("price/rank across sources take the first non-empty value, regardless of row order", () => {
@@ -290,35 +287,6 @@ describe("fiat aggregation (isFiat)", () => {
     expect(hs).toHaveLength(1);
     expect(hs[0]!.totalValue).toBe(100); // counts toward net worth (caller sums totalValue)
     expect(hs[0]!.token).toMatchObject({ symbol: "USD", isFiat: true });
-  });
-
-  it("one fiat across accounts merges into one row by token_id (same key as crypto)", () => {
-    const manual2 = { id: "m2", label: "Cash 2", connectorId: "manual" };
-    const hs = buildCanonicalHoldings([
-      row({
-        symbol: "USD",
-        amount: 100,
-        value: 100,
-        platform: "manual",
-        account: manual,
-        tokenId: "tk-usd",
-        isFiat: true,
-      }),
-      row({
-        symbol: "USD",
-        amount: 40,
-        value: 40,
-        platform: "manual",
-        account: manual2,
-        tokenId: "tk-usd",
-        isFiat: true,
-      }),
-    ]);
-    expect(hs).toHaveLength(1);
-    expect(hs[0]!.totalValue).toBe(140);
-    expect(hs[0]!.totalAmount).toBe(140);
-    expect(hs[0]!.sources).toHaveLength(2); // one source per account
-    expect(hs[0]!.token.isFiat).toBe(true);
   });
 
   it("non-fiat rows leave isFiat unset → Holding.token.isFiat undefined (no false flag)", () => {

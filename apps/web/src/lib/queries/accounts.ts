@@ -54,16 +54,22 @@ export const accountHistoryQuery = (args: {
   });
 
 export const holdingHistoryQuery = (args: {
+  portfolioId: string;
   holdingKey: string;
   range: HistoryRange;
   since: number | undefined;
 }) =>
   queryOptions({
-    queryKey: accountKeys.holdingHistory(args.holdingKey, args.range),
+    queryKey: accountKeys.holdingHistory(args.portfolioId, args.holdingKey, args.range),
     queryFn: async () =>
       readJson(
         await getTokenValueHistory({
-          data: { key: args.holdingKey, since: args.since, range: args.range },
+          data: {
+            key: args.holdingKey,
+            portfolioId: args.portfolioId,
+            since: args.since,
+            range: args.range,
+          },
         }),
       ),
     staleTime: STALE_TIME.history,

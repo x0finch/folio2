@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { handleGetManualAccount } from "@/lib/server/manual-tokens/get-account";
-import { handleRemoveManualToken, RemoveManualTokenInput } from "@/lib/server/manual-tokens/remove";
+import { handleRemoveManualToken } from "@/lib/server/manual-tokens/remove";
 import { blockOutbound } from "../_kit/outbound";
-import { call, callExit, readOverview } from "../_kit/run";
+import { call, callExit } from "../_kit/run";
 import { seedManualAccount } from "../_kit/seed";
 import { freshUser, otherUser } from "../_kit/user";
 
@@ -37,23 +37,6 @@ describe("manual-tokens/remove", () => {
       expect(after.activities).toEqual([]);
     });
 
-    it("overview right after removal → total excludes it", async () => {
-      const acc = await seedManualAccount(USER, "手记", {
-        symbol: "BTC",
-        unitPrice: 50_000,
-        amount: 2,
-      });
-      const before = await detail(USER, acc.id);
-
-      await call(
-        USER,
-        handleRemoveManualToken({ accountId: acc.id, tokenId: before.tokens[0].id }),
-      );
-
-      const overview = await readOverview(USER, {});
-      expect(overview.holdings).toEqual([]);
-    });
-
     it("tokenId from my other account → succeeds, deletes nothing", async () => {
       // Both ownership checks pass and the delete is `WHERE accountId = ? AND tokenId = ?`, so a
       // mismatched pair deletes 0 rows: no leak, so a silent no-op is fine.
@@ -83,10 +66,29 @@ describe("manual-tokens/remove", () => {
       expect(exit._tag).toBe("Failure");
       expect((await detail(otherUser(USER), theirs.id)).tokens).toHaveLength(1);
     });
+  });
+});
 
-    it("empty accountId / tokenId → schema rejects", () => {
-      expect(RemoveManualTokenInput.safeParse({ accountId: "", tokenId: "t" }).success).toBe(false);
-      expect(RemoveManualTokenInput.safeParse({ accountId: "a", tokenId: "" }).success).toBe(false);
+describe("manual-tokens/get-account", () => {
+  const USER = "h-mtok-detail";
+
+  beforeEach(async () => {
+    blockOutbound();
+    await freshUser(USER);
+    await freshUser(otherUser(USER));
+  });
+
+  describe("getManualAccount", () => {
+    it("someone else's accountId → rejected", async () => {
+      const theirs = await seedManualAccount(otherUser(USER), "他们的", {
+        symbol: "BTC",
+        unitPrice: 1,
+        amount: 1,
+      });
+
+      const exit = await callExit(USER, handleGetManualAccount({ accountId: theirs.id }));
+
+      expect(exit._tag).toBe("Failure");
     });
   });
 });

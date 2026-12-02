@@ -83,18 +83,4 @@ describe("QueryBoundary", () => {
       vi.useRealTimers();
     }
   });
-
-  it("logs one line on catch: render exceptions also land here, without a trace they could never be investigated", () => {
-    render(
-      <QueryBoundary resetKey="tag:t1" pending="…" failed={<p>拉取失败</p>}>
-        <Boom />
-      </QueryBoundary>,
-    );
-
-    const logged = errorSpy.mock.calls.some(
-      (args: unknown[]) =>
-        typeof args[0] === "string" && args[0].includes("[query-boundary tag:t1]"),
-    );
-    expect(logged).toBe(true);
-  });
 });

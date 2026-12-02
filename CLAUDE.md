@@ -17,7 +17,7 @@ TanStack Start + Vite, one Node process (`apps/web/server.mjs`) in Docker; Postg
 - Upstreams read deployment keys only through `defineUpstream` `keys`: a missing key is `auth` before any request. Retries stay in `@folio/sync`.
 - `@folio/db` exports only user-scoped ops via one `Database` service (`(yield* Database).accounts.list()`); reference data via one `Oracle`. Methods take no user param — ops read `CurrentUser` when they run; only `apps/web/src/lib/server/runtime.ts` provides it. Any table with an owner is user-scoped; only `global_token_ref_index` and `token_daily_prices` aren't.
 - Merge holdings only by `tokens.id`, never by symbol.
-- `tokenRef` (`<namer>/<localName>`) only at connector/oracle boundaries, built and parsed via `@folio/oracle-ref`. `platform` comes from the provider, never from the ref.
+- `tokenRef` (`<namer>/<localName>`) only at connector/oracle boundaries, built and parsed via `@folio/oracle-ref`. A balance's `platform` (chain or venue) is fixed when its snapshot row is written: for synced accounts it is the namer of the ref the balance upstream built, which must name where it found the balance (`platformOf` in `@folio/sync`); manual rows use `manual`, since their refs name a price source. Readers use the stored column and never derive platform from a ref.
 - `kind` (`spot` / `defi` / `perp_equity` / `perp_position`) only drives shared logic; display-only details go in a `Note`.
 - Store and aggregate in USD; display currency is presentation only.
 - CoinGecko is known only to `@folio/upstreams` (`src/market/coingecko/`); `@folio/oracle` depends on no upstream implementation, only on the ports in `@folio/upstream-basic`.

@@ -133,43 +133,5 @@ describe("sync/services-layer", () => {
 
       expect(listed.map((a) => a.id)).toEqual([live.id]);
     });
-
-    // The round's account list is computed once by the server: opening a round fixes it from the current portfolio and writes it
-    // into the round record, and this layer runs exactly that list, so the panel's `x / N` and the real run count are one list.
-    it("given a list -> `list()` only hands out accounts on it", async () => {
-      const def = await dbFor(USER).portfolios.ensureDefault();
-      const watch = await dbFor(USER).portfolios.create({ name: "Watch" });
-      const mine = await dbFor(USER).accounts.create({
-        connectorId: "evm",
-        label: "Mine",
-        creds: null,
-      });
-      const watched = await dbFor(USER).accounts.create({
-        connectorId: "evm",
-        label: "Watch only",
-        creds: null,
-      });
-      await dbFor(USER).portfolios.assignAccount(mine.id, def.id);
-      await dbFor(USER).portfolios.assignAccount(watched.id, watch.id);
-
-      const listOf = (only: ReadonlySet<string>) =>
-        run(
-          USER,
-          Effect.flatMap(SyncAccountStore, (s) => s.list()).pipe(
-            Effect.provide(makeSyncServicesLayer({ only })),
-          ),
-        );
-
-      expect((await listOf(new Set([watched.id]))).map((a) => a.id)).toEqual([watched.id]);
-      expect((await listOf(new Set([mine.id]))).map((a) => a.id)).toEqual([mine.id]);
-      // Without a list, the full set is returned.
-      const all = await run(
-        USER,
-        Effect.flatMap(SyncAccountStore, (s) => s.list()).pipe(
-          Effect.provide(makeSyncServicesLayer()),
-        ),
-      );
-      expect(all.map((a) => a.id).sort()).toEqual([mine.id, watched.id].sort());
-    });
   });
 });

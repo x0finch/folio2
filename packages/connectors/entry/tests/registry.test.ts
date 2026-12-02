@@ -63,6 +63,19 @@ describe("registry", () => {
     expect(new Set(connectors.map((c) => c.id)).size).toBe(connectors.length);
   });
 
+  // Read-only by design: a field asking for signing material would make Folio a custodian.
+  it("no connector asks for a private key or seed; on-chain and perp DEX accounts take only public fields", () => {
+    for (const c of connectors) {
+      for (const field of c.account.creds) {
+        const text = `${field.key} ${field.label} ${field.desc ?? ""}`;
+        expect(text, `${c.id}.${field.key}`).not.toMatch(/private|seed|mnemonic|recovery/i);
+        if (c.group === "on-chain" || c.group === "perp-dex") {
+          expect(field.type, `${c.id}.${field.key}`).toBe("public");
+        }
+      }
+    }
+  });
+
   it("buildRegistry builds a table by id; a duplicate id throws", () => {
     const reg = buildRegistry([evmLike]);
     expect(getConnector(reg, "evm-like")?.id).toBe("evm-like");

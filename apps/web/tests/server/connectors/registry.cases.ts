@@ -10,31 +10,18 @@ describe("connectors/registry", () => {
   // The listConnectors / getConnectorCredentialSpecs handlers are one-line forwards inlined in a file
   // that can't load in this harness (`createServerFn`), so test what they forward: catalog and specs.
   describe("connector catalog (what listConnectors returns)", () => {
-    it("every registered connector is in the catalog with a display name", async () => {
+    it("every registered connector is in the catalog with a display name (not its bare id) and a logo", async () => {
       blockOutbound();
       const { catalog } = await realRegistry();
 
       for (const [cid] of connectorRegistry) {
         expect(catalog[cid], `${cid} missing from catalog`).toBeDefined();
         expect(catalog[cid].label, `${cid} has no display name`).toBeTruthy();
-      }
-    });
-
-    it("no display name equals the bare connectorId (a missing config)", async () => {
-      blockOutbound();
-      const { catalog } = await realRegistry();
-
-      for (const [cid, entry] of Object.entries(catalog)) {
-        expect(entry.label, `${cid} display name is just its id`).not.toBe(cid);
-      }
-    });
-
-    it("every connector has a logo path", async () => {
-      blockOutbound();
-      const { catalog } = await realRegistry();
-
-      for (const [cid, entry] of Object.entries(catalog)) {
-        expect(entry.logo, `${cid} has no logo`).toBeTruthy();
+        expect(catalog[cid].label, `${cid} display name is just its id`).not.toBe(cid);
+        // Proxied, or inline: the browser never loads a third-party image.
+        expect(catalog[cid].logo, `${cid} logo is not ours`).toMatch(
+          new RegExp(`^(/api/logo/platform/${cid}$|data:image/)`),
+        );
       }
     });
   });
@@ -62,17 +49,6 @@ describe("connectors/registry", () => {
       }
     });
 
-    it("every field has a label (used as the form's i18n key)", async () => {
-      blockOutbound();
-      const { specs } = await realRegistry();
-
-      for (const [cid, fields] of Object.entries(specs)) {
-        for (const f of fields ?? []) {
-          expect(f.label, `${cid}.${f.key} has no label`).toBeTruthy();
-        }
-      }
-    });
-
     it("specs contain nothing unserializable like validators (they're sent to the client)", async () => {
       blockOutbound();
       const { specs } = await realRegistry();
@@ -90,15 +66,6 @@ describe("connectors/registry", () => {
   describe("custom source", () => {
     const config = (host: string) =>
       JSON.stringify({ host, path: "/v1/holdings", fields: { symbol: "s", amount: "a" } });
-
-    it("only the config is required; address and key are optional", async () => {
-      blockOutbound();
-      const { specs } = await realRegistry();
-      const byKey = Object.fromEntries((specs.custom ?? []).map((f) => [f.key, f]));
-      expect(byKey.config?.optional).toBeUndefined();
-      expect(byKey.address?.optional).toBe(true);
-      expect(byKey.apiKey).toMatchObject({ type: "secret", optional: true });
-    });
 
     it("the add-account probe checks the config without any request", async () => {
       const outbound = blockOutbound();
@@ -121,12 +88,11 @@ describe("connectors/registry", () => {
       try {
         const { validate } = await realRegistry();
         const probe = (host: string) =>
-          Effect.runPromiseExit(validate("custom", { config: config(host) }, { liveness: true }));
-        const own = await probe("folio.example.com");
-        expect(own._tag).toBe("Failure");
-        // The form gets the reason, not just "custom refused at (config)".
-        expect(String(own)).toContain("own domain");
-        expect((await probe("api.vault.example"))._tag).toBe("Success");
+          validate("custom", { config: config(host) }, { liveness: true });
+        const own = await Effect.runPromise(Effect.flip(probe("folio.example.com")));
+        // The form shows `message`: the reason, not just "custom refused at (config)".
+        expect(own.message).toBe("source: host: this deployment's own domain is not allowed");
+        expect((await Effect.runPromiseExit(probe("api.vault.example")))._tag).toBe("Success");
         expect(outbound.calls).toEqual([]);
       } finally {
         e.BETTER_AUTH_URL = before;

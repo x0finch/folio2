@@ -417,6 +417,16 @@ describe("it cannot make its memory worse", () => {
           status: "rejected",
           reason: expect.stringContaining("the limit is 8000"),
         });
+        const { last: overPinned } = yield* refused(
+          plan([
+            { op: "write", name: "eth-a", text: "x".repeat(4_000), pinned: true },
+            { op: "write", name: "eth-b", text: "y".repeat(4_000), pinned: true },
+          ]),
+        );
+        expect(overPinned).toMatchObject({
+          status: "rejected",
+          reason: expect.stringContaining("pinned notes would total 8000 characters"),
+        });
       }),
     ));
 

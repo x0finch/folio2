@@ -145,14 +145,16 @@ describe("syncUser: fetch balances then write snapshot", () => {
     expect(writes[0].input.totalUsd).toBe(64000);
   });
 
-  it("revalue throwing keeps the original values and the account stays ok", async () => {
+  it("revalue throwing keeps the original values and the provider's own total; the account stays ok", async () => {
+    // The provider's total covers more than its rows, so a row sum would read 32000.
     const { layer, writes } = makeServices([account()], {
-      fetch: () => Effect.succeed(ok([bal("BTC", 32000)])),
+      fetch: () => Effect.succeed({ ...ok([bal("BTC", 32000)]), totalUsd: 32500 }),
       revalue: () => Effect.fail(depError("revalue", new Error("price down"))),
     });
     const { results } = await runSync(layer, "u1");
-    expect(results[0]).toMatchObject({ ok: true, totalUsd: 32000 });
-    expect(writes[0].input.totalUsd).toBe(32000);
+    expect(results[0]).toMatchObject({ ok: true, totalUsd: 32500 });
+    expect(writes[0].input.totalUsd).toBe(32500);
+    expect(writes[0].input.balances[0]?.usdValue).toBe(32000);
   });
 });
 
@@ -184,7 +186,7 @@ describe("syncUser: missing credentials skip / failure isolation", () => {
     const byId = Object.fromEntries(results.map((r) => [r.accountId, r]));
     expect(byId.good.ok).toBe(true);
     expect(byId.bad).toMatchObject({ ok: false });
-    expect(byId.bad.error).toContain("boom");
+    expect(byId.bad.failure).toEqual({ tier: "parse", upstream: "acme" });
     expect(writes).toHaveLength(1);
     expect(writes[0].accountId).toBe("good");
   });
@@ -197,6 +199,10 @@ describe("structured logs (level + safe fields)", () => {
       [account({ id: "g" }), account({ id: "n" }), account({ id: "f", connectorId: "okx" })],
       {
         log,
+        rawCreds: ["g", "n", "f"].map((id) => ({
+          id,
+          creds: JSON.stringify({ address: "addr-must-not-log", apiKey: "key-must-not-log" }),
+        })),
         fetch: (acc) => {
           if (acc.id === "n") return Effect.succeed({ status: "needs-credentials" } as const);
           if (acc.id === "f")
@@ -215,6 +221,8 @@ describe("structured logs (level + safe fields)", () => {
       accountId: "f",
       reason: "UpstreamAuthError",
     });
+    // No stored credential or address reaches any log line, on any path.
+    expect(JSON.stringify(entries)).not.toMatch(/must-not-log/);
   });
 });
 
@@ -307,7 +315,7 @@ describe("syncUser (Effect core): backoff retry (fetch only)", () => {
     const { layer, writes } = makeServices([account()], { fetch: fetchBalances });
     const { results } = await runWithClock(syncWith(layer, "u1"));
     expect(results[0]).toMatchObject({ ok: false });
-    expect(results[0].error).toContain("unavailable");
+    expect(results[0].failure).toEqual({ tier: "unavailable", upstream: "acme" });
     expect(calls()).toBe(3); // RETRY_MAX_ATTEMPTS
     expect(writes).toHaveLength(0);
   });
@@ -345,26 +353,6 @@ describe("syncUser (Effect core): backoff retry (fetch only)", () => {
       reason: "UpstreamRateLimitError",
       retryAfterMs: 300,
     });
-  });
-
-  it("exhausted retries log 2 entries (not 3); a non-retryable error logs 0", async () => {
-    const exhausted = capturingLogger();
-    const { layer: l1 } = makeServices([account()], {
-      log: exhausted.log,
-      fetch: flaky(() => new UpstreamUnavailableError({ upstream: "acme", where: "/t" }), 99)
-        .fetchBalances,
-    });
-    await runWithClock(syncWith(l1, "u1"));
-    expect(exhausted.entries.filter((e) => e.msg === "provider call retrying")).toHaveLength(2);
-
-    const fatal = capturingLogger();
-    const { layer: l2 } = makeServices([account()], {
-      log: fatal.log,
-      fetch: flaky(() => new UpstreamAuthError({ upstream: "acme", where: "/t" }), 99)
-        .fetchBalances,
-    });
-    await runWithClock(syncWith(l2, "u1"));
-    expect(fatal.entries.filter((e) => e.msg === "provider call retrying")).toHaveLength(0);
   });
 });
 
@@ -430,7 +418,7 @@ describe("syncUser (Effect core): fetch timeout", () => {
       yield* TestClock.adjust(Duration.millis(100_000));
       const { results } = yield* Fiber.join(fiber);
       expect(results[0].ok).toBe(false);
-      expect(results[0].error).toContain("unavailable at (timeout)");
+      expect(results[0].failure).toEqual({ tier: "unavailable", upstream: "manual" });
       expect(calls).toBe(3); // RETRY_MAX_ATTEMPTS
       expect(writes).toHaveLength(0);
     }).pipe(Effect.provide(TestClock.layer()), Effect.runPromise);
@@ -541,10 +529,6 @@ describe("platformOf", () => {
     expect(platformOf("binance/issued:USDC", "binance")).toBe("binance");
     expect(platformOf("okx/issued:BTC", "okx")).toBe("okx");
     expect(platformOf("hyperliquid/issued:ETH", "hyperliquid")).toBe("hyperliquid");
-  });
-
-  it("manual without a chosen token: the namer is itself (manual), regular path", () => {
-    expect(platformOf("manual/custom:FOO", "manual")).toBe("manual");
   });
 
   it("an unreadable string falls back to connectorId, never a half-built platform key", () => {

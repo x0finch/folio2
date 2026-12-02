@@ -1,6 +1,7 @@
 import type { UpstreamError, UpstreamNeeds } from "@folio/upstream-basic";
-import { Effect } from "effect";
-import { describe, expect, it } from "vitest";
+import { Effect, Layer } from "effect";
+import { TestClock } from "effect/testing";
+import { describe, expect, it, vi } from "vitest";
 import {
   type CustomConfig,
   decodeCustomConfig,
@@ -10,6 +11,9 @@ import {
 import { MAX_BODY_BYTES, MAX_PAGES } from "../../../src/balance/custom/constants";
 import { parseRows } from "../../../src/balance/custom/parse";
 import { customBalance } from "../../../src/balance/custom/upstream";
+import { FolioHttpClient } from "../../../src/runtime/http-client";
+import { guardedDispatcher } from "../../../src/runtime/outbound-guard";
+import { RateLimitScopeOverride } from "../../../src/runtime/ratelimit";
 import {
   type HttpClientRequestLike,
   httpStub,
@@ -359,6 +363,35 @@ describe("fetchBalances", () => {
       );
       expect(error._tag).toBe("UpstreamRefusedError");
       expect(calls).toHaveLength(0);
+    });
+
+    it("every request goes through the private-address guard, with the deployment's allowlist", async () => {
+      // A public-looking name can still resolve to a private address; only the guard on the
+      // socket stops that, so the real client must hand it to `fetch` on each page.
+      const inits: RequestInit[] = [];
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+        inits.push(init ?? {});
+        const url = new URL(input instanceof Request ? input.url : String(input));
+        return json(url.searchParams.get("cursor") === "c2" ? page2 : page1);
+      });
+      await customBalance
+        .fetchBalances(ctx(undefined, { ...OWN, OUTBOUND_ALLOW_PRIVATE_HOSTS: "vault.lan" }))
+        .pipe(
+          Effect.scoped,
+          Effect.provide(
+            Layer.mergeAll(
+              FolioHttpClient,
+              Layer.succeed(RateLimitScopeOverride, "none"),
+              TestClock.layer(),
+            ),
+          ),
+          Effect.runPromise,
+        )
+        .finally(() => vi.restoreAllMocks());
+      expect(inits).toHaveLength(2);
+      for (const init of inits) {
+        expect((init as { dispatcher?: unknown }).dispatcher).toBe(guardedDispatcher("vault.lan"));
+      }
     });
 
     it("a redirect is refused, not followed", async () => {

@@ -1,6 +1,20 @@
 import { FIAT_NAMER, tokenTicket } from "@folio/oracle-basic";
 import { describe, expect, it } from "vitest";
+import { resolveCurrency } from "@/lib/server/preferences/currency-detect";
 import { buildFiatOptions } from "@/lib/server/tokens/fiat-options";
+
+// The currency code comes from the browser (user-editable input), so the server still validates it.
+describe("resolveCurrency", () => {
+  it("supported currency → its descriptor", () => {
+    expect(resolveCurrency("EUR").code).toBe("EUR");
+  });
+
+  it("unsupported / empty / null → falls back to the default, no error", () => {
+    expect(resolveCurrency("DOGE").code).toBe("USD");
+    expect(resolveCurrency("")).toEqual(resolveCurrency(null));
+    expect(resolveCurrency(undefined).code).toBe("USD");
+  });
+});
 
 // Each option's ref must decode back to `fiat/issued:<CODE>`; mintHolding relies on it for the fiat row.
 

@@ -7,6 +7,7 @@ import {
   shouldRetry,
   withRetry,
 } from "@/lib/queries/constants";
+import { getRouter } from "@/router";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -14,12 +15,6 @@ afterEach(() => {
 
 describe("withRetry", () => {
   const never = () => false;
-
-  it("no retry when the first attempt succeeds", async () => {
-    const call = vi.fn().mockResolvedValue("ok");
-    await expect(withRetry(call, never)).resolves.toBe("ok");
-    expect(call).toHaveBeenCalledTimes(1);
-  });
 
   it("retries after a failure, returns once it succeeds", async () => {
     vi.useFakeTimers();
@@ -77,6 +72,40 @@ describe("shouldRetry", () => {
     expect(shouldRetry(0, new Error("boom"), RETRY.forever)).toBe(false);
   });
 
+  it("the app's query client uses it: a failed read retries in the browser, never on the server", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const queryClient = getRouter().options.context.queryClient;
+    const failsTwice = () => {
+      let calls = 0;
+      return vi.fn(async () => {
+        calls += 1;
+        if (calls < 3) throw new Error("down");
+        return "ok";
+      });
+    };
+
+    const onServer = failsTwice();
+    const server = queryClient
+      .fetchQuery({ queryKey: ["probe-server"], queryFn: onServer })
+      .catch(() => "failed");
+    await vi.runAllTimersAsync();
+    expect(await server).toBe("failed");
+    expect(onServer).toHaveBeenCalledTimes(1);
+
+    vi.stubGlobal("window", {});
+    try {
+      const browser = queryClient.fetchQuery({
+        queryKey: ["probe-browser"],
+        queryFn: failsTwice(),
+      });
+      await vi.runAllTimersAsync();
+      expect(await browser).toBe("ok");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("redirects (expired session must go to the login page) are not retried as failures", () => {
     const redirectLike = Object.assign(new Response(null, { status: 307 }), { options: {} });
     asBrowser(() => {
@@ -100,13 +129,6 @@ const runToEnd = async <T>(p: Promise<T>) => {
 describe("refetchUntil", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
-
-  it("satisfied on the first read: fetches once", async () => {
-    const refetch = vi.fn().mockResolvedValue("ok");
-    const out = await runToEnd(refetchUntil(refetch, (p) => p === "ok"));
-    expect(out).toBe("ok");
-    expect(refetch).toHaveBeenCalledTimes(1);
-  });
 
   it("backs off until the condition holds", async () => {
     const refetch = vi.fn().mockResolvedValueOnce("a").mockResolvedValueOnce("b");

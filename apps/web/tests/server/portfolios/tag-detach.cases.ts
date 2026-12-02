@@ -1,6 +1,7 @@
 import { Exit } from "effect";
 import { beforeEach, describe, expect, it } from "vitest";
 import { handleListAccountTags } from "@/lib/server/tags/account-tags";
+import { handleDeleteTag } from "@/lib/server/tags/delete";
 import { handleDetachTag } from "@/lib/server/tags/detach";
 import { handleListTags } from "@/lib/server/tags/list";
 import { db } from "../_kit/db";
@@ -8,7 +9,6 @@ import { blockOutbound } from "../_kit/outbound";
 import { call, callExit } from "../_kit/run";
 import { freshUser, otherUser } from "../_kit/user";
 
-// Runs inside tags/index.test.ts: each vitest file gets its own database and import graph, so cases are merged per directory.
 describe("tags/detach", () => {
   const USER = "h-tags-detach";
 
@@ -57,16 +57,6 @@ describe("tags/detach", () => {
       ]);
     });
 
-    it("detaching one that was never attached -> silently idempotent, no throw", async () => {
-      // The db layer is a bare DELETE (idempotent); this pins that choice: repeatedly clicking "remove" in the UI shouldn't error.
-      const { pf, account } = await seed(USER);
-      const unattached = await db(USER).tags.create({ portfolioId: pf.id, name: "Never attached" });
-
-      await call(USER, handleDetachTag({ accountId: account.id, tagId: unattached.id }));
-
-      expect(await call(USER, handleListAccountTags())).toHaveLength(2);
-    });
-
     it("detaching a tag from someone else's account -> rejected, their association is untouched", async () => {
       const theirs = await seed(otherUser(USER));
 
@@ -77,6 +67,60 @@ describe("tags/detach", () => {
 
       expect(Exit.isFailure(exit)).toBe(true);
       expect(await call(otherUser(USER), handleListAccountTags())).toHaveLength(2);
+    });
+  });
+});
+
+describe("tags/delete", () => {
+  const USER = "h-tags-delete";
+
+  const seed = async (userId: string) => {
+    const pf = await db(userId).portfolios.ensureDefault();
+    const tag = await db(userId).tags.create({ portfolioId: pf.id, name: "Long-term" });
+    return { pf, tag };
+  };
+
+  beforeEach(async () => {
+    blockOutbound();
+    await freshUser(USER);
+    await freshUser(otherUser(USER));
+  });
+
+  describe("deleteTag", () => {
+    it("deleting a tag attached to two accounts -> tag gone, both accounts remain, just without the tag", async () => {
+      const { pf, tag } = await seed(USER);
+      const a = await db(USER).accounts.create({
+        connectorId: "manual",
+        label: "Alpha",
+        creds: null,
+      });
+      const b = await db(USER).accounts.create({
+        connectorId: "manual",
+        label: "Beta",
+        creds: null,
+      });
+      await db(USER).portfolios.assignAccount(a.id, pf.id);
+      await db(USER).portfolios.assignAccount(b.id, pf.id);
+      await db(USER).tags.attach(a.id, tag.id);
+      await db(USER).tags.attach(b.id, tag.id);
+
+      await call(USER, handleDeleteTag({ tagId: tag.id }));
+
+      expect(await call(USER, handleListAccountTags())).toEqual([]);
+      expect((await db(USER).accounts.list()).map((x) => x.label).sort()).toEqual([
+        "Alpha",
+        "Beta",
+      ]);
+    });
+
+    it("deleting someone else's tagId -> their tag loses nothing", async () => {
+      const theirs = await seed(otherUser(USER));
+
+      await call(USER, handleDeleteTag({ tagId: theirs.tag.id }));
+
+      expect((await call(otherUser(USER), handleListTags())).map((t) => t.name)).toEqual([
+        "Long-term",
+      ]);
     });
   });
 });

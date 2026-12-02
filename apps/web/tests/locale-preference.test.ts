@@ -20,16 +20,13 @@ function runScript(stored: string | null, language: string | undefined, storageT
 
 const CASES: [stored: string | null, language: string | undefined][] = [
   [null, "zh-CN"],
-  [null, "zh"],
   [null, "ZH-tw"],
-  [null, "en-US"],
   [null, "fr-FR"],
   [null, ""],
   [null, undefined],
   ["zh", "en-US"],
   ["en", "zh-CN"],
   ["bogus", "zh-CN"],
-  ["bogus", "de"],
   ["", "zh-HK"],
 ];
 

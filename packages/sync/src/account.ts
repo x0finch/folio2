@@ -1,5 +1,6 @@
 import type { Balance } from "@folio/connectors-basic";
 import type { AccountSafe } from "@folio/db";
+import { failureOf } from "@folio/upstream-basic";
 import { Clock, Effect } from "effect";
 import { depError, type SyncDepError } from "./errors";
 import { platformOf } from "./platform";
@@ -103,10 +104,11 @@ export const syncAccount = (
           reason: err._tag,
           error: err.message,
         }),
+        // The message (with the upstream's path) stays in this log line; the result carries only facts.
         Effect.as({
           accountId: account.id,
           ok: false,
-          error: err.message,
+          failure: err._tag === "SyncDepError" ? { tier: "internal" } : failureOf(err),
         } satisfies AccountSyncResult),
       ),
     ),

@@ -1,4 +1,4 @@
-import { Effect, Fiber, Layer } from "effect";
+import { Effect, Fiber, Layer, Logger } from "effect";
 import { TestClock } from "effect/testing";
 import { describe, expect, it } from "vitest";
 import {
@@ -7,7 +7,9 @@ import {
   FIRST_RUN,
   type Inbound,
   MESSAGE,
+  makeBot,
   makeHost,
+  Transport,
   WAKE,
 } from "../src";
 import { budget } from "../src/capabilities/budget";
@@ -370,6 +372,35 @@ describe("it does not repeat itself", () => {
         yield* restarted.drain;
         expect(rig.transport.attempts).toHaveLength(1);
         expect(yield* rig.store.messages(OWNER, { status: "unknown" })).toHaveLength(1);
+      }),
+    ));
+  it("never sends again a message a restart cut off mid-send", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig();
+        const hangingSend = Layer.mergeAll(
+          memoryStoreLayer(rig.store),
+          scriptedBrainLayer(rig.brain),
+          Layer.succeed(Transport, Transport.of({ send: () => Effect.never })),
+          Logger.layer([]),
+        );
+        const bot = yield* makeBot({ owner: OWNER, capabilities: [] }).pipe(
+          Effect.provide(hangingSend),
+        );
+        yield* bot.drain;
+        rig.brain.script(say("answer"));
+        yield* bot.receive({ id: "m1", provenance: "owner", text: "q" });
+        const cut = yield* Effect.forkChild(bot.drain);
+        yield* TestClock.adjust(1);
+        yield* Fiber.interrupt(cut);
+        const restarted = yield* rig.boot();
+        yield* restarted.recover;
+        yield* TestClock.adjust(HOUR);
+        yield* restarted.drain;
+        expect(rig.transport.attempts).toHaveLength(0);
+        expect(yield* rig.store.messages(OWNER, { status: "unknown" })).toMatchObject([
+          { text: "answer" },
+        ]);
       }),
     ));
 });

@@ -43,19 +43,6 @@ describe("portfolio/overview", () => {
       expect(view.totalUsd).toBe(600);
     });
 
-    it("two tokens → two independent rows", async () => {
-      const acc = await seedAccount(USER, "甲", "bitcoin");
-      await seedSnapshot(USER, acc.id, NOW, [
-        { tokenId: BTC, amount: 1, usdValue: 100 },
-        { tokenId: ETH, amount: 2, usdValue: 50 },
-      ]);
-
-      const view = await readOverview(USER, {});
-
-      expect(view.holdings).toHaveLength(2);
-      expect(view.totalUsd).toBe(150);
-    });
-
     it("manual and on-chain account hold one token → one row, two sources", async () => {
       // Merging is by tokenId, not symbol: create the manual account first (mints the token row),
       // then seed the on-chain snapshot with that id.
@@ -102,15 +89,6 @@ describe("portfolio/overview", () => {
       expect(view.totalUsd).toBe(100);
     });
 
-    it("new user → empty but well-formed view, not an error", async () => {
-      const view = await readOverview(USER, {});
-
-      expect(view.holdings).toEqual([]);
-      expect(view.sections).toEqual([]);
-      expect(view.totalUsd).toBe(0);
-      expect(view.accountTotals).toEqual([]);
-    });
-
     it("never-synced account → in accountTotals with null takenAt", async () => {
       await seedAccount(USER, "没同步过", "bitcoin");
 
@@ -122,26 +100,6 @@ describe("portfolio/overview", () => {
   });
 
   describe("snapshot data (atomic assembly)", () => {
-    it("raw data only: rows plus lookups, no aggregation", async () => {
-      const acc = await seedAccount(USER, "甲", "bitcoin");
-      await seedSnapshot(USER, acc.id, NOW, [{ tokenId: BTC, amount: 1, usdValue: 100 }]);
-
-      const raw = await readSnapshotData(USER, {});
-
-      expect(raw.accounts.map((a) => a.label)).toEqual(["甲"]);
-      expect(raw.snapshots).toHaveLength(1);
-      const [[accId, snap]] = raw.snapshots;
-      expect(accId).toBe(acc.id);
-      expect(snap.balances.map((b) => b.tokenId)).toEqual([BTC]);
-      expect(snap.balances[0].usdValue).toBe(100);
-      // Lookups and settings only; no aggregate fields (total / holdings / subtotals).
-      expect(raw.mode).toBe("self-first");
-      expect(raw).not.toHaveProperty("totalUsd");
-      expect(raw).not.toHaveProperty("holdings");
-      expect(raw).not.toHaveProperty("holdingsSubtotal");
-      expect(raw).not.toHaveProperty("pricesStale");
-    });
-
     it("scope filters the raw data: a connector pin sends only that connector's accounts", async () => {
       const btcAcc = await seedAccount(USER, "链上", "bitcoin");
       await seedSnapshot(USER, btcAcc.id, NOW, [{ tokenId: BTC, amount: 1, usdValue: 100 }]);

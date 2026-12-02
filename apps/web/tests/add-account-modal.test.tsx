@@ -139,16 +139,6 @@ describe("type grid ↔ form", () => {
     expect(screen.getByRole("heading", { name: "Binance" })).toBeTruthy();
   });
 
-  it("doesn't fetch field specs until opened", async () => {
-    mountSelfOwned();
-    await Promise.resolve();
-    expect(getSpecs).not.toHaveBeenCalled();
-
-    openModal();
-
-    await waitFor(() => expect(getSpecs).toHaveBeenCalled());
-  });
-
   it("back → returns to the grid", async () => {
     mountSelfOwned();
     openModal();
@@ -217,14 +207,18 @@ describe("after creating", () => {
     await waitFor(() => expect(listStale(client)).toBe(true));
   });
 
-  it("background sync failure → shows the upstream message", async () => {
-    syncAccountAndWait.mockResolvedValue({ ok: false, skipped: false, error: "rate limited" });
+  it("background sync failure → shows the reason worded from the upstream's name and tier", async () => {
+    syncAccountAndWait.mockResolvedValue({
+      ok: false,
+      skipped: false,
+      failure: { tier: "unavailable", upstream: "Rabby" },
+    });
     const { ui } = wrap(<AddAccountModal open onOpenChange={vi.fn()} />);
     render(ui);
     await pick("EVM");
     fireEvent.click(await screen.findByRole("button", { name: "form-done" }));
 
-    await waitFor(() => expect(toastError).toHaveBeenCalledWith("rate limited"));
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith("Rabby is not responding"));
   });
 
   it("background sync failure without a message → generic failure copy", async () => {

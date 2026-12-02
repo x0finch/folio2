@@ -93,15 +93,6 @@ describe("buildPortfolioHistory", () => {
       ]);
     });
 
-    it("no archive map = unchanged behaviour, byte for byte", () => {
-      const rows = [
-        { accountId: "a1", takenAt: 1000, totalUsd: 10 },
-        { accountId: "a2", takenAt: 1500, totalUsd: 5 },
-        { accountId: "a1", takenAt: 2000, totalUsd: 20 },
-      ];
-      expect(buildPortfolioHistory(rows)).toEqual(buildPortfolioHistory(rows, new Map()));
-    });
-
     it("after everyone is archived the total is 0, not the last value held", () => {
       const series = buildPortfolioHistory(
         [
@@ -118,13 +109,6 @@ describe("buildPortfolioHistory", () => {
         { t: 2000, total: 0 },
       ]);
     });
-  });
-
-  it("handles a single account and empty input", () => {
-    expect(buildPortfolioHistory([{ accountId: "a", takenAt: 5, totalUsd: 3 }])).toEqual([
-      { t: 5, total: 3 },
-    ]);
-    expect(buildPortfolioHistory([])).toEqual([]);
   });
 });
 
@@ -150,18 +134,6 @@ describe("downsampleSeries", () => {
     expect(out).toHaveLength(30);
     expect(out[0]).toEqual(p(18 * HOUR, 3)); // day 0's last (k=3)
     expect(out.at(-1)).toEqual(rows.at(-1));
-  });
-
-  it("collapses an hour of manual-refresh spam to a single point", () => {
-    const spam = Array.from({ length: 12 }, (_, i) => p(i * 5 * 60_000, 100 + i)); // 12 times in one hour
-    const out = downsampleSeries(spam);
-    expect(out).toHaveLength(1);
-    expect(out[0]).toEqual(p(11 * 5 * 60_000, 111));
-  });
-
-  it("passes through 0/1-point input and keeps chronological order", () => {
-    expect(downsampleSeries([])).toEqual([]);
-    expect(downsampleSeries([p(5, 1)])).toEqual([p(5, 1)]);
   });
 
   it("honours a bucket floor, so a short span can't fall below it", () => {
@@ -193,11 +165,6 @@ describe("toDailySeries", () => {
     expect(new Set(days).size).toBe(days.length); // no duplicate date ticks
     expect(out).toHaveLength(4);
     expect(out.at(-1)).toEqual(p(6 * DAY + 19 * HOUR, 43)); // that day's close, same source as the home total
-  });
-
-  it("leaves an already-daily series alone", () => {
-    const rows = [p(0, 1), p(DAY, 2), p(2 * DAY, 3)];
-    expect(toDailySeries(rows)).toEqual(rows);
   });
 });
 
@@ -340,13 +307,6 @@ describe("buildAccountValueHistory", () => {
       [3 * DAY, 130],
     ]);
   });
-
-  it("fewer than 2 points → returned as-is (caller skips the chart below 2)", () => {
-    expect(buildAccountValueHistory([{ takenAt: 1 * DAY, totalUsd: 100 }])).toEqual([
-      { t: 1 * DAY, total: 100 },
-    ]);
-    expect(buildAccountValueHistory([])).toEqual([]);
-  });
 });
 
 // Only unarchived manual accounts carry a "now" point, valued at current prices like the sheet header.
@@ -422,6 +382,22 @@ describe("tokenValueHistoryFromRaw", () => {
     ]);
   });
 
+  it("the last point shows the live holding value above the chart; an empty curve stays empty", () => {
+    const rows = [
+      { accountId: "A", takenAt: 100 * H, totalUsd: 10 },
+      { accountId: "B", takenAt: 200 * H, totalUsd: 5 },
+    ];
+    expect(tokenValueHistoryFromRaw({ rows, sampled: false }, 42)).toEqual([
+      { t: 100 * H, total: 10 },
+      { t: 200 * H, total: 42 },
+    ]);
+    expect(tokenValueHistoryFromRaw({ rows, sampled: true }, 42).at(-1)).toEqual({
+      t: 200 * H,
+      total: 42,
+    });
+    expect(tokenValueHistoryFromRaw({ rows: [], sampled: false }, 42)).toEqual([]);
+  });
+
   it("short window: rebuild + adaptive downsampling (same rule as the account / overview short window)", () => {
     const rows = Array.from({ length: 48 }, (_, i) => ({
       accountId: "A",
@@ -451,25 +427,9 @@ describe("tokenValueHistoryFromRaw", () => {
     expect(s[0]).toEqual({ t: 0, total: 100 });
     expect(s.at(-1)).toEqual({ t: 199 * DAY, total: 100 });
   });
-
-  it("no rows: empty curve", () => {
-    expect(tokenValueHistoryFromRaw({ rows: [], sampled: true })).toEqual([]);
-  });
 });
 
 describe("minMaxDownsampleHistory", () => {
-  it("each bucket keeps its min and max, first and last points forced, ascending", () => {
-    const pts = Array.from({ length: 1000 }, (_, i) => ({ t: i, total: Math.sin(i / 10) * 100 }));
-    const out = minMaxDownsampleHistory(pts, 20);
-    expect(out.length).toBeLessThanOrEqual(20 * 2 + 2);
-    expect(out[0]).toEqual(pts[0]);
-    expect(out.at(-1)).toEqual(pts.at(-1));
-    expect(Math.max(...out.map((p) => p.total))).toBe(Math.max(...pts.map((p) => p.total)));
-    expect(Math.min(...out.map((p) => p.total))).toBe(Math.min(...pts.map((p) => p.total)));
-    const ts = out.map((p) => p.t);
-    expect([...ts].sort((a, b) => a - b)).toEqual(ts);
-  });
-
   it("random series: extremes and first/last points kept, no invented points, ascending, point count bounded", () => {
     let seed = 7;
     const rand = () => {

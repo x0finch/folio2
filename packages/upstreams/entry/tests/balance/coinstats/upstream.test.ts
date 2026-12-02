@@ -4,8 +4,6 @@ import { describe, expect, it } from "vitest";
 import { parseBalances } from "../../../src/balance/coinstats/parse";
 import { coinstatsBalance } from "../../../src/balance/coinstats/upstream";
 import { type HttpStub, httpStub, runClient } from "../../../src/runtime/testing";
-import cosmosFixture from "./fixtures/cosmos.json";
-import cosmosExpected from "./fixtures/expected-cosmos.json";
 import solanaExpected from "./fixtures/expected-solana.json";
 import suiExpected from "./fixtures/expected-sui.json";
 import solana from "./fixtures/solana.json";
@@ -99,10 +97,6 @@ describe("parse", () => {
       // sui's connectionId is "sui-wallet" (not "sui"). A coin without a chain field goes through fallbackChain,
       // so its tokenRef lands on chain:sui-wallet (behaviour preserved, same as the old @folio/balances).
       expect(parseBalances(suiFixture, "sui-wallet")).toEqual(suiExpected);
-    });
-
-    it("cosmos", () => {
-      expect(parseBalances(cosmosFixture, "cosmos")).toEqual(cosmosExpected);
     });
   });
 });

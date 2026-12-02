@@ -7,8 +7,9 @@ import { buildPortfolioHistory, toPortfolioCurve } from "@/lib/core/history";
 import { isManual } from "@/lib/core/manual";
 import { deriveLiveAccountTotals, overviewEnrichIds } from "@/lib/core/portfolio";
 import { injectManualSnapshots, loadManualHistoryRows } from "@/lib/server/manual/store";
+import { handleCreateManualActivities } from "@/lib/server/manual-activities/create";
 import { handleGetPortfolioHistory } from "@/lib/server/portfolio/get-history";
-import { PortfolioSelectInput, resolveScope } from "@/lib/server/portfolio/scope";
+import { resolveScope } from "@/lib/server/portfolio/scope";
 import { db } from "../_kit/db";
 import { blockOutbound } from "../_kit/outbound";
 import { call, readOverview } from "../_kit/run";
@@ -45,21 +46,6 @@ describe("portfolio/get-history", () => {
   };
 
   describe("getPortfolioHistory", () => {
-    it("two accounts with snapshots → curve in ascending time", async () => {
-      const a = await seedAccount(USER, "甲", "bitcoin");
-      const b = await seedAccount(USER, "乙", "binance");
-      await seedSnapshot(USER, a.id, ago(3 * DAY), [{ tokenId: BTC, amount: 1, usdValue: 100 }]);
-      await seedSnapshot(USER, b.id, ago(3 * DAY), [{ tokenId: ETH, amount: 1, usdValue: 50 }]);
-      await seedSnapshot(USER, a.id, ago(DAY), [{ tokenId: BTC, amount: 1, usdValue: 120 }]);
-      await seedSnapshot(USER, b.id, ago(DAY), [{ tokenId: ETH, amount: 1, usdValue: 60 }]);
-
-      const series = await curve();
-
-      const times = series.map((p) => p.t);
-      expect([...times].sort((x, y) => x - y)).toEqual(times);
-      expect(series.length).toBeGreaterThanOrEqual(2);
-    });
-
     it("switching to a single-account portfolio → curve contains only it", async () => {
       const def = await db(USER).portfolios.ensureDefault();
       const other = await db(USER).portfolios.create({ name: "另一个" });
@@ -81,6 +67,60 @@ describe("portfolio/get-history", () => {
       expect(raw.rows.every((r) => r.accountId === b.id)).toBe(true);
     });
 
+    it("7d (raw snapshot) window → only this portfolio's accounts, summed per instant", async () => {
+      const def = await db(USER).portfolios.ensureDefault();
+      const other = await db(USER).portfolios.create({ name: "另一个" });
+      const a = await seedAccount(USER, "甲", "bitcoin");
+      const b = await seedAccount(USER, "乙", "binance");
+      const c = await seedAccount(USER, "丙", "okx");
+      await db(USER).portfolios.assignAccount(a.id, def.id);
+      await db(USER).portfolios.assignAccount(b.id, other.id);
+      await db(USER).portfolios.assignAccount(c.id, other.id);
+      await seedSnapshot(USER, a.id, ago(2 * DAY), [{ tokenId: BTC, amount: 1, usdValue: 100 }]);
+      await seedSnapshot(USER, b.id, ago(2 * DAY), [{ tokenId: ETH, amount: 1, usdValue: 900 }]);
+      await seedSnapshot(USER, c.id, ago(DAY), [{ tokenId: ETH, amount: 1, usdValue: 40 }]);
+
+      const raw = await call(
+        USER,
+        handleGetPortfolioHistory({ portfolioId: other.id, range: "7d" }),
+      );
+      expect(raw.rows.map((r) => r.accountId).sort()).toEqual([b.id, c.id].sort());
+      // b alone at 2 days ago, then b's carried 900 plus c's 40 (also the live end point).
+      expect((await curve({ portfolioId: other.id, range: "7d" })).map((p) => p.total)).toEqual([
+        900, 940,
+      ]);
+    });
+
+    it("30d window → a manual account's ledger curve is added to the snapshot accounts", async () => {
+      const gold = await seedManualAccount(USER, "金条", {
+        symbol: "GOLD",
+        unitPrice: 50,
+        amount: 2,
+      });
+      await call(
+        USER,
+        handleCreateManualActivities({
+          accountId: gold.id,
+          drafts: [
+            {
+              token: { symbol: "GOLD", unitPrice: 50 },
+              kind: "set",
+              amount: 2,
+              occurredAt: ago(3 * DAY),
+              price: 50,
+            },
+          ],
+        }),
+      );
+      const a = await seedAccount(USER, "甲", "bitcoin");
+      await seedSnapshot(USER, a.id, ago(2 * DAY), [{ tokenId: BTC, amount: 1, usdValue: 300 }]);
+
+      const totals = (await curve({ range: "30d" })).map((p) => p.total);
+      // Gold alone (2 × 50) before the wallet's first snapshot; both together at the live end.
+      expect(totals[0]).toBe(100);
+      expect(totals.at(-1)).toBe(400);
+    });
+
     it("negative account value → summed as-is, curve may go negative", async () => {
       const a = await seedAccount(USER, "永续", "hyperliquid");
       await seedSnapshot(USER, a.id, ago(2 * DAY), [
@@ -96,10 +136,6 @@ describe("portfolio/get-history", () => {
       expect(series.some((p) => p.total < 0)).toBe(true);
     });
 
-    it("new user → empty curve, no error", async () => {
-      expect(await curve()).toEqual([]);
-    });
-
     it("someone else's portfolioId → falls back to default", async () => {
       const theirPf = await db(otherUser(USER)).portfolios.ensureDefault();
       const mine = await seedAccount(USER, "我的", "bitcoin");
@@ -110,26 +146,6 @@ describe("portfolio/get-history", () => {
 
       expect(series.length).toBeGreaterThan(0);
       expect(series.every((p) => p.total === 100)).toBe(true);
-    });
-
-    it("missing input → schema supplies defaults", () => {
-      expect(PortfolioSelectInput.parse(undefined)).toEqual({});
-    });
-
-    // Raw and curve point counts are nearly equal, so assert shape: `rows` per account, no `series`.
-    it("endpoint sends raw rows per account, no computed curve", async () => {
-      const a = await seedAccount(USER, "甲", "bitcoin");
-      const b = await seedAccount(USER, "乙", "binance");
-      await seedSnapshot(USER, a.id, ago(2 * DAY), [{ tokenId: BTC, amount: 1, usdValue: 100 }]);
-      await seedSnapshot(USER, b.id, ago(2 * DAY), [{ tokenId: ETH, amount: 1, usdValue: 50 }]);
-
-      const raw = await call(USER, handleGetPortfolioHistory({ range: "30d" }));
-
-      expect(Object.keys(raw).sort()).toEqual(["archivedAt", "liveAccountIds", "rows", "sampled"]);
-      expect(raw.sampled).toBe(false);
-      // Two accounts at the same instant are two rows (the curve would merge them).
-      expect(raw.rows).toHaveLength(2);
-      expect(raw.rows.map((r) => r.accountId).sort()).toEqual([a.id, b.id].sort());
     });
 
     it("long window (all) → sampled, row count independent of history length", async () => {

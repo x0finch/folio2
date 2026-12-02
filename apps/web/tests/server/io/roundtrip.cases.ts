@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { exportRecords, exportText, importText, storedBackup } from "../_kit/backup";
+import { exportText, importText, storedBackup } from "../_kit/backup";
 import { dbFor } from "../_kit/db-effect";
 import { freshUser } from "../_kit/user";
 
@@ -158,24 +158,6 @@ describe("io/roundtrip", () => {
       expect(text).not.toContain(BINANCE_KEY);
     });
 
-    it("sections come in dependency order, meta first", async () => {
-      await seedSource();
-      const order = [...new Set((await exportRecords(SRC)).map((r) => r.type))];
-      expect(order).toEqual([
-        "meta",
-        "token",
-        "portfolio",
-        "account",
-        "portfolioMember",
-        "tag",
-        "accountTag",
-        "snapshot",
-        "manualActivity",
-        "tabPin",
-        "settings",
-      ]);
-    });
-
     it("idempotent: importing the same file three times stores what one import does", async () => {
       await seedSource();
       const file = await exportText(SRC);
@@ -226,6 +208,63 @@ describe("io/roundtrip", () => {
       ]);
       expect(after.settings).toEqual({ valuationMode: "self-first", hideBalances: false });
       expect(after.snapshots).toEqual((await storedBackup(SRC)).snapshots);
+    });
+
+    describe("an import lands whole or not at all", () => {
+      // Data the import would add to or merge with; the failed import must leave every row of it as it was.
+      async function seedDestination() {
+        const dst = dbFor(DST);
+        const home = await dst.portfolios.ensureDefault();
+        await dst.accounts.create({
+          connectorId: "evm",
+          platform: "evm:1",
+          label: "Wallet",
+          creds: JSON.stringify({ address: "0xabc" }),
+        });
+        await dst.tags.create({ portfolioId: home.id, name: "cold" });
+        return { backup: await storedBackup(DST), version: await dst.dataVersion.get() };
+      }
+
+      const withLineBefore = (file: string, type: string, line: unknown) => {
+        const lines = file.trimEnd().split("\n");
+        const at = lines.findIndex((l) => (JSON.parse(l) as { type: string }).type === type);
+        lines.splice(at, 0, JSON.stringify(line));
+        return lines.join("\n");
+      };
+
+      it("a malformed last line: rejected with its line, and nothing from the file is stored", async () => {
+        await seedSource();
+        const before = await seedDestination();
+        const file = await exportText(SRC);
+        const lines = file.trimEnd().split("\n").length;
+
+        const out = await importText(
+          DST,
+          `${file}${JSON.stringify({ type: "settings", valuationMode: "nope", hideBalances: true })}`,
+        );
+
+        expect(out).toEqual({
+          kind: "rejected",
+          message: `line ${lines + 1} (settings): valuationMode: InvalidValue`,
+        });
+        expect(await storedBackup(DST)).toEqual(before.backup);
+        expect(await dbFor(DST).dataVersion.get()).toBe(before.version);
+      });
+
+      it("a database failure part-way: the records before it are rolled back too", async () => {
+        await seedSource();
+        const before = await seedDestination();
+        const file = await exportText(SRC);
+        const accountId = file.match(/"type":"account","id":"([^"]+)"/)?.[1];
+        // Decodes, but the bigint column refuses a fractional millisecond.
+        const broken = { type: "snapshot", accountId, takenAt: 1.5, totalUsd: 1, balances: [] };
+
+        const out = await importText(DST, withLineBefore(file, "manualActivity", broken));
+
+        expect(out).toMatchObject({ kind: "failed" });
+        expect(await storedBackup(DST)).toEqual(before.backup);
+        expect(await dbFor(DST).dataVersion.get()).toBe(before.version);
+      });
     });
 
     it("a pin over the per-portfolio cap is skipped; one already pinned matches", async () => {

@@ -38,6 +38,29 @@ describe("io/export-stream", () => {
 
   beforeEach(resetUser);
 
+  it("an account whose stored creds can't be read still exports, without creds", async () => {
+    for (const [id, creds] of [
+      ["acc-broken", "{not json"],
+      ["acc-fine", '{"address":"0xabc"}'],
+    ]) {
+      await sql(
+        "INSERT INTO accounts (id, user_id, connector_id, label, enc_credentials, created_at) VALUES (?, ?, 'evm', ?, ?, ?)",
+        id,
+        USER,
+        id,
+        creds,
+        1_700_000_000_000,
+      );
+    }
+
+    const accounts = (await exportLines()).filter((l) => l.type === "account");
+
+    expect(accounts.map((a) => [a.label, a.creds]).sort()).toEqual([
+      ["acc-broken", {}],
+      ["acc-fine", { address: "0xabc" }],
+    ]);
+  });
+
   describe("export stream pagination boundaries", () => {
     it("empty DB -- only the meta row, no throw or hang on an empty first page", async () => {
       const lines = await exportLines();

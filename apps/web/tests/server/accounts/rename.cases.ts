@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { handleListAccounts } from "@/lib/server/accounts/list";
+import { handleRemoveAccount } from "@/lib/server/accounts/remove";
 import { handleRenameAccount, RenameAccountInput } from "@/lib/server/accounts/rename";
-import { db } from "../_kit/db";
+import { countRows, db } from "../_kit/db";
 import { fakeRegistry } from "../_kit/fakes";
 import { blockOutbound } from "../_kit/outbound";
-import { call, callExit, callWithRegistry } from "../_kit/run";
-import { seedAccount } from "../_kit/seed";
+import { call, callExit, callWithRegistry, readOverview } from "../_kit/run";
+import { seedAccount, seedSnapshot } from "../_kit/seed";
 import { freshUser, otherUser } from "../_kit/user";
 
 describe("accounts/rename", () => {
@@ -43,6 +44,38 @@ describe("accounts/rename", () => {
     it("empty / whitespace name → schema rejects", () => {
       expect(RenameAccountInput.safeParse({ accountId: "a", label: "" }).success).toBe(false);
       expect(RenameAccountInput.safeParse({ accountId: "a", label: "  " }).success).toBe(false);
+    });
+  });
+});
+
+describe("accounts/remove", () => {
+  const USER = "h-acc-remove";
+  const BTC = "token-btc";
+
+  beforeEach(async () => {
+    blockOutbound();
+    await freshUser(USER);
+    await freshUser(otherUser(USER));
+  });
+
+  describe("removeAccount", () => {
+    it("overview right after removal → total excludes it", async () => {
+      const keep = await seedAccount(USER, "留着", "bitcoin");
+      await seedSnapshot(USER, keep.id, Date.now(), [{ tokenId: BTC, amount: 1, usdValue: 100 }]);
+      const gone = await seedAccount(USER, "删掉", "bitcoin");
+      await seedSnapshot(USER, gone.id, Date.now(), [{ tokenId: BTC, amount: 1, usdValue: 900 }]);
+
+      await call(USER, handleRemoveAccount({ accountId: gone.id }));
+
+      expect((await readOverview(USER, {})).totalUsd).toBe(100);
+    });
+
+    it("removing someone else's account → theirs remains", async () => {
+      const theirs = await seedAccount(otherUser(USER), "他们的", "bitcoin");
+
+      await call(USER, handleRemoveAccount({ accountId: theirs.id }));
+
+      expect(await countRows("accounts", otherUser(USER))).toBe(1);
     });
   });
 });

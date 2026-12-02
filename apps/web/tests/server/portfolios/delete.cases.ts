@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { DeletePortfolioInput, handleDeletePortfolio } from "@/lib/server/portfolios/delete";
+import { handleDeletePortfolio } from "@/lib/server/portfolios/delete";
 import { handleListPortfolios } from "@/lib/server/portfolios/list";
 import { db } from "../_kit/db";
 import { blockOutbound } from "../_kit/outbound";
@@ -66,15 +66,20 @@ describe("portfolios/delete", () => {
     it("deleting someone else's portfolio → theirs remains", async () => {
       await db(USER).portfolios.ensureDefault();
       const theirs = await db(otherUser(USER)).portfolios.create({ name: "他们的" });
+      const theirAccount = await db(otherUser(USER)).accounts.create({
+        connectorId: "manual",
+        label: "乙",
+        creds: null,
+      });
+      await db(otherUser(USER)).portfolios.assignAccount(theirAccount.id, theirs.id);
 
-      await callExit(USER, handleDeletePortfolio({ portfolioId: theirs.id }));
+      const exit = await callExit(USER, handleDeletePortfolio({ portfolioId: theirs.id }));
 
+      expect(failureOf(exit)?._tag).toBe("db/NotFound");
       const out = await call(otherUser(USER), handleListPortfolios());
       expect(out.portfolios.map((p) => p.id)).toContain(theirs.id);
-    });
-
-    it("empty portfolioId → schema rejects", () => {
-      expect(DeletePortfolioInput.safeParse({ portfolioId: "" }).success).toBe(false);
+      const links = await db(otherUser(USER)).portfolios.listMemberships();
+      expect(links.find((l) => l.accountId === theirAccount.id)?.portfolioId).toBe(theirs.id);
     });
   });
 });

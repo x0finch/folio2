@@ -6,7 +6,7 @@ import { handleGetManualAccount } from "@/lib/server/manual-tokens/get-account";
 import { countRows, db } from "../_kit/db";
 import { fakeRegistry, validateFails } from "../_kit/fakes";
 import { blockOutbound } from "../_kit/outbound";
-import { callWithRegistry, callWithRegistryExit } from "../_kit/run";
+import { call, callWithRegistry, callWithRegistryExit } from "../_kit/run";
 import { freshUser, otherUser } from "../_kit/user";
 
 describe("accounts/create", () => {
@@ -86,7 +86,27 @@ describe("accounts/create", () => {
         handleGetManualAccount({ accountId: account.id }),
       );
       expect(detail.tokens).toHaveLength(1);
+      expect(detail.tokens[0].amount).toBe(2);
       expect(detail.activities).toHaveLength(1);
+      expect(detail.activities[0]).toMatchObject({ kind: "set", amount: 2, price: 100 });
+
+      // No price given: nothing is stored, so the form shows an empty price rather than $0.
+      const unpriced = await callWithRegistry(
+        USER,
+        registry,
+        handleCreateAccount({
+          connectorId: "manual",
+          label: "手记2",
+          values: { tokens: JSON.stringify([{ symbol: "GOLD", unitPrice: 0, amount: 2 }]) },
+        }),
+      );
+      const unpricedDetail = await callWithRegistry(
+        USER,
+        registry,
+        handleGetManualAccount({ accountId: unpriced.id }),
+      );
+      expect(unpricedDetail.activities[0]?.price).toBeNull();
+      expect(unpricedDetail.tokens[0]?.unitPrice).toBeNull();
     });
 
     it("with portfolioId → filed under that portfolio, not the default", async () => {
@@ -130,6 +150,31 @@ describe("accounts/create", () => {
       expect(await callWithRegistry(USER, registry, handleListAccounts())).toEqual([]);
     });
 
+    it("malformed EVM address → the real shape gate names the field, nothing written", async () => {
+      // Real registry: the connector's own validator must refuse before any probe or write.
+      const shown = await call(
+        USER,
+        handleCreateAccount({
+          connectorId: "evm",
+          label: "热钱包",
+          values: { address: "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA9604" },
+        }),
+      ).catch((error: Error) => error.message);
+
+      expect(shown).toBe("credentials: address: expected 0x + 40 hex");
+      expect(await countRows("accounts", USER)).toBe(0);
+    });
+
+    it("unknown connector id → refused as invalid input, nothing written", async () => {
+      const shown = await call(
+        USER,
+        handleCreateAccount({ connectorId: "nope", label: "x", values: { address: "a" } }),
+      ).catch((error: Error) => error.message);
+
+      expect(shown).toBe("connector: unknown: nope");
+      expect(await countRows("accounts", USER)).toBe(0);
+    });
+
     it("empty optional field → treated as unset, not sealed", async () => {
       // A stored empty string would count as "filled" in `credsComplete` and sync would use an empty key.
       const { registry, validated } = await fakeRegistry();
@@ -145,22 +190,6 @@ describe("accounts/create", () => {
       );
 
       expect(validated[0]).not.toHaveProperty("passphrase");
-    });
-
-    it("same address twice → two independent accounts, no overwrite", async () => {
-      // Pins current behaviour: no uniqueness constraint.
-      const { registry } = await fakeRegistry();
-      const body = {
-        connectorId: "bitcoin" as const,
-        label: "冷钱包",
-        values: { addressOrXpub: "bc1-同一个地址" },
-      };
-
-      const a = await callWithRegistry(USER, registry, handleCreateAccount(body));
-      const b = await callWithRegistry(USER, registry, handleCreateAccount(body));
-
-      expect(a.id).not.toBe(b.id);
-      expect(await countRows("accounts", USER)).toBe(2);
     });
 
     it("someone else's portfolioId → rejected, no account written anywhere", async () => {
@@ -193,12 +222,11 @@ describe("accounts/create", () => {
       expect(
         CreateAccountInput.safeParse({ connectorId: "", label: "x", values: {} }).success,
       ).toBe(false);
-    });
-
-    it("label with surrounding spaces → trimmed by schema before write", () => {
+      // A pasted key with a stray newline would be sealed as-is and fail every sync.
       expect(
-        CreateAccountInput.parse({ connectorId: "bitcoin", label: "  冷钱包 ", values: {} }).label,
-      ).toBe("冷钱包");
+        CreateAccountInput.parse({ connectorId: "okx", label: "x", values: { apiKey: " k\n" } })
+          .values.apiKey,
+      ).toBe("k");
     });
   });
 });

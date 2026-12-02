@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
-import { Context, Effect, Layer } from "effect";
-import { DbClient } from "./client";
+import { Context, Effect, Exit, Layer } from "effect";
+import { DbClient, joinTransaction } from "./client";
 import { CurrentUser } from "./current-user";
 import { makeAccountStore, makeGlobalAccountStore } from "./domains/accounts";
 import { makeAssistantStore, makeGlobalAssistantStore } from "./domains/assistant";
@@ -66,11 +66,37 @@ const unbound = DbClient.of({
 const oneAtATimePerUser = (client: DbClient["Service"], userId: string): DbClient["Service"] => ({
   query: client.query,
   transaction: (run) =>
-    client.transaction(async (tx) => {
+    client.transaction(async (tx, signal) => {
       await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${userId}, 0))`);
-      return run(tx);
+      return run(tx, signal);
     }),
 });
+
+/**
+ * Runs `work` as one transaction under the user's lock: every op it calls joins it, so a failure, a
+ * defect or an interruption anywhere in it leaves nothing written. Only for a write that spans ops of
+ * several domains and must land whole (an import); `work` must not pause between statements, or the
+ * server's idle-in-transaction timeout ends it.
+ */
+export const inOneTransaction = <A, E, R>(
+  work: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R | DbRequest> =>
+  Effect.gen(function* () {
+    const ctx = yield* Effect.context<R | DbRequest>();
+    const client = oneAtATimePerUser(Context.get(ctx, DbClient), Context.get(ctx, CurrentUser));
+    let stopped: Exit.Exit<A, E> | undefined;
+    return yield* client
+      .transaction(async (tx, signal) => {
+        const exit = await Effect.runPromiseExitWith(
+          Context.add(ctx, DbClient, joinTransaction(tx)),
+        )(work, { signal });
+        if (Exit.isSuccess(exit)) return exit.value;
+        stopped = exit;
+        // Any rejection rolls the transaction back; the exit above is what the caller sees.
+        throw new Error("db: rolled back");
+      })
+      .pipe(Effect.catchDefect((defect) => stopped ?? Effect.die(defect)));
+  });
 
 const perUser = bindPerCall(
   Effect.map(Effect.context<DbRequest>(), (ctx) => {

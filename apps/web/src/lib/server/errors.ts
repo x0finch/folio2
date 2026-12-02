@@ -1,5 +1,12 @@
-import type { InvalidInput, NotFound } from "@folio/db";
-import type { UpstreamError } from "@folio/upstream-basic";
+import { registry as connectorRegistry } from "@folio/connectors";
+import type { InvalidInput, NotFound, SyncFailure } from "@folio/db";
+import {
+  failureOf,
+  type UpstreamError,
+  type UpstreamFailure,
+  type UpstreamTier,
+} from "@folio/upstream-basic";
+import { upstreamLabel } from "@folio/upstreams";
 import { Cause, Option } from "effect";
 
 // Failures a handler may surface, and the single mapping to what a client may read.
@@ -20,15 +27,44 @@ const isAppError = (error: unknown): error is AppError =>
   error !== null &&
   (isUpstream(error) || USER_FACING_TAGS.has((error as { _tag?: unknown })._tag as string));
 
-// Tag, pathname, status; never query or credentials.
-const upstreamMessage = (error: UpstreamError): string =>
+// For the server log: tag, pathname, status; never query or credentials.
+const upstreamLogMessage = (error: UpstreamError): string =>
   `${error.upstream} ${error._tag} on ${error.where}${
     error.status !== undefined ? ` (${error.status})` : ""
   }`;
 
 /** For server-side logs: upstream errors get a composed message, others pass through unchanged. */
 export const toError = (error: Error): Error =>
-  isUpstream(error) ? new Error(upstreamMessage(error), { cause: error }) : error;
+  isUpstream(error) ? new Error(upstreamLogMessage(error), { cause: error }) : error;
+
+// A fetch that timed out names the account's connector, not the upstream.
+const displayName = (id: string): string =>
+  upstreamLabel(id) ?? connectorRegistry.get(id)?.label ?? id;
+
+const named = (failure: UpstreamFailure): UpstreamFailure => ({
+  ...failure,
+  upstream: displayName(failure.upstream),
+});
+
+/** A sync failure as the browser may see it: the upstream's display name in place of its id. */
+export const namedFailure = (failure: SyncFailure): SyncFailure =>
+  failure.tier === "internal" ? failure : named(failure);
+
+// The panel words the same facts per locale (`Sync.failure*`); a form error crosses as one string.
+const CLIENT_SENTENCE: Record<UpstreamTier, (name: string) => string> = {
+  auth: (name) => `${name} rejected the credentials`,
+  "rate-limited": (name) => `Rate limited by ${name}, try again shortly`,
+  blocked: (name) => `${name} blocks requests from this server`,
+  unavailable: (name) => `${name} is not responding, try again shortly`,
+  refused: (name) => `${name} refused the request`,
+  parse: (name) => `${name} sent a reply Folio can't read`,
+};
+
+// Never the pathname: it can hold an address or an xpub.
+const upstreamClientMessage = (error: UpstreamError): string => {
+  const { tier, upstream, status } = named(failureOf(error));
+  return `${CLIENT_SENTENCE[tier](upstream)}${status === undefined ? "" : ` (${status})`}`;
+};
 
 // Only `name` and `message` may cross: the serializer sends every own property, `stack` and `cause` included.
 const bareError = (message: string): Error => {
@@ -49,7 +85,7 @@ export const toClientError = (
   if (Option.isSome(failure) && isAppError(failure.value)) {
     const error = failure.value;
     return {
-      error: bareError(isUpstream(error) ? upstreamMessage(error) : error.message),
+      error: bareError(isUpstream(error) ? upstreamClientMessage(error) : error.message),
       internal: false,
     };
   }

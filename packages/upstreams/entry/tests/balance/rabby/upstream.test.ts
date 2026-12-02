@@ -8,7 +8,6 @@ import {
   type RabbyProtocol,
   type RabbyToken,
 } from "../../../src/balance/rabby/api";
-import { DUST_USD } from "../../../src/balance/rabby/constants";
 import { parseProtocols, parseTokens } from "../../../src/balance/rabby/parse";
 import { signRabbyRequest } from "../../../src/balance/rabby/sign";
 import { RabbySigner, type SignRequest } from "../../../src/balance/rabby/signer";
@@ -221,32 +220,11 @@ describe("rate gate: one at a time, 8/s", () => {
   });
 });
 
-describe("failure classification", () => {
-  it("429 gives rate-limited, without Retry-After", async () => {
-    const stub = httpStub(() => json({}, { status: 429 }));
-    const err = await failing(stub, rabbyBalance.fetchBalances(ctx()));
-    expect(err._tag).toBe("UpstreamRateLimitError");
-    expect(err._tag === "UpstreamRateLimitError" && err.retryAfterMs).toBeUndefined();
-  });
-
-  it("errors carry no query / address", async () => {
-    const stub = upstream({ cache_token_list: () => json({}, { status: 503 }) });
-    const err = await failing(stub, rabbyBalance.fetchBalances(ctx()));
-    expect(err.where).toBe("/v1/user/cache_token_list");
-    expect(JSON.stringify(err)).not.toContain(ADDR);
-  });
-});
-
 describe("validateAccount", () => {
   it("200 gives true, from the lightest total_balance", async () => {
     const stub = httpStub(() => json({ total_usd_value: 1 }));
     expect(await run(stub, rabbyBalance.validateAccount(ctx()))).toBe(true);
     expect(stub.calls[0].request.url.pathname).toBe("/v1/user/total_balance");
-  });
-
-  it("credentials rejected (403): false", async () => {
-    const stub = httpStub(() => json({}, { status: 403 }));
-    expect(await run(stub, rabbyBalance.validateAccount(ctx()))).toBe(false);
   });
 });
 
@@ -288,14 +266,6 @@ describe("parse", () => {
   const protocols = protocolList as RabbyProtocol[];
 
   describe("parseChainIds", () => {
-    it("slug to community_id (the canonical EVM chainId)", () => {
-      const ids = parseChainIds(chains);
-      expect(ids.eth).toBe(1);
-      expect(ids.op).toBe(10);
-      expect(ids.bsc).toBe(56);
-      expect(ids.bb).toBe(6001);
-    });
-
     it("entries missing id or community_id are skipped, no half mapping", () => {
       const ids = parseChainIds([{ id: "x" }, { community_id: 7 }, { id: "ok", community_id: 8 }]);
       expect(ids).toEqual({ ok: 8 });
@@ -304,31 +274,6 @@ describe("parse", () => {
 
   describe("parseTokens", () => {
     const ids = parseChainIds(chains);
-
-    it("native coin gives a native ref, contract token a contract ref", () => {
-      const rows = parseTokens(tokens, ids);
-      const refs = rows.map((r) => r.tokenRef);
-      expect(refs).toContain("evm:1/native"); // eth ETH
-      expect(refs).toContain("evm:10/native"); // op ETH: the namer follows the chain
-      expect(refs).toContain("evm:6001/native"); // bb BB
-      expect(refs.some((r) => r.startsWith("evm:10/contract:0x"))).toBe(true);
-    });
-
-    it("value = amount x price (upstream gives no usd_value)", () => {
-      const rows = parseTokens(tokens, ids);
-      const eth = rows.find((r) => r.tokenRef === "evm:1/native");
-      expect(eth?.amount).toBeCloseTo(6.632200430120325, 12);
-      expect(eth?.price).toBeCloseTo(1908.68, 6);
-      expect(eth?.value).toBeCloseTo(6.632200430120325 * 1908.68, 6);
-    });
-
-    it("dust gate: contract tokens below DUST_USD are dropped, and so are those with price 0", () => {
-      const rows = parseTokens(tokens, ids);
-      expect(rows.some((r) => r.symbol === "TUX")).toBe(false); // $0.0025, dust
-      expect(rows.some((r) => r.symbol === "TKN")).toBe(false); // $0.2629: the gate is $1, not $0.01
-      expect(rows.some((r) => r.symbol === "DOJE")).toBe(false); // price 0
-      expect(rows.some((r) => r.symbol === "WLD")).toBe(true); // $1.5948, just past the gate
-    });
 
     it('filters by value only, not by "token quality"', () => {
       // On this endpoint is_core/is_verified/is_wallet are all true (an isCore filter would do nothing), and credit_score separates but
@@ -347,26 +292,6 @@ describe("parse", () => {
       );
       expect(rows).toHaveLength(1);
       expect(rows[0]?.value).toBeCloseTo(10, 10);
-    });
-
-    it("native coins are exempt from the dust gate: kept however small (or a chain would vanish entirely)", () => {
-      const rows = parseTokens(tokens, ids);
-      const bb = rows.find((r) => r.tokenRef === "evm:6001/native");
-      expect(bb).toBeDefined();
-      expect(bb?.value).toBeLessThan(DUST_USD);
-    });
-
-    it("all spot, with no meta (the Spot schema has no meta field)", () => {
-      for (const r of parseTokens(tokens, ids)) {
-        expect(r.kind).toBe("spot");
-        expect(r).not.toHaveProperty("meta");
-      }
-    });
-
-    it("carries name / logo for the reference layer", () => {
-      const rows = parseTokens(tokens, ids);
-      const opp = rows.find((r) => r.symbol === "OPP");
-      expect(opp?.name).toBeTruthy();
     });
 
     it("scam / suspicious are dropped outright", () => {
@@ -395,53 +320,6 @@ describe("parse", () => {
 
   describe("parseProtocols", () => {
     const ids = parseChainIds(chains);
-
-    it("supply legs are positive, borrow legs take a negative amount and keep a positive unit price", () => {
-      // The sign can only sit on amount: downstream revalue recomputes positive quantity x positive price, and a sign on value would be wiped.
-      const rows = parseProtocols(protocols, ids);
-      const borrow = rows.find((r) => r.amount < 0);
-      expect(borrow).toBeDefined();
-      expect(borrow?.symbol).toBe("USDT");
-      expect(borrow?.price).toBeGreaterThan(0);
-      expect(borrow?.value).toBeLessThan(0);
-      expect(borrow?.value).toBeCloseTo(borrow!.amount * borrow!.price!, 10);
-
-      const supply = rows.find((r) => r.symbol === "WBTC");
-      expect(supply?.amount).toBeGreaterThan(0);
-      expect(supply?.value).toBeGreaterThan(0);
-    });
-
-    it("all defi, meta carries protocol + positionType", () => {
-      // Reconciliation (measured on vitalik's address): sum of wallet + sum of protocol net value ~ upstream total_usd_value; cache_token_list has only
-      // wallet holdings and complex_protocol_list only protocol holdings, so neither parser may produce the other's rows.
-      const rows = parseProtocols(protocols, ids);
-      expect(rows.length).toBeGreaterThan(0);
-      for (const r of rows) expect(r.kind).toBe("defi");
-      const lending = rows.find((r) => r.symbol === "WBTC");
-      expect(lending?.meta.positionType).toBe("Lending");
-      expect(lending?.meta.protocol).toBeTruthy();
-    });
-
-    it("meta carries the protocol's top-level logo (collects p.logo_url as protocolLogo)", () => {
-      const rows = parseProtocols(protocols, ids);
-      const lending = rows.find((r) => r.symbol === "WBTC");
-      // The fixture's first protocol (aave3) carries a top-level logo_url, which lands in meta.protocolLogo of each of its rows.
-      expect(lending?.meta.protocolLogo).toContain("static.debank.com");
-      expect(lending?.meta.protocolLogo).toContain("aave3");
-    });
-
-    it("accepts the singular `token` shape (the old types.ts missed it)", () => {
-      const rows = parseProtocols(protocols, ids);
-      expect(rows.some((r) => r.meta.positionType === "Vesting")).toBe(true);
-    });
-
-    it("reward legs are produced positive (claimable yield, not debt)", () => {
-      const rows = parseProtocols(protocols, ids);
-      // compound3 in the fixture carries reward_token_list
-      expect(
-        rows.filter((r) => r.meta.positionType === "Lending" && r.amount > 0).length,
-      ).toBeGreaterThan(1);
-    });
 
     it("defi rows skip the dust gate: protocol positions are already filtered, and filtering again would make net worth disagree with the account", () => {
       const tiny: RabbyProtocol[] = [

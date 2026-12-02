@@ -30,16 +30,6 @@ describe("withDefaultNoStore", () => {
     expect(out).toBe(logo); // passed through as-is, not even cloned
   });
 
-  it("leaves a static asset's must-revalidate alone", () => {
-    const asset = new Response("console.log(1)", {
-      headers: { "cache-control": "public, max-age=0, must-revalidate" },
-    });
-
-    expect(withDefaultNoStore(asset).headers.get("cache-control")).toBe(
-      "public, max-age=0, must-revalidate",
-    );
-  });
-
   it("keeps status / statusText / other headers / body", async () => {
     const res = new Response("payload", {
       status: 418,

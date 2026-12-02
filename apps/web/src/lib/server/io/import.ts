@@ -29,7 +29,10 @@ const checkVersion = (version: unknown): ImportError | undefined => {
 
 const sectionOf = new Map<unknown, (typeof SECTIONS)[number]>(SECTIONS.map((s) => [s.type, s]));
 
-/** One import's id maps and counts; `apply` takes the file's records in order. */
+/**
+ * One import: `check` takes every record of the file in order and fails on the first that can't be read,
+ * writing nothing; `apply` then writes the records `check` accepted, keeping the id maps and counts.
+ */
 export function createImporter() {
   const state: ImportState = {
     tokens: new Map(),
@@ -40,7 +43,7 @@ export function createImporter() {
   const counts = Object.fromEntries(SECTIONS.map((s) => [s.count, 0])) as ImportCounts;
   let metaSeen = false;
 
-  const apply = (record: Record<string, unknown>, line: number) =>
+  const check = (record: Record<string, unknown>, line: number) =>
     Effect.gen(function* () {
       if (record.type === "meta") {
         const meta = yield* Schema.decodeUnknownEffect(MetaRecord)(record).pipe(
@@ -58,10 +61,9 @@ export function createImporter() {
           reason: "missing meta header (first line must be type:meta)",
         });
       }
-      // Unknown types are skipped: a newer file can still restore what this version knows.
       const section = sectionOf.get(record.type);
       if (!section) return;
-      const landed = yield* section.import(record, state).pipe(
+      yield* section.check(record).pipe(
         Effect.mapError(
           (e) =>
             new ImportError({
@@ -69,10 +71,19 @@ export function createImporter() {
             }),
         ),
       );
+    });
+
+  // Unknown types (and the meta line) are skipped: a newer file can still restore what this version knows.
+  const apply = (record: Record<string, unknown>) =>
+    Effect.gen(function* () {
+      const section = sectionOf.get(record.type);
+      if (!section) return;
+      // `check` decoded this record already, so a decode failure here is a bug.
+      const landed = yield* section.import(record, state).pipe(Effect.orDie);
       if (landed) counts[section.count]++;
     });
 
-  return { apply, counts };
+  return { check, apply, counts };
 }
 
 export type { ImportCounts };

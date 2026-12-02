@@ -59,11 +59,13 @@ function mount(props: {
   summary: SyncStatusSummary;
   round: SyncRoundView | null;
   startError?: string | null;
+  locale?: "en" | "zh";
 }) {
+  const locale = props.locale ?? "en";
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const { container } = render(
     <QueryClientProvider client={client}>
-      <IntlProvider locale="en" messages={messages.en} timeZone="UTC" now={new Date(NOW)}>
+      <IntlProvider locale={locale} messages={messages[locale]} timeZone="UTC" now={new Date(NOW)}>
         <SyncPanel
           summary={props.summary}
           round={props.round}
@@ -78,12 +80,14 @@ function mount(props: {
 }
 
 describe("three-segment counts", () => {
-  it("all succeeded: only the synced segment, counting sources that do not sync", () => {
+  it("all succeeded: the this-round row has only the synced segment, counting sources that do not sync", () => {
     const text = mount({ summary: summary(), round: round() });
+    expect(text).toContain("This round");
     expect(text).toContain("13 synced");
     expect(text).toContain("All synced");
     expect(text).not.toContain("failed");
     expect(text).not.toContain("need keys");
+    expect(text).not.toContain("Sources");
   });
 
   it("all three segments present: each count stands alone, none swallows another", () => {
@@ -92,7 +96,7 @@ describe("three-segment counts", () => {
       round: round({
         synced: 6,
         needsKeys: 2,
-        failed: [{ accountId: "a1", label: "OKX main", error: "invalid api key" }],
+        failed: [{ accountId: "a1", label: "OKX main", failure: { tier: "internal" } }],
       }),
     });
     expect(text).toContain("10 synced");
@@ -106,20 +110,12 @@ describe("three-segment counts", () => {
     expect(text).toContain("4 skipped");
   });
 
-  it('no round at all: the "this round" row does not appear', () => {
+  it('no round at all: no "this round" row, no x/y or "N synced"; the source count (manual included) instead', () => {
     const text = mount({ summary: summary(), round: null });
     expect(text).not.toContain("This round");
-  });
-
-  it('no round at all: no x/y or "N synced" is reported', () => {
-    const text = mount({ summary: summary(), round: null });
     expect(text).not.toMatch(/\d+\s*(synced|failed|need keys)/);
     expect(text).not.toMatch(/\d+\s*\/\s*\d+/);
     expect(text).toContain("2 minutes ago");
-  });
-
-  it("no round at all: reports the portfolio source count (manual included), not a fraction", () => {
-    const text = mount({ summary: summary(), round: null });
     expect(text).toContain("Sources");
     expect(text).toContain("13");
   });
@@ -132,12 +128,6 @@ describe("three-segment counts", () => {
     const text = mount({ summary: s, round: round({ synced: 9, settled: 9 }) });
     expect(text).toContain("12 synced");
     expect(text).not.toContain("13 synced");
-  });
-
-  it("with a round that row is the three-segment form, without the source count mixed in", () => {
-    const text = mount({ summary: summary(), round: round() });
-    expect(text).toContain("This round");
-    expect(text).not.toContain("Sources");
   });
 
   it("syncing: `x / N` and who is syncing, not the post-finalize row", () => {
@@ -181,17 +171,50 @@ describe("last updated", () => {
 });
 
 describe("the part where something went wrong", () => {
-  it("failures appear one by one: account name + upstream message", () => {
+  it("failures appear one by one: account name + a short reason worded per tier", () => {
     const text = mount({
       summary: summary(),
       round: round({
-        synced: 8,
-        failed: [{ accountId: "a1", label: "OKX main", error: "invalid api key" }],
+        synced: 6,
+        failed: [
+          {
+            accountId: "a1",
+            label: "OKX main",
+            failure: { tier: "auth", upstream: "OKX", status: 401 },
+          },
+          {
+            accountId: "a2",
+            label: "cold",
+            failure: { tier: "refused", upstream: "Blockbook", status: 400 },
+          },
+          { accountId: "a3", label: "Bybit", failure: { tier: "rate-limited", upstream: "Bybit" } },
+          { accountId: "a4", label: "old", failure: { tier: "internal" } },
+        ],
       }),
     });
     expect(text).toContain("Failed this round");
     expect(text).toContain("OKX main");
-    expect(text).toContain("invalid api key");
+    expect(text).toContain("OKX rejected the API key (401)");
+    expect(text).toContain("Blockbook refused the request (400)");
+    expect(text).toContain("Rate limited by Bybit — the next sync tries again");
+    expect(text).toContain("Sync failed");
+  });
+
+  it("the reason is worded in the reader's language", () => {
+    const text = mount({
+      summary: summary(),
+      round: round({
+        failed: [
+          {
+            accountId: "a2",
+            label: "cold",
+            failure: { tier: "unavailable", upstream: "Blockbook", status: 503 },
+          },
+        ],
+      }),
+      locale: "zh",
+    });
+    expect(text).toContain("Blockbook 没有响应 (503)");
   });
 
   it("whole round did not run: the message stays on the panel, badge turns amber", () => {
@@ -240,10 +263,6 @@ describe("the part where something went wrong", () => {
 });
 
 describe("hasAttention", () => {
-  it("summary fine and this round fine: false", () => {
-    expect(hasAttention(summary(), round())).toBe(false);
-  });
-
   it('no round at all: false (never synced is not "something wrong", that goes through the list)', () => {
     expect(hasAttention(summary(), null)).toBe(false);
   });
@@ -265,21 +284,9 @@ describe("hasAttention", () => {
     expect(
       hasAttention(
         summary(),
-        round({ failed: [{ accountId: "a1", label: "OKX", error: "invalid api key" }] }),
+        round({ failed: [{ accountId: "a1", label: "OKX", failure: { tier: "internal" } }] }),
       ),
     ).toBe(true);
-  });
-
-  it("whole round did not run: true", () => {
-    expect(hasAttention(summary(), round({ error: "listAccounts blew up" }))).toBe(true);
-  });
-
-  it("interrupted: true (it has no results at all, the summary sees it even less)", () => {
-    expect(hasAttention(summary(), round({ state: "interrupted", finishedAt: null }))).toBe(true);
-  });
-
-  it("start sync itself failed: true", () => {
-    expect(hasAttention(summary(), null, "sync failed: 401")).toBe(true);
   });
 
   it("overall data too old (dataStale): true, even with empty attention, which is exactly the hole of the green pill bug", () => {

@@ -156,6 +156,21 @@ describe("list", () => {
     expect(order).toEqual(["Big", "Mid", "Small"]);
   });
 
+  it("each active row shows its share of the active total; an archived value stays out of it", async () => {
+    holdingsView.current = () => ({
+      rows: [holdingRow("a", 300), holdingRow("b", 100), holdingRow("z", 600)],
+    });
+    mount([
+      acct({ id: "a", label: "Big" }),
+      acct({ id: "b", label: "Small" }),
+      acct({ id: "z", label: "Old", archivedAt: Date.UTC(2025, 0, 2) }),
+    ]);
+
+    await screen.findByText("Big");
+    expect(within(rowButton("Big")).getByText("75.0%")).toBeTruthy();
+    expect(within(rowButton("Small")).getByText("25.0%")).toBeTruthy();
+  });
+
   it("archived accounts collapse into the archived section", async () => {
     mount([
       acct({ id: "a", label: "Live one" }),

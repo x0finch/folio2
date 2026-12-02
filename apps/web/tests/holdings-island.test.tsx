@@ -158,12 +158,6 @@ describe("view tabs", () => {
     expect(screen.getByText("Bitcoin")).toBeTruthy();
     expect(screen.queryByText("Hyperliquid")).toBeNull();
   });
-
-  it("view tabs fetch only the portfolio overview, without pin scope", () => {
-    mount();
-    expect(h.overview).toHaveBeenCalledWith("p1", undefined);
-    expect(h.overview.mock.calls.every(([, pin]) => pin === undefined)).toBe(true);
-  });
 });
 
 describe("custom tabs (pins)", () => {

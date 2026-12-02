@@ -1,10 +1,18 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { IntlProvider } from "use-intl";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { HistoryPoint } from "@/lib/core/history";
+import { BalancePrivacyProvider } from "@/lib/hooks/use-balance-privacy";
 import { messages } from "@/lib/i18n/messages";
 import type { HoldingLike } from "@/routes/_authed/-home/hero/hero-stats";
 import { PortfolioHero } from "@/routes/_authed/-home/hero/portfolio-hero";
+
+const overview = vi.hoisted(() => ({ current: {} as object }));
+vi.mock("@/lib/hooks/use-portfolio", () => ({ usePortfolio: () => ({ selectedId: "p1" }) }));
+vi.mock("@/lib/queries/portfolio-overview-compose", () => ({
+  usePortfolioOverview: () => overview.current,
+}));
+const { HeroIsland } = await import("@/routes/_authed/-home/hero");
 
 afterEach(cleanup);
 
@@ -42,13 +50,6 @@ describe("Hero trend area's three states", () => {
 
     expect(spanBadge()).toBeTruthy(); // 3D
     expect(emptyText()).toBeNull();
-  });
-
-  it("(2) has value but only one point -> explains why, never draws the fake curve", () => {
-    renderHero([{ t: T0, total: 110 }], 110);
-
-    expect(emptyText()).toBeTruthy();
-    expect(spanBadge()).toBeNull();
   });
 
   it("(3) nothing yet (no holdings + total 0) -> keeps the decorative curve, no 'not enough data'", () => {
@@ -92,19 +93,47 @@ describe("Hero trend area's three states", () => {
     expect(emptyText()).toBeNull();
     expect(spanBadge()).toBeNull();
   });
+});
 
-  it("two points in the same clock hour -> downsampled into one, so still the empty state", () => {
-    // Records current behavior, not endorses it: the finest downsample bucket is one clock hour, so
-    // two syncs in the same hour keep only the last point. If that changes, revisit the copy here.
-    const sameHour = new Date("2026-08-11T10:00:00Z").getTime();
-    renderHero(
-      [
-        { t: sameHour + 5 * 60_000, total: 100 },
-        { t: sameHour + 55 * 60_000, total: 110 },
-      ],
-      110,
+describe("Hero during the first sync", () => {
+  it("accounts but no snapshot yet -> says syncing, never shows $0 as the net worth", () => {
+    overview.current = { pending: true, totalUsd: 0, gain24h: null, holdings: [] };
+    const { container } = render(
+      <IntlProvider locale="en" messages={messages.en} timeZone="UTC" now={new Date(T0)}>
+        <HeroIsland />
+      </IntlProvider>,
     );
 
-    expect(emptyText()).toBeTruthy();
+    expect(screen.getByText("Syncing…")).toBeTruthy();
+    expect(container.textContent).not.toMatch(/\$0/);
+  });
+});
+
+describe("Hero with balance privacy on", () => {
+  it("net worth, 24h change and best/worst amounts are all masked; no dollar amount stays readable", () => {
+    const held: readonly HoldingLike[] = [
+      { token: { symbol: "BTC" }, totalValue: 1000, gain24h: { amount: 30, pct: 3 } },
+      { token: { symbol: "ETH" }, totalValue: 234.5, gain24h: { amount: -12, pct: -5 } },
+    ];
+    const { container } = render(
+      <IntlProvider locale="en" messages={messages.en} timeZone="UTC" now={new Date(T0)}>
+        <BalancePrivacyProvider hideBalances>
+          <PortfolioHero
+            series={[]}
+            totalUsd={1234.5}
+            gain24h={{ amount: 18, pct: 1.48 }}
+            holdings={held}
+          />
+        </BalancePrivacyProvider>
+      </IntlProvider>,
+    );
+
+    const masked = screen
+      .getAllByRole("button", { name: /balance hidden/i })
+      .map((el) => el.textContent);
+    expect(masked).toEqual(expect.arrayContaining(["$1,234.50", "+$18.00", "+$30.00"]));
+    const outside = container.cloneNode(true) as HTMLElement;
+    for (const el of outside.querySelectorAll('[role="button"]')) el.remove();
+    expect(outside.textContent).not.toMatch(/\$\d/);
   });
 });

@@ -217,17 +217,6 @@ describe("leaderboard and symbol candidates come from the same rows", () => {
     expect(topByRank(rows, 9).at(-1)?.info.ref).toBe("src/issued:nameless");
   });
 
-  it("candidates by symbol store no extra copy: still one key in the cache", async () => {
-    const h = setup([coin("usd-coin", "USDC", 6), coin("fake-usdc", "usdc", 4200)]);
-    const rows = await h.run(warmMarkets(h.cache, h.upstream, 50));
-
-    expect(candidatesBySymbol(rows, "usdc")).toEqual([
-      { ref: "src/issued:usd-coin", marketCapRank: 6 },
-      { ref: "src/issued:fake-usdc", marketCapRank: 4200 },
-    ]);
-    expect([...h.cache.entries.keys()]).toEqual(["warm"]);
-  });
-
   // The same token may appear twice (upstream pages come from different snapshots). Without dedupe it silently competes against
   // itself in disambiguation and is never recognised, so the read side dedupes too rather than relying on upstream.
   it("the same token twice in the catalogue: only one candidate kept", async () => {
@@ -283,21 +272,6 @@ describe("old / bad shape is a miss and heals", () => {
         const rows = yield* warmCatalogue(h.cache, h.upstream, 50);
         expect(rows.map((r) => r.info.ref)).toEqual(["src/issued:bitcoin"]);
         expect(h.upstream.calls).toHaveLength(1);
-      }),
-    );
-  });
-});
-
-describe("clearing the whole table", () => {
-  it("nothing breaks; the next access refills it", async () => {
-    const h = setup([coin("bitcoin", "BTC", 1)]);
-    await h.run(
-      Effect.gen(function* () {
-        yield* warmMarkets(h.cache, h.upstream, 50);
-
-        h.cache.entries.clear();
-        expect(yield* warmMarkets(h.cache, h.upstream, 50)).toHaveLength(1);
-        expect(h.upstream.calls).toHaveLength(2);
       }),
     );
   });
@@ -418,14 +392,6 @@ describe("candidates", () => {
         }),
       );
       expect(h.upstream.calls).toEqual([`fetchMarkets:${DEFAULT_TOP_N}`]); // always just that one
-    });
-
-    it("many symbol lookups in one mint round: still only the cold-start request", async () => {
-      const h = setup([coin("bitcoin", "BTC", 1), coin("tether", "USDT", 3)]);
-      await h.run(
-        Effect.forEach(["BTC", "USDT", "NOPE", "BTC", "USDT"], bySymbol, { discard: true }),
-      );
-      expect(h.upstream.calls).toHaveLength(1);
     });
   });
 

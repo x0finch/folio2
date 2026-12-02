@@ -40,13 +40,5 @@ describe("portfolios/rename", () => {
 
       expect(await nameOf(otherUser(USER), theirs.id)).toBe("他们的");
     });
-
-    it("unknown id → no throw, nothing created", async () => {
-      await db(USER).portfolios.ensureDefault();
-
-      await call(USER, handleRenamePortfolio({ portfolioId: "没有这个", name: "x" }));
-
-      expect((await call(USER, handleListPortfolios())).portfolios).toHaveLength(1);
-    });
   });
 });

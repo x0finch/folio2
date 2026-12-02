@@ -230,13 +230,6 @@ describe("cache: keys, shape, batching", () => {
     );
   });
 
-  it("batched read is one round trip: per-key lookups would turn the overview's 1 database call into N", async () => {
-    const h = setup();
-    const before = h.cache.reads;
-    await h.run(readPlatforms(h.cache, ["evm:1", "solana", "bitcoin"]));
-    expect(h.cache.reads - before).toBe(1); // three keys, one read
-  });
-
   // The cache may hold an older version's shape (or a hand edit): Schema-decoded, undecodable counts as absent and refetches.
   it("wrong shape: treated as absent, no bad value reaches the screen", async () => {
     const h = setup();

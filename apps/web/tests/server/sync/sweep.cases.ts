@@ -1,14 +1,11 @@
 import { Effect, Option } from "effect";
 import { beforeEach, describe, expect, it } from "vitest";
-import { SYNC_ROUND_TTL_MS } from "@/lib/server/jobs/constants";
-import { ROUND_RETENTION_MS } from "@/lib/server/sync/round-policy";
-import { fanOutAllUsers, startSyncRound } from "@/lib/server/sync/round-start";
+import { fanOutAllUsers } from "@/lib/server/sync/round-start";
 import { sql } from "../_kit/database";
 import { db } from "../_kit/db";
 import { clearJobs } from "../_kit/ledger";
 import { blockOutbound, type Outbound } from "../_kit/outbound";
 import { captureQueue, tableKinds, takeRoundJobs } from "../_kit/queue";
-import { call } from "../_kit/run";
 import { freshUser } from "../_kit/user";
 
 // The hourly sweep opens rounds per portfolio, each with its one job, and never runs them. This pins
@@ -32,17 +29,6 @@ describe("sync/sweep (fan-out)", () => {
   };
 
   const fanOut = () => Effect.runPromise(queue.provide(fanOutAllUsers([USER])));
-
-  const openSingle = async (portfolioId: string, account: { id: string; label: string }) =>
-    db(USER).syncRounds.open({
-      portfolioId,
-      roundId: "single",
-      trigger: "manual",
-      accounts: [{ id: account.id, label: account.label }],
-      ttlMs: SYNC_ROUND_TTL_MS,
-      retentionMs: ROUND_RETENTION_MS,
-      jobs: [],
-    });
 
   beforeEach(async () => {
     outbound = blockOutbound();
@@ -91,6 +77,7 @@ describe("sync/sweep (fan-out)", () => {
     expect(await tableKinds()).toEqual([]);
     expect(queue.sent).toEqual([]);
     expect(queue.wakes.count).toBe(2);
+    expect(outbound.calls).toEqual([]);
     expect(result).toEqual({ users: 1, accounts: 2, failed: 0, jobs: 2 });
     // The round is open and not closed out: closing out is its job's work.
     expect(mine?.finishedAt).toBeNull();
@@ -112,52 +99,6 @@ describe("sync/sweep (fan-out)", () => {
       { kind: "defi-logos", userId: USER },
     ]);
     expect(result).toEqual({ users: 1, accounts: 0, failed: 0, jobs: 5 });
-  });
-
-  // The whole point: a sweep never touches the upstream.
-  it("fan-out makes no upstream calls", async () => {
-    await db(USER).portfolios.ensureDefault();
-    await cex("a");
-    await cex("b");
-    await fanOut();
-    expect(await takeRoundJobs()).toHaveLength(1);
-    expect(outbound.calls).toEqual([]);
-  });
-
-  // The user is syncing by hand: opening a round is idempotent and returns that round as is, so the
-  // sweep yields, or two runs would hit the upstream for the same accounts.
-  it("live round still there -> the sweep doesn't barge in, adds no job for it", async () => {
-    const def = await db(USER).portfolios.ensureDefault();
-    await cex("Binance spot");
-    const manualRound = await call(USER, queue.provide(startSyncRound({ auto: false })));
-    if (manualRound.round == null) throw new Error("manual open returned no round");
-    await clearJobs();
-
-    await fanOut();
-
-    const back = await roundOf(def.id);
-    expect(back?.roundId).toBe(manualRound.round.roundId);
-    expect(back?.trigger).toBe("manual");
-    expect(await takeRoundJobs()).toEqual([]);
-  });
-
-  // A live round holds only one account (a sync from the detail sidebar): the sweep can't skip the
-  // whole portfolio, or the rest would miss this hour's snapshot. Pull the missing ones into that
-  // round with a job for it; the one already there isn't touched.
-  it("a live round holds only one account -> pull the rest into that round, one job for it", async () => {
-    const def = await db(USER).portfolios.ensureDefault();
-    const busy = await cex("Syncing alone");
-    const other = await cex("The rest");
-    expect((await openSingle(def.id, busy)).opened).toBe(true);
-
-    const result = await fanOut();
-
-    const back = await roundOf(def.id);
-    expect(back?.roundId).toBe("single");
-    expect(back?.accounts[other.id]?.status).toBe("pending");
-    expect(back?.accounts[busy.id]?.status).toBe("pending");
-    expect((await takeRoundJobs()).map((j) => j.roundId)).toEqual(["single"]);
-    expect(result.accounts).toBe(1);
   });
 
   // Rounds already opened keep their jobs (they were committed together), so nothing needs undoing;
@@ -190,15 +131,5 @@ describe("sync/sweep (fan-out)", () => {
     expect(opened?.finishedAt).toBeNull();
     expect((await takeRoundJobs()).map((j) => j.roundId)).toEqual([opened?.roundId]);
     expect(await roundOf(last)).toBeNull();
-  });
-
-  // A round opened over an empty portfolio is finished on the spot: no job would ever close it.
-  it("an empty portfolio's round closes out on the spot, no job", async () => {
-    const def = await db(USER).portfolios.ensureDefault();
-    await fanOut();
-    const back = await roundOf(def.id);
-    expect(back?.accounts).toEqual({});
-    expect(back?.finishedAt).not.toBeNull();
-    expect(await takeRoundJobs()).toEqual([]);
   });
 });

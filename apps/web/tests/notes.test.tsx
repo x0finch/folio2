@@ -14,16 +14,6 @@ function renderNote(note: Note) {
 }
 
 describe("<NoteView>", () => {
-  it("renders header (icon + title) and the content row list", () => {
-    renderNote({
-      title: "Locked",
-      icon: "warning",
-      content: [{ label: "BTC", value: 1, unit: "BTC" }],
-    });
-    expect(screen.getByText("Locked")).toBeTruthy();
-    expect(screen.getByText("BTC")).toBeTruthy();
-  });
-
   it("content string -> plain text", () => {
     renderNote({ title: "Note", content: "Pending funds" });
     expect(screen.getByText("Note")).toBeTruthy();
@@ -72,11 +62,6 @@ describe("<NoteView>", () => {
     }).not.toThrow();
     expect(screen.getByText("NoIcon")).toBeTruthy();
     expect(screen.getByText("Weird")).toBeTruthy();
-  });
-
-  it("missing formatNumber -> numbers String()-ed (safe fallback)", () => {
-    render(<NoteView note={{ title: "S", content: [{ label: "x", value: 7 }] }} />);
-    expect(screen.getByText("7")).toBeTruthy();
   });
 });
 

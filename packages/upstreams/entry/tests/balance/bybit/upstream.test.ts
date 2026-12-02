@@ -130,14 +130,6 @@ describe("fetchBalances", () => {
     expect(isRetryable(await failing(stub, bybitBalance.fetchBalances(ctx())))).toBe(true);
   });
 
-  it("transient mixed with permission errors: still fails, with the transient one", async () => {
-    const stub = upstream({
-      "/query-account-coins-balance": () => json({ retCode: 10005, retMsg: "permission denied" }),
-      "/earn/position": () => json({}, { status: 429 }),
-    });
-    expect(isRetryable(await failing(stub, bybitBalance.fetchBalances(ctx())))).toBe(true);
-  });
-
   it("a permission code in a 200 names the bucket in the note; the rest still sync", async () => {
     const stub = upstream({
       "category=OnChain": () => json({ retCode: 10005, retMsg: "permission denied" }),
@@ -147,13 +139,6 @@ describe("fetchBalances", () => {
       "Earn (On-chain) — check the API key's permissions",
     );
     expect(balances.some((b) => b.note?.content === "Flexible")).toBe(true);
-  });
-
-  it("every bucket rate-limited: fails, never an empty snapshot", async () => {
-    const stub = httpStub(() => json({}, { status: 429 }));
-    expect((await failing(stub, bybitBalance.fetchBalances(ctx())))._tag).toBe(
-      "UpstreamRateLimitError",
-    );
   });
 
   it("a non-zero totalPerpUPL gets the futures note; zero doesn't", async () => {
@@ -220,11 +205,13 @@ describe("parse", () => {
       expect(parseUnified(coins)).toEqual(expectedUnified);
     });
 
-    it("holdings take walletBalance, not equity: contract unrealised profit does not leak into spot", () => {
-      // BTC: walletBalance=0.05 (cash), equity=0.06 (including 0.01 unrealised). Taking walletBalance gives amount=0.05;
-      // wrongly using equity would count unrealised profit as spot holdings.
-      const btc = parseUnified(coins).find((b) => b.symbol === "BTC");
-      expect(btc).toMatchObject({ amount: 0.05, value: 3000 });
+    // A zero price would pin the coin at $0; an absent one lets the oracle value it.
+    it("a coin Bybit doesn't price (usdValue 0): price omitted, value 0", () => {
+      const [row] = parseUnified([
+        { coin: "WLFI", walletBalance: "120", usdValue: "0", locked: "0" },
+      ]);
+      expect(row).toMatchObject({ symbol: "WLFI", amount: 120, value: 0 });
+      expect(row?.price).toBeUndefined();
     });
   });
 

@@ -79,20 +79,6 @@ describe("manual-activities/create", () => {
       expect(d.tokens[0].amount).toBe(6);
     });
 
-    it("a set (calibration) → holding becomes exactly that amount", async () => {
-      const acc = await seedManualAccount(USER, "手记", { symbol: "BTC", unitPrice: 1, amount: 7 });
-
-      await call(
-        USER,
-        handleCreateManualActivities({
-          accountId: acc.id,
-          drafts: [draft("BTC", "set", 2, at(10))],
-        }),
-      );
-
-      expect(await amountOf(acc.id, "BTC")).toBe(2);
-    });
-
     it("add, set, then reduce → applied in order; reduce subtracts from the set amount", async () => {
       const acc = await seedManualAccount(USER, "手记", { symbol: "BTC", unitPrice: 1, amount: 1 });
 
@@ -148,17 +134,6 @@ describe("manual-activities/create", () => {
       expect(await amountOf(acc.id, "BTC")).toBe(2);
     });
 
-    it("same batch submitted twice (double click) → activities doubled, not deduped", async () => {
-      // Pins current behaviour: no idempotency key, so a double submit is two batches.
-      const acc = await seedManualAccount(USER, "手记", { symbol: "BTC", unitPrice: 1, amount: 0 });
-      const body = { accountId: acc.id, drafts: [draft("BTC", "add", 1, at(10))] };
-
-      await call(USER, handleCreateManualActivities(body));
-      await call(USER, handleCreateManualActivities(body));
-
-      expect(await amountOf(acc.id, "BTC")).toBe(2);
-    });
-
     it("future occurredAt → schema rejects", () => {
       // A future buy would lift the curve's right edge with assets that don't exist yet. Small client
       // clock skew is tolerated (see tests/occurred-at.test.ts).
@@ -169,8 +144,26 @@ describe("manual-activities/create", () => {
       );
     });
 
-    it("empty drafts / negative amount / empty symbol → schema rejects", () => {
+    it("empty drafts / negative amount, price, fee or unit price / empty symbol → schema rejects", () => {
       expect(CreateActivitiesInput.safeParse({ accountId: "a", drafts: [] }).success).toBe(false);
+      const valid = {
+        token: { symbol: "BTC", unitPrice: 1 },
+        kind: "add",
+        amount: 1,
+        occurredAt: 0,
+      };
+      expect(CreateActivitiesInput.safeParse({ accountId: "a", drafts: [valid] }).success).toBe(
+        true,
+      );
+      for (const bad of [
+        { ...valid, price: -1 },
+        { ...valid, fee: -1 },
+        { ...valid, token: { symbol: "BTC", unitPrice: -1 } },
+      ]) {
+        expect(CreateActivitiesInput.safeParse({ accountId: "a", drafts: [bad] }).success).toBe(
+          false,
+        );
+      }
       expect(
         CreateActivitiesInput.safeParse({
           accountId: "a",

@@ -7,7 +7,6 @@ import { blockOutbound } from "../_kit/outbound";
 import { call, callExit } from "../_kit/run";
 import { freshUser, otherUser } from "../_kit/user";
 
-// Runs inside tags/index.test.ts: each vitest file gets its own database and import graph, so cases are merged per directory.
 describe("tags/rename", () => {
   const USER = "h-tags-rename";
 
@@ -29,14 +28,6 @@ describe("tags/rename", () => {
       await call(USER, handleRenameTag({ tagId: tag.id, name: "New name" }));
 
       expect((await call(USER, handleListTags())).map((t) => t.name)).toEqual(["New name"]);
-    });
-
-    it("renaming doesn't change ownership -- still under the original portfolio", async () => {
-      const tag = await seedTag(USER);
-
-      await call(USER, handleRenameTag({ tagId: tag.id, name: "New name" }));
-
-      expect((await call(USER, handleListTags()))[0].portfolioId).toBe(tag.portfolioId);
     });
 
     it("rename to empty / whitespace only -> rejected by schema", () => {

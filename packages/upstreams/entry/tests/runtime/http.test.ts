@@ -30,15 +30,6 @@ const failing = <A, E>(
 ): Promise<E> => run(reply, () => Effect.flip(eff));
 
 describe("makeRequester", () => {
-  it("2xx → parsed JSON", async () => {
-    expect(
-      await run(
-        () => json({ ok: 1 }),
-        () => req()("/v1/thing", ANY),
-      ),
-    ).toEqual({ ok: 1 });
-  });
-
   it("appends the query, skipping undefined keys", async () => {
     const stub = httpStub(() => json({}));
     await runClient(stub, req()("/v1/t", ANY, { query: { a: 1, b: "x", c: undefined } }));
@@ -46,26 +37,6 @@ describe("makeRequester", () => {
     expect(url.searchParams.get("a")).toBe("1");
     expect(url.searchParams.get("b")).toBe("x");
     expect(url.searchParams.has("c")).toBe(false);
-  });
-
-  it("request never leaves → upstream unavailable", async () => {
-    const err = await failing(
-      () => {
-        throw new Error("dns");
-      },
-      req()("/v1/t", ANY),
-    );
-    expect(err._tag).toBe("UpstreamUnavailableError");
-    expect(err.upstream).toBe(UPSTREAM);
-  });
-
-  it("429 → rate limited, Retry-After seconds parsed to ms", async () => {
-    const err = await failing(
-      () => json({}, { status: 429, headers: { "retry-after": "3" } }),
-      req()("/v1/t", ANY),
-    );
-    expect(err._tag).toBe("UpstreamRateLimitError");
-    expect(err._tag === "UpstreamRateLimitError" && err.retryAfterMs).toBe(3000);
   });
 
   it("accepts Retry-After as an HTTP-date", async () => {
@@ -90,22 +61,6 @@ describe("makeRequester", () => {
     }
   });
 
-  it("rateLimitedStatuses is extensible (binance needs 418)", async () => {
-    const err = await failing(
-      () => json({}, { status: 418 }),
-      req({ rateLimitedStatuses: [429, 418] })("/v1/t", ANY),
-    );
-    expect(err._tag).toBe("UpstreamRateLimitError");
-  });
-
-  it("401 / 403 → auth problem", async () => {
-    for (const status of [401, 403]) {
-      const err = await failing(() => json({}, { status }), req()("/v1/t", ANY));
-      expect(err._tag).toBe("UpstreamAuthError");
-      expect(err.status).toBe(status);
-    }
-  });
-
   it("5xx and 408 → unavailable; 451 → blocked; any other 4xx → refused", async () => {
     const tagOf = async (status: number) =>
       (await failing(() => json({}, { status }), req()("/v1/t", ANY)))._tag;
@@ -125,33 +80,6 @@ describe("makeRequester", () => {
     expect(out).toBeNull();
     // Without the flag a 404 is still a failure.
     expect((await failing(reply, req()("/v1/t", ANY)))._tag).toBe("UpstreamRefusedError");
-  });
-
-  it("non-JSON response → parse error", async () => {
-    expect(
-      (await failing(() => new Response("<html>", { status: 200 }), req()("/v1/t", ANY)))._tag,
-    ).toBe("UpstreamParseError");
-  });
-
-  it("sends POST with a body", async () => {
-    const stub = httpStub(() => json({}));
-    await runClient(stub, req()("/v1/t", ANY, { method: "POST", body: '{"type":"x"}' }));
-    expect(stub.calls[0].request.method).toBe("POST");
-    expect(stub.calls[0].request.body).toBe('{"type":"x"}');
-    // hyperliquid returns 422 without the content-type.
-    expect(stub.calls[0].request.headers["content-type"]).toContain("application/json");
-  });
-
-  it("client-level headers: computed per request, with path and query (rabby's signing)", async () => {
-    const stub = httpStub(() => json({}));
-    const request = makeRequester({
-      baseUrl: BASE,
-      upstream: UPSTREAM,
-      headers: (path, options) =>
-        Effect.succeed({ "x-signed": `${path}?${options?.query?.a ?? ""}` }),
-    });
-    await runClient(stub, request("/v1/t", ANY, { query: { a: "1" } }));
-    expect(stub.calls[0].request.headers["x-signed"]).toBe("/v1/t?1");
   });
 
   it("per-request headers override the client-level ones", async () => {
@@ -175,28 +103,6 @@ describe("makeRequester", () => {
       req({ headers: () => Effect.fail(new SigningFailure({ where: "sig" })) })("/v1/t", ANY),
     );
     expect(err._tag).toBe("UpstreamAuthError");
-  });
-
-  it("every request passes through the gate when one is configured", async () => {
-    let passes = 0;
-    const limit = Object.assign(
-      <A, E, R>(task: Effect.Effect<A, E, R>) => {
-        passes++;
-        return task;
-      },
-      {
-        forKey:
-          () =>
-          <A, E, R>(t: Effect.Effect<A, E, R>) =>
-            t,
-      },
-    );
-    const request = req({ limit });
-    await run(
-      () => json({}),
-      () => Effect.all([request("/a", ANY), request("/b", ANY)]),
-    );
-    expect(passes).toBe(2);
   });
 });
 

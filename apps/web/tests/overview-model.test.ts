@@ -15,6 +15,7 @@ import {
   type PortfolioSnapshotData,
   toTokenView,
 } from "@/lib/core/portfolio";
+import { snapshotsFromWire } from "@/lib/core/snapshot-wire";
 import { type OracleStub, runWithOracle } from "./oracle-stub";
 
 // buildOverview is pure; `overviewEffect` is the thin Effect adapter (same as the production
@@ -153,6 +154,35 @@ describe("buildOverview", () => {
     expect(view.sections).toHaveLength(0); // no defi/perp
   });
 
+  it("valuation mode: self-first keeps the holding's own price, source-first takes the market's, in rows and total alike", async () => {
+    const accounts = [account("a1", "Cold", "manual")];
+    // 2 tokens bought at 60000 each; the market says 65000.
+    const byAccount = new Map([
+      ["a1", snap("a1", 120_000, [bal({ amount: 2, usdValue: 120_000, selfPrice: 60_000 })])],
+    ]);
+    const priced = {
+      enrich: (ids: readonly string[]) =>
+        Effect.succeed(
+          new Map(
+            ids.map((id) => [
+              id,
+              { ...record(id), price: { unitPrice: 65_000, asOf: 1000, stale: false } },
+            ]),
+          ),
+        ),
+    };
+    const valued = async (mode: "self-first" | "source-first") => {
+      const view = await runWithOracle(
+        { ...stub, tokens: priced },
+        overviewEffect(accounts, byAccount, { mode }),
+      );
+      return [view.holdings[0].totalValue, view.totalUsd];
+    };
+
+    expect(await valued("self-first")).toEqual([120_000, 120_000]);
+    expect(await valued("source-first")).toEqual([130_000, 130_000]);
+  });
+
   it("venue key (= connectorId) is decorated via connectorMeta, not platforms.resolve", async () => {
     // A binance CEX account reports platform = "binance" (the venue key is the connectorId).
     const accounts = [account("cex", "Binance", "binance")];
@@ -269,19 +299,6 @@ describe("buildOverview — fiat identity isFiat", () => {
     expect(view.holdings).toHaveLength(1);
     expect(view.holdings[0].token.isFiat).toBe(true);
     expect(view.holdings[0].totalValue).toBe(100); // counts toward net value / aggregate
-  });
-
-  it("non-USD fiat (EUR) is also true", async () => {
-    const accounts = [account("m", "Cash", "manual")];
-    const byAccount = new Map([
-      [
-        "m",
-        snap("m", 50, [bal({ tokenId: "tk-eur", platform: "manual", amount: 50, usdValue: 55 })]),
-      ],
-    ]);
-    const fiatRefs = new Map([["tk-eur", "fiat/issued:EUR"]]);
-    const view = await runWithOracle(stub, overviewEffect(accounts, byAccount, { fiatRefs }));
-    expect(view.holdings[0].token.isFiat).toBe(true);
   });
 
   it("ref is not an allowlisted fiat (e.g. an upstream usd token) -> not fiat (ref wins over symbol)", async () => {
@@ -649,5 +666,65 @@ describe("isFirstSyncPending", () => {
 
   it("inputs not loaded yet (undefined) -> not pending", () => {
     expect(isFirstSyncPending(undefined)).toBe(false);
+  });
+});
+
+describe("snapshotsFromWire", () => {
+  const note = [{ title: "Pending", icon: "warning", content: [{ label: "x", value: 1 }] }];
+
+  it("tuples: one snapshot per account, balance rows grouped by account, account-level note parsed into Note[]", () => {
+    const out = snapshotsFromWire({
+      snapshots: [
+        ["a", 100, 30, JSON.stringify(note)],
+        ["b", 200, 5, null],
+      ],
+      balances: [
+        ["a", "b1", 2, 20, "spot", 10, "binance", "tk-btc", null],
+        ["a", "b2", 1, 10, "defi", null, null, "tk-lp", '{"protocol":"x"}'],
+      ],
+    });
+    expect(out).toEqual([
+      {
+        accountId: "a",
+        takenAt: 100,
+        totalUsd: 30,
+        note,
+        balances: [
+          {
+            id: "b1",
+            amount: 2,
+            usdValue: 20,
+            kind: "spot",
+            selfPrice: 10,
+            platform: "binance",
+            tokenId: "tk-btc",
+            metaJson: null,
+          },
+          {
+            id: "b2",
+            amount: 1,
+            usdValue: 10,
+            kind: "defi",
+            selfPrice: null,
+            platform: null,
+            tokenId: "tk-lp",
+            metaJson: '{"protocol":"x"}',
+          },
+        ],
+      },
+      { accountId: "b", takenAt: 200, totalUsd: 5, note: undefined, balances: [] },
+    ]);
+  });
+
+  it("bad note (not JSON / wrong shape / empty array): treated as none, never breaks the whole page", () => {
+    const out = snapshotsFromWire({
+      snapshots: [
+        ["a", 1, 1, "{not json"],
+        ["b", 1, 1, JSON.stringify([{ nope: true }])],
+        ["c", 1, 1, "[]"],
+      ],
+      balances: [],
+    });
+    expect(out.map((s) => s.note)).toEqual([undefined, undefined, undefined]);
   });
 });

@@ -61,6 +61,10 @@ describe("validateConfig", () => {
     ["BETTER_AUTH_URL", "ftp://folio.example.com"],
     ["SECRETS_KEY", "not base64 at all!"],
     ["SECRETS_KEY", "c2hvcnQ="],
+    // 31 bytes: AES-256 needs exactly 32.
+    ["SECRETS_KEY", "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBw=="],
+    // 32 bytes, but base64url: Node's Buffer reads it, the encryption's `atob` would not.
+    ["SECRETS_KEY", "-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_s"],
     ["DATABASE_POOL_MAX", "0"],
     ["DATABASE_POOL_MAX", "ten"],
     ["DATABASE_POOL_MAX", "2.5"],

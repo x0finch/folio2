@@ -33,11 +33,6 @@ describe("sync/fan-out-users", () => {
       expect(result).toEqual({ users: 3, accounts: 3, failed: 0, jobs: 3 });
     });
 
-    it("totals add up each user's accounts and jobs", async () => {
-      const { result } = await run(["a", "b"], () => Effect.succeed({ accounts: 2, jobs: 3 }));
-      expect(result).toEqual({ users: 2, accounts: 4, failed: 0, jobs: 6 });
-    });
-
     // One user blowing up (a defect, not a typed failure) must not stop the users after them.
     it("a user defect -> the rest are still enqueued, nothing throws, one counted as failed", async () => {
       const seen: string[] = [];

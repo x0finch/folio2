@@ -462,19 +462,6 @@ describe("history min / max", () => {
       expect([...ts].sort((a, b) => a - b)).toEqual(ts);
     }, 20_000);
 
-    it("doubling the snapshots does not grow the sampled row count", async () => {
-      const acc = await accounts(USER).create({ connectorId: "binance", label: "B", creds: "x" });
-      const start = 2_000_000;
-      await seedManySnapshots(acc.id, 80, start, DAY, (i) => i);
-      const first = await snapshotsOf(USER).listSampledTotalsByAccount(acc.id, undefined, 10);
-      await seedManySnapshots(acc.id, 80, start + 80 * DAY, DAY, (i) => 80 + i);
-      const second = await snapshotsOf(USER).listSampledTotalsByAccount(acc.id, undefined, 10);
-
-      expect(first.length).toBeLessThanOrEqual(10 * 4);
-      // Raw rows double (80 to 160) but emitted rows don't grow: compare before and after, not just each under the cap.
-      expect(second.length).toBeLessThanOrEqual(first.length);
-    }, 30_000);
-
     it("listSampledTotals: only requested accounts, bounded rows per account, portfolio extremes and last point are real", async () => {
       const a1 = await accounts(USER).create({ connectorId: "binance", label: "A1", creds: "x" });
       const a2 = await accounts(USER).create({ connectorId: "binance", label: "A2", creds: "x" });

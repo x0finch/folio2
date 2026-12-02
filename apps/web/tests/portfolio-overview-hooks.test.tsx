@@ -90,6 +90,20 @@ describe("usePortfolioOverview", () => {
     expect(o.pending).toBe(false);
   });
 
+  it("24h gain reads the baseline from the [now−7d, now−24h] window; accounts without one are left out", async () => {
+    world.snapshotsPrev = [snap("a1", 80)];
+    const out = mountOverview();
+    await waitFor(() => expect(out.current).not.toBeNull());
+    // a1: 80 → 100; a2 has no baseline and counts on neither side.
+    expect(out.current?.gain24h).toEqual({ amount: 20, pct: 25 });
+    const prevCall = server.getSnapshots.mock.calls.find(([a]) => a.data.after != null);
+    const DAY = 86_400_000;
+    expect(prevCall?.[0].data.at).toBeLessThanOrEqual(Date.now() - DAY);
+    // Hour-floored anchor; the extra minute keeps a mount just before the hour from flaking.
+    expect(prevCall?.[0].data.at).toBeGreaterThan(Date.now() - DAY - 3_600_000 - 60_000);
+    expect(prevCall?.[0].data.after).toBe((prevCall?.[0].data.at ?? 0) - 6 * DAY);
+  });
+
   it("narrow by account", async () => {
     const out = mountOverview({ kind: "account", accountId: "a2" });
     await waitFor(() => expect(out.current).not.toBeNull());
@@ -126,18 +140,6 @@ describe("usePortfolioOverview", () => {
     world.snapshotsNow = [snap("fresh", 7)];
     await waitFor(() => expect(out.current?.pending).toBe(false), { timeout: 3000 });
     expect(out.current?.totalUsd).toBe(7);
-  });
-
-  it("new account that already has a snapshot -> no polling", async () => {
-    world.accounts = { p1: [account({ id: "fresh", createdAt: Date.now() })] };
-    world.snapshotsNow = [snap("fresh", 7)];
-    const out = mountOverview();
-    await waitFor(() => expect(out.current).not.toBeNull());
-    const nowCalls = () => server.getSnapshots.mock.calls.filter(([a]) => a.data.after == null);
-    const before = nowCalls().length;
-    // The first poll interval is 1s; after waiting past it the current snapshot is not refetched.
-    await new Promise((r) => setTimeout(r, 1300));
-    expect(nowCalls()).toHaveLength(before);
   });
 
   it("no snapshot long after creation (sync failing) -> not loading, shows 0", async () => {

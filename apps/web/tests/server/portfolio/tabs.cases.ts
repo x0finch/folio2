@@ -1,9 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { handleCreateTabPin } from "@/lib/server/tab-pins/create";
-import { handleRenameTag } from "@/lib/server/tags/rename";
 import { db } from "../_kit/db";
 import { blockOutbound } from "../_kit/outbound";
-import { call, readTabStrip } from "../_kit/run";
+import { readTabStrip } from "../_kit/run";
 import { seedAccount, seedSnapshot } from "../_kit/seed";
 import { freshUser, otherUser } from "../_kit/user";
 
@@ -90,17 +88,9 @@ describe("portfolio/tabs", () => {
 
       const strip = await readTabStrip(USER, {});
 
+      expect(strip.hasAccounts).toBe(true);
       expect(strip.hasPerps).toBe(true);
       expect(strip.hasDefi).toBe(true);
-    });
-
-    it("new user (no accounts, no pins) → hasAccounts false, no error", async () => {
-      const strip = await readTabStrip(USER, {});
-
-      expect(strip.hasAccounts).toBe(false);
-      expect(strip.hasPerps).toBe(false);
-      expect(strip.hasDefi).toBe(false);
-      expect(strip.pins).toEqual([]);
     });
 
     it("switching portfolio → previous portfolio's holdings don't carry over", async () => {
@@ -122,63 +112,13 @@ describe("portfolio/tabs", () => {
 
       expect(strip.hasAccounts).toBe(false);
       expect(strip.hasPerps).toBe(false);
+      expect(strip.hasDefi).toBe(false);
     });
 
     it("other users' pins aren't in my strip", async () => {
       await db(otherUser(USER)).tabPins.create({ kind: "connector", connectorId: "bitcoin" });
 
       expect((await readTabStrip(USER, {})).pins).toEqual([]);
-    });
-
-    it("accounts, perps and pins → strip matches the fixture", async () => {
-      const pf = await db(USER).portfolios.ensureDefault();
-      const acc = await seedAccount(USER, "我的钱包", "hyperliquid");
-      await db(USER).portfolios.assignAccount(acc.id, pf.id);
-      await seedSnapshot(USER, acc.id, NOW, [
-        {
-          tokenId: "token-perp",
-          amount: 1,
-          usdValue: 100,
-          kind: "perp_equity",
-          meta: { withdrawable: 60, totalMarginUsed: 40, totalNtlPos: 400 },
-        },
-      ]);
-      const tag = await db(USER).tags.create({ portfolioId: pf.id, name: "长期" });
-      await db(USER).tabPins.create({ kind: "tag", tagId: tag.id });
-
-      const served = await readTabStrip(USER, {});
-
-      expect(served.hasAccounts).toBe(true);
-      expect(served.hasPerps).toBe(true);
-      expect(served.hasDefi).toBe(false);
-      expect(served.pins).toHaveLength(1);
-      expect(served.pins[0].kind).toBe("tag");
-      expect(served.pins[0].name).toBe("长期");
-    });
-
-    it("tag renamed → strip shows the new name", async () => {
-      const pf = await db(USER).portfolios.ensureDefault();
-      const acc = await seedAccount(USER, "甲", "bitcoin");
-      const tag = await db(USER).tags.create({ portfolioId: pf.id, name: "旧名字" });
-      await db(USER).tags.attach(acc.id, tag.id);
-      await db(USER).tabPins.create({ kind: "tag", tagId: tag.id });
-      expect((await readTabStrip(USER, {})).pins[0].name).toBe("旧名字");
-
-      await call(USER, handleRenameTag({ tagId: tag.id, name: "新名字" }));
-
-      expect((await readTabStrip(USER, {})).pins[0].name).toBe("新名字");
-    });
-
-    it("pinning a tab → one more entry in the strip", async () => {
-      const pf = await db(USER).portfolios.ensureDefault();
-      const acc = await seedAccount(USER, "甲", "bitcoin");
-      await db(USER).portfolios.assignAccount(acc.id, pf.id);
-      expect((await readTabStrip(USER, {})).pins).toEqual([]);
-
-      await db(USER).tabPins.create({ kind: "account", accountId: acc.id });
-      await call(USER, handleCreateTabPin({ kind: "connector", connectorId: "bitcoin" }));
-
-      expect((await readTabStrip(USER, {})).pins).toHaveLength(2);
     });
   });
 });

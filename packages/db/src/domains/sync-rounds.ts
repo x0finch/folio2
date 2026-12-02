@@ -1,3 +1,4 @@
+import type { UpstreamFailure } from "@folio/upstream-basic";
 import { and, eq, type SQL, sql } from "drizzle-orm";
 import { Clock, Effect, Option } from "effect";
 import type { DbClient } from "../client";
@@ -20,12 +21,18 @@ export type SyncRoundTrigger = "manual" | "cron";
  */
 export type SyncRoundAccountStatus = "pending" | "synced" | "failed" | "needs-keys" | "skipped";
 
+/**
+ * Why an account failed, as facts the app words per tier; never upstream text, whose path can hold an
+ * address. `internal`: one of our own steps failed, and the detail is only in the server log.
+ */
+export type SyncFailure = UpstreamFailure | { readonly tier: "internal" };
+
 export interface SyncRoundAccount {
   /** Frozen at round start so a later rename doesn't garble the previous round's report. */
   label: string;
   status: SyncRoundAccountStatus;
-  /** Upstream message; only on `failed`. */
-  error?: string;
+  /** Only on `failed`. Rounds written before it held a free-text `error` instead, which nobody reads. */
+  failure?: SyncFailure;
 }
 
 /** `expiresAt` comes from the row's `expires_at` column, not the JSON. */
@@ -81,7 +88,7 @@ export interface SettleSyncRoundInput {
   roundId: string;
   accountId: string;
   status: Exclude<SyncRoundAccountStatus, "pending">;
-  error?: string;
+  failure?: SyncFailure;
   ttlMs: number;
 }
 
@@ -105,7 +112,7 @@ export interface FinishSyncRoundInput {
 
 export interface AbandonSyncRoundInput extends FinishSyncRoundInput {
   /** Recorded on every account still pending. */
-  error: string;
+  failure: SyncFailure;
 }
 
 const keyOf = (portfolioId: string) => `sync-round:${portfolioId}`;
@@ -121,6 +128,8 @@ type StoredRound = Omit<SyncRoundRecord, "expiresAt">;
 const doc = sql`(case when pg_input_is_valid(${userCache.v}, 'json') then ${userCache.v}::json else '{}'::json end)`;
 
 const jsonText = (value: string) => sql`to_json(${value}::text)`;
+
+const jsonValue = (value: unknown) => sql`${JSON.stringify(value)}::json`;
 
 /**
  * `object` with `key` set to `value` (both `json`): replaced in place, appended when absent, every
@@ -289,9 +298,9 @@ export const makeSyncRoundStore = (client: DbClient["Service"], userId: string) 
         const accounts = sql`${doc} -> 'accounts'`;
         const settled = jsonSet(sql`${accounts} -> ${id}`, sql`'status'`, jsonText(input.status));
         const account =
-          input.error === undefined
+          input.failure === undefined
             ? settled
-            : jsonSet(settled, sql`'error'`, jsonText(input.error));
+            : jsonSet(settled, sql`'failure'`, jsonValue(input.failure));
         const next = jsonSet(doc, sql`'accounts'`, jsonSet(accounts, id, account));
         yield* client.query((db) =>
           db
@@ -366,8 +375,8 @@ export const makeSyncRoundStore = (client: DbClient["Service"], userId: string) 
         const now = yield* Clock.currentTimeMillis;
         const failed = jsonSet(
           jsonSet(sql`a.value`, sql`'status'`, sql`'"failed"'::json`),
-          sql`'error'`,
-          jsonText(input.error),
+          sql`'failure'`,
+          jsonValue(input.failure),
         );
         const accounts = sql`(
           select coalesce(json_object_agg(a.key, case when a.value ->> 'status' = 'pending' then ${failed} else a.value end order by a.ord), '{}'::json)

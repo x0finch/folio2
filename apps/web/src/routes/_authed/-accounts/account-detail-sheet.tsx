@@ -44,6 +44,7 @@ import { useChartScrub } from "@/lib/hooks/use-chart-scrub";
 import { useDisplayValue } from "@/lib/hooks/use-display-value";
 import { useHoverPopover } from "@/lib/hooks/use-hover-popover";
 import { useRelativeSyncedAt } from "@/lib/hooks/use-relative-synced-at";
+import { useSyncFailureText } from "@/lib/hooks/use-sync-failure-text";
 import { syncAccountAndWait } from "@/lib/queries/account-sync";
 import { accountHistoryQuery } from "@/lib/queries/accounts";
 import { invalidateFor } from "@/lib/queries/refresh";
@@ -316,6 +317,7 @@ function DetailBody({
 
 function useAccountSheetWrites(account: AccountRow, onClose: () => void) {
   const t = useTranslations("Accounts");
+  const failureText = useSyncFailureText();
   const queryClient = useQueryClient();
   const archived = account.archivedAt != null;
   const refresh = () => invalidateFor(queryClient, "account.write");
@@ -329,7 +331,7 @@ function useAccountSheetWrites(account: AccountRow, onClose: () => void) {
       // Missing credentials is a skip the user can fix, so it gets a toast instead of staying silent.
       else if (r.skipped) {
         if (r.skipReason === "missing-credentials") toast.message(t("syncNeedsCredentials"));
-      } else toast.error(r.error ?? t("syncGenericError"));
+      } else toast.error(r.failure ? failureText(r.failure) : t("syncGenericError"));
       await invalidateFor(queryClient, "account.sync");
     },
     onError: () => toast.error(t("syncGenericError")),

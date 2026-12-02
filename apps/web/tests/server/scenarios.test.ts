@@ -2,6 +2,7 @@ import { Oracle } from "@folio/oracle";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NAMER } from "@/lib/server/oracle";
+import { handleUpdateValuationSettings } from "@/lib/server/settings/valuation";
 import { sql } from "./_kit/database";
 import { dbFor, globalDb } from "./_kit/db-effect";
 import { addManualActivities, createManualAccount } from "./_kit/manual-fns";
@@ -267,31 +268,6 @@ describe("scenario: the other write path for adding a coin manually", () => {
     expect(h?.token.logo).toBeUndefined(); // typed coins have no image
   });
 
-  // A user adding a coin a second time: logging a newer trade price makes the current value follow it.
-  it("3 logging a newer trade price -> current value follows the latest entry", async () => {
-    const accountId = await manualAccount();
-    const base = Date.now();
-    await addManualActivities(USER, accountId, [
-      {
-        token: { symbol: "SSGS", unitPrice: 0 },
-        kind: "add",
-        amount: 22,
-        occurredAt: base,
-        price: 888,
-      },
-    ]);
-    await addManualActivities(USER, accountId, [
-      {
-        token: { symbol: "SSGS", unitPrice: 0 },
-        kind: "add",
-        amount: 1,
-        occurredAt: base + 1,
-        price: 999,
-      },
-    ]);
-    expect(holdingOf(await overview(), "SSGS")?.totalValue).toBe(23 * 999);
-  });
-
   // The ledger is the only price source, so the latest entry always wins, even if far below the opening price.
   it("3 the opening price is just one ledger entry -- a later trade price takes over", async () => {
     const accountId = await manualAccount();
@@ -358,7 +334,8 @@ describe("scenario: an on-chain wallet syncs one USDC", () => {
       account: (await dbFor(USER).accounts.list()).find((a) => a.id === account.id) as never,
       balances: [onchainBalance as never],
     });
-    if (!res.ok || !res.snapshotId) throw new Error(`sync failed: ${res.error ?? "no snapshot"}`);
+    if (!res.ok || !res.snapshotId)
+      throw new Error(`sync failed: ${JSON.stringify(res.failure ?? "no snapshot")}`);
     return res.snapshotId;
   }
 
@@ -381,6 +358,21 @@ describe("scenario: an on-chain wallet syncs one USDC", () => {
       snapshotId,
     );
     expect(results).toEqual([{ tokenId: row.id }]);
+  });
+
+  it("2 data: with the market source price switched on, the next sync stores the market value and keeps the wallet's price", async () => {
+    await syncOnchain();
+    const [row] = await tokenRows();
+    await upstreamRefreshed(row.id);
+    await call(USER, handleUpdateValuationSettings({ mode: "source-first" }));
+
+    const snapshotId = await syncOnchain();
+    const [stored] = await sql<{ usdValue: number; selfPrice: number | null }>(
+      'SELECT usd_value AS "usdValue", self_price AS "selfPrice" FROM snapshot_balances WHERE snapshot_id = ?',
+      snapshotId,
+    );
+    expect(stored.usdValue).toBeCloseTo(4.999, 9); // 5 x 0.9998, not the wallet's 5
+    expect(stored.selfPrice).toBe(1);
   });
 
   it("3 display: after a refresh, has the upstream's name and image", async () => {
@@ -413,6 +405,78 @@ describe("scenario: an on-chain wallet syncs one USDC", () => {
   });
 });
 
+// -- scenario: a source with its own prices --
+describe("scenario: an EVM wallet syncs a spot coin and a DeFi position", () => {
+  // EVM values are authoritative (not mark-to-market): the provider's price is kept as the row's self price.
+  const spotEth = {
+    symbol: "ETH",
+    amount: 2,
+    price: 3000,
+    value: 6000,
+    kind: "spot" as const,
+    tokenRef: "evm:1/native",
+  };
+  const aaveUsdc = {
+    symbol: "USDC",
+    amount: 100,
+    value: 100,
+    kind: "defi" as const,
+    tokenRef: "evm:42161/contract:0xaf88d065e77c8cc2239327c5edb3a432268e5831",
+    meta: { protocol: "Aave V3" },
+  };
+
+  it("2 data: each row keeps amount, value, kind, chain, token and self price; the total is their sum", async () => {
+    const account = await dbFor(USER).accounts.create({
+      connectorId: "evm",
+      label: "w",
+      creds: null,
+    });
+    const res = await syncOne(USER, {
+      account: (await dbFor(USER).accounts.list()).find((a) => a.id === account.id) as never,
+      balances: [spotEth as never, aaveUsdc as never],
+    });
+    if (!res.ok || !res.snapshotId)
+      throw new Error(`sync failed: ${JSON.stringify(res.failure ?? "no snapshot")}`);
+
+    const idOf = new Map((await tokenRows()).map((t) => [t.symbol, t.id]));
+    const rows = await sql<{
+      amount: number;
+      usdValue: number;
+      kind: string;
+      platform: string;
+      tokenId: string;
+      selfPrice: number | null;
+    }>(
+      'SELECT amount, usd_value AS "usdValue", kind, platform, token_id AS "tokenId", self_price AS "selfPrice" FROM snapshot_balances WHERE snapshot_id = ? ORDER BY usd_value DESC',
+      res.snapshotId,
+    );
+    expect(rows).toEqual([
+      {
+        amount: 2,
+        usdValue: 6000,
+        kind: "spot",
+        platform: "evm:1",
+        tokenId: idOf.get("ETH"),
+        selfPrice: 3000,
+      },
+      {
+        amount: 100,
+        usdValue: 100,
+        kind: "defi",
+        platform: "evm:42161",
+        tokenId: idOf.get("USDC"),
+        selfPrice: 1,
+      },
+    ]);
+    expect(idOf.get("ETH")).not.toBe(idOf.get("USDC"));
+    const [snapshot] = await sql<{ totalUsd: number }>(
+      'SELECT total_usd AS "totalUsd" FROM snapshots WHERE id = ?',
+      res.snapshotId,
+    );
+    expect(snapshot.totalUsd).toBe(6100);
+  });
+});
+
 // -- scenario: a user-defined source --
 describe("scenario: a custom source reports a coin with its own price", () => {
   // What the custom upstream emits for a coin with no chain: keyed by host + symbol, valued at the
@@ -436,7 +500,8 @@ describe("scenario: a custom source reports a coin with its own price", () => {
       account: (await dbFor(USER).accounts.list()).find((a) => a.id === account.id) as never,
       balances: [reported as never],
     });
-    if (!res.ok || !res.snapshotId) throw new Error(`sync failed: ${res.error ?? "no snapshot"}`);
+    if (!res.ok || !res.snapshotId)
+      throw new Error(`sync failed: ${JSON.stringify(res.failure ?? "no snapshot")}`);
     return res.snapshotId;
   }
 

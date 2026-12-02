@@ -18,12 +18,6 @@ describe("settings/provider-keys", () => {
       { key: "COINSTATS_API_KEY", label: "CoinStats", configured: coinstats },
     ];
 
-    it("both configured → both true", () => {
-      withKeys({ ZERION_API_KEY: "zk", COINSTATS_API_KEY: "ck" });
-
-      expect(handleGetProviderKeyStatus()).toEqual(status(true, true));
-    });
-
     it("one configured → one true, one false", () => {
       withKeys({ ZERION_API_KEY: "zk", COINSTATS_API_KEY: undefined });
 

@@ -24,15 +24,6 @@ const mkToken = (o: Partial<Token>): Token => ({
 });
 
 describe("runningOk", () => {
-  it("reduce never overdraws -> ok", () => {
-    expect(
-      runningOk([
-        act({ kind: "set", amount: 5, occurredAt: 1 }),
-        act({ kind: "reduce", amount: 3, occurredAt: 2 }),
-      ]),
-    ).toBe(true);
-  });
-
   it("reduce exceeds the running holding at its time -> not ok", () => {
     expect(
       runningOk([
@@ -42,12 +33,11 @@ describe("runningOk", () => {
     ).toBe(false);
   });
 
-  it("ordered by occurredAt then createdAt (a backdated entry can push later reduces under)", () => {
-    // set 5 @t3, reduce 5 @t4 is valid; but backdating reduce 4 @t2 (baseline 0) overdraws there.
+  it("checks in date order, not list order (an edit can move an activity before a reduce)", () => {
+    // In list order set 5 then reduce 4 is fine; by date the reduce @t2 comes first, from 0.
     expect(
       runningOk([
         act({ kind: "set", amount: 5, occurredAt: 3 }),
-        act({ kind: "reduce", amount: 5, occurredAt: 4 }),
         act({ kind: "reduce", amount: 4, occurredAt: 2 }),
       ]),
     ).toBe(false);
@@ -58,10 +48,6 @@ describe("runningOk", () => {
 // heuristic here would drift from mint and give two answers.
 describe("findToken (compares mint-issued ids only)", () => {
   const tokens = [mkToken({ id: "a", symbol: "BTC" }), mkToken({ id: "b", symbol: "ETH" })];
-
-  it("matches by tokenId", () => {
-    expect(findToken(tokens, { tokenId: "b", symbol: "ETH", unitPrice: 1 })?.id).toBe("b");
-  });
 
   // Same symbol but mint says two tokens (e.g. a copycat contract) -> never merge.
   it("same symbol, different id -> no match", () => {
@@ -131,13 +117,13 @@ describe("planManualBatch", () => {
         ],
       }),
     ];
-    // Backdated reduce 4 @50 (baseline 0) overdraws this token's timeline -> whole batch rejected.
+    // A backdated adjust to 1 @150 lands before the existing reduce 5 @200, which now oversells.
     const plan = planManualBatch(existing, [
       draft({
         token: { tokenId: "tk_eth", symbol: "ETH", unitPrice: 1 },
-        kind: "reduce",
-        amount: 4,
-        occurredAt: 50,
+        kind: "set",
+        amount: 1,
+        occurredAt: 150,
       }),
     ]);
     expect(plan.ok).toBe(false);

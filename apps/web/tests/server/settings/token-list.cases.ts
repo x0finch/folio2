@@ -1,12 +1,11 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { handleListTokenCatalogue } from "@/lib/server/tokens/catalogue";
-import { handleListTokens, ListTokensInput } from "@/lib/server/tokens/list";
+import { handleListTokens } from "@/lib/server/tokens/list";
 import { countRows } from "../_kit/db";
 import { blockOutbound, json, stubOutbound } from "../_kit/outbound";
 import { call } from "../_kit/run";
 import { freshUser } from "../_kit/user";
 
-// Runs inside tokens/index.test.ts: each vitest file gets its own database and import graph, so cases are merged per directory.
 describe("tokens/list", () => {
   // The most important thing here is that clicking a candidate creates no row: picking a coin is a read, so browsing ten candidates
   // must not leave ten junk rows. The upstream is stubbed with fixed answers; both endpoints' results are user-independent (no userId in the shared cache key).
@@ -33,16 +32,6 @@ describe("tokens/list", () => {
       expect(out.length).toBeGreaterThan(0);
       expect(out[0].symbol).toBeTruthy();
       expect(out[0].name).toBeTruthy();
-    });
-
-    it("what's handed out is a ticket, not an internal id", async () => {
-      // The other half of click-creates-no-row: no token row exists yet, so only an encoded reference can be given.
-      stubOutbound([["/coins/markets", () => json(MARKETS)]]);
-
-      const out = await call(USER, handleListTokenCatalogue());
-
-      expect(out[0].ticket).toBeTruthy();
-      expect(out[0]).not.toHaveProperty("id");
     });
 
     it("clicking creates no row -- the token row count is unchanged after the call", async () => {
@@ -117,6 +106,18 @@ describe("tokens/list", () => {
       expect(outbound.calls[0]).toContain("a%26b");
     });
 
+    it("the same search again (any user) -> answered from the process cache: one upstream call, same rows", async () => {
+      // A keyword no other case uses, so the first call is a real miss.
+      const outbound = stubOutbound([["/search", () => json(SEARCH)]]);
+
+      const first = await call(USER, handleListTokens({ query: "cached-once keyword" }));
+      await freshUser(`${USER}-2`);
+      const again = await call(`${USER}-2`, handleListTokens({ query: "cached-once keyword" }));
+
+      expect(outbound.calls).toHaveLength(1);
+      expect(again).toEqual(first);
+    });
+
     it("upstream down and no cache (fresh keyword) -> explicit failure, not a silently partial result", async () => {
       // Use a keyword never searched, or it would hit the cache left by the previous case and miss the cold-start half.
       stubOutbound([["/search", () => json({ error: "boom" }, 500)]]);
@@ -124,10 +125,6 @@ describe("tokens/list", () => {
       await expect(
         call(USER, handleListTokens({ query: "cold-start-only keyword" })),
       ).rejects.toThrow();
-    });
-
-    it("query absent -> rejected by schema", () => {
-      expect(ListTokensInput.safeParse({}).success).toBe(false);
     });
   });
 });

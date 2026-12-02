@@ -177,8 +177,8 @@ describe("sync/round", () => {
       expect(view?.settled).toBe(2);
       expect(view?.needsKeys).toBe(1);
       expect(view?.failed.map((f) => f.accountId)).toEqual([willFail.id]);
-      // The upstream's own words are kept as is; the panel row doesn't translate them.
-      expect(view?.failed[0]?.error).toBeTruthy();
+      // The fixture's secret is stored unsealed, so reading the creds fails: our own step, no upstream.
+      expect(view?.failed[0]?.failure).toEqual({ tier: "internal" });
       expect(view?.synced).toBe(0);
       expect(view?.statuses).toEqual({ [willFail.id]: "failed", [noKeys.id]: "needs-keys" });
       // A per-account failure isn't "the whole round failed to start", so that field stays empty.
@@ -346,7 +346,7 @@ describe("sync/round", () => {
       await db(USER).syncRounds.abandon({
         portfolioId: stale.round.portfolioId,
         roundId: stale.round.roundId,
-        error: "superseded",
+        failure: { tier: "internal" },
         retentionMs: 1_000,
         jobs: [],
       });

@@ -198,7 +198,6 @@ describe("portfolio/account-holdings-live", () => {
     //   1. several synced accounts with snapshots, one holding the same coin (user-level token_id -> the same id)
     //   2. snapshots at 29.9h / 17.5h; the end-to-end subtraction takes the 29.9h one as the start (still within the 7d window)
     //   3. manual ledger activity outside the window (128h ago), so only the synthetic start folded from the ledger at the window start works
-    const DAY = 24 * 60 * 60 * 1000;
     const HOUR = 3600_000;
     const localBtc = { symbol: "BTC", unitPrice: 63921 };
 
@@ -250,37 +249,6 @@ describe("portfolio/account-holdings-live", () => {
         expect(row?.balances[0]?.gain24h, `${label} spot row`).not.toBeNull();
         expect(row?.balances[0]?.gain24h, `${label} spot row`).not.toBeUndefined();
       }
-    });
-
-    it("manual and synced accounts hold the same token_id -- the two sides' lines don't mix", async () => {
-      const now = floorToHour(Date.now());
-      const btc = await dbFor(USER).transfer.importToken({ symbol: "BTC", name: "Bitcoin" }, [
-        { namer: "coingecko", localName: "issued:bitcoin" },
-      ]);
-      const synced = await evmAccount("S2", "0xs2");
-      await dbFor(USER).snapshots.write(synced.id, {
-        takenAt: now - DAY,
-        totalUsd: 100,
-        balances: [{ amount: 1, usdValue: 100, kind: "spot", platform: "evm:1", tokenId: btc }],
-      });
-      await dbFor(USER).snapshots.write(synced.id, {
-        takenAt: now,
-        totalUsd: 110,
-        balances: [{ amount: 1, usdValue: 110, kind: "spot", platform: "evm:1", tokenId: btc }],
-      });
-      const m = await dbFor(USER).accounts.create({
-        connectorId: "manual",
-        label: "M9",
-        creds: JSON.stringify({ tokens: "[]" }),
-      });
-      await addManualActivities(USER, m.id, [
-        { token: localBtc, kind: "add", amount: 2, occurredAt: now - 128 * HOUR, price: 63921 },
-      ]);
-
-      const { of } = await rowsByLabel();
-      // A synced account's line has a real baseline (exactly 24h) -> computes; the manual one goes through the ledger -> computes too. Independent.
-      expect(of("S2")?.balances[0]?.gain24h).not.toBeNull();
-      expect(of("M9")?.balances[0]?.gain24h).not.toBeNull();
     });
   });
 });

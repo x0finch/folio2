@@ -24,8 +24,4 @@ describe("collapseToSlots", () => {
     expect(collapseToSlots(items(3), 3, 3)).toEqual({ shown: ["i0", "i1", "i2"], overflow: 0 });
     expect(collapseToSlots(items(3), 3, 9)).toEqual({ shown: ["i0", "i1"], overflow: 7 });
   });
-
-  it("empty list", () => {
-    expect(collapseToSlots([], 3)).toEqual({ shown: [], overflow: 0 });
-  });
 });

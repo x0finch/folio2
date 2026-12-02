@@ -231,7 +231,7 @@ describe("job worker", () => {
     expect(ran).toEqual(["new"]);
   });
 
-  it("without a wake, the idle poll still finds the job", async () => {
+  it("without a wake, the idle poll still finds the job within 30 s", async () => {
     const { store } = memoryStore();
     const { ran, handlers } = instant();
     worker = createJobWorker(store, handlers);
@@ -239,7 +239,7 @@ describe("job worker", () => {
     await vi.advanceTimersByTimeAsync(1);
 
     await enqueue(store, "unannounced");
-    await vi.advanceTimersByTimeAsync(WORKER_IDLE_POLL_MS - 2);
+    await vi.advanceTimersByTimeAsync(30_000 - 2);
     expect(ran).toEqual([]);
     await vi.advanceTimersByTimeAsync(2);
     expect(ran).toEqual(["unannounced"]);

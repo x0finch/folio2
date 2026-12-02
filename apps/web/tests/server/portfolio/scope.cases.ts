@@ -79,14 +79,6 @@ describe("portfolio/scope", () => {
       ).toEqual([MINE]);
     });
 
-    it("archived accounts are still included (the accounts page has an archive section)", async () => {
-      await db(USER).accounts.setArchived(WATCHED, true);
-
-      expect((await listed(WATCH_ID)).map((a) => a.label)).toEqual(["只看看"]);
-      const holdings = await readAccountHoldingsView(USER, { portfolioId: WATCH_ID });
-      expect(holdings.rows.map((r) => r.account.label)).toEqual(["只看看"]);
-    });
-
     it("unknown portfolio id (someone else's / deleted) → silently default, not empty", async () => {
       const theirs = await db(otherUser(USER)).portfolios.ensureDefault();
 

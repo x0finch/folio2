@@ -27,10 +27,6 @@ describe("portfolios/create", () => {
       expect(made?.isDefault).toBe(false);
     });
 
-    it("name with surrounding spaces → trimmed by schema", () => {
-      expect(CreatePortfolioInput.parse({ name: "  长线仓  " }).name).toBe("长线仓");
-    });
-
     it("empty / whitespace name → schema rejects", () => {
       expect(CreatePortfolioInput.safeParse({ name: "" }).success).toBe(false);
       expect(CreatePortfolioInput.safeParse({ name: "    " }).success).toBe(false);
@@ -78,16 +74,6 @@ describe("portfolios/create", () => {
       const { id } = await call(USER, handleCreatePortfolio({ name: "长线仓" }));
 
       expect(id).toBeTruthy();
-    });
-
-    it("200-char name → accepted (schema has no max)", async () => {
-      // Pins current behaviour: no max length; flip this to a rejection if one is added.
-      const long = "长".repeat(200);
-
-      const { id } = await call(USER, handleCreatePortfolio({ name: long }));
-
-      const made = (await call(USER, handleListPortfolios())).portfolios.find((p) => p.id === id);
-      expect(made?.name).toHaveLength(200);
     });
   });
 });

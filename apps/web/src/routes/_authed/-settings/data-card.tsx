@@ -24,11 +24,11 @@ export function DataCard() {
 
   const importMutation = useMutation({
     mutationFn: importData,
-    // A streamed import can partially land even on failure, so refresh either way.
-    onSettled: () => {
-      clearInput();
+    // A failed import changed nothing, so only a success refreshes.
+    onSuccess: () => {
       invalidateFor(queryClient, "settings.data");
     },
+    onSettled: clearInput,
   });
 
   function onImportFile(e: React.ChangeEvent<HTMLInputElement>) {

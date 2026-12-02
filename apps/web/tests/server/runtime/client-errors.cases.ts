@@ -1,6 +1,10 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { InvalidInput, NotFound } from "@folio/db";
-import { UpstreamRefusedError } from "@folio/upstream-basic";
+import {
+  UpstreamAuthError,
+  UpstreamRateLimitError,
+  UpstreamRefusedError,
+} from "@folio/upstream-basic";
 import { configure, type LogRecord, reset } from "@logtape/logtape";
 import { Effect } from "effect";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -83,6 +87,16 @@ describe("runtime/client-errors", () => {
       expect(error.message).toContain(INTERNAL_ERROR_MESSAGE);
       expect(error.message).not.toContain(SECRET);
       expect(internalLogs()).toHaveLength(1);
+
+      // A tag alone (a driver's or a library's tagged error) doesn't make a message user-facing.
+      const tagged = await rejectionOf(
+        () =>
+          Effect.fail(
+            Object.assign(new Error(`Failed query: ${SECRET}`), { _tag: "SqlError" }),
+          ) as Effect.Effect<never, AppError>,
+      );
+      expect(tagged.message).toContain(INTERNAL_ERROR_MESSAGE);
+      expect(tagged.message).not.toContain(SECRET);
     });
 
     it("InvalidInput: its message reaches the form as is", async () => {
@@ -103,20 +117,34 @@ describe("runtime/client-errors", () => {
       expect(error.message).toBe("account not found: a-1");
     });
 
-    it("an upstream error: tag, pathname and status only, never its cause", async () => {
+    it("an upstream error: the upstream's name, what went wrong and the status, never its path or cause", async () => {
+      const address = "bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4";
       const error = await rejectionOf(() =>
         Effect.fail(
           new UpstreamRefusedError({
-            upstream: "blockstream",
-            where: "/address/x",
+            upstream: "blockbook",
+            where: `/api/v2/address/${address}`,
             status: 400,
             cause: `token=${SECRET}`,
           }),
         ),
       );
 
-      expect(error.message).toBe("blockstream UpstreamRefusedError on /address/x (400)");
+      expect(error.message).toBe("Blockbook refused the request (400)");
       expect(Object.getOwnPropertyNames(error)).toEqual(["message"]);
+      expect(JSON.stringify(error)).not.toContain(address);
+    });
+
+    it("an upstream the user can act on gets its own sentence: rejected keys, rate limits", async () => {
+      const auth = await rejectionOf(() =>
+        Effect.fail(new UpstreamAuthError({ upstream: "okx", where: "/api/v5/account/balance" })),
+      );
+      expect(auth.message).toBe("OKX rejected the credentials");
+
+      const limited = await rejectionOf(() =>
+        Effect.fail(new UpstreamRateLimitError({ upstream: "okx", where: "/x", status: 429 })),
+      );
+      expect(limited.message).toBe("Rate limited by OKX, try again shortly (429)");
     });
   });
 });

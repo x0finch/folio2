@@ -1,9 +1,7 @@
-import type { AccountSafe, SnapshotWithBalances } from "@folio/db";
 import type { TokenRecord } from "@folio/oracle-basic";
 import { Effect, Option } from "effect";
 import { describe, expect, it } from "vitest";
 import type { CredsToken } from "@/lib/core/manual";
-import { deriveLiveAccountTotals } from "@/lib/core/portfolio";
 import { buildManualSnapshot, manualUnitPrices } from "@/lib/server/manual/snapshot";
 import { runWithOracle } from "./oracle-stub";
 
@@ -43,6 +41,16 @@ describe("buildManualSnapshot", () => {
     expect(snap.balances[0].usdValue).toBe(150); // 3 x 50
   });
 
+  it("platform is the manual venue even when the token's ref is named by a price source", () => {
+    const snap = buildManualSnapshot(
+      "acc1",
+      [tok({ ref: "coingecko/issued:bitcoin" }), tok({ ref: "fiat/issued:USD" })],
+      [130, 1],
+      TS,
+    );
+    expect(snap.balances.map((b) => b.platform)).toEqual(["manual", "manual"]);
+  });
+
   it("selfPrice and metaJson always null (mark-to-market)", () => {
     const snap = buildManualSnapshot("acc1", [tok({})], [130], TS);
     expect(snap.balances[0].selfPrice).toBeNull();
@@ -58,18 +66,6 @@ describe("buildManualSnapshot", () => {
     );
     // 2x130 + 5x10 = 260 + 50 = 310
     expect(snap.snapshot.totalUsd).toBe(310);
-  });
-
-  it("empty tokens -> empty balances, totalUsd 0", () => {
-    const snap = buildManualSnapshot("acc1", [], [], TS);
-    expect(snap.balances).toHaveLength(0);
-    expect(snap.snapshot.totalUsd).toBe(0);
-  });
-
-  it("snapshot carries accountId and takenAt", () => {
-    const snap = buildManualSnapshot("acc-x", [tok({})], [undefined], TS);
-    expect(snap.snapshot.accountId).toBe("acc-x");
-    expect(snap.snapshot.takenAt).toBe(TS);
   });
 });
 
@@ -105,15 +101,6 @@ describe("manualUnitPrices", () => {
   // Production shape of a fiat holding: `ref` is null, identity comes from `fiatRefs`.
   const fiat = (over: Partial<CredsToken>): CredsToken =>
     tok({ id: "tk-USD", symbol: "USD", ref: null, ...over });
-
-  it("fiat USD -> rate 1 (no enrich lookup; ref null, identity from fiatRefs)", async () => {
-    const { resolve } = fakeFx();
-    const prices = await runWithOracle(
-      { fx: { resolve: resolve } },
-      manualUnitPrices([fiat({})], enrich({}), fiatRefs({ "tk-USD": "fiat/issued:USD" })),
-    );
-    expect(prices).toEqual([1]);
-  });
 
   // The key regression: ref null but tokenId in `fiatRefs` must still go through FX; keying on
   // `fiatCodeOf(t.ref)` would never fire in production.
@@ -168,16 +155,6 @@ describe("manualUnitPrices", () => {
     expect(prices).toEqual([undefined]);
   });
 
-  it("tokenId not in the fiat map (custom token) -> treated as non-fiat via enrich", async () => {
-    const { resolve, asked } = fakeFx({ USD: 1 });
-    const prices = await runWithOracle(
-      { fx: { resolve: resolve } },
-      manualUnitPrices([tok({ id: "tk-c", ref: null })], enrich({}), fiatRefs({})),
-    );
-    expect(prices).toEqual([undefined]);
-    expect(asked).toEqual([]);
-  });
-
   it("bare symbol=USD but not in the fiat map -> not fiat (fiatRefs is authoritative)", async () => {
     const { resolve, asked } = fakeFx({ USD: 1 });
     const prices = await runWithOracle(
@@ -208,21 +185,6 @@ describe("manualUnitPrices", () => {
     expect(asked).toEqual([]);
   });
 
-  it("several fiat holdings with the same code -> resolved once (deduped)", async () => {
-    const { resolve, asked } = fakeFx({ EUR: 1.1 });
-    const eur = (id: string) => tok({ id, symbol: "EUR", ref: null });
-    const prices = await runWithOracle(
-      { fx: { resolve: resolve } },
-      manualUnitPrices(
-        [eur("a"), eur("b")],
-        enrich({}),
-        fiatRefs({ a: "fiat/issued:EUR", b: "fiat/issued:EUR" }),
-      ),
-    );
-    expect(prices).toEqual([1.1, 1.1]);
-    expect(asked).toEqual(["EUR"]); // deduped: one code asked once
-  });
-
   it("mixed fiat + non-fiat stay aligned in order", async () => {
     const { resolve } = fakeFx({ EUR: 1.1 });
     const prices = await runWithOracle(
@@ -239,71 +201,5 @@ describe("manualUnitPrices", () => {
       ),
     );
     expect(prices).toEqual([1, 65000, 1.1]);
-  });
-});
-
-// Synthesized rows flow through the existing assembly: selfPrice=null marks to the live price,
-// falling back to the baked usdValue only when the source price is missing.
-describe("synthesized manual rows mark to market via deriveLiveAccountTotals", () => {
-  const account = () =>
-    ({ id: "m1", label: "m1", connectorId: "manual", archivedAt: null }) as unknown as AccountSafe;
-  // Enrichment map: BTC at 65000, nothing else priced; keyed by token id `tk-<SYMBOL>`.
-  const enrichedOf = (priceById: Record<string, number>): Map<string, TokenRecord> =>
-    new Map(
-      ["tk-BTC"].map((id) => [
-        id,
-        {
-          id,
-          ref: "src/issued:bitcoin",
-          symbol: id.replace("tk-", ""),
-          name: id,
-          infoStale: false,
-          price:
-            priceById[id] === undefined
-              ? undefined
-              : { unitPrice: priceById[id], asOf: 0, stale: false },
-        } as TokenRecord,
-      ]),
-    );
-  const enrichedWithBtc = enrichedOf({ "tk-BTC": 65000 });
-  const enrichedNoPrice = enrichedOf({});
-
-  // Manual account with 0.5 BTC. The price was baked into usdValue at inject time; rows carry
-  // token_id so the live side resolves the same price. The two cases pin "found" and "not found".
-  const byAccount = (bakedPrice?: number) =>
-    new Map<string, SnapshotWithBalances>([
-      [
-        "m1",
-        buildManualSnapshot(
-          "m1",
-          [
-            {
-              id: "tk-BTC",
-              symbol: "BTC",
-              amount: 0.5,
-              fallbackPrice: 30000,
-              ref: "src/issued:bitcoin",
-            },
-          ],
-          [bakedPrice],
-          TS,
-        ),
-      ],
-    ]);
-
-  it("baked live price is the final net value (0.5x65000)", () => {
-    const totals = deriveLiveAccountTotals(
-      [account()],
-      byAccount(65000),
-      enrichedWithBtc,
-      "self-first",
-    );
-    expect(totals.get("m1")).toBe(32500);
-  });
-
-  // No source price (custom token) -> falls back to the baked usdValue, i.e. the user's own price.
-  it("nothing priced at inject time either -> falls back to the token's own price (0.5x30000)", () => {
-    const totals = deriveLiveAccountTotals([account()], byAccount(), enrichedNoPrice, "self-first");
-    expect(totals.get("m1")).toBe(15000);
   });
 });

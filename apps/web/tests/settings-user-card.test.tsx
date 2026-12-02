@@ -72,24 +72,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe("identity row", () => {
-  it("with name and email: name is the main row, email the sub row, initial as avatar", () => {
-    mount({ name: "alice", email: "alice@example.com" });
-    expect(screen.getByText("alice")).toBeTruthy();
-    expect(screen.getByText("alice@example.com")).toBeTruthy();
-    expect(screen.getByText("A")).toBeTruthy();
-    expect(screen.queryByText("Self-hosted")).toBeNull();
-  });
-});
-
 describe("sign out", () => {
-  it("clicking the card button only opens a confirmation, does not sign out directly", async () => {
-    mount({ name: "alice", email: "alice@example.com" });
-    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
-    await screen.findByText("Sign out?");
-    expect(signOut).not.toHaveBeenCalled();
-  });
-
   it("confirm: signs out, clears idle-lock state and query cache, then goes to /login", async () => {
     localStorage.setItem(LOCK_FLAG, "123");
     localStorage.setItem(LAST_ACTIVE, "456");

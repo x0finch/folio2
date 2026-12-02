@@ -36,10 +36,12 @@ vi.mock("@/lib/server/connectors", () =>
   import("./helpers/fake-portfolio-server").then((m) => m.modules.connectors),
 );
 
-const { accountHistoryQuery, accountListQuery, holdingHistoryQuery, manualAccountQuery } =
-  await import("@/lib/queries/accounts");
-const { fetchHomeTabStrip, portfolioHistoryQuery, portfolioListQuery, portfolioTabPinsQuery } =
-  await import("@/lib/queries/portfolio");
+const { accountHistoryQuery, accountListQuery, holdingHistoryQuery } = await import(
+  "@/lib/queries/accounts"
+);
+const { fetchHomeTabStrip, portfolioListQuery, portfolioTabPinsQuery } = await import(
+  "@/lib/queries/portfolio"
+);
 const { fetchPortfolioSnapshotAtoms } = await import("@/lib/queries/portfolio-overview-compose");
 const { tagListQuery } = await import("@/lib/queries/tags");
 
@@ -105,18 +107,17 @@ describe("accountHistoryQuery / holdingHistoryQuery", () => {
     expect(out).toEqual({ points: [] });
   });
 
-  it("single-holding history: requested by holdingKey, keyed by window only", async () => {
-    await qc.fetchQuery(holdingHistoryQuery({ holdingKey: "tok:eth", range: "1y", since: 5 }));
-    await qc.fetchQuery(holdingHistoryQuery({ holdingKey: "tok:eth", range: "1y", since: 9 }));
+  it("single-holding history: requested by holdingKey and portfolio, keyed by portfolio and window", async () => {
+    const eth = { holdingKey: "tok:eth", range: "1y" as const };
+    await qc.fetchQuery(holdingHistoryQuery({ ...eth, portfolioId: "p1", since: 5 }));
+    await qc.fetchQuery(holdingHistoryQuery({ ...eth, portfolioId: "p1", since: 9 }));
     expect(server.getTokenValueHistory).toHaveBeenCalledTimes(1);
     expect(server.getTokenValueHistory).toHaveBeenCalledWith({
-      data: { key: "tok:eth", since: 5, range: "1y" },
+      data: { key: "tok:eth", portfolioId: "p1", since: 5, range: "1y" },
     });
-  });
-
-  it("manual account details requested by accountId", async () => {
-    await qc.fetchQuery(manualAccountQuery("m1"));
-    expect(server.getManualAccount).toHaveBeenCalledWith({ data: { accountId: "m1" } });
+    // Another portfolio is different data: it must not be served from p1's cache entry.
+    await qc.fetchQuery(holdingHistoryQuery({ ...eth, portfolioId: "p2", since: 5 }));
+    expect(server.getTokenValueHistory).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -131,19 +132,6 @@ describe("Portfolio reads", () => {
     });
     await qc.fetchQuery(portfolioListQuery());
     expect(calls).toBe(7);
-  });
-
-  it("trend defaults to a 30-day window", async () => {
-    await qc.fetchQuery(portfolioHistoryQuery("p1"));
-    expect(server.getPortfolioHistory).toHaveBeenCalledWith({
-      data: { portfolioId: "p1", range: "30d" },
-    });
-    expect(qc.getQueryData(portfolioHistoryQuery("p1", "30d").queryKey)).toEqual({ points: [] });
-  });
-
-  it("tab strip pin inputs requested per portfolio", async () => {
-    await qc.fetchQuery(portfolioTabPinsQuery("p1"));
-    expect(server.getPortfolioTabPins).toHaveBeenCalledWith({ data: { portfolioId: "p1" } });
   });
 });
 
@@ -230,13 +218,6 @@ describe("fetchPortfolioSnapshotAtoms — snapshot inputs via the non-hook path"
     const raw = await fetchPortfolioSnapshotAtoms(qc, "p1");
     expect(raw.connectorMeta).toEqual([["binance", { name: "Binance", logo: "/b.png" }]]);
     expect(server.resolvePlatformMeta).toHaveBeenCalledWith({ data: { chainIds: ["arbitrum"] } });
-  });
-
-  it("enrichment map slimmed to the fields the view needs", async () => {
-    const raw = await fetchPortfolioSnapshotAtoms(qc, "p1");
-    expect(raw.enriched).toEqual([
-      ["eth", { id: "eth", symbol: "ETH", name: "Ether", price: 25, hasLogo: true }],
-    ]);
   });
 
   it("snapshot key uses the hour anchor: reuse cache within the hour, refetch after it", async () => {

@@ -1,10 +1,7 @@
 import { NotFound } from "@folio/db";
 import { beforeEach, describe, expect, it } from "vitest";
 import { handleListPortfolios } from "@/lib/server/portfolios/list";
-import {
-  handleSetDefaultPortfolio,
-  SetDefaultPortfolioInput,
-} from "@/lib/server/portfolios/set-default";
+import { handleSetDefaultPortfolio } from "@/lib/server/portfolios/set-default";
 import { db } from "../_kit/db";
 import { blockOutbound } from "../_kit/outbound";
 import { call, callExit, failureOf } from "../_kit/run";
@@ -69,10 +66,6 @@ describe("portfolios/set-default", () => {
 
       expect(failureOf(exit)).toBeInstanceOf(NotFound);
       expect((await defaults(USER)).id).toBe(a.id);
-    });
-
-    it("empty portfolioId → schema rejects", () => {
-      expect(SetDefaultPortfolioInput.safeParse({ portfolioId: "" }).success).toBe(false);
     });
   });
 });

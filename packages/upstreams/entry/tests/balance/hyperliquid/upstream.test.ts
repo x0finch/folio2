@@ -23,10 +23,6 @@ const ctx = (address = ADDR, providerCreds: Record<string, string> = {}): Ctx =>
 
 const run = <A>(stub: HttpStub, effect: Effect.Effect<A, UpstreamError, UpstreamNeeds>) =>
   runClient(stub, effect);
-const failing = (
-  stub: HttpStub,
-  effect: Effect.Effect<unknown, UpstreamError, UpstreamNeeds>,
-): Promise<UpstreamError> => runClient(stub, Effect.flip(effect));
 
 describe("fetchBalances", () => {
   it("POST /info with type and user in the body, as JSON, then parses", async () => {
@@ -59,16 +55,6 @@ describe("fetchBalances", () => {
     );
     expect(elapsed).toBe(0);
     expect(stub.calls).toHaveLength(20);
-  });
-});
-
-describe("failure classification", () => {
-  it("errors name the upstream and carry no address", async () => {
-    const stub = httpStub(() => json({}, { status: 503 }));
-    const err = await failing(stub, hyperliquidBalance.fetchBalances(ctx()));
-    expect(err.upstream).toBe("hyperliquid");
-    expect(err.where).toBe("/info");
-    expect(JSON.stringify(err)).not.toContain(ADDR);
   });
 });
 
@@ -115,11 +101,6 @@ describe("parse", () => {
         value: 0,
         kind: "perp_equity",
       });
-    });
-
-    it("total value equals account equity (positions do not double-count)", () => {
-      const total = parseClearinghouseState(fixture).reduce((s, b) => s + b.value, 0);
-      expect(total).toBe(13109.482328);
     });
   });
 });

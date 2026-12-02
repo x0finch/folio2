@@ -20,6 +20,23 @@ describe("useIdleLock timer resets when timeoutMs changes tier", () => {
     expect(result.current.locked).toBe(true);
   });
 
+  it("activity in this tab postpones the lock, also for the on-return check", () => {
+    localStorage.setItem(LAST_ACTIVE_KEY, String(Date.now()));
+    const { result } = renderHook(() => useIdleLock(60_000));
+    act(() => vi.advanceTimersByTime(40_000));
+    act(() => {
+      window.dispatchEvent(new Event("mousemove"));
+    });
+    act(() => vi.advanceTimersByTime(40_000));
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(result.current.locked).toBe(false);
+
+    act(() => vi.advanceTimersByTime(20_000));
+    expect(result.current.locked).toBe(true);
+  });
+
   it('after switching from a concrete tier to "never": the old timer no longer locks', () => {
     const { result, rerender } = renderHook(({ t }: { t: number | null }) => useIdleLock(t), {
       initialProps: { t: (5 * 60_000) as number | null },
@@ -63,14 +80,6 @@ describe("useIdleTimeout + useIdleLock combined: switch off never locks by mista
 
   it("switch off + stale lastActive (30 minutes ago): never locks", () => {
     localStorage.setItem(TIMEOUT_KEY, "1");
-    localStorage.setItem(LAST_ACTIVE_KEY, String(Date.now() - 30 * 60_000));
-    const { result } = mountComposed();
-    expect(result.current.locked).toBe(false);
-    act(() => vi.advanceTimersByTime(60 * 60_000));
-    expect(result.current.locked).toBe(false);
-  });
-
-  it("default (nothing set) + stale lastActive: no lock (default off)", () => {
     localStorage.setItem(LAST_ACTIVE_KEY, String(Date.now() - 30 * 60_000));
     const { result } = mountComposed();
     expect(result.current.locked).toBe(false);
@@ -126,6 +135,23 @@ describe("useIdleLock cross-tab lock sync", () => {
     act(() => vi.advanceTimersByTime(60_000));
     expect(result.current.locked).toBe(true);
     expect(localStorage.getItem(LOCK_FLAG_KEY)).not.toBeNull();
+  });
+
+  it.each([
+    ["visibilitychange", document],
+    ["pageshow", window],
+    ["focus", window],
+  ] as const)("back from the background past the timeout, its timer throttled: %s locks", (event, target) => {
+    localStorage.setItem(LAST_ACTIVE_KEY, String(Date.now()));
+    const { result } = renderHook(() => useIdleLock(60_000));
+    // The clock moves on while the background tab's timer never fires.
+    vi.setSystemTime(Date.now() + 5 * 60_000);
+    expect(result.current.locked).toBe(false);
+
+    act(() => {
+      target.dispatchEvent(new Event(event));
+    });
+    expect(result.current.locked).toBe(true);
   });
 
   it("another tab unlocks and clears the flag (storage newValue=null): this tab does not follow the unlock", () => {

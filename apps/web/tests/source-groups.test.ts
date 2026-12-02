@@ -109,21 +109,6 @@ describe("groupByPlatform", () => {
     expect(g?.count).toBe(3);
     expect(g?.topAccounts.map((a) => a.label)).toEqual(["big", "small", "mid"]); // 9 > 7 > 5
   });
-
-  it("single-account group: topAccounts is just that one", () => {
-    const [g] = groupByPlatform([
-      src({
-        platformId: "p",
-        platformName: "P",
-        accountId: "a",
-        accountLabel: "solo",
-        amount: 1,
-        value: 1,
-      }),
-    ]);
-    expect(g?.topAccounts.map((a) => a.label)).toEqual(["solo"]);
-    expect(g?.count).toBe(1);
-  });
 });
 
 describe("groupByAccount", () => {

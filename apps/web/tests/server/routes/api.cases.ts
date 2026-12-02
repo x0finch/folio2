@@ -1,9 +1,13 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { IMPORT_MAX_BYTES, IMPORT_MAX_LINE_BYTES } from "@/lib/server/io/import-data";
+import { Route as AuthRoute } from "@/routes/api/auth/$";
 import { Route as ExportRoute } from "@/routes/api/export";
 import { Route as ImportRoute } from "@/routes/api/import";
+import { Route as TokenLogoRoute } from "@/routes/api/logo/token/$id";
 import { Route as SyncRoute } from "@/routes/api/sync";
+import { sql } from "../_kit/database";
 import { db } from "../_kit/db";
+import { oracleDbFor } from "../_kit/db-effect";
 import { clearJobs, queuedJobs } from "../_kit/ledger";
 import { appRequest, type SignedIn, signUp } from "../_kit/session";
 
@@ -156,11 +160,13 @@ describe("routes/api", () => {
       });
 
       expect(res.status).toBe(400);
-      expect(await res.text()).toContain("missing meta header");
+      expect(await res.text()).toBe(
+        "missing meta header (first line must be type:meta). Nothing was imported.",
+      );
       expect(await db(bob.userId).accounts.list()).toEqual([]);
     });
 
-    it("the DB write step blows up -> 500, internal error not returned to the client", async () => {
+    it("the DB write step blows up -> 500, internal error not returned to the client, nothing written", async () => {
       const meta = (await exportOf(alice)).split("\n")[0];
       // Decodes, but the bigint column refuses a fractional millisecond.
       const body = [
@@ -180,7 +186,9 @@ describe("routes/api", () => {
       });
 
       expect(res.status).toBe(500);
-      expect(await res.text()).toBe("import failed");
+      expect(await res.text()).toBe("import failed. Nothing was imported.");
+      // The account line before the failing one is rolled back with it.
+      expect(await db(bob.userId).accounts.list()).toEqual([]);
     });
 
     it("a declared size over the cap -> 413 before the body is read", async () => {
@@ -197,7 +205,9 @@ describe("routes/api", () => {
       const res = await importPost({ request });
 
       expect(res.status).toBe(413);
-      expect(await res.text()).toBe("file too large: imports are limited to 64 MB");
+      expect(await res.text()).toBe(
+        "file too large: imports are limited to 64 MB. Nothing was imported.",
+      );
       expect(request.bodyUsed).toBe(false);
     });
 
@@ -221,13 +231,22 @@ describe("routes/api", () => {
       });
 
       expect(res.status).toBe(413);
-      expect(await res.text()).toBe("file too large: imports are limited to 64 MB");
+      expect(await res.text()).toBe(
+        "file too large: imports are limited to 64 MB. Nothing was imported.",
+      );
       // Stopped at the first chunk over the cap, before the stream's end.
       expect(pulls).toBeLessThanOrEqual(blanksToCap + 2);
     });
 
-    it("one line over the line cap -> 413 with the reason, nothing written", async () => {
+    it("one line over the line cap in the middle -> 413 with the reason, nothing written", async () => {
       const meta = (await exportOf(alice)).split("\n")[0];
+      // Valid, and ahead of the over-long line: an import that wrote as it read would store it.
+      const before = JSON.stringify({
+        type: "account",
+        id: "a0",
+        connectorId: "manual",
+        label: "M",
+      });
       const huge = JSON.stringify({
         type: "account",
         id: "a1",
@@ -238,13 +257,26 @@ describe("routes/api", () => {
       const res = await importPost({
         request: appRequest(
           "/api/import",
-          { method: "POST", body: chunkedBody(`${meta}\n${huge}`, 64 * 1024) },
+          { method: "POST", body: chunkedBody(`${meta}\n${before}\n${huge}\n{}`, 64 * 1024) },
           bob,
         ),
       });
 
       expect(res.status).toBe(413);
-      expect(await res.text()).toBe("a line is longer than 1 MB: is this a Folio export?");
+      expect(await res.text()).toBe(
+        "a line is longer than 1 MB: is this a Folio export? Nothing was imported.",
+      );
+      expect(await db(bob.userId).accounts.list()).toEqual([]);
+
+      // The whole over-long line, its newline and the next line arrive in one chunk.
+      const oneChunk = await importPost({
+        request: appRequest(
+          "/api/import",
+          { method: "POST", body: chunkedBody(`${meta}\n${before}\n${huge}\n{}`, 4 * 1024 * 1024) },
+          bob,
+        ),
+      });
+      expect(oneChunk.status).toBe(413);
       expect(await db(bob.userId).accounts.list()).toEqual([]);
     });
 
@@ -294,22 +326,77 @@ describe("routes/api", () => {
         },
       ]);
     });
+  });
 
-    it("clicking again while the round is still running -> returns that round as is, no second batch of jobs", async () => {
-      await seedWallet(alice);
-      const first = await syncPost({
-        request: appRequest("/api/sync", { method: "POST", body: "{}" }, alice),
+  describe("/api/auth", () => {
+    it("sign-in session lasts 7 days; a revoked session survives in the cookie cache for at most 5 minutes", async () => {
+      const res = await handler(
+        AuthRoute,
+        "POST",
+      )({
+        request: appRequest("/api/auth/sign-in/email", {
+          method: "POST",
+          headers: { origin: "http://localhost:3000", "content-type": "application/json" },
+          body: JSON.stringify({
+            email: "api-routes-alice@example.test",
+            password: "test-password-123",
+          }),
+        }),
       });
-      const before = (await queuedJobs()).length;
+      expect(res.status).toBe(200);
+      const { user } = (await res.json()) as { user: { id: string } };
 
-      const second = await syncPost({
-        request: appRequest("/api/sync", { method: "POST", body: "{}" }, alice),
+      const lifetimes = await sql<{ lifetime_s: number }>(
+        'SELECT EXTRACT(EPOCH FROM expires_at - created_at)::int AS lifetime_s FROM "session" WHERE user_id = ?',
+        user.id,
+      );
+      expect(lifetimes.map((r) => r.lifetime_s)).toEqual([604_800, 604_800]);
+      const cached = res.headers.getSetCookie().find((c) => c.includes("session_data="));
+      expect(cached).toMatch(/Max-Age=300(;|$)/);
+    });
+
+    it("passkey registration: binds the passkey to BETTER_AUTH_URL's host and asks for user verification", async () => {
+      const authGet = handler(AuthRoute, "GET");
+      const res = await authGet({
+        request: appRequest("/api/auth/passkey/generate-register-options", {}, alice),
       });
 
-      expect(second.status).toBe(200);
-      const [a, b] = (await Promise.all([first.json(), second.json()])) as { roundId: string }[];
-      expect(b?.roundId).toBe(a?.roundId);
-      expect((await queuedJobs()).length).toBe(before);
+      expect(res.status).toBe(200);
+      const options = (await res.json()) as {
+        rp: { id: string; name: string };
+        authenticatorSelection: { userVerification: string };
+      };
+      expect(options.rp).toEqual({ id: "localhost", name: "Folio" });
+      expect(options.authenticatorSelection.userVerification).toBe("required");
+    });
+  });
+
+  describe("GET /api/logo/token/:id", () => {
+    const logoGet = (
+      TokenLogoRoute as unknown as {
+        options: { server: { handlers: { GET: (ctx: object) => Promise<Response> } } };
+      }
+    ).options.server.handlers.GET;
+    const logoOf = (id: string, who?: SignedIn) =>
+      logoGet({ params: { id }, request: appRequest(`/api/logo/token/${id}`, {}, who) });
+
+    it("only the token's owner gets its logo, kept out of shared caches; anyone else gets the unknown-id 404", async () => {
+      const id = await oracleDbFor(alice.userId).tokens.create(
+        { symbol: "ABC", providerLogo: "data:image/png;base64,iVBORw0KGgo=" },
+        [],
+      );
+
+      const mine = await logoOf(id, alice);
+      expect(mine.status).toBe(200);
+      expect(mine.headers.get("cache-control")).toMatch(/^private,/);
+
+      const unknown = await logoOf("no-such-token", alice);
+      const theirs = await logoOf(id, bob);
+      const anonymous = await logoOf(id);
+      for (const res of [theirs, anonymous]) {
+        expect(res.status).toBe(404);
+        expect(res.headers.get("cache-control")).toBe(unknown.headers.get("cache-control"));
+      }
     });
   });
 });

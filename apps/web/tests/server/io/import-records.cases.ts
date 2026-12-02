@@ -66,8 +66,8 @@ describe("io/import-records", () => {
         kind: "rejected",
         message: "line 3 (snapshot): takenAt: InvalidType; balances.0.kind: InvalidValue",
       });
-      // Records before the bad one stay, as they always have.
-      expect((await dbFor(USER).accounts.list()).map((a) => a.label)).toEqual(["W"]);
+      // The file is checked whole before anything is written: the valid account before the bad line isn't stored.
+      expect(await dbFor(USER).accounts.list()).toEqual([]);
     });
 
     it("unknown record types and garbage lines are skipped", async () => {

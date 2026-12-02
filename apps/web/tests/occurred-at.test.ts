@@ -10,10 +10,6 @@ describe("OccurredAt", () => {
     expect(ok(0)).toBe(true);
   });
 
-  it("just now -> accepted", () => {
-    expect(ok(Date.now())).toBe(true);
-  });
-
   it("slightly fast client clock (one minute ahead) -> still accepted", () => {
     // A strict cutoff would reject "just recorded" entries with no actionable explanation.
     expect(ok(Date.now() + 60_000)).toBe(true);

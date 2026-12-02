@@ -4,6 +4,7 @@ import { IntlProvider } from "use-intl";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { rangeSince } from "@/lib/core/history-range";
 import { messages } from "@/lib/i18n/messages";
+import { accountKeys, portfolioKeys } from "@/lib/queries/keys";
 import type { AccountRow } from "@/routes/_authed/-accounts/list-rows";
 
 // Account detail sheet: header, overflow menu and inline rename.
@@ -50,7 +51,9 @@ vi.mock("@folio/ui", async (orig) => ({
 }));
 vi.mock("@/routes/_authed/-home/hero/trend-panel", () => ({ TrendPanel: () => null }));
 vi.mock("@/components/holdings-cards", () => ({
-  AccountHoldingsCards: () => <div data-testid="holdings-cards" />,
+  AccountHoldingsCards: ({ accountNote }: { accountNote?: { title: string }[] }) => (
+    <div data-testid="holdings-cards">{accountNote?.map((n) => n.title).join(",")}</div>
+  ),
 }));
 vi.mock("@/components/manual-tokens-panel", () => ({
   ManualTokensPanel: ({ accountId }: { accountId: string }) => (
@@ -155,6 +158,11 @@ describe("header", () => {
     expect(screen.getByText(/1\.50%/)).toBeTruthy();
     expect(screen.getByText(/50\.0% of total/)).toBeTruthy();
     expect(screen.getByText(/Synced/)).toBeTruthy();
+  });
+
+  it("the account's note reaches its holdings", () => {
+    mount(row({ note: [{ title: "Wallets not synced: Earn", content: [] }] }));
+    expect(screen.getByTestId("holdings-cards").textContent).toBe("Wallets not synced: Earn");
   });
 
   it("archived: shows the archived badge and date, no 24h or share", () => {
@@ -273,12 +281,20 @@ describe("overflow menu: sync", () => {
     );
   });
 
-  it("failure → shows the upstream message", async () => {
-    syncAccountAndWait.mockResolvedValue({ ok: false, skipped: false, error: "429 from upstream" });
+  it("failure → shows the reason worded from the upstream's name, tier and status", async () => {
+    syncAccountAndWait.mockResolvedValue({
+      ok: false,
+      skipped: false,
+      failure: { tier: "rate-limited", upstream: "Binance", status: 429 },
+    });
     mount(row());
     fireEvent.click(await menuItem("Sync"));
 
-    await waitFor(() => expect(toastError).toHaveBeenCalledWith("429 from upstream"));
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith(
+        "Rate limited by Binance — the next sync tries again (429)",
+      ),
+    );
   });
 
   it("request itself fails (network) → generic failure copy", async () => {
@@ -354,13 +370,6 @@ describe("delete", () => {
     fireEvent.click(buttons[buttons.length - 1] as HTMLElement);
   }
 
-  it("menu delete only opens a confirmation, does not delete", async () => {
-    mount(row());
-    fireEvent.click(await menuItem("Delete"));
-    await screen.findByText(/Delete this account\?/);
-    expect(removeAccount).not.toHaveBeenCalled();
-  });
-
   it("cancel in the confirmation → closes it, no delete", async () => {
     mount(row());
     fireEvent.click(await menuItem("Delete"));
@@ -372,13 +381,19 @@ describe("delete", () => {
     expect(removeAccount).not.toHaveBeenCalled();
   });
 
-  it("confirm → deletes this account and closes the sheet on success", async () => {
+  it("confirm → deletes this account, closes the sheet, and the account list and totals reload", async () => {
     removeAccount.mockResolvedValue(undefined);
-    const { onOpenChange } = mount(row());
+    const { onOpenChange, client } = mount(row());
+    const list = accountKeys.list("p1");
+    const totals = portfolioKeys.snapshots("p1", NOW);
+    client.setQueryData(list, []);
+    client.setQueryData(totals, []);
     await confirmDelete();
 
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
     expect(removeAccount).toHaveBeenCalledWith({ data: { accountId: "acc_1" } });
+    await waitFor(() => expect(client.getQueryState(list)?.isInvalidated).toBe(true));
+    expect(client.getQueryState(totals)?.isInvalidated).toBe(true);
   });
 
   it("delete failure → error toast, sheet stays open", async () => {

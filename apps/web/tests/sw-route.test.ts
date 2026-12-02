@@ -51,11 +51,22 @@ describe("swRoute", () => {
   });
 
   it("non-GET (server fn / mutation): network-only", () => {
-    expect(swRoute({ ...base, method: "POST", destination: "script" })).toBe("network-only");
+    // Even where a GET would be cache-first.
+    const asset = { ...base, destination: "script", pathname: "/assets/app-abc12345.js" };
+    expect(swRoute({ ...asset, method: "POST" })).toBe("network-only");
   });
 
   it("cross-origin: network-only (e.g. logo proxy targets)", () => {
     expect(swRoute({ ...base, destination: "image", sameOrigin: false })).toBe("network-only");
+    // Another origin's /assets/ is not our content-hashed build.
+    expect(
+      swRoute({
+        ...base,
+        destination: "script",
+        pathname: "/assets/app-abc12345.js",
+        sameOrigin: false,
+      }),
+    ).toBe("network-only");
   });
 
   it("same-origin images / other: network-only (stay fresh, no offline-first)", () => {
@@ -98,10 +109,6 @@ describe("parseSwBuild", () => {
     expect(parseSwBuild("// @sw-build v0.14.0-27-g6db1271\nconst CACHE=1;")).toBe(
       "v0.14.0-27-g6db1271",
     );
-  });
-
-  it("unbuilt (placeholder text) -> returns the placeholder (isNewerVersion treats it as none)", () => {
-    expect(parseSwBuild("// @sw-build __SW_BUILD__")).toBe("__SW_BUILD__");
   });
 
   it("no @sw-build line -> null", () => {

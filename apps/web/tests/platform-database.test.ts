@@ -11,6 +11,7 @@ interface Opened {
 }
 const opened = vi.hoisted(() => [] as Opened[]);
 const migrated = vi.hoisted(() => [] as unknown[]);
+const migrationFolders = vi.hoisted(() => [] as (string | undefined)[]);
 const refusals = vi.hoisted(() => ({ left: 0 }));
 
 vi.mock("@folio/db", () => ({
@@ -28,12 +29,13 @@ vi.mock("@folio/db", () => ({
   },
 }));
 vi.mock("@folio/db/migrate", () => ({
-  migratePostgres: async (connection: unknown) => {
+  migratePostgres: async (connection: unknown, folder?: string) => {
     if (refusals.left > 0) {
       refusals.left -= 1;
       throw new Error("unsupported startup parameter: statement_timeout");
     }
     migrated.push(connection);
+    migrationFolders.push(folder);
   },
 }));
 
@@ -42,20 +44,22 @@ const { databaseConnection, openDatabase } = await import("@/lib/server/platform
 afterEach(() => {
   opened.length = 0;
   migrated.length = 0;
+  migrationFolders.length = 0;
   vi.unstubAllEnvs();
 });
 
 describe("openDatabase on Postgres", () => {
-  it("migrates on a separate untimed connection, closes it, then opens the pool", async () => {
+  it("migrates the build's migration files on a separate untimed connection, closes it, then opens the pool", async () => {
     vi.stubEnv("DATABASE_URL", "postgres://folio@db:5432/folio");
     vi.stubEnv("DATABASE_POOL_MAX", "7");
-    await openDatabase();
+    await openDatabase("/app/dist/migrations");
 
     expect(opened.map((entry) => entry.options)).toEqual([
       { max: 1, prepare: true, statementTimeoutMs: 0, sessionTimeouts: true },
       { max: 7, prepare: true, sessionTimeouts: true },
     ]);
     expect(migrated).toEqual([opened[0]?.connection]);
+    expect(migrationFolders).toEqual(["/app/dist/migrations"]);
     expect(opened[0]?.closed).toBe(true);
     expect(opened[1]?.closed).toBe(false);
     expect(databaseConnection()).toBeDefined();

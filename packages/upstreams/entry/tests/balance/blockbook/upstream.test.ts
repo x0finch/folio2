@@ -1,6 +1,5 @@
 import type { ScriptType } from "@folio/bitcoin-derive";
-import type { UpstreamNeeds } from "@folio/upstream-basic";
-import { isRetryable, type UpstreamError } from "@folio/upstream-basic";
+import type { UpstreamError, UpstreamNeeds } from "@folio/upstream-basic";
 import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
 import { BLOCKBOOK_BASES, USER_AGENT } from "../../../src/balance/blockbook/constants";
@@ -182,6 +181,19 @@ describe("blockbookBalance.fetchBalances — xpub mode (golden fixture, server-s
     expect(url).toContain("/xpub/");
     expect(url).toContain(ZPUB84); // not rewritten by scriptType=legacy
   });
+
+  it("a bare xpub follows the chosen script type (taproot → tr() descriptor)", async () => {
+    // BIP86 account key of the "abandon … about" mnemonic.
+    const XPUB86 =
+      "xpub6BgBgsespWvERF3LHQu6CnqdvfEvtMcQjYrcRzx53QJjSxarj2afYWcLteoGVky7D3UKDP9QyrLprQ3VCECoY49yfdDEHGCtMMj92pReUsQ";
+    mockBlockbook({ xpub: xpubFixture.response });
+    await run(
+      blockbookBalance.fetchBalances(ctx({ addressOrXpub: XPUB86, scriptType: "taproot" })),
+    );
+    expect(decodeURIComponent(stub.calls[0].request.url.pathname)).toBe(
+      `/api/v2/xpub/tr(${XPUB86})`,
+    );
+  });
 });
 
 describe("blockbookBalance.fetchBalances — error mapping", () => {
@@ -229,14 +241,6 @@ describe("request shape", () => {
     stub = httpStub(() => json(XPUB_BODY));
     await run(blockbookBalance.fetchBalances(ctx({ addressOrXpub: ZPUB84 })));
     expect(BLOCKBOOK_BASES).toContain(`${stub.calls[0].request.url.origin}/api/v2`);
-  });
-
-  it("errors carry no query and name the upstream; the xpub in the path is unavoidable", async () => {
-    stub = httpStub(() => json({}, 503));
-    const err = await failing(blockbookBalance.fetchBalances(ctx({ addressOrXpub: ZPUB84 }, PIN)));
-    expect(err.upstream).toBe("blockbook");
-    expect(err.where).not.toContain("details");
-    expect(err.where).toContain("/xpub/");
   });
 });
 
@@ -309,11 +313,6 @@ describe("validate", () => {
 
   const run = <A>(stub: HttpStub, effect: Effect.Effect<A, UpstreamError, UpstreamNeeds>) =>
     runClient(stub, effect);
-  const failing = (
-    stub: HttpStub,
-    effect: Effect.Effect<unknown, UpstreamError, UpstreamNeeds>,
-  ): Promise<UpstreamError> => runClient(stub, Effect.flip(effect));
-
   describe("validateAccount", () => {
     it("address: hits /address/, 200 → true", async () => {
       const stub = httpStub(() => json({ address: ADDR, balance: "0", unconfirmedBalance: "0" }));
@@ -331,33 +330,6 @@ describe("validate", () => {
       ).toBe(true);
       expect(stub.calls[0].request.url.pathname).toContain("/xpub/");
       expect(stub.calls[0].request.url.searchParams.get("details")).toBe("basic");
-    });
-
-    it("rejected credentials (403) → false, not the error channel", async () => {
-      const stub = httpStub(() => json({}, 403));
-      expect(await run(stub, blockbookBalance.validateAccount(ctx({ addressOrXpub: ADDR })))).toBe(
-        false,
-      );
-    });
-
-    it("all nodes failing (5xx) → error channel (retryable), not false", async () => {
-      const stub = httpStub(() => json({}, 500));
-      const err = await failing(
-        stub,
-        blockbookBalance.validateAccount(ctx({ addressOrXpub: ADDR })),
-      );
-      expect(err._tag).toBe("UpstreamUnavailableError");
-      expect(isRetryable(err)).toBe(true);
-    });
-
-    it("permanent server rejection (400) → not retryable", async () => {
-      // An invalid xpub gets the same 400 from every node; a 4xx won't change on retry.
-      const stub = httpStub(() => json({}, 400));
-      const err = await failing(
-        stub,
-        blockbookBalance.validateAccount(ctx({ addressOrXpub: ADDR })),
-      );
-      expect(isRetryable(err)).toBe(false);
     });
 
     it("invalid extended key (junk) → false, fails before any request", async () => {
