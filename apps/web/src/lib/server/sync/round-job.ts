@@ -8,7 +8,12 @@ import { bodyOf, type Enqueued, enqueue, jobOf, wakeWorker } from "@/lib/server/
 import { hourlyUserJobs } from "@/lib/server/jobs/user-jobs";
 import { forUser } from "@/lib/server/runtime";
 import { makeSyncServicesLayer } from "./deps";
-import { outcomeOf, ROUND_RETENTION_MS, SYNC_ROUND_ACCOUNTS_PER_RUN } from "./round-policy";
+import {
+  issueOf,
+  outcomeOf,
+  ROUND_RETENTION_MS,
+  SYNC_ROUND_ACCOUNTS_PER_RUN,
+} from "./round-policy";
 import { GENERIC_FAILURE, syncRoundView } from "./status";
 
 // The job that runs a round: it syncs the round's pending accounts through `@folio/sync`, settling
@@ -52,10 +57,17 @@ const syncAccounts = (job: RoundRef, ids: readonly string[]) =>
   Effect.gen(function* () {
     const reported = new Set<string>();
     yield* Sweep.syncUserStream(job.userId).pipe(
-      Stream.runForEach((result) => {
-        reported.add(result.accountId);
-        return settle(job, result.accountId, outcomeOf(result));
-      }),
+      Stream.runForEach((result) =>
+        Effect.gen(function* () {
+          reported.add(result.accountId);
+          // The round's report expires; the account keeps what went wrong until a clean sync.
+          const issue = issueOf(result, yield* Clock.currentTimeMillis);
+          if (issue !== undefined) {
+            yield* (yield* Database).accounts.recordSyncIssue(result.accountId, issue);
+          }
+          yield* settle(job, result.accountId, outcomeOf(result));
+        }),
+      ),
       Effect.provide(makeSyncServicesLayer({ only: new Set(ids) })),
     );
     yield* Effect.forEach(

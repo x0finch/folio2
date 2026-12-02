@@ -36,6 +36,7 @@ const manualToWire = (byAccount: ReadonlyMap<string, SnapshotWithBalances>): Sna
         b.platform ?? null,
         b.tokenId ?? null,
         b.metaJson ?? null,
+        b.note ? JSON.stringify(b.note) : null,
       ]);
     }
   }

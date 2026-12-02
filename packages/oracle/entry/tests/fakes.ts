@@ -495,6 +495,7 @@ function fakeFxUpstream(rates: Record<string, number> = {}, id = "src"): FakeFxU
     rates: new Map(Object.entries(rates)),
     // BTC base of the derivation and cache key of the BTC/USD history leg. Leg fetches go through the token upstream's fetchPriceSeries, not FxUpstream; only the base is declared here.
     btcRef: `${id}/issued:bitcoin`,
+    coinRefs: { BTC: `${id}/issued:bitcoin`, ETH: `${id}/issued:ethereum` },
     fetchRates: () =>
       gate(src, "fetchRates", () => {
         src.fetches += 1;

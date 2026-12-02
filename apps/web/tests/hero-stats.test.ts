@@ -50,8 +50,16 @@ describe("deriveHeroMetrics", () => {
 
   it("rows without computable P&L are excluded", () => {
     const m = deriveHeroMetrics([h("BTC", 100), h("ETH", 50, -2)], 150);
-    expect(m.best).toEqual({ symbol: "ETH", amount: -2 });
     expect(m.worst).toEqual({ symbol: "ETH", amount: -2 });
+  });
+
+  it("a single mover fills only the slot its direction names, never both", () => {
+    const up = deriveHeroMetrics([h("BTC", 100, 17_804.83)], 100);
+    expect(up.best).toEqual({ symbol: "BTC", amount: 17_804.83 });
+    expect(up.worst).toBeNull();
+    const down = deriveHeroMetrics([h("BTC", 100, -5)], 100);
+    expect(down.best).toBeNull();
+    expect(down.worst).toEqual({ symbol: "BTC", amount: -5 });
   });
 
   it("none computable → best/worst both null (UI renders `—`)", () => {
@@ -60,15 +68,19 @@ describe("deriveHeroMetrics", () => {
     expect(m.worst).toBeNull();
   });
 
-  it("rows with zero P&L still count — that's a real result, not missing data", () => {
+  it("zero P&L is neither a gainer nor a loser", () => {
     const m = deriveHeroMetrics([h("BTC", 100, 0)], 100);
-    expect(m.best).toEqual({ symbol: "BTC", amount: 0 });
+    expect(m.best).toBeNull();
+    expect(m.worst).toBeNull();
   });
 
   it("ties keep the first occurrence", () => {
-    const m = deriveHeroMetrics([h("AAA", 10, 5), h("BBB", 10, 5)], 20);
+    const m = deriveHeroMetrics(
+      [h("AAA", 10, 5), h("BBB", 10, 5), h("CCC", 10, -1), h("DDD", 10, -1)],
+      40,
+    );
     expect(m.best?.symbol).toBe("AAA");
-    expect(m.worst?.symbol).toBe("AAA");
+    expect(m.worst?.symbol).toBe("CCC");
   });
 
   it("sums stablecoin value as a share of total", () => {

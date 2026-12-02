@@ -49,7 +49,8 @@ describe("manual/synthesized", () => {
       expect(synth?.balances.map((b) => b.amount)).toEqual([0.5]);
       // Token cache is empty in tests -> enrich has no price -> falls back to amount x unitPrice = 0.5 x 64000.
       expect(synth?.snapshot.totalUsd).toBe(32000);
-      expect(synth?.balances[0].selfPrice).toBeNull();
+      // Valued at the typed price, so it is flagged as the holding's own price.
+      expect(synth?.balances[0].selfPrice).toBe(64000);
       // Bitcoin was picked -> the row's token resolves to coingecko's bitcoin (identity lives on the Token).
       expect(await coingeckoRefOf(synth?.balances[0].tokenId)).toBe("issued:bitcoin");
     });

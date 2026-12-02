@@ -3,9 +3,11 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { IntlProvider } from "use-intl";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { rangeSince } from "@/lib/core/history-range";
+import { BalancePrivacyProvider } from "@/lib/hooks/use-balance-privacy";
 import { messages } from "@/lib/i18n/messages";
 import { accountKeys, portfolioKeys } from "@/lib/queries/keys";
 import type { AccountRow } from "@/routes/_authed/-accounts/list-rows";
+import { readableNumbers } from "./helpers/readable-text";
 
 // Account detail sheet: header, overflow menu and inline rename.
 // The chart and holdings list are stubbed; we only check what the sheet hands them.
@@ -101,6 +103,8 @@ const row = (over: Partial<AccountRow> = {}): AccountRow => ({
   needsCredentials: false,
   credsSafe: {},
   missingCreds: [],
+  replaceableCreds: false,
+  syncIssue: null,
   portfolioId: "p1",
   tags: [],
   ...over,
@@ -117,22 +121,24 @@ const LINKS = [
   { accountId: "acc_2", tagId: "t2" },
 ];
 
-function mount(account: AccountRow, opts: { total?: number } = {}) {
+function mount(account: AccountRow, opts: { total?: number; hide?: boolean } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const onOpenChange = vi.fn();
   const onComplete = vi.fn();
   const utils = render(
     <QueryClientProvider client={client}>
       <IntlProvider locale="en" messages={messages.en} timeZone="UTC" now={new Date(NOW)}>
-        <AccountDetailSheet
-          account={account}
-          total={opts.total ?? 1_000}
-          allTags={TAGS as never}
-          tagLinks={LINKS as never}
-          open
-          onOpenChange={onOpenChange}
-          onComplete={onComplete}
-        />
+        <BalancePrivacyProvider hideBalances={opts.hide ?? false}>
+          <AccountDetailSheet
+            account={account}
+            total={opts.total ?? 1_000}
+            allTags={TAGS as never}
+            tagLinks={LINKS as never}
+            open
+            onOpenChange={onOpenChange}
+            onComplete={onComplete}
+          />
+        </BalancePrivacyProvider>
       </IntlProvider>
     </QueryClientProvider>,
   );
@@ -158,6 +164,13 @@ describe("header", () => {
     expect(screen.getByText(/1\.50%/)).toBeTruthy();
     expect(screen.getByText(/50\.0% of total/)).toBeTruthy();
     expect(screen.getByText(/Synced/)).toBeTruthy();
+  });
+
+  it("hide balances on: neither the value nor the 24h change is readable; share and percent stay", () => {
+    mount(row({ totalUsd: 1_234.5 }), { hide: true });
+    expect(screen.getByText(/1\.50%/)).toBeTruthy();
+    // The range tabs and the "24h" window label are labels, not amounts.
+    expect(readableNumbers(document.body, ["7D", "30D", "1Y", "1 hour ago", "24h"])).toEqual([]);
   });
 
   it("the account's note reaches its holdings", () => {
@@ -211,6 +224,37 @@ describe("header", () => {
     fireEvent.click(screen.getByRole("button", { name: "Click to add credentials" }));
 
     expect(onComplete).toHaveBeenCalledWith(account);
+  });
+
+  it("key rejected: says why, and 'update credentials' hands back this account", () => {
+    const account = row({
+      connectorId: "binance",
+      needsCredentials: true,
+      syncIssue: { at: NOW, failure: { tier: "auth", upstream: "Binance", status: 401 } },
+    });
+    const { onComplete } = mount(account);
+    expect(screen.getByText("Binance rejected the API key (401)")).toBeTruthy();
+    expect(screen.queryByText("Click to add credentials")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Update credentials" }));
+
+    expect(onComplete).toHaveBeenCalledWith(account);
+  });
+
+  it("a wallet left unread: names it and how old its balances are", () => {
+    mount(
+      row({
+        connectorId: "binance",
+        syncIssue: {
+          at: NOW,
+          failure: { tier: "unavailable", upstream: "Binance", status: 500 },
+          wallets: [{ name: "Earn", since: NOW - 5 * HOUR }],
+        },
+      }),
+    );
+    expect(screen.getByText("Earn not updated")).toBeTruthy();
+    expect(screen.getByText("Earn last read 5 hours ago")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Update credentials" })).toBeNull();
   });
 
   it("values not loaded → skeleton: no sync time, holdings or share", () => {
@@ -305,6 +349,23 @@ describe("overflow menu: sync", () => {
     await waitFor(() => expect(toastError).toHaveBeenCalledWith("Sync failed."));
   });
 
+  it("an account with a secret can always get new credentials from the menu", async () => {
+    const account = row({ connectorId: "binance", replaceableCreds: true });
+    const { onComplete } = mount(account);
+    fireEvent.click(await menuItem("Update credentials"));
+    expect(onComplete).toHaveBeenCalledWith(account);
+  });
+
+  it("no secret to replace, or archived → no 'update credentials' item", async () => {
+    const first = mount(row({ replaceableCreds: false }));
+    await menuItem("Sync");
+    expect(screen.queryByRole("button", { name: "Update credentials" })).toBeNull();
+    first.unmount();
+    mount(row({ connectorId: "binance", replaceableCreds: true, archivedAt: SEALED }));
+    await menuItem("Unarchive");
+    expect(screen.queryByRole("button", { name: "Update credentials" })).toBeNull();
+  });
+
   it("manual account has no sync item", async () => {
     mount(row({ connectorId: "manual" }));
     await menuItem("Archive");
@@ -363,6 +424,18 @@ describe("overflow menu: archive / tags / move", () => {
 });
 
 describe("delete", () => {
+  it("Escape with the menu open → closes only the menu; a second Escape closes the sheet", async () => {
+    const { onOpenChange } = mount(row());
+    const trigger = screen.getByRole("button", { name: "More actions" });
+    fireEvent.focus(trigger); // the keyboard path opens the hover menu
+
+    fireEvent.keyDown(trigger, { key: "Escape" });
+    expect(onOpenChange).not.toHaveBeenCalled();
+
+    fireEvent.keyDown(trigger, { key: "Escape" });
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
   async function confirmDelete() {
     fireEvent.click(await menuItem("Delete"));
     await screen.findByText(/Delete this account\?/);
@@ -388,12 +461,16 @@ describe("delete", () => {
     const totals = portfolioKeys.snapshots("p1", NOW);
     client.setQueryData(list, []);
     client.setQueryData(totals, []);
+    await waitFor(() => expect(getAccountHistory).toHaveBeenCalled());
+    const historyCalls = getAccountHistory.mock.calls.length;
     await confirmDelete();
 
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
     expect(removeAccount).toHaveBeenCalledWith({ data: { accountId: "acc_1" } });
     await waitFor(() => expect(client.getQueryState(list)?.isInvalidated).toBe(true));
     expect(client.getQueryState(totals)?.isInvalidated).toBe(true);
+    // Its own history is not asked for again: the id is gone ("account not found" in the console).
+    expect(getAccountHistory.mock.calls.length).toBe(historyCalls);
   });
 
   it("delete failure → error toast, sheet stays open", async () => {

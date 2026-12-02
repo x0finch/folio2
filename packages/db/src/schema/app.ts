@@ -33,6 +33,9 @@ export const accounts = pgTable(
     createdAt: epochMs("created_at").notNull(), // epoch ms
     // Non-null = archived (epoch ms): excluded from totals and sync, data kept, reversible.
     archivedAt: epochMs("archived_at"), // epoch ms
+    // JSON `AccountSyncIssue`: what went wrong in the last sync, null once one goes cleanly. The
+    // round that reported it expires; this stays.
+    syncIssue: text("sync_issue"),
   },
   (t) => [index("accounts_user_id_idx").on(t.userId)],
 );

@@ -157,6 +157,28 @@ export function tokenQuantityAt(token: HistoryToken, t: number): number {
   return deriveAmount(token.activities.filter((a) => a.occurredAt <= t));
 }
 
+/**
+ * USD moved in (+) or out (−) by activities after `start`, each step at its own price, or the price
+ * at that moment when it has none. The 24h change adds it to the baseline, so money put in or taken
+ * out during the window is not reported as gain or loss.
+ */
+export function flowValueSince(
+  token: HistoryToken,
+  start: number,
+  priceAt?: HistoricalPriceAt,
+): number {
+  let held = 0;
+  let flow = 0;
+  for (const a of inFoldOrder(token.activities)) {
+    const next = foldStep(held, a).held;
+    if (a.occurredAt > start) {
+      flow += (next - held) * (a.price ?? tokenPriceAt(token, a.occurredAt, priceAt));
+    }
+    held = next;
+  }
+  return flow;
+}
+
 export function accountTotalAt(
   tokens: HistoryToken[],
   t: number,
@@ -179,6 +201,25 @@ export function isReduceOversold(
       (a.occurredAt === activity.occurredAt && a.createdAt < activity.createdAt),
   );
   return foldStep(deriveAmount(before), activity).oversold;
+}
+
+/**
+ * Whether a later Adjust of the same token resets the quantity this entry left behind, so the entry
+ * no longer shows in the current holding. `createdAt` breaks a same-moment tie like the fold does;
+ * a draft without one sorts last among equals (the server stores it last).
+ */
+export function isOverriddenByLaterSet(
+  activities: readonly Pick<HistoryActivity, "kind" | "occurredAt" | "createdAt">[],
+  activity: { occurredAt: number; createdAt?: number },
+): boolean {
+  return activities.some(
+    (a) =>
+      a.kind === "set" &&
+      (a.occurredAt > activity.occurredAt ||
+        (activity.createdAt !== undefined &&
+          a.occurredAt === activity.occurredAt &&
+          a.createdAt > activity.createdAt)),
+  );
 }
 
 // Sample times: first activity (so a same-day account has a start point), every UTC day end after

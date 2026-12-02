@@ -1,8 +1,9 @@
 import { maskCredential } from "@folio/connectors-basic";
 import { Button } from "@folio/ui";
-import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslations } from "use-intl";
+import { useErrorText } from "@/lib/hooks/use-error-text";
+import { useSubmitMutation } from "@/lib/hooks/use-submit-mutation";
 import { replaceAccountCredentials } from "@/lib/server/accounts";
 import type { InputSpec } from "@/lib/server/creds";
 import { GenericFields } from "./account-fields";
@@ -30,7 +31,7 @@ export function CredentialForm({
   const [confirmMismatch, setConfirmMismatch] = useState(false);
   // One mutation-owned pending state: hand-rolled busy/error would double-submit and let a late
   // response overwrite an earlier error.
-  const save = useMutation({
+  const save = useSubmitMutation({
     mutationFn: () => replaceAccountCredentials({ data: { accountId, creds: values } }),
     onSuccess: onDone,
   });
@@ -60,9 +61,8 @@ export function CredentialForm({
     save.mutate();
   }
 
-  // Show the upstream's validation reason as-is. `save.error` may not be an Error at runtime
-  // (server fn / middleware can reject with anything), and `.message` alone would render nothing.
-  const error = save.error == null ? null : save.error.message || String(save.error);
+  const errorText = useErrorText();
+  const error = save.error == null ? null : errorText(save.error);
 
   return (
     <form onSubmit={onSubmit} className="flex flex-col gap-4">

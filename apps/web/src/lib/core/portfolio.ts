@@ -12,6 +12,7 @@ import {
   DEFI_FALLBACK_PROTOCOL,
   type DefiGroup,
   defiGainKey,
+  isUnpriced,
   mergeDefiGroups,
   type OverviewBalance,
   parseDefiMeta,
@@ -96,6 +97,33 @@ export function liveValue(
   return v?.value ?? b.usdValue;
 }
 
+export type PricedBalance = RevaluableBalance & {
+  kind: string;
+  tokenId?: string | null;
+  metaJson?: string | null;
+};
+
+/**
+ * One token's value ÷ amount across `balances`, each valued as the overview values it (`liveValue`),
+ * so a display currency named after that token reads its holdings at exactly their amount.
+ * `marketPrice` when none is held.
+ */
+export function heldUnitPrice(
+  balances: readonly PricedBalance[],
+  tokenId: string,
+  marketPrice: number | undefined,
+  mode: ValuationMode,
+): number | undefined {
+  let value = 0;
+  let amount = 0;
+  for (const b of balances) {
+    if (b.tokenId !== tokenId || !isFungible(viewKind(b))) continue;
+    value += liveValue(b, marketPrice, mode);
+    amount += b.amount;
+  }
+  return amount > 0 && value > 0 ? value / amount : marketPrice;
+}
+
 // Inlined copy of `fungibleTokenId`'s rule so this pure core doesn't depend on the server layer.
 const fungibleId = (b: OverviewBalance): string | null =>
   isFungible(viewKind(b)) ? (b.tokenId ?? null) : null;
@@ -121,8 +149,10 @@ export const deriveLiveAccountTotals = (
   return totals;
 };
 
-// 24h gain = value now − value 24h ago (pct base: the start value). Deposits and withdrawals show up
-// in the day's gain by design, so it agrees with the net-worth curve. No start snapshot in
+// 24h gain = value now − baseline (pct base: the baseline). A synced account's baseline is its
+// snapshot 24h ago: its deposits and withdrawals aren't known, so they show up in the day's gain. A
+// manual account's baseline also carries the ledger's flows since then at the price they moved at
+// (`injectManualPrevSnapshots`), so only price movement remains. No start snapshot in
 // [now-7d, now-24h] → no baseline.
 
 // Rolling 24h, not a calendar day: crypto never closes and "midnight" has no time zone.
@@ -224,6 +254,8 @@ export interface Holding {
   };
   totalValue: number;
   totalAmount?: number; // sum across sources; only set when the group is a single token
+  /** Held, but no price anywhere: the value is unknown, not zero. */
+  unpriced?: boolean;
   // Computed by the read path, not here.
   gain24h?: Gain | null;
   sources: HoldingSource[];
@@ -250,7 +282,7 @@ interface Acc {
   sources: Map<string, HoldingSource>;
 }
 
-// Sorted by value desc.
+// Sorted by value desc; unpriced holdings last, since their value is unknown.
 export function buildCanonicalHoldings(rows: readonly AggInput[]): Holding[] {
   const acc = new Map<string, Acc>();
   for (const row of rows) {
@@ -293,8 +325,13 @@ export function buildCanonicalHoldings(rows: readonly AggInput[]): Holding[] {
 
   const holdings: Holding[] = [];
   for (const a of acc.values()) {
+    const unpriced = isUnpriced({
+      value: a.totalValue,
+      amount: a.totalAmount,
+      unitPrice: a.unitPriceHint,
+    });
     // `=== 0`, not `<= 0`: a negative total (perp blown through) is a real holding.
-    if (a.totalValue === 0) continue;
+    if (a.totalValue === 0 && !unpriced) continue;
     const sources = [...a.sources.values()].sort((x, y) => y.value - x.value);
     const token = {
       id: a.first.tokenId ?? undefined,
@@ -309,16 +346,22 @@ export function buildCanonicalHoldings(rows: readonly AggInput[]): Holding[] {
         symbol: token.symbol,
         name: token.name,
         logo: token.logo,
-        unitPrice: a.unitPriceHint,
+        // The price the value was actually computed at (a synced row may carry its venue's own
+        // price), so unit price × amount always equals the value shown beside it.
+        unitPrice: a.totalAmount > 0 ? a.totalValue / a.totalAmount : a.unitPriceHint,
         marketCapRank: a.marketCapRankHint,
         isFiat: a.first.isFiat,
       },
       totalValue: a.totalValue,
       totalAmount: a.totalAmount,
+      ...(unpriced ? { unpriced } : {}),
       sources,
     });
   }
-  return holdings.sort((x, y) => y.totalValue - x.totalValue);
+  return holdings.sort(
+    (x, y) =>
+      Number(x.unpriced ?? false) - Number(y.unpriced ?? false) || y.totalValue - x.totalValue,
+  );
 }
 
 // Per account per bucket spot value for one token; attribution and the spot-only filter run in SQL.
@@ -730,8 +773,8 @@ export function buildOverview(
   };
 }
 
-// Only the columns the browser computation reads; `snapshotId` and `note` are dropped (the home
-// overview never shows balance notes). `metaJson` stays: defi/perp parsing needs it.
+// Only the columns the browser computation reads; `snapshotId` is dropped. `metaJson` stays:
+// defi/perp parsing needs it. `note` tells an account's rows of one token apart.
 export interface BalanceView {
   id: string; // also DefiRow.id; required
   amount: number;
@@ -741,6 +784,7 @@ export interface BalanceView {
   platform?: string | null;
   tokenId?: string | null;
   metaJson: string | null;
+  note?: Note;
 }
 
 interface SnapshotView {

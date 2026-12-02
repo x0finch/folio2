@@ -1,4 +1,4 @@
-import type { Balance } from "@folio/connectors-basic";
+import { type Balance, walletOf } from "@folio/connectors-basic";
 import type { AccountSafe } from "@folio/db";
 import { failureOf } from "@folio/upstream-basic";
 import { Clock, Effect } from "effect";
@@ -6,7 +6,7 @@ import { depError, type SyncDepError } from "./errors";
 import { platformOf } from "./platform";
 import { fetchBalancesWithRetry } from "./retry";
 import { SnapshotStore, type SyncServices, TokenOracle } from "./services";
-import type { AccountSyncResult, OkOutcome } from "./types";
+import type { AccountSyncResult, OkOutcome, UnreadWalletResult } from "./types";
 
 // Errors never escape: a failed account becomes ok:false so other accounts continue.
 
@@ -42,10 +42,42 @@ const toSnapshotRows = (
     note: b.note,
   }));
 
-const finish = (account: AccountSafe, outcome: OkOutcome) =>
+// A wallet that wasn't read keeps its last known rows, so net worth doesn't drop because one
+// endpoint blinked; rows the fetch did return for it are dropped, since the carried ones cover
+// the whole wallet.
+const carryUnread = (account: AccountSafe, outcome: OkOutcome) =>
+  Effect.gen(function* () {
+    const unread = outcome.unread ?? [];
+    if (unread.length === 0) return { outcome, carried: [], unread: undefined };
+    const keys = new Set(unread.map((u) => u.wallet));
+    const previous = yield* bestEffort(
+      (yield* SnapshotStore).latest(account.id),
+      undefined,
+      "reading the last snapshot failed; unread wallets carry nothing",
+    );
+    const carried = (previous?.balances ?? []).filter((b) => keys.has(walletOf(b)));
+    const results: UnreadWalletResult[] = unread.map((u) => ({
+      name: u.name,
+      ...(previous && carried.some((b) => walletOf(b) === u.wallet)
+        ? { since: previous.takenAt }
+        : {}),
+      failure: failureOf(u.error),
+    }));
+    yield* Effect.logWarning("wallets not read; last known rows carried").pipe(
+      Effect.annotateLogs({ wallets: [...keys], carried: carried.length }),
+    );
+    return {
+      outcome: { ...outcome, balances: outcome.balances.filter((b) => !keys.has(walletOf(b))) },
+      carried,
+      unread: results,
+    };
+  });
+
+const finish = (account: AccountSafe, fetched: OkOutcome) =>
   Effect.gen(function* () {
     const oracle = yield* TokenOracle;
     const snapshotStore = yield* SnapshotStore;
+    const { outcome, carried, unread } = yield* carryUnread(account, fetched);
     // Recognition runs once per round; its answer feeds both revaluation and the snapshot.
     const idByRef = yield* bestEffort(
       oracle.mint(outcome.balances),
@@ -59,19 +91,28 @@ const finish = (account: AccountSafe, outcome: OkOutcome) =>
       "revalue failed; keeping provider values",
     );
     const balances = revalued ?? outcome.balances;
-    // Recompute totalUsd only after a real revaluation; the provider's total need not equal the row sum.
-    const totalUsd = revalued ? revalued.reduce((sum, b) => sum + b.value, 0) : outcome.totalUsd;
+    const rows = [...toSnapshotRows(balances, account.connectorId, idByRef), ...carried];
+    // Recompute totalUsd only after a real revaluation or a carry; the provider's total need not
+    // equal the row sum.
+    const totalUsd =
+      revalued || unread ? rows.reduce((sum, b) => sum + b.usdValue, 0) : outcome.totalUsd;
     const takenAt = yield* Clock.currentTimeMillis;
     const snapshotId = yield* snapshotStore.write(account.id, {
       takenAt,
       totalUsd,
       note: outcome.note,
-      balances: toSnapshotRows(balances, account.connectorId, idByRef),
+      balances: rows,
     });
     yield* Effect.logInfo("account synced").pipe(
       Effect.annotateLogs({ totalUsd, balances: balances.length }),
     );
-    return { accountId: account.id, ok: true, snapshotId, totalUsd } satisfies AccountSyncResult;
+    return {
+      accountId: account.id,
+      ok: true,
+      snapshotId,
+      totalUsd,
+      ...(unread ? { unread } : {}),
+    } satisfies AccountSyncResult;
   });
 
 // `userId` is for log annotation only.

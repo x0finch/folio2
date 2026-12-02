@@ -7,7 +7,9 @@ import {
   UpstreamRateLimitError,
   UpstreamUnavailableError,
 } from "@folio/upstream-basic";
-import { Deferred, Duration, Effect, Fiber, type Layer, Stream } from "effect";
+import { binanceBalance, RateLimitScopeOverride } from "@folio/upstreams";
+import { httpStub, jsonResponse } from "@folio/upstreams/testing";
+import { Deferred, Duration, Effect, Fiber, Layer, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { describe, expect, it } from "vitest";
 import {
@@ -290,20 +292,20 @@ describe("syncUser (Effect core): backoff retry (fetch only)", () => {
     }).pipe(Effect.provide(TestClock.layer()), Effect.runPromise);
   });
 
-  it("Retry-After above the cap is clamped and still retried, not abandoned", async () => {
+  it("Retry-After longer than a wait may be: not retried early, the account fails rate-limited at once", async () => {
     const { fetchBalances, calls } = flaky(
-      () => new UpstreamRateLimitError({ upstream: "acme", where: "/t", retryAfterMs: 60_000 }),
+      () => new UpstreamRateLimitError({ upstream: "acme", where: "/t", retryAfterMs: 30_000 }),
       1,
     );
-    const { layer } = makeServices([account()], { fetch: fetchBalances });
+    const { layer, writes } = makeServices([account()], { fetch: fetchBalances });
     await Effect.gen(function* () {
       const fiber = yield* Effect.forkChild(syncWith(layer, "u1"));
-      yield* TestClock.adjust(Duration.millis(4999));
-      expect(calls()).toBe(1);
-      yield* TestClock.adjust(Duration.millis(1201)); // 5s cap + 200ms jitter ceiling
+      // No virtual time passes: the verdict comes without waiting out any part of the hint.
+      yield* TestClock.adjust(Duration.millis(0));
       const { results } = yield* Fiber.join(fiber);
-      expect(calls()).toBe(2);
-      expect(results[0].ok).toBe(true);
+      expect(calls()).toBe(1);
+      expect(results[0]).toMatchObject({ ok: false, failure: { tier: "rate-limited" } });
+      expect(writes).toHaveLength(0);
     }).pipe(Effect.provide(TestClock.layer()), Effect.runPromise);
   });
 
@@ -534,5 +536,119 @@ describe("platformOf", () => {
   it("an unreadable string falls back to connectorId, never a half-built platform key", () => {
     expect(platformOf("nonsense", "binance")).toBe("binance");
     expect(platformOf("", "evm")).toBe("evm");
+  });
+});
+
+describe("syncAccount: a wallet that blinks (real Binance upstream over a faked HttpClient)", () => {
+  const T0 = Date.UTC(2026, 0, 1);
+  const routes = (fapi: (nth: number) => Response) => {
+    const hits = new Map<string, number>();
+    const stub = httpStub((request) => {
+      const path = request.url.pathname;
+      const nth = hits.get(path) ?? 0;
+      hits.set(path, nth + 1);
+      if (path === "/api/v3/account")
+        return jsonResponse({ balances: [{ asset: "BTC", free: "1", locked: "0" }] });
+      if (path === "/api/v3/ticker/price")
+        return jsonResponse([{ symbol: "BTCUSDT", price: "60000" }]);
+      if (path === "/fapi/v2/account") return fapi(nth);
+      if (path === "/dapi/v1/account") return jsonResponse({ assets: [], positions: [] });
+      if (path.includes("/simple-earn/")) return jsonResponse({ rows: [], total: 0 });
+      return jsonResponse([]);
+    });
+    return { stub, hits };
+  };
+  const futures = () =>
+    jsonResponse({ totalMarginBalance: "500", maxWithdrawAmount: "500", positions: [] });
+  const down = () => jsonResponse({}, { status: 503 });
+
+  const binanceFetch =
+    (stub: ReturnType<typeof httpStub>): FakeOptions["fetch"] =>
+    (acc) =>
+      binanceBalance
+        .fetchBalances({
+          account: {
+            id: acc.id,
+            label: acc.label,
+            connectorId: "binance",
+            creds: { apiKey: "k", secret: "s" },
+          },
+          creds: {},
+        })
+        .pipe(
+          Effect.map(({ balances, note, unread }) => ({
+            status: "ok" as const,
+            balances,
+            totalUsd: balances.reduce((sum, b) => sum + b.value, 0),
+            note,
+            unread,
+          })),
+          Effect.provide(Layer.merge(stub.layer, Layer.succeed(RateLimitScopeOverride, "none"))),
+        );
+
+  // Signing and the stub are real promises: the clock moves in small steps, each after letting
+  // them settle, so the 20 s fetch timeout never fires while a reply is on its way.
+  const runOnClock = <A, E>(effect: Effect.Effect<A, E>) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(T0 + 3_600_000);
+      const fiber = yield* Effect.forkChild(effect);
+      for (let step = 0; step < 100 && fiber.pollUnsafe() === undefined; step++) {
+        yield* Effect.promise(() => new Promise((resolve) => setTimeout(resolve, 0)));
+        yield* TestClock.adjust(Duration.millis(250));
+      }
+      return yield* Fiber.join(fiber);
+    }).pipe(Effect.provide(TestClock.layer()), Effect.runPromise);
+
+  it("a futures blink is retried alone: the wallets that answered are not asked again", async () => {
+    const { stub, hits } = routes((nth) => (nth === 0 ? down() : futures()));
+    const { layer, writes } = makeServices([account({ connectorId: "binance" })], {
+      fetch: binanceFetch(stub),
+    });
+    const { results } = await runOnClock(syncWith(layer, "u1"));
+    expect(hits.get("/fapi/v2/account")).toBe(2);
+    expect(hits.get("/api/v3/account")).toBe(1);
+    expect(hits.get("/api/v3/ticker/price")).toBe(1);
+    expect(results[0]).toMatchObject({ ok: true, totalUsd: 60_500 });
+    expect(results[0].unread).toBeUndefined();
+    expect(writes[0].input.totalUsd).toBe(60_500);
+  });
+
+  it("futures down through every try: the rest is stored, futures keep their last rows, and the result names the wallet", async () => {
+    const { stub, hits } = routes(down);
+    const lastEquity = {
+      amount: 400,
+      usdValue: 400,
+      kind: "perp_equity" as const,
+      platform: "binance",
+      tokenId: "tok-usdt",
+      meta: { withdrawable: 400, totalMarginUsed: 0, totalNtlPos: 0 },
+    };
+    const lastSpot = { amount: 2, usdValue: 100_000, kind: "spot" as const, tokenId: "tok-btc" };
+    const { layer, writes } = makeServices([account({ connectorId: "binance" })], {
+      fetch: binanceFetch(stub),
+      latest: () => Effect.succeed({ takenAt: T0, balances: [lastSpot, lastEquity] }),
+    });
+    const { results } = await runOnClock(syncWith(layer, "u1"));
+    expect(hits.get("/fapi/v2/account")).toBe(3);
+    expect(hits.get("/api/v3/account")).toBe(1);
+    // Fresh spot (1 BTC at 60,000) + the carried futures equity; the old spot row is not carried.
+    expect(writes[0].input.balances.map((b) => [b.kind, b.amount, b.usdValue])).toEqual([
+      ["spot", 1, 60_000],
+      ["perp_equity", 400, 400],
+    ]);
+    expect(writes[0].input.totalUsd).toBe(60_400);
+    expect(writes[0].input.note?.[0]?.content).toBe(
+      "USDⓈ-M Futures — showing the last balances read",
+    );
+    expect(results[0]).toMatchObject({
+      ok: true,
+      unread: [
+        {
+          name: "USDⓈ-M Futures",
+          since: T0,
+          failure: { tier: "unavailable", upstream: "binance", status: 503 },
+        },
+      ],
+    });
   });
 });

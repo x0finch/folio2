@@ -146,13 +146,25 @@ describe("buildCanonicalHoldings", () => {
     expect(h.sources[0]).toMatchObject({ amount: 150, value: 150 });
   });
 
-  it("no USD value (unpriced/junk, value=0) → not in portfolio holdings", () => {
+  it("held but priced nowhere (value 0, no unit price) → kept, marked unpriced, after every priced one", () => {
     const hs = buildCanonicalHoldings([
+      row({ symbol: "NOPX", amount: 42, value: 0, account: binance, tokenId: "tk-nopx" }),
       row({ symbol: "REAL", amount: 2, value: 50, account: binance, tokenId: "tk-real" }),
-      row({ symbol: "SPAM", amount: 999999, value: 0, account: binance, tokenId: "tk-spam" }),
+      row({ symbol: "NEG", amount: -1, value: -40, account: binance, tokenId: "tk-neg" }),
     ]);
-    expect(hs).toHaveLength(1);
-    expect(hs[0]!.token.symbol).toBe("REAL");
+    expect(hs.map((h) => [h.token.symbol, h.totalAmount, h.unpriced ?? false])).toEqual([
+      ["REAL", 2, false],
+      ["NEG", -1, false],
+      ["NOPX", 42, true],
+    ]);
+  });
+
+  it("nothing held (amount 0) or a known price → a zero value is not 'unpriced'; nothing held is dropped", () => {
+    const hs = buildCanonicalHoldings([
+      row({ symbol: "SOLD", amount: 0, value: 0, account: binance, tokenId: "tk-sold" }),
+      row({ symbol: "FREE", amount: 3, value: 0, unitPrice: 0, account: binance, tokenId: "tk-f" }),
+    ]);
+    expect(hs).toEqual([]);
   });
 
   it("a negative total is a real holding: kept, and rows are ordered by value, largest first", () => {

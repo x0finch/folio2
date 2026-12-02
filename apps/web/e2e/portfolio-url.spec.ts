@@ -95,6 +95,12 @@ test.describe("portfolio selection in the URL", () => {
     // -- 6: switch back to default: `?portfolio` disappears and the address returns to a clean /insights --
     await switchTo(page, DEFAULT);
     await expect(page).toHaveURL(/\/insights$/);
+
+    // -- 7: a portfolio id the user doesn't have (deleted, someone else's) opens the default and leaves the address --
+    // Needs the router: a rewrite that `retainSearchParams` undoes redirects forever and the shell never paints.
+    await page.goto("/accounts?portfolio=no-such-portfolio");
+    await expect(page).toHaveURL(/\/accounts$/);
+    await expect(row).toBeVisible();
   });
 });
 

@@ -1,14 +1,21 @@
+import { Oracle } from "@folio/oracle";
+import { DEFAULT_TOP_N, tokenTicket } from "@folio/oracle-basic";
+import { Effect } from "effect";
 import { beforeEach, describe, expect, it } from "vitest";
 import { IMPORT_MAX_BYTES, IMPORT_MAX_LINE_BYTES } from "@/lib/server/io/import-data";
+import { handleListTokens } from "@/lib/server/tokens/list";
 import { Route as AuthRoute } from "@/routes/api/auth/$";
 import { Route as ExportRoute } from "@/routes/api/export";
 import { Route as ImportRoute } from "@/routes/api/import";
+import { Route as TicketLogoRoute } from "@/routes/api/logo/ticket/$ticket";
 import { Route as TokenLogoRoute } from "@/routes/api/logo/token/$id";
 import { Route as SyncRoute } from "@/routes/api/sync";
 import { sql } from "../_kit/database";
 import { db } from "../_kit/db";
 import { oracleDbFor } from "../_kit/db-effect";
 import { clearJobs, queuedJobs } from "../_kit/ledger";
+import { json, stubOutbound } from "../_kit/outbound";
+import { call } from "../_kit/run";
 import { appRequest, type SignedIn, signUp } from "../_kit/session";
 
 describe("routes/api", () => {
@@ -139,6 +146,19 @@ describe("routes/api", () => {
           tabPins: 0,
           settings: 0,
         },
+        added: {
+          tokens: 0,
+          portfolios: 1,
+          accounts: 2,
+          memberships: 2,
+          tags: 0,
+          accountTags: 0,
+          snapshots: 0,
+          activities: 0,
+          tabPins: 0,
+          settings: 0,
+        },
+        unknown: 0,
       });
       const mine = await db(bob.userId).accounts.list();
       expect(mine.map((a) => a.label).sort()).toEqual(["Cash", "Wallet"]);
@@ -153,15 +173,43 @@ describe("routes/api", () => {
       ]);
     });
 
-    it("bad file header -> 400 with the reason, nothing written", async () => {
-      const body = ndjson([{ type: "account", id: "a1", connectorId: "manual", label: "X" }]);
-      const res = await importPost({
-        request: appRequest("/api/import", { method: "POST", body }, bob),
-      });
+    it("not a backup, or a backup cut short -> 400 with the reason, nothing written", async () => {
+      const cases = [
+        ["plain text\n", "This is not a Folio backup file. Nothing was imported."],
+        [
+          (await exportOf(alice)).split("\n")[0],
+          "This backup is incomplete (it ends early). Nothing was imported.",
+        ],
+      ];
+      for (const [body, message] of cases) {
+        const res = await importPost({
+          request: appRequest("/api/import", { method: "POST", body }, bob),
+        });
+        expect(res.status).toBe(400);
+        expect(await res.text()).toBe(message);
+      }
+      expect(await db(bob.userId).accounts.list()).toEqual([]);
+    });
 
-      expect(res.status).toBe(400);
-      expect(await res.text()).toBe(
-        "missing meta header (first line must be type:meta). Nothing was imported.",
+    it("?check reads the whole file and answers as an import would, writing nothing", async () => {
+      await db(alice.userId).accounts.create({ connectorId: "manual", label: "Cash", creds: null });
+      const file = await exportOf(alice);
+      const check = (body: string) =>
+        importPost({
+          request: appRequest(
+            "/api/import?check",
+            { method: "POST", body: chunkedBody(body) },
+            bob,
+          ),
+        });
+
+      const ok = await check(file);
+      expect(ok.status).toBe(200);
+      expect(await ok.json()).toEqual({ checked: true });
+      const cut = await check(file.slice(0, -20));
+      expect(cut.status).toBe(400);
+      expect(await cut.text()).toBe(
+        "This backup is incomplete (it ends early). Nothing was imported.",
       );
       expect(await db(bob.userId).accounts.list()).toEqual([]);
     });
@@ -179,6 +227,7 @@ describe("routes/api", () => {
           totalUsd: 1,
           balances: [],
         }),
+        JSON.stringify({ type: "end", counts: { account: 1, snapshot: 1 } }),
       ].join("\n");
 
       const res = await importPost({
@@ -397,6 +446,88 @@ describe("routes/api", () => {
         expect(res.status).toBe(404);
         expect(res.headers.get("cache-control")).toBe(unknown.headers.get("cache-control"));
       }
+    });
+  });
+
+  describe("GET /api/logo/ticket/:ticket (token picker logos)", () => {
+    const logoGet = (
+      TicketLogoRoute as unknown as {
+        options: { server: { handlers: { GET: (ctx: object) => Promise<Response> } } };
+      }
+    ).options.server.handlers.GET;
+    const logoOf = (url: string, who?: SignedIn) =>
+      logoGet({
+        params: { ticket: decodeURIComponent(url.split("/").at(-1) ?? "") },
+        request: appRequest(url, {}, who),
+      });
+    const png = () =>
+      new Response(new Uint8Array([137, 80, 78, 71]), {
+        status: 200,
+        headers: { "content-type": "image/png" },
+      });
+
+    it("a search result's logo is fetched by the server, never by the browser; anonymous gets 404", async () => {
+      const image = "https://coin-images.coingecko.com/coins/images/99/large/pepe-route.png";
+      const outbound = stubOutbound([
+        [
+          "/search",
+          () =>
+            json({
+              coins: [
+                {
+                  id: "pepe-route",
+                  symbol: "pepe",
+                  name: "Pepe",
+                  market_cap_rank: 40,
+                  thumb: image,
+                  large: image,
+                },
+              ],
+            }),
+        ],
+        [image, png],
+      ]);
+
+      const [pepe] = await call(alice.userId, handleListTokens({ query: "pepe-route-only" }));
+      expect(pepe.logo).toMatch(/^\/api\/logo\/ticket\//);
+
+      const res = await logoOf(pepe.logo as string, alice);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-type")).toBe("image/png");
+      expect(res.headers.get("cache-control")).toMatch(/^private,/);
+      expect(outbound.calls).toContain(image);
+
+      expect((await logoOf(pepe.logo as string)).status).toBe(404);
+    });
+
+    it("a catalogue logo this process never handed out (a restart) is still found", async () => {
+      const image = "https://coin-images.coingecko.com/coins/images/1/large/bitcoin-restart.png";
+      stubOutbound([
+        [
+          "/coins/markets",
+          () =>
+            json([
+              {
+                id: "bitcoin",
+                symbol: "btc",
+                name: "Bitcoin",
+                image,
+                current_price: 1,
+                market_cap_rank: 1,
+              },
+            ]),
+        ],
+        [image, png],
+      ]);
+      const [btc] = await call(
+        alice.userId,
+        Effect.flatMap(Oracle, (o) => o.tokens.topTokens(DEFAULT_TOP_N)),
+      );
+      const ticket = tokenTicket.encode(btc.ref);
+
+      const res = await logoOf(`/api/logo/ticket/${ticket}`, alice);
+
+      expect(res.status).toBe(200);
     });
   });
 });

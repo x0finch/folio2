@@ -1,9 +1,12 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { createManualAccount } from "@/lib/server/manual/store";
 import { handleGetTokenEnrichment } from "@/lib/server/tokens/enrichment";
 import { db } from "../_kit/db";
+import { oracleDbFor } from "../_kit/db-effect";
 import { blockOutbound } from "../_kit/outbound";
 import { call, getSnapshotsDecoded } from "../_kit/run";
 import { DAY, seedAccount, seedManualAccount, seedSnapshot } from "../_kit/seed";
+import { ticketOf } from "../_kit/ticket";
 import { freshUser, otherUser } from "../_kit/user";
 
 const HOUR = 3_600_000;
@@ -69,6 +72,30 @@ describe("portfolio/snapshots", () => {
       const row = rows.find((r) => r.accountId === acc.id);
       expect(row?.balances.length).toBeGreaterThan(0);
       expect(row?.balances[0]?.amount).toBe(2);
+    });
+
+    it("manual holding: at market once the market has a price, at the typed price (flagged as the holding's own) until then", async () => {
+      const acc = await call(
+        USER,
+        createManualAccount(
+          "手记",
+          JSON.stringify([
+            { symbol: "BTC", unitPrice: 60_000, amount: 2, ticket: ticketOf("bitcoin") },
+          ]),
+        ),
+      );
+      const balanceOf = async () =>
+        (await call(USER, getSnapshotsDecoded({ at: NOW }))).find((r) => r.accountId === acc.id)
+          ?.balances[0];
+
+      const unpriced = await balanceOf();
+      expect(unpriced).toMatchObject({ usdValue: 120_000, selfPrice: 60_000 });
+
+      await oracleDbFor(USER).tokenPrices.put(
+        [{ tokenId: unpriced?.tokenId as string, unitPrice: 59_400, asOf: NOW }],
+        HOUR,
+      );
+      expect(await balanceOf()).toMatchObject({ usdValue: 118_800, selfPrice: null });
     });
 
     it("portfolio-scoped: other portfolios' snapshots not returned", async () => {

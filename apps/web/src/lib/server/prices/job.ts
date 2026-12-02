@@ -46,7 +46,10 @@ const refreshPricesOf = (
   });
 
 /** Splits into run-sized chunks; empty input gives one empty chunk (the planning run still "refreshes", with no network). */
-const chunkTokenIds = (ids: readonly string[], size: number = PRICES_IDS_PER_RUN): string[][] => {
+export const chunkTokenIds = (
+  ids: readonly string[],
+  size: number = PRICES_IDS_PER_RUN,
+): string[][] => {
   const out: string[][] = [];
   for (let i = 0; i < ids.length; i += size) out.push(ids.slice(i, i + size));
   return out.length === 0 ? [[]] : out;

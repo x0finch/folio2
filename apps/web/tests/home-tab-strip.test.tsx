@@ -9,6 +9,7 @@ import { messages } from "@/lib/i18n/messages";
 import type { PinScopeKey } from "@/lib/queries/keys";
 import type { PortfolioOverview } from "@/lib/queries/portfolio";
 import { useHomeTabSelection } from "@/routes/_authed/-home/tab/selection";
+import { readableNumbers } from "./helpers/readable-text";
 import { tabLabel } from "./helpers/tabs";
 
 const h = vi.hoisted(() => ({
@@ -214,17 +215,22 @@ describe("right-hand total", () => {
     expect(
       within(total(container)).getByRole("button", { name: /balance hidden/i }).textContent,
     ).toBe("$1,500.00");
+    expect(readableNumbers(container)).toEqual([]);
   });
 });
 
 describe("+ pin a view", () => {
-  it("3 pins already: + is hidden", () => {
+  it("3 pins already: no working +, and the disabled one says the limit", () => {
     h.strip.current = {
       ...h.strip.current,
       pins: [tagPin, acctPin, { id: "pin3", kind: "connector", connectorId: "okx", name: "OKX" }],
     };
     mount();
     expect(addButton()).toBeNull();
+    const atCap = screen.getByRole("button", {
+      name: "Up to 3 pinned views per portfolio. Unpin one to add another.",
+    }) as HTMLButtonElement;
+    expect(atCap.disabled).toBe(true);
   });
 
   it("click +: picker lists only active accounts of the current portfolio, connectors deduped, archived hidden", async () => {

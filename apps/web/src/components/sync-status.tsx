@@ -1,17 +1,14 @@
-import type { ConnectorId } from "@folio/connectors";
 import { cn, Popover, PopoverContent, PopoverTrigger, useHoverCapable } from "@folio/ui";
 import { RefreshCw } from "@folio/ui/icons";
-import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { forwardRef, type ReactNode, useState } from "react";
 import { useTranslations } from "use-intl";
-import { connectorLabelFallback } from "@/lib/core/logo";
 import type { SyncAttentionSource, SyncStatusSummary } from "@/lib/core/sync-status";
+import { useConnectorLabel } from "@/lib/hooks/use-connector-label";
 import { usePortfolio } from "@/lib/hooks/use-portfolio";
 import { useRelativeSyncedAt } from "@/lib/hooks/use-relative-synced-at";
 import { useSyncFailureText } from "@/lib/hooks/use-sync-failure-text";
 import { type AutoSyncOption, isRoundBusy, useSyncRound } from "@/lib/hooks/use-sync-round";
-import { connectorCatalogQuery } from "@/lib/queries/connectors";
 import type { SyncRoundFailure, SyncRoundView } from "@/lib/server/sync/status";
 import { IconButton } from "./icon-button";
 
@@ -169,8 +166,7 @@ export function SyncPanel({
   const busy = isRoundBusy(round);
   const needsAttention = hasAttention(summary, round, startError);
   const { badge } = tone(busy || needsAttention);
-  const { data: catalog } = useQuery(connectorCatalogQuery());
-  const nameOf = (id: ConnectorId) => catalog?.[id]?.label ?? connectorLabelFallback(id);
+  const nameOf = useConnectorLabel();
   // "Needs attention" rather than "partially synced": the list may be only stale-but-synced sources.
   const statusLabel = busy ? t("syncing") : needsAttention ? t("needsAttention") : t("allSynced");
 

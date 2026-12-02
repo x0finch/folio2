@@ -397,6 +397,43 @@ describe("assistant/assistant", () => {
       expect((await call(ALICE, handleGetConversation({ limit: 1 }))).items).toHaveLength(1);
     });
 
+    it("a provider that keeps failing: the letter says why and when it tries again, then that it gave up", async () => {
+      await setUpAlice();
+      scripted.script(say("Hi."));
+      await tick();
+      // As the provider brain words a 500: the kind of failure and the status, nothing the provider said.
+      const down: Script = () =>
+        Effect.fail(
+          new BrainError({ failure: "retryable", detail: "provider unavailable (HTTP 500)" }),
+        );
+      scripted.script(down, down, down);
+      const { id } = await call(ALICE, handleSendMessage({ text: "What do I hold?" }));
+      const letterOf = async () => {
+        const read = await call(ALICE, handleGetConversation({ limit: 50 }));
+        expect(JSON.stringify(read)).not.toContain("HTTP 500");
+        return read.items.find((item) => item.id === id);
+      };
+      const sentAt = Date.now();
+
+      await tick();
+      const retrying = await letterOf();
+      expect(retrying).toMatchObject({
+        status: "pending",
+        failure: { cause: "unavailable", retryAt: expect.any(Number) },
+      });
+      expect(retrying?.kind === "letter" && (retrying.failure?.retryAt ?? 0) > sentAt).toBe(true);
+
+      // The backoff, skipped: each retry is made due now.
+      for (let attempt = 0; attempt < 2; attempt++) {
+        await sql("UPDATE assistant_events SET due_at = 0 WHERE user_id = ? AND id = ?", ALICE, id);
+        await tick();
+      }
+      expect(await letterOf()).toMatchObject({
+        status: "dead",
+        failure: { cause: "unavailable", retryAt: null },
+      });
+    });
+
     it("runs on the default model when it wakes itself, and on the picked model for a message", async () => {
       await setUpAlice();
       await tick();
@@ -817,17 +854,32 @@ describe("assistant/assistant", () => {
 
       scripted.script(proposes("Hoard compute."));
       await tick();
-      await call(ALICE, handleAnswerApproval({ id: await pendingRequest(), decision: "deny" }));
+      const declined = await pendingRequest();
+      await call(ALICE, handleAnswerApproval({ id: declined, decision: "deny" }));
       await tick();
       expect((await call(ALICE, handleGetConversation({ limit: 50 }))).approvals).toEqual([]);
       expect(await goalsNow()).toBeUndefined();
+      // The notice that asked now carries the decision, so the page can say what was decided and when.
+      const noticeOf = async (request: string) =>
+        (await call(ALICE, handleGetConversation({ limit: 50 }))).items.find(
+          (item) => item.kind === "message" && item.text.includes(`Request id: ${request}`),
+        );
+      expect(await noticeOf(declined)).toMatchObject({
+        system: true,
+        approval: { id: declined, tool: PROPOSE_GOALS, status: "denied", ok: null },
+      });
 
       scripted.script(proposes("Watch my BTC."));
       await call(ALICE, handleSendMessage({ text: "any ideas for goals?" }));
       await tick();
-      await call(ALICE, handleAnswerApproval({ id: await pendingRequest(), decision: "approve" }));
+      const approved = await pendingRequest();
+      expect(await noticeOf(approved)).toMatchObject({ approval: null });
+      await call(ALICE, handleAnswerApproval({ id: approved, decision: "approve" }));
       await tick();
       expect(await goalsNow()).toBe("Watch my BTC.");
+      expect(await noticeOf(approved)).toMatchObject({
+        approval: { status: "approved", ok: true, decidedAt: expect.any(Number) },
+      });
     });
 
     it("shows the tokens its runs spent today, the owner's today", async () => {

@@ -1,3 +1,4 @@
+import { type Currency, SUPPORTED_CURRENCIES } from "@folio/oracle-basic";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -11,7 +12,10 @@ import type {
   SubmitResult,
 } from "@/components/manual-activity-modal";
 import type { OverviewBalance } from "@/lib/core/account-view";
+import { BalancePrivacyProvider } from "@/lib/hooks/use-balance-privacy";
+import { CurrencyProvider } from "@/lib/hooks/use-prefer-currency";
 import { messages } from "@/lib/i18n/messages";
+import { readableNumbers } from "./helpers/readable-text";
 import { tabLabel, tabPanel } from "./helpers/tabs";
 
 // The panel only orchestrates (list, delete with confirm, open the entry modal, send drafts); the
@@ -116,14 +120,29 @@ const BALANCES = [
   } as OverviewBalance,
 ];
 
-function mount(detail: unknown = DETAIL) {
+const EUR = SUPPORTED_CURRENCIES.find((c) => c.code === "EUR") as Currency;
+
+function mount(
+  detail: unknown = DETAIL,
+  opts: { balances?: OverviewBalance[]; eurRate?: number; hide?: boolean } = {},
+) {
   if (detail instanceof Promise) s.getManualAccount.mockReturnValue(detail);
   else s.getManualAccount.mockResolvedValue(detail);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const subject = <ManualTokensPanel accountId="acc1" balances={opts.balances ?? BALANCES} />;
+  const priced = opts.eurRate ? (
+    <CurrencyProvider value={{ currency: EUR, rate: opts.eurRate }}>{subject}</CurrencyProvider>
+  ) : (
+    subject
+  );
   const utils = render(
     <QueryClientProvider client={client}>
       <IntlProvider locale="en" messages={messages.en} timeZone="UTC">
-        <ManualTokensPanel accountId="acc1" balances={BALANCES} />
+        {opts.hide ? (
+          <BalancePrivacyProvider hideBalances>{priced}</BalancePrivacyProvider>
+        ) : (
+          priced
+        )}
       </IntlProvider>
     </QueryClientProvider>,
   );
@@ -225,6 +244,36 @@ describe("ManualTokensPanel — list", () => {
     expect(txt).not.toContain(t.oversoldNotice);
   });
 
+  it("Tokens: a holding valued at the user's own price (no market price) says so; a market-priced one doesn't", async () => {
+    const market = mount();
+    await market.ready();
+    expect(market.panel("tokens").textContent).not.toContain(ta.ownPrice);
+    market.unmount();
+
+    const own = mount(DETAIL, {
+      balances: [{ ...BALANCES[0], selfPrice: 60_000 } as OverviewBalance],
+    });
+    await own.ready();
+    expect(own.panel("tokens").textContent).toContain(ta.ownPrice);
+  });
+
+  it("EUR selected: activity values and details are shown in EUR, like every other amount", async () => {
+    const m = mount(DETAIL, { eurRate: 1.25 });
+    await m.ready();
+    fireEvent.click(m.tab(t.title));
+    const acts = m.panel("activity").textContent ?? "";
+    // 0.5 BTC at $50,000 = $25,000 = €20,000.
+    expect(acts).toContain("€20,000.00");
+    expect(acts).not.toContain("$25,000.00");
+    fireEvent.mouseEnter(hoverTrigger("0.5 BTC"));
+    const detail = [...document.body.querySelectorAll("div")].find(
+      (d) => d.style.position === "fixed",
+    ) as HTMLElement;
+    // Unit price $50,000 = €40,000; account then $81,000 = €64,800.
+    expect(detail.textContent).toContain("€40,000.00");
+    expect(detail.textContent).toContain("€64,800.00");
+  });
+
   it("oversold activity -> details say so", async () => {
     const m = mount();
     await m.ready();
@@ -232,6 +281,37 @@ describe("ManualTokensPanel — list", () => {
     const trigger = hoverTrigger("5 ETH");
     fireEvent.mouseEnter(trigger);
     expect(document.body.textContent).toContain(t.oversoldNotice);
+  });
+});
+
+describe("ManualTokensPanel — hide balances on", () => {
+  // Dates and the unit price a trade was made at are not the user's balances.
+  const NOT_BALANCES = [
+    "Jan 1, 2024",
+    "Jan 15, 2024",
+    "Feb 1, 2024",
+    "Mar 1, 2024",
+    "12:00:00",
+    "$50,000.00",
+  ];
+
+  it("no quantity, value or total is readable in either tab or in an activity's details", async () => {
+    const m = mount(DETAIL, { hide: true });
+    await m.ready();
+    expect(readableNumbers(m.panel("tokens"))).toEqual([]);
+
+    fireEvent.click(m.tab(t.title));
+    expect(readableNumbers(m.panel("activity"), NOT_BALANCES)).toEqual([]);
+
+    const masked = [
+      ...m.panel("activity").querySelectorAll('[aria-label="Balance hidden — tap to reveal"]'),
+    ];
+    fireEvent.mouseEnter(masked[1].parentElement as HTMLElement);
+    const detail = [...document.body.querySelectorAll("div")].find(
+      (d) => d.style.position === "fixed",
+    ) as HTMLElement;
+    expect(detail.textContent).toContain(t.accountTotalThen);
+    expect(readableNumbers(detail, NOT_BALANCES)).toEqual([]);
   });
 });
 
@@ -343,6 +423,39 @@ describe("ManualTokensPanel — record / edit", () => {
       memo: "dca buy",
       occurredAt: at(2024, 2, 1),
     });
+  });
+
+  it("a row's details offer Edit and Delete without a swipe (a mouse can't drag a row aside)", async () => {
+    s.removeManualActivity.mockResolvedValue(undefined);
+    const m = mount();
+    await m.ready();
+    fireEvent.click(m.tab(t.title));
+    const inPanel = (label: string) =>
+      [...document.body.querySelectorAll("div")]
+        .filter((d) => d.style.position === "fixed")
+        .flatMap((d) => [...d.querySelectorAll("button")])
+        .find((b) => b.textContent?.trim() === label);
+
+    fireEvent.mouseEnter(hoverTrigger("0.5 BTC"));
+    fireEvent.click(inPanel(tc.edit) as HTMLElement);
+    expect(s.modal?.edit).toMatchObject({ activityId: "a2" });
+
+    fireEvent.mouseEnter(hoverTrigger("0.5 BTC"));
+    fireEvent.click(inPanel(tc.delete) as HTMLElement);
+    await waitFor(() => expect(m.text()).toContain(t.confirmDeleteActivity));
+  });
+
+  it("an entry dated before a later Adjust of its token is marked in the list", async () => {
+    const m = mount({
+      ...DETAIL,
+      activities: [
+        act("a1", "t1", "add", 0.1, at(2015, 8, 2)),
+        act("a2", "t1", "set", 0.5, at(2024, 1, 1)),
+      ],
+    });
+    await m.ready();
+    fireEvent.click(m.tab(t.title));
+    expect(m.text().split(t.overriddenBadge)).toHaveLength(2); // the 2015 Increase only
   });
 
   const draft = (extra: Partial<ActivityDraft> = {}): ActivityDraft => ({

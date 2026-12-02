@@ -1,4 +1,5 @@
 import {
+  type AccountSyncIssue,
   Database,
   type DbRequest,
   type SyncFailure,
@@ -103,4 +104,22 @@ export const outcomeOf = (
   if (r.ok) return { status: "synced" };
   if (r.skipped) return { status: "needs-keys" };
   return { status: "failed", failure: namedFailure(r.failure ?? GENERIC_FAILURE) };
+};
+
+/**
+ * What the account keeps of a sync's outcome until the next one: `null` for a clean sync,
+ * `undefined` to leave it as it is (a skip learns nothing about the upstream).
+ */
+export const issueOf = (r: AccountSyncResult, at: number): AccountSyncIssue | null | undefined => {
+  if (r.skipped) return undefined;
+  if (!r.ok) return { at, failure: namedFailure(r.failure ?? GENERIC_FAILURE) };
+  const [first] = r.unread ?? [];
+  if (!first) return null;
+  return {
+    at,
+    failure: namedFailure(first.failure),
+    wallets: (r.unread ?? []).map(({ name, since }) =>
+      since === undefined ? { name } : { name, since },
+    ),
+  };
 };

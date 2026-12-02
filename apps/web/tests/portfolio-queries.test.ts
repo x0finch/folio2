@@ -39,9 +39,8 @@ vi.mock("@/lib/server/connectors", () =>
 const { accountHistoryQuery, accountListQuery, holdingHistoryQuery } = await import(
   "@/lib/queries/accounts"
 );
-const { fetchHomeTabStrip, portfolioListQuery, portfolioTabPinsQuery } = await import(
-  "@/lib/queries/portfolio"
-);
+const { fetchHomeTabStrip, portfolioListQuery, portfolioTabPinsQuery, resolvePortfolioSelection } =
+  await import("@/lib/queries/portfolio");
 const { fetchPortfolioSnapshotAtoms } = await import("@/lib/queries/portfolio-overview-compose");
 const { tagListQuery } = await import("@/lib/queries/tags");
 
@@ -132,6 +131,52 @@ describe("Portfolio reads", () => {
     });
     await qc.fetchQuery(portfolioListQuery());
     expect(calls).toBe(7);
+  });
+
+  // A reload restores the list from disk, which can predate a portfolio made just before it:
+  // deciding on that copy showed the default portfolio and dropped the id from the URL.
+  describe("resolvePortfolioSelection — which portfolio the URL selects", () => {
+    const DEFAULT = { id: "pf-default", name: "Mine", isDefault: true };
+    const WATCH = { id: "pf-watch", name: "Watch", isDefault: false };
+
+    it("an id missing from a cached list is checked with the server before it counts as absent", async () => {
+      qc.setQueryData(portfolioListQuery().queryKey, {
+        portfolios: [DEFAULT],
+        defaultId: DEFAULT.id,
+      });
+      server.listPortfolios.mockResolvedValue({
+        portfolios: [DEFAULT, WATCH],
+        defaultId: DEFAULT.id,
+      });
+      await expect(resolvePortfolioSelection(qc, "pf-watch")).resolves.toEqual({
+        selectedId: "pf-watch",
+        absent: false,
+      });
+    });
+
+    it("an id the server doesn't list either is absent: the default, and the id leaves the URL", async () => {
+      qc.setQueryData(portfolioListQuery().queryKey, {
+        portfolios: [DEFAULT],
+        defaultId: DEFAULT.id,
+      });
+      server.listPortfolios.mockResolvedValue({ portfolios: [DEFAULT], defaultId: DEFAULT.id });
+      await expect(resolvePortfolioSelection(qc, "pf-deleted")).resolves.toEqual({
+        selectedId: "pf-default",
+        absent: true,
+      });
+    });
+
+    it("an id the cached list has needs no request", async () => {
+      qc.setQueryData(portfolioListQuery().queryKey, {
+        portfolios: [DEFAULT, WATCH],
+        defaultId: DEFAULT.id,
+      });
+      await expect(resolvePortfolioSelection(qc, "pf-watch")).resolves.toEqual({
+        selectedId: "pf-watch",
+        absent: false,
+      });
+      expect(server.listPortfolios).not.toHaveBeenCalled();
+    });
   });
 });
 

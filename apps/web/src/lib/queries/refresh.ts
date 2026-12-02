@@ -3,6 +3,7 @@ import {
   accountKeys,
   assistantKeys,
   portfolioKeys,
+  preferenceKeys,
   settingsKeys,
   syncKeys,
   tagKeys,
@@ -21,7 +22,12 @@ export const REFRESH_MAP = {
    * Refreshes snapshot atoms, the account list and enrichment prices, but NOT the sync domain: this event fires when the
    * round query itself read new progress, so marking it stale would cost an extra `getSyncRound` per step.
    */
-  "sync.round": [portfolioKeys.snapshotsPrefix(), accountKeys.all, tokenKeys.enrichment()],
+  "sync.round": [
+    portfolioKeys.snapshotsPrefix(),
+    accountKeys.all,
+    tokenKeys.enrichment(),
+    preferenceKeys.all,
+  ],
 
   /** The drawer's single-account sync: same prefixes as a round, smaller scope. */
   "account.sync": [
@@ -29,6 +35,7 @@ export const REFRESH_MAP = {
     portfolioKeys.snapshotsPrefix(),
     accountKeys.all,
     tokenKeys.enrichment(),
+    preferenceKeys.all,
   ],
 
   /**
@@ -44,6 +51,7 @@ export const REFRESH_MAP = {
     portfolioKeys.fiatRefsPrefix(),
     tokenKeys.enrichment(),
     portfolioKeys.snapshotsPrefix(),
+    preferenceKeys.all,
   ],
 
   /** Archive / unarchive: `account.write`'s prefixes plus the tab strip (sealed manual snapshot, unpin). */
@@ -55,6 +63,7 @@ export const REFRESH_MAP = {
     tokenKeys.enrichment(),
     portfolioKeys.snapshotsPrefix(),
     portfolioKeys.tabs(),
+    preferenceKeys.all,
   ],
 
   /**
@@ -75,9 +84,10 @@ export const REFRESH_MAP = {
   "portfolio.pin.write": [portfolioKeys.tabs()],
 
   // Display currency / UI language aren't here: both live in the browser and are in query keys, so a new value is a new key.
+  // Its rate is refreshed with holdings and prices, though: a crypto currency's rate is the coin's held price.
 
   /** Valuation mode change: read-time revaluation, so history isn't recomputed, but overview / trend / holdings values recompute in the browser. */
-  "settings.valuation": [settingsKeys.valuation()],
+  "settings.valuation": [settingsKeys.valuation(), preferenceKeys.all],
 
   /** Import: anything may change, so every domain is listed; omitting one leaves a block of the screen stale. */
   "settings.data": [
@@ -87,6 +97,7 @@ export const REFRESH_MAP = {
     accountKeys.all,
     tagKeys.all,
     tokenKeys.enrichment(),
+    preferenceKeys.all,
   ],
 
   /**
@@ -123,6 +134,7 @@ export const REFRESH_MAP = {
     accountKeys.all,
     tagKeys.all,
     tokenKeys.enrichment(),
+    preferenceKeys.all,
   ],
 } satisfies Record<string, readonly QueryKey[]>;
 
@@ -130,7 +142,16 @@ export type RefreshEvent = keyof typeof REFRESH_MAP;
 
 // Returns a Promise so callers can await the refresh (e.g. before removing an optimistic overlay).
 // `invalidateQueries` only refetches mounted queries and marks the rest stale, so no per-page narrowing is needed.
-export const invalidateFor = (queryClient: QueryClient, event: RefreshEvent): Promise<void> =>
+// `skip` leaves out queries that must not run again (a deleted account's own).
+export const invalidateFor = (
+  queryClient: QueryClient,
+  event: RefreshEvent,
+  skip?: (queryKey: QueryKey) => boolean,
+): Promise<void> =>
   Promise.all(
-    REFRESH_MAP[event].map((queryKey) => queryClient.invalidateQueries({ queryKey })),
+    REFRESH_MAP[event].map((queryKey) =>
+      queryClient.invalidateQueries(
+        skip ? { queryKey, predicate: (q) => !skip(q.queryKey) } : { queryKey },
+      ),
+    ),
   ).then(() => undefined);

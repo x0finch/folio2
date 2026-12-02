@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
+import { inputFailureOf } from "@/lib/core/input-error";
 import { CreateAccountInput, handleCreateAccount } from "@/lib/server/accounts/create";
 import { handleListAccounts } from "@/lib/server/accounts/list";
 import { openCreds } from "@/lib/server/creds";
@@ -165,6 +166,69 @@ describe("accounts/create", () => {
       expect(await countRows("accounts", USER)).toBe(0);
     });
 
+    it("malformed field → the client error names the field and its label, for a sentence in the user's language", async () => {
+      const caught = await call(
+        USER,
+        handleCreateAccount({ connectorId: "evm", label: "热钱包", values: { address: "0x12" } }),
+      ).catch((error: unknown) => error);
+
+      expect(inputFailureOf(caught)).toEqual({
+        code: "invalid",
+        field: "address",
+        params: { fieldLabel: "EVM Address" },
+      });
+    });
+
+    it("the same EVM address in another letter case, same portfolio → refused naming the account; another portfolio → allowed", async () => {
+      const { registry } = await fakeRegistry();
+      const address = "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045";
+      const add = (label: string, value: string, portfolioId?: string) =>
+        callWithRegistry(
+          USER,
+          registry,
+          handleCreateAccount({
+            connectorId: "evm",
+            label,
+            values: { address: value },
+            portfolioId,
+          }),
+        );
+      await add("Main", address);
+
+      const caught = await add("Main again", address.toLowerCase()).catch((e: unknown) => e);
+
+      expect(inputFailureOf(caught)).toEqual({
+        code: "duplicateAccount",
+        params: { name: "Main" },
+      });
+      const other = await db(USER).portfolios.create({ name: "Elsewhere" });
+      await add("Main elsewhere", address.toLowerCase(), other.id);
+      expect(await countRows("accounts", USER)).toBe(2);
+    });
+
+    it("the same name twice in one portfolio (a double submit) → one account; another user or portfolio may reuse it", async () => {
+      const { registry } = await fakeRegistry();
+      const manual = (label: string, portfolioId?: string) =>
+        handleCreateAccount({
+          connectorId: "manual",
+          label,
+          values: { tokens: JSON.stringify([{ symbol: "BTC", unitPrice: 100, amount: 1 }]) },
+          portfolioId,
+        });
+      await callWithRegistry(USER, registry, manual("Cold Storage"));
+
+      const caught = await callWithRegistry(USER, registry, manual(" cold storage ")).catch(
+        (e: unknown) => e,
+      );
+
+      expect(inputFailureOf(caught)).toMatchObject({ code: "duplicateName", field: "label" });
+      expect(await countRows("accounts", USER)).toBe(1);
+      const other = await db(USER).portfolios.create({ name: "Elsewhere" });
+      await callWithRegistry(USER, registry, manual("Cold Storage", other.id));
+      await callWithRegistry(otherUser(USER), registry, manual("Cold Storage"));
+      expect(await countRows("accounts", USER)).toBe(2);
+    });
+
     it("unknown connector id → refused as invalid input, nothing written", async () => {
       const shown = await call(
         USER,
@@ -222,6 +286,11 @@ describe("accounts/create", () => {
       expect(
         CreateAccountInput.safeParse({ connectorId: "", label: "x", values: {} }).success,
       ).toBe(false);
+      // Names are capped at 80 characters.
+      const named = (label: string) =>
+        CreateAccountInput.safeParse({ connectorId: "manual", label, values: {} }).success;
+      expect(named("x".repeat(80))).toBe(true);
+      expect(named("x".repeat(81))).toBe(false);
       // A pasted key with a stray newline would be sealed as-is and fail every sync.
       expect(
         CreateAccountInput.parse({ connectorId: "okx", label: "x", values: { apiKey: " k\n" } })

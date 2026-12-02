@@ -5,7 +5,7 @@ import {
   downsampleSeries,
   type HistoryPoint,
   minMaxDownsampleHistory,
-  toDailySeries,
+  onTimeGrid,
   toPortfolioCurve,
 } from "@/lib/core/history";
 import { historyResolution } from "@/lib/core/history-range";
@@ -145,26 +145,24 @@ describe("downsampleSeries", () => {
   });
 });
 
-// The Insights X axis labels days only; sub-daily points repeat the same date label (seen: 7 × "Jul 28").
-describe("toDailySeries", () => {
+// The line chart spaces samples evenly, so the Insights curve is re-read on an even time grid.
+describe("onTimeGrid", () => {
   const p = (t: number, total: number): HistoryPoint => ({ t, total });
 
-  it("gives at most one point per day, keeping that day's last value", () => {
-    const rows = [
-      p(0, 10), // day 0
-      p(2 * DAY, 20), // day 2
-      p(4 * DAY, 30), // day 4
-      p(6 * DAY + 1 * HOUR, 40), // day 6, four syncs that day
-      p(6 * DAY + 7 * HOUR, 41),
-      p(6 * DAY + 13 * HOUR, 42),
-      p(6 * DAY + 19 * HOUR, 43),
-    ];
-    const out = toDailySeries(rows);
+  it("sparse points: each slot holds the value at its instant, so time is spaced evenly", () => {
+    const out = onTimeGrid([p(0, 10), p(9 * DAY, 20), p(10 * DAY, 30)], 11);
+    expect(out.map((x) => x.t)).toEqual(Array.from({ length: 11 }, (_, i) => i * DAY));
+    expect(out.map((x) => x.total)).toEqual([10, 10, 10, 10, 10, 10, 10, 10, 10, 20, 30]);
+  });
 
-    const days = out.map((x) => Math.floor(x.t / DAY));
-    expect(new Set(days).size).toBe(days.length); // no duplicate date ticks
-    expect(out).toHaveLength(4);
-    expect(out.at(-1)).toEqual(p(6 * DAY + 19 * HOUR, 43)); // that day's close, same source as the home total
+  it("a spike inside one slot still shows; the next slots carry the value after it", () => {
+    const out = onTimeGrid([p(0, 10), p(4.5 * DAY, 50), p(4.7 * DAY, 12), p(10 * DAY, 10)], 11);
+    expect(out.map((x) => x.total)).toEqual([10, 10, 10, 10, 10, 50, 12, 12, 12, 12, 10]);
+  });
+
+  it("the last slot is the last point exactly (the live value)", () => {
+    const out = onTimeGrid([p(0, 10), p(20_000, 204_400)], 11);
+    expect(out.at(-1)).toEqual(p(20_000, 204_400));
   });
 });
 

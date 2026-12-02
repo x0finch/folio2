@@ -8,6 +8,7 @@ import {
 import { useLocale, useTranslations } from "use-intl";
 import { Sensitive } from "@/components/sensitive";
 import { formatMoney } from "@/lib/core/format-number";
+import { roundShares } from "@/lib/core/shares";
 import { useBalancePrivacy } from "@/lib/hooks/use-balance-privacy";
 import { usePreferCurrency } from "@/lib/hooks/use-prefer-currency";
 import { type AllocSlice, OTHERS_KEY } from "./allocation";
@@ -20,10 +21,18 @@ const COLORS = [
   "var(--chart-5)",
 ];
 const HIDDEN_VALUE = "•••";
+// Below a cent the gap is float noise, not a DeFi or perp position.
+const EXCLUDED_MIN_USD = 0.005;
 
-export function AllocationPie({ slices }: { slices: AllocSlice[] }) {
+export function AllocationPie({
+  slices,
+  excludedUsd = 0,
+}: {
+  slices: AllocSlice[];
+  /** Net worth not in the slices (DeFi, perp equity), stated under the chart. */
+  excludedUsd?: number;
+}) {
   const t = useTranslations("Insights");
-  const to = useTranslations("Overview");
   const { currency, rate } = usePreferCurrency();
   const locale = useLocale();
   const { hidden } = useBalancePrivacy();
@@ -34,6 +43,9 @@ export function AllocationPie({ slices }: { slices: AllocSlice[] }) {
     return <p className="text-muted-foreground text-sm">{t("noData")}</p>;
   }
 
+  // The legend shows the set together, so its percents must add to 100.
+  const pcts = roundShares(slices.map((s) => s.value));
+  const shareOf = new Map(slices.map((s, i) => [s.key, pcts[i]]));
   const segments: DonutSegment[] = slices.map((s, i) => ({
     id: s.key,
     name: s.key === OTHERS_KEY ? t("others") : s.label,
@@ -44,12 +56,13 @@ export function AllocationPie({ slices }: { slices: AllocSlice[] }) {
   return (
     // Amounts are hidden under balance privacy; shares stay.
     <DonutChart segments={segments} formatValue={hidden ? () => HIDDEN_VALUE : usd}>
-      <div className="grid items-center gap-12 sm:grid-cols-[minmax(0,16rem)_1fr]">
+      {/* minmax(0, …) on both tracks: a long legend name must truncate, not widen the page. */}
+      <div className="grid grid-cols-[minmax(0,1fr)] items-center gap-12 sm:grid-cols-[minmax(0,16rem)_minmax(0,1fr)]">
         <DonutChartPlot>
           {/* `formatValue` covers what a screen reader hears; on screen the amount goes through
               <Sensitive> like every other one. */}
           <DonutChartCenter
-            totalLabel={to("totalValue")}
+            totalLabel={t("allocationTotal")}
             className={hidden ? "pointer-events-auto" : undefined}
           >
             {hidden
@@ -60,8 +73,8 @@ export function AllocationPie({ slices }: { slices: AllocSlice[] }) {
                     </p>
                     <p className="mt-1 truncate text-muted-foreground text-xs">
                       {segment
-                        ? `${segment.name} · ${Math.round(segment.share * 100)}%`
-                        : to("totalValue")}
+                        ? `${segment.name} · ${shareOf.get(segment.id)}%`
+                        : t("allocationTotal")}
                     </p>
                   </>
                 )
@@ -69,11 +82,10 @@ export function AllocationPie({ slices }: { slices: AllocSlice[] }) {
           </DonutChartCenter>
         </DonutChartPlot>
         <DonutChartLegend
+          className="min-w-0"
           renderValue={(segment) => (
             <span className="flex items-baseline gap-4">
-              <span className="text-muted-foreground text-xs">
-                {Math.round(segment.share * 100)}%
-              </span>
+              <span className="text-muted-foreground text-xs">{shareOf.get(segment.id)}%</span>
               <span className="w-24 text-right font-medium text-sm">
                 <Sensitive>{usd(segment.value)}</Sensitive>
               </span>
@@ -81,6 +93,11 @@ export function AllocationPie({ slices }: { slices: AllocSlice[] }) {
           )}
         />
       </div>
+      {Math.abs(excludedUsd) >= EXCLUDED_MIN_USD && (
+        <p className="mt-6 text-muted-foreground text-sm">
+          {t("allocationExcludes")} <Sensitive>{usd(excludedUsd)}</Sensitive>
+        </p>
+      )}
     </DonutChart>
   );
 }

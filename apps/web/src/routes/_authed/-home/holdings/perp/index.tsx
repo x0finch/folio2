@@ -60,6 +60,7 @@ function PerpRowContent({ p }: { p: PerpPositionView }) {
           ) : (
             // No liquidation price (e.g. some cross-margin cases): the ring degrades to a muted entry-price text.
             <span className="text-muted-foreground text-xs tabular-nums">
+              {/* sensitive-ok: a market price */}
               {t("entry")} {usd(p.entryPx)}
             </span>
           )}

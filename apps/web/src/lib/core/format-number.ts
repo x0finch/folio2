@@ -5,6 +5,8 @@ import type { Currency } from "@folio/oracle-basic";
 const SUBSCRIPTS = "₀₁₂₃₄₅₆₇₈₉";
 const TINY_THRESHOLD = 0.01; // below this, subscript notation
 const COMPACT_THRESHOLD = 100_000_000; // at or above this, M/B/T when compact
+// Compact notation's last suffix is T: past a thousand trillion it would print "57,318,805T".
+const SCIENTIFIC_THRESHOLD = 1e15;
 const DEFAULT_MAX_FRACTION_DIGITS = 2;
 const CRYPTO_FRACTION_DIGITS = 8;
 
@@ -77,7 +79,10 @@ export const formatNumber = (
   const n = Math.abs(value);
 
   let body: string;
-  if (compact && n >= COMPACT_THRESHOLD) {
+  if (compact && n >= SCIENTIFIC_THRESHOLD) {
+    const [mantissa, exp] = n.toExponential(maxFractionDigits).split("e");
+    body = `${mantissa.replace(/\.?0+$/, "")}e${Number(exp)}`;
+  } else if (compact && n >= COMPACT_THRESHOLD) {
     body = getFormatter(locale, true, maxFractionDigits).format(n);
   } else if (n >= TINY_THRESHOLD) {
     body = getFormatter(locale, false, maxFractionDigits).format(n);
@@ -139,6 +144,9 @@ const formatTinyCurrency = (
   return `${negative ? "-" : ""}${shell}`;
 };
 
+/** USD to the display currency, where `rate` is the USD price of one unit (see `PreferCurrency`). */
+export const toDisplayAmount = (usd: number, rate: number): number => usd / rate;
+
 /**
  * Converts by `rate`, then fiat uses Intl currency style and crypto a `₿`/`Ξ` prefix with high
  * precision (never compact).
@@ -152,7 +160,7 @@ export const formatMoney = (
     compact,
   }: { rate?: number; locale?: string; currency: Currency; compact?: boolean },
 ): string => {
-  const converted = value / rate;
+  const converted = toDisplayAmount(value, rate);
 
   if (currency.kind === "crypto") {
     const sym = currency.symbol ?? currency.code;

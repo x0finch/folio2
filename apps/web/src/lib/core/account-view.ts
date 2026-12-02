@@ -42,6 +42,8 @@ export interface SpotRow {
   unitPrice?: number;
   gain24h?: { amount: number; pct: number | null } | null;
   note?: Note;
+  /** Held, but no price: the value is unknown, not zero. */
+  unpriced?: boolean;
 }
 export interface DefiRow {
   id: string;
@@ -49,6 +51,8 @@ export interface DefiRow {
   amount: number;
   usdValue: number;
   positionType?: string;
+  /** Set when groups are merged across accounts, so a leg can say whose it is. */
+  accountLabel?: string;
 }
 export interface DefiGroup {
   protocol: string;
@@ -81,6 +85,13 @@ export const DEFI_FALLBACK_PROTOCOL = "Other";
 // holdings under $0.10 are hidden too.
 export const ZERO_DISPLAY_USD = 0.1;
 
+// A held amount nobody can price values at exactly 0; it is still a holding the user has.
+export const isUnpriced = (h: {
+  value: number;
+  amount: number;
+  unitPrice?: number | null;
+}): boolean => h.value === 0 && h.amount !== 0 && h.unitPrice == null;
+
 export function toAccountSections(balances: OverviewBalance[]): AccountSections {
   const spot: SpotRow[] = [];
   const perpRows: OverviewBalance[] = [];
@@ -109,8 +120,9 @@ export function toAccountSections(balances: OverviewBalance[]): AccountSections 
       if (group) group.push(row);
       else defiByProtocol.set(protocol, [row]);
     } else {
-      // Rows that would show as $0.00 are noise, not holdings.
-      if (Math.abs(b.usdValue) < ZERO_DISPLAY_USD) continue;
+      const unpriced = isUnpriced({ value: b.usdValue, amount: b.amount, unitPrice: b.unitPrice });
+      // Rows that would show as $0.00 are noise, not holdings; an unpriced one is still held.
+      if (Math.abs(b.usdValue) < ZERO_DISPLAY_USD && !unpriced) continue;
       spot.push({
         id: b.id,
         symbol: b.symbol ?? "",
@@ -121,6 +133,7 @@ export function toAccountSections(balances: OverviewBalance[]): AccountSections 
         unitPrice: b.unitPrice,
         gain24h: b.gain24h,
         note: b.note,
+        ...(unpriced ? { unpriced } : {}),
       });
     }
   }
@@ -137,7 +150,9 @@ export function toAccountSections(balances: OverviewBalance[]): AccountSections 
   return { spot, defi, perp };
 }
 
-export function mergeDefiGroups(sections: { defi: DefiGroup[] }[]): DefiGroup[] {
+export function mergeDefiGroups(
+  sections: { defi: DefiGroup[]; account?: { label: string } }[],
+): DefiGroup[] {
   const byProtocol = new Map<string, DefiRow[]>();
   const logoByProtocol = new Map<string, string>();
   const gainByProtocol = new Map<string, { amount: number; start: number }>();
@@ -146,9 +161,13 @@ export function mergeDefiGroups(sections: { defi: DefiGroup[] }[]): DefiGroup[] 
       if (g.protocolLogo && !logoByProtocol.has(g.protocol)) {
         logoByProtocol.set(g.protocol, g.protocolLogo);
       }
+      const label = s.account?.label;
+      const stamped =
+        label === undefined ? g.rows : g.rows.map((r) => ({ ...r, accountLabel: label }));
       const rows = byProtocol.get(g.protocol);
-      if (rows) rows.push(...g.rows);
-      else byProtocol.set(g.protocol, [...g.rows]);
+      if (rows) rows.push(...stamped);
+      else byProtocol.set(g.protocol, [...stamped]);
+
       // Amounts add; pct is recomputed as Σamount / Σstart, not averaged.
       if (g.gain24h) {
         const prev = gainByProtocol.get(g.protocol) ?? { amount: 0, start: 0 };

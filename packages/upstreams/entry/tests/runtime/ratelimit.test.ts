@@ -143,3 +143,44 @@ describe("scope: process — concurrency", () => {
     expect(stub.calls).toHaveLength(2);
   });
 });
+
+describe("Retry-After hold", () => {
+  it("after a 429 with Retry-After, every connection to that host fails at once, unsent, until it passes; other hosts are asked", async () => {
+    const acme = defineUpstream({
+      id: `acme-${seq++}`,
+      label: "Acme",
+      base: "https://api.acme.test",
+      hosts: { futures: { base: "https://futures.acme.test" } },
+    });
+    const stub = httpStub((request, nth) =>
+      nth === 0 && request.url.pathname === "/limited"
+        ? new Response("{}", { status: 429, headers: { "retry-after": "30" } })
+        : jsonResponse({}),
+    );
+    const outcomes = await runClient(
+      stub,
+      Effect.gen(function* () {
+        const mine = yield* acme.connect({});
+        // Another account's connection: the hold belongs to the host, not to the connection.
+        const theirs = yield* acme.connect({});
+        const limited = yield* Effect.flip(mine.request("/limited", Schema.Unknown));
+        const held = yield* Effect.flip(theirs.request("/held", Schema.Unknown));
+        yield* theirs.host("futures")("/elsewhere", Schema.Unknown);
+        yield* TestClock.adjust(Duration.seconds(30));
+        yield* theirs.request("/after", Schema.Unknown);
+        return { limited, held };
+      }),
+      "process",
+    );
+    expect(outcomes.limited).toMatchObject({
+      _tag: "UpstreamRateLimitError",
+      retryAfterMs: 30_000,
+    });
+    expect(outcomes.held).toMatchObject({ _tag: "UpstreamRateLimitError", retryAfterMs: 30_000 });
+    expect(stub.calls.map((c) => c.request.url.pathname)).toEqual([
+      "/limited",
+      "/elsewhere",
+      "/after",
+    ]);
+  });
+});

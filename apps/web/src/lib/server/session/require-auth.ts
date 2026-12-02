@@ -1,7 +1,7 @@
 import { getLogger, withContext } from "@logtape/logtape";
 import { createMiddleware } from "@tanstack/react-start";
 import { getRequestHeaders } from "@tanstack/react-start/server";
-import { prettyCauseOf } from "../errors";
+import { fromValidatorFailure, isUserInputError, prettyCauseOf } from "../errors";
 import { getAuth } from "./auth";
 import { resolveAuth } from "./auth-session";
 
@@ -16,7 +16,13 @@ export const requireAuth = createMiddleware({ type: "function" }).server(async (
   return withContext({ userId: auth.userId }, async () => {
     try {
       return await next({ context: auth });
-    } catch (err) {
+    } catch (thrown) {
+      // The handler's input validator runs inside `next`, so its rejections arrive here too.
+      const err = fromValidatorFailure(thrown) ?? thrown;
+      if (isUserInputError(err)) {
+        log.info("input rejected", { error: describe(err) });
+        throw err;
+      }
       log.error("server fn threw", {
         error: describe(err),
         code: (err as { code?: string })?.code,

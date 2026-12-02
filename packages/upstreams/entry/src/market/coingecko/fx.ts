@@ -4,7 +4,7 @@ import { type UpstreamError, UpstreamParseError } from "@folio/upstream-basic";
 import { FxUpstream } from "@folio/upstream-basic/ports";
 import { Effect, Layer } from "effect";
 import { exchangeRates } from "./api";
-import { BTC_COIN_ID, EXCHANGE_RATES_PATH, ID } from "./constants";
+import { BTC_COIN_ID, ETH_COIN_ID, EXCHANGE_RATES_PATH, ID } from "./constants";
 import { closeOver, type Needs, req, withCall } from "./upstream";
 
 // `/exchange_rates` is quoted against BTC, so usdPerUnit(X) = rates.usd.value / rates.X.value.
@@ -42,6 +42,7 @@ const make = Effect.map(
     id: ID,
     // The same ref the token side produces, so the BTC/USD history leg shares its global rows.
     btcRef: tokenRef.issued(ID, BTC_COIN_ID),
+    coinRefs: { BTC: tokenRef.issued(ID, BTC_COIN_ID), ETH: tokenRef.issued(ID, ETH_COIN_ID) },
     fetchRates: () => close(fetchRatesEffect),
   }),
 );

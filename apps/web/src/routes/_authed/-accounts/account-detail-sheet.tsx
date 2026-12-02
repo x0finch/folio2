@@ -16,6 +16,7 @@ import {
   AlertTriangle,
   Archive,
   FolderInput,
+  Key,
   MoreVertical,
   RefreshCw,
   Tag as TagIcon,
@@ -42,6 +43,7 @@ import { isManual } from "@/lib/core/manual";
 import type { Gain } from "@/lib/core/portfolio";
 import { useChartScrub } from "@/lib/hooks/use-chart-scrub";
 import { useDisplayValue } from "@/lib/hooks/use-display-value";
+import { useErrorText } from "@/lib/hooks/use-error-text";
 import { useHoverPopover } from "@/lib/hooks/use-hover-popover";
 import { useRelativeSyncedAt } from "@/lib/hooks/use-relative-synced-at";
 import { useSyncFailureText } from "@/lib/hooks/use-sync-failure-text";
@@ -50,8 +52,14 @@ import { accountHistoryQuery } from "@/lib/queries/accounts";
 import { invalidateFor } from "@/lib/queries/refresh";
 import { archiveAccount, removeAccount, renameAccount } from "@/lib/server/accounts";
 import { TrendPanel } from "@/routes/_authed/-home/hero/trend-panel";
-import { deltaTone, GainSkeleton, NO_VALUE } from "@/routes/_authed/-home/holdings/value-delta";
-import { type AccountRow, accountShare, shareLabel } from "./list-rows";
+import {
+  DayWindowNote,
+  deltaTone,
+  GainSkeleton,
+  NO_VALUE,
+} from "@/routes/_authed/-home/holdings/value-delta";
+import { type AccountRow, accountShare, manualStatusKey, shareLabel } from "./list-rows";
+import { useSyncIssueText } from "./use-sync-issue-text";
 
 // Account detail drawer: desktop Drawer / mobile BottomSheet around one <DetailBody>. The header
 // is a value-history chart backdrop with window switch and a ⋯ menu; holdings reuse the home components.
@@ -173,6 +181,7 @@ function DetailBody({
   }, [tagLinks]);
 
   const [range, setRange] = useState<Range>("30d");
+  const gone = writes.deleteMut.isPending || writes.deleteMut.isSuccess;
   const historyQuery = useQuery({
     ...accountHistoryQuery({
       accountId: account.id,
@@ -183,6 +192,8 @@ function DetailBody({
       connectorId: account.connectorId,
     }),
     placeholderData: keepPreviousData,
+    // Once it is being deleted, its own queries stop: a refetch would ask for a gone id.
+    enabled: !gone,
   });
   const raw = historyQuery.data;
   // The curve is drawn in the browser from the raw snapshot points in the window.
@@ -198,7 +209,7 @@ function DetailBody({
     sealedAt != null
       ? t("sealedAt", { when: format.dateTime(new Date(sealedAt), SEALED_DATE) })
       : isManual(account.connectorId)
-        ? t("liveValue")
+        ? t(manualStatusKey(account.balances))
         : account.takenAt
           ? t("lastSyncedAt", { when: syncedAt(account.takenAt) })
           : t("neverSynced");
@@ -244,7 +255,7 @@ function DetailBody({
               scrubLabel={scrub.label}
             />
           </div>
-          {account.needsCredentials && (
+          {account.needsCredentials && !account.syncIssue && (
             <div className="flex items-center gap-2 text-warn text-xs">
               <AlertTriangle className="shrink-0" aria-hidden />
               <button
@@ -256,10 +267,18 @@ function DetailBody({
               </button>
             </div>
           )}
+          {account.syncIssue && !archived && (
+            <SyncIssueLines
+              issue={account.syncIssue}
+              onUpdateCredentials={account.needsCredentials ? onComplete : undefined}
+            />
+          )}
         </div>
         <SheetOverflowMenu
           connectorId={account.connectorId}
           archived={archived}
+          replaceableCreds={account.replaceableCreds}
+          onUpdateCredentials={onComplete}
           syncPending={writes.syncMut.isPending}
           archivePending={writes.archiveMut.isPending}
           onSync={() => writes.syncMut.mutate()}
@@ -310,16 +329,58 @@ function DetailBody({
         onClose={() => setTagsOpen(false)}
       />
 
-      <SheetHoldings account={account} gainPending={gainPending} />
+      {!gone && <SheetHoldings account={account} gainPending={gainPending} />}
     </>
+  );
+}
+
+// What went wrong in the last sync and how old the shown balances are; the age of the account as a
+// whole is on the line under the chart.
+function SyncIssueLines({
+  issue,
+  onUpdateCredentials,
+}: {
+  issue: NonNullable<AccountRow["syncIssue"]>;
+  onUpdateCredentials?: () => void;
+}) {
+  const t = useTranslations("Accounts");
+  const issueText = useSyncIssueText();
+  const syncedAt = useRelativeSyncedAt();
+  return (
+    <div className="flex flex-col gap-1 text-warn text-xs">
+      <div className="flex items-center gap-2">
+        <AlertTriangle className="shrink-0" aria-hidden />
+        <span>{issueText(issue)}</span>
+        {onUpdateCredentials && (
+          <button
+            type="button"
+            onClick={onUpdateCredentials}
+            className="rounded-md underline underline-offset-2 outline-none focus-visible:ring-1 focus-visible:ring-warn"
+          >
+            {t("updateCredentials")}
+          </button>
+        )}
+      </div>
+      {issue.wallets?.flatMap((w) =>
+        w.since === undefined
+          ? []
+          : [
+              <span key={w.name} className="pl-6">
+                {t("walletLastRead", { wallet: w.name, when: syncedAt(w.since) })}
+              </span>,
+            ],
+      )}
+    </div>
   );
 }
 
 function useAccountSheetWrites(account: AccountRow, onClose: () => void) {
   const t = useTranslations("Accounts");
   const failureText = useSyncFailureText();
+  const errorText = useErrorText();
   const queryClient = useQueryClient();
   const archived = account.archivedAt != null;
+
   const refresh = () => invalidateFor(queryClient, "account.write");
   const refreshArchive = () => invalidateFor(queryClient, "account.archive");
 
@@ -345,7 +406,10 @@ function useAccountSheetWrites(account: AccountRow, onClose: () => void) {
     mutationFn: () => removeAccount({ data: { accountId: account.id } }),
     onSuccess: async () => {
       onClose();
-      await refresh();
+      // Its own history and ledger would ask the server for a gone id: left out, then dropped.
+      const own = (key: readonly unknown[]) => key.includes(account.id);
+      await invalidateFor(queryClient, "account.write", own);
+      queryClient.removeQueries({ predicate: (q) => own(q.queryKey) });
     },
     onError: () => toast.error(t("actionFailed")),
   });
@@ -353,7 +417,7 @@ function useAccountSheetWrites(account: AccountRow, onClose: () => void) {
   const renameMut = useMutation({
     mutationFn: (label: string) => renameAccount({ data: { accountId: account.id, label } }),
     onSuccess: refresh,
-    onError: () => toast.error(t("actionFailed")),
+    onError: (error) => toast.error(errorText(error, t("actionFailed"))),
   });
 
   return { syncMut, archiveMut, deleteMut, renameMut };
@@ -362,6 +426,8 @@ function useAccountSheetWrites(account: AccountRow, onClose: () => void) {
 function SheetOverflowMenu({
   connectorId,
   archived,
+  replaceableCreds,
+  onUpdateCredentials,
   syncPending,
   archivePending,
   onSync,
@@ -372,6 +438,8 @@ function SheetOverflowMenu({
 }: {
   connectorId: AccountRow["connectorId"];
   archived: boolean;
+  replaceableCreds: boolean;
+  onUpdateCredentials: () => void;
   syncPending: boolean;
   archivePending: boolean;
   onSync: () => void;
@@ -385,15 +453,27 @@ function SheetOverflowMenu({
   const tp = useTranslations("Portfolio");
   const tt = useTranslations("Tags");
   const menuPop = useHoverPopover();
+  const [menuOpen, setMenuOpen] = useState(false);
 
   return (
-    <div className="absolute top-0 right-0 z-20">
+    // Escape with the menu open closes only the menu: the sheet's focus trap skips a handled key,
+    // while the popover still sees it.
+    // biome-ignore lint/a11y/noStaticElementInteractions: only scopes Escape for the menu inside
+    <div
+      className="absolute top-0 right-0 z-20"
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && menuOpen) e.preventDefault();
+      }}
+    >
       <Popover
         trigger="hover"
         side={menuPop.side}
         align="end"
         panelRadius={12}
-        onOpenChange={menuPop.onOpenChange}
+        onOpenChange={(open) => {
+          setMenuOpen(open);
+          menuPop.onOpenChange(open);
+        }}
         className={menuPop.rootClassName}
       >
         <PopoverTrigger>
@@ -412,6 +492,12 @@ function SheetOverflowMenu({
               >
                 <RefreshCw className="shrink-0" />
                 {t("syncThis")}
+              </button>
+            )}
+            {replaceableCreds && !archived && (
+              <button type="button" className={menuItemClass} onClick={onUpdateCredentials}>
+                <Key className="shrink-0" />
+                {t("updateCredentials")}
               </button>
             )}
             <button
@@ -503,7 +589,6 @@ function SheetHeaderValue({
   scrubbed: HistoryPoint | null;
   scrubLabel: string | null;
 }) {
-  const usd = useDisplayValue();
   if (!valuesReady) {
     return (
       <div className="flex flex-col gap-1">
@@ -526,7 +611,7 @@ function SheetHeaderValue({
         <div className="mt-1 text-muted-foreground text-sm tabular-nums">{scrubLabel}</div>
       ) : null}
       {!scrubbed && hasDayChange && (
-        <SheetHeaderGain gainPending={gainPending} dayChange={dayChange} usd={usd} />
+        <SheetHeaderGain gainPending={gainPending} dayChange={dayChange} />
       )}
     </>
   );
@@ -535,12 +620,11 @@ function SheetHeaderValue({
 function SheetHeaderGain({
   gainPending,
   dayChange,
-  usd,
 }: {
   gainPending: boolean;
   dayChange: Gain | null | undefined;
-  usd: (n: number) => string;
 }) {
+  const usd = useDisplayValue();
   if (gainPending) {
     return (
       <div className="mt-1">
@@ -549,13 +633,19 @@ function SheetHeaderGain({
     );
   }
   if (dayChange == null) {
-    return <div className={cn("mt-1 text-sm tabular-nums", deltaTone(null))}>{NO_VALUE}</div>;
+    return (
+      <div className={cn("mt-1 text-sm tabular-nums", deltaTone(null))}>
+        {NO_VALUE}
+        <DayWindowNote known={false} />
+      </div>
+    );
   }
   return (
     <div className={cn("mt-1 text-sm tabular-nums", deltaTone(dayChange.amount))}>
       {/* Masks the PnL amount, not the percentage. */}
       <Sensitive>{signedUsd(usd, dayChange.amount)}</Sensitive>
       {dayChange.pct != null ? ` ${Math.abs(dayChange.pct).toFixed(2)}%` : ""}
+      <DayWindowNote known />
     </div>
   );
 }

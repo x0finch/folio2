@@ -22,13 +22,17 @@ describe("toAccountSections", () => {
     expect(s.perp).toBeNull();
   });
 
-  it("drops dust spot rows (unpriced/airdrops, below the dust threshold)", () => {
+  it("drops dust spot rows (priced, below the dust threshold); keeps a held coin nobody prices, marked", () => {
     const s = toAccountSections([
       b({ id: "1", symbol: "ETH", usdValue: 5000, kind: "spot" }),
-      b({ id: "2", symbol: "SPAM", usdValue: 0, kind: "spot" }), // unpriced → excluded
+      b({ id: "2", symbol: "NOPX", amount: 42, usdValue: 0, kind: "spot" }), // no price → kept
       b({ id: "3", symbol: "DUST", usdValue: 0.05, kind: "spot" }), // < ZERO_DISPLAY_USD ($0.10) → excluded
+      b({ id: "4", symbol: "FREE", amount: 3, usdValue: 0, unitPrice: 0, kind: "spot" }), // priced at 0 → dust
     ]);
-    expect(s.spot.map((r) => r.symbol)).toEqual(["ETH"]);
+    expect(s.spot.map((r) => [r.symbol, r.amount, r.unpriced ?? false])).toEqual([
+      ["ETH", 1, false],
+      ["NOPX", 42, true],
+    ]);
   });
 
   it("passes a balance-level note through to SpotRow.note", () => {

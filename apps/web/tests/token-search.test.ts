@@ -193,15 +193,15 @@ describe("token picker groups: owned tokens, Tokens, fiat", () => {
     expect(secs.map((s) => s.items.map((t) => t.symbol))).toEqual([["CAT"], ["COW"], ["COB"]]);
   });
 
-  it("total order of score tiers: exact symbol > exact name > symbol prefix > name prefix > symbol substring > name substring", () => {
+  it("total order of score tiers: exact symbol or name > symbol prefix > name prefix > symbol substring > name substring", () => {
     const secs = buildTokenSections({
       owned: [],
       fiat: [],
       catalogue: [
         opt("EGOLD", "Ccc"),
-        opt("XXX", "Gold"),
+        { ...opt("XXX", "Gold"), rank: 2 },
         opt("ZZZ", "My Gold"),
-        opt("GOLD", "Aaa"),
+        { ...opt("GOLD", "Aaa"), rank: 1 },
         opt("YYY", "Gold Rush"),
         opt("GOLDEN", "Bbb"),
       ],
@@ -209,6 +209,26 @@ describe("token picker groups: owned tokens, Tokens, fiat", () => {
       catalogueTopN: 10,
     });
     expect(items(secs, "catalogue")).toEqual(["GOLD", "XXX", "GOLDEN", "YYY", "EGOLD", "ZZZ"]);
+  });
+
+  it("a look-alike whose symbol is the name typed: the real coin (exact name, ranked) comes first", () => {
+    const real = { ...opt("BTC", "Bitcoin"), rank: 1 };
+    const lookAlike = { ...opt("BITCOIN", "HarryPotterObamaSonic10Inu"), rank: 700 };
+    const unranked = opt("ETHEREUM", "VoldemortTrumpRobotnik-10Neko");
+    const eth = { ...opt("ETH", "Ethereum"), rank: 2 };
+    const sections = (query: string, catalogue: TokenOption[]) =>
+      items(
+        buildTokenSections({ owned: [], fiat: [], catalogue, query, catalogueTopN: 10 }),
+        "catalogue",
+      );
+
+    expect(sections("bitcoin", [lookAlike, real])[0]).toBe("BTC");
+    expect(sections("ethereum", [unranked, eth])[0]).toBe("ETH");
+    // The local filter alone (catalogue order = market cap) agrees.
+    expect(searchCatalogue([real, lookAlike], "bitcoin").map((t) => t.symbol)).toEqual([
+      "BTC",
+      "BITCOIN",
+    ]);
   });
 
   it("type-neutral: an exact catalogue hit beats a substring hit among owned tokens (no favouring of own tokens)", () => {

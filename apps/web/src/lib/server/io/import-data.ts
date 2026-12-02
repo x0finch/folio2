@@ -1,7 +1,6 @@
 import { inOneTransaction } from "@folio/db";
 import { Data, Effect } from "effect";
-import { createImporter, type ImportCounts } from "./import";
-import { parseImportLine } from "./records";
+import { createImporter, type ImportCounts, ImportError, NOT_A_BACKUP } from "./import";
 
 // POST /api/import: an import lands whole or not at all. The upload is read and every line checked before the
 // first write, so no transaction stays open while a slow client sends; then the kept bytes are applied in one
@@ -28,21 +27,26 @@ export class ImportTooLarge extends Data.TaggedError("web/ImportTooLarge")<{
 const NEWLINE = 0x0a;
 
 // Counts bytes, not decoded characters, so the caps hold whatever the text is; the string buffer is
-// only ever as large as one line.
+// only ever as large as one line. A backup opens with its short meta line, so a first line over the cap
+// means another kind of file.
 const makeSizeGate = () => {
   let total = 0;
   let line = 0;
-  return (chunk: Uint8Array): ImportTooLarge | undefined => {
+  let first = true;
+  const lineTooLong = () =>
+    first ? new ImportError({ reason: NOT_A_BACKUP }) : new ImportTooLarge({ limit: "line" });
+  return (chunk: Uint8Array): ImportTooLarge | ImportError | undefined => {
     total += chunk.byteLength;
     if (total > IMPORT_MAX_BYTES) return new ImportTooLarge({ limit: "file" });
     let start = 0;
     for (let nl = chunk.indexOf(NEWLINE); nl >= 0; nl = chunk.indexOf(NEWLINE, start)) {
-      if (line + nl - start > IMPORT_MAX_LINE_BYTES) return new ImportTooLarge({ limit: "line" });
+      if (line + nl - start > IMPORT_MAX_LINE_BYTES) return lineTooLong();
       line = 0;
+      first = false;
       start = nl + 1;
     }
     line += chunk.byteLength - start;
-    return line > IMPORT_MAX_LINE_BYTES ? new ImportTooLarge({ limit: "line" }) : undefined;
+    return line > IMPORT_MAX_LINE_BYTES ? lineTooLong() : undefined;
   };
 };
 
@@ -62,18 +66,19 @@ const makeLineSplitter = () => {
 const applyAll = (chunks: readonly Uint8Array[], importer: ReturnType<typeof createImporter>) =>
   Effect.gen(function* () {
     const lines = makeLineSplitter();
-    const apply = (text: string) => {
-      const rec = parseImportLine(text);
-      return rec ? importer.apply(rec) : Effect.void;
-    };
     for (const chunk of chunks) {
-      for (const text of lines.push(chunk)) yield* apply(text);
+      for (const text of lines.push(chunk)) yield* importer.apply(text);
     }
-    yield* apply(lines.end());
+    yield* importer.apply(lines.end());
   });
 
+/**
+ * `write` checks the whole upload, then applies it in one transaction. `check` stops after the checks and writes
+ * nothing, so the user isn't asked to confirm a merge for a file that would be refused.
+ */
 export const importData = Effect.fn("importData")(function* (
   reader: ReadableStreamDefaultReader<Uint8Array>,
+  mode: "write" | "check" = "write",
 ) {
   return yield* Effect.gen(function* () {
     const importer = createImporter();
@@ -81,24 +86,20 @@ export const importData = Effect.fn("importData")(function* (
     const lines = makeLineSplitter();
     const chunks: Uint8Array[] = [];
     let line = 0;
-    const check = (text: string) => {
-      line++;
-      const rec = parseImportLine(text);
-      return rec ? importer.check(rec, line) : Effect.void;
-    };
     for (;;) {
       const { done, value } = yield* Effect.promise(() => reader.read());
       if (done) break;
-      const tooLarge = oversized(value);
-      if (tooLarge) return yield* tooLarge;
-      chunks.push(value);
-      for (const text of lines.push(value)) yield* check(text);
+      const refused = oversized(value);
+      if (refused) return yield* refused;
+      if (mode === "write") chunks.push(value);
+      for (const text of lines.push(value)) yield* importer.check(text, ++line);
     }
-    yield* check(lines.end());
-    yield* inOneTransaction(applyAll(chunks, importer));
-    return importer.counts;
+    yield* importer.check(lines.end(), ++line, true);
+    yield* importer.finish;
+    if (mode === "write") yield* inOneTransaction(applyAll(chunks, importer));
+    return importer.summary();
   }).pipe(
-    Effect.map((counts) => ({ kind: "ok", counts }) as const),
+    Effect.map((summary) => ({ kind: "ok", ...summary }) as const),
     // Stops the upload: nothing past the cap is read.
     Effect.catchTag("web/ImportTooLarge", (e) =>
       Effect.as(Effect.ignore(Effect.tryPromise(() => reader.cancel())), {
@@ -116,5 +117,9 @@ export const importData = Effect.fn("importData")(function* (
   );
 });
 
-// Re-exported so clients depend on what the API returns; the shape's source is ./sections.
-export type { ImportCounts };
+/** What `/api/import` answers on success; `imported` counts what landed, `added` the part of it that's new. */
+export interface ImportResult {
+  readonly imported: ImportCounts;
+  readonly added: ImportCounts;
+  readonly unknown: number;
+}

@@ -21,6 +21,7 @@ import {
   HelpCircle as HelpCircleGlyph,
   Home as HomeGlyph,
   InfoCircle as InfoCircleGlyph,
+  Key as KeyGlyph,
   ListCheck as ListCheckGlyph,
   Loader as LoaderGlyph,
   Logout as LogoutGlyph,
@@ -103,6 +104,7 @@ export const Fingerprint = boxed(FingerprintGlyph);
 export const FolderInput = boxed(FolderMoveGlyph);
 export const Home = boxed(HomeGlyph);
 export const Info = boxed(InfoCircleGlyph);
+export const Key = boxed(KeyGlyph);
 export const ListChecks = boxed(ListCheckGlyph);
 export const Loader2 = boxed(LoaderGlyph);
 export const LoaderCircle = boxed(LoaderGlyph);

@@ -8,7 +8,8 @@ import { IconButton } from "@/components/icon-button";
 import { authClient, signIn } from "@/lib/core/auth-client";
 import { useLockDevice } from "@/lib/hooks/use-lock-device";
 import { SettingsSection } from "@/routes/_authed/-settings/settings-section";
-import { errorCode, type PasskeyRow, SESSION_NOT_FRESH } from "./passkey";
+import { usePlatformAuthenticator } from "./auto-lock-card";
+import { errorCode, isPasskeyRefused, type PasskeyRow, SESSION_NOT_FRESH } from "./passkey";
 import { getAuthenticatorName, type PasskeyKind, passkeyKind } from "./passkey-authenticators";
 import { registerPasskey } from "./register-passkey";
 
@@ -28,6 +29,7 @@ export function PasskeysCard() {
   const [removing, setRemoving] = useState<PasskeyRow | null>(null);
   const [renaming, setRenaming] = useState<PasskeyRow | null>(null);
   const [adding, setAdding] = useState(false);
+  const platformAuthenticator = usePlatformAuthenticator();
   const { credentialId: deviceCredentialId, clearReady } = useLockDevice();
 
   const passkeysQuery = useQuery<PasskeyRow[]>({
@@ -51,13 +53,13 @@ export function PasskeysCard() {
         res = await registerPasskey();
       }
       if (res?.error) {
-        toast.error(res.error.message ?? t("passkeyAddFailed"));
+        toast.error(t(isPasskeyRefused(res.error) ? "passkeyAddRefused" : "passkeyAddFailed"));
         return;
       }
       toast.success(t("passkeyAdded"));
       await passkeysQuery.refetch();
-    } catch {
-      toast.error(t("passkeyAddFailed"));
+    } catch (cause) {
+      toast.error(t(isPasskeyRefused(cause) ? "passkeyAddRefused" : "passkeyAddFailed"));
     } finally {
       setAdding(false);
     }
@@ -103,7 +105,15 @@ export function PasskeysCard() {
 
   return (
     <SettingsSection title={t("passkeys")} action={addButton}>
+      {/* Why the + may wait or fail: say it before the browser's own dialog does. */}
+      {supported && adding && (
+        <p className="text-muted-foreground text-sm">{t("passkeyAddWaiting")}</p>
+      )}
+      {supported && !adding && platformAuthenticator === false && (
+        <p className="text-muted-foreground text-sm">{t("passkeyNoPlatform")}</p>
+      )}
       {body}
+
       <RemovePasskeyModal
         removing={removing}
         onCancel={() => setRemoving(null)}

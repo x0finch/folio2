@@ -37,14 +37,22 @@ export const isDataStale = (lastSyncedAt: number | null, now: number): boolean =
 export const isSyncDue = (lastSyncedAt: number | null, now: number): boolean =>
   dataFreshness(lastSyncedAt, now) !== "fresh";
 
-export type AccountSyncStatus = "needsCreds" | "never" | "stale" | "fresh";
+// `failed`: the last sync wrote nothing; `partial`: it wrote what answered and kept the last known
+// balances of the wallets that didn't.
+export type AccountSyncStatus = "needsCreds" | "failed" | "partial" | "never" | "stale" | "fresh";
 
-// Order is priority: missing creds is the root cause of "never synced", so report only that.
+// Order is priority: missing creds is the root cause of "never synced", so report only that; a
+// failure explains why the data is old.
 export function accountSyncStatus(
-  account: { needsCredentials: boolean; takenAt: number | null },
+  account: {
+    needsCredentials: boolean;
+    takenAt: number | null;
+    syncIssue?: { wallets?: readonly unknown[] } | null;
+  },
   nowMs: number,
 ): AccountSyncStatus {
   if (account.needsCredentials) return "needsCreds";
+  if (account.syncIssue) return account.syncIssue.wallets ? "partial" : "failed";
   if (account.takenAt == null) return "never";
   return nowMs - account.takenAt > STALE_SYNC_MS ? "stale" : "fresh";
 }
@@ -98,8 +106,11 @@ const SEVERITY: Record<SyncAttentionKind, number> = {
   stale: 2,
 };
 
+// The panel reads failures from the round itself, so they aren't listed again here.
 const KIND_OF: Record<AccountSyncStatus, SyncAttentionKind | null> = {
   needsCreds: "missing-credentials",
+  failed: null,
+  partial: null,
   never: "never-synced",
   stale: "stale",
   fresh: null,

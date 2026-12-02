@@ -1,4 +1,5 @@
 import { cn, Skeleton } from "@folio/ui";
+import { useTranslations } from "use-intl";
 import { Sensitive } from "@/components/sensitive";
 import { signedUsd } from "@/lib/core/format-number";
 import { useDisplayValue } from "@/lib/hooks/use-display-value";
@@ -15,6 +16,17 @@ export const NO_VALUE = "—";
 export function deltaTone(delta: number | null): string {
   if (delta == null || delta === 0) return "text-muted-foreground";
   return delta > 0 ? "text-pos" : "text-neg";
+}
+
+/**
+ * Names the window after a header's 24h change: it sits beside range tabs that don't move it. A
+ * missing change says why, since a bare `—` there reads as broken.
+ */
+export function DayWindowNote({ known }: { known: boolean }) {
+  const t = useTranslations("Overview");
+  return (
+    <span className="text-muted-foreground"> · {known ? t("window24h") : t("no24hBaseline")}</span>
+  );
 }
 
 /** Small skeleton for the 24h PnL slot, same shape for row / hero delta / best-worst. */
@@ -34,7 +46,8 @@ export function ValueDelta({
   align = "right",
   loading = false,
 }: {
-  value: number;
+  /** null: no price, so the value is unknown and shows `—`. */
+  value: number | null;
   delta?: number | null;
   pct?: number | null;
   align?: "left" | "right";
@@ -45,8 +58,13 @@ export function ValueDelta({
   return (
     // select-text: amounts are content and must stay copyable inside the non-selectable row/card button.
     <div className={cn("select-text", align === "right" ? "shrink-0 text-right" : "text-left")}>
-      <div className={cn("font-medium tabular-nums", value < 0 && "text-neg")}>
-        <Sensitive>{usd(value)}</Sensitive>
+      <div
+        className={cn(
+          "font-medium tabular-nums",
+          value == null ? "text-muted-foreground" : value < 0 && "text-neg",
+        )}
+      >
+        {value == null ? NO_VALUE : <Sensitive>{usd(value)}</Sensitive>}
       </div>
       {loading ? (
         <div className={cn("mt-1 flex", align === "right" ? "justify-end" : "justify-start")}>

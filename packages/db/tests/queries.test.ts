@@ -74,8 +74,8 @@ describe("accounts", () => {
     });
     await accounts(USER_A).rename(acc.id, "New");
     expect((await accounts(USER_A).getById(acc.id))?.label).toBe("New");
-    // Foreign ownership: another user can't change it.
-    await accounts(USER_B).rename(acc.id, "Hacked");
+    // Foreign ownership: another user can't change it, and is told it doesn't exist.
+    await expect(accounts(USER_B).rename(acc.id, "Hacked")).rejects.toThrow(/not found/);
     expect((await accounts(USER_A).getById(acc.id))?.label).toBe("New");
   });
 
@@ -103,6 +103,38 @@ describe("accounts", () => {
         [a2.id, '{"identifier":"0xabc"}'],
       ]),
     );
+  });
+});
+
+describe("account sync issue", () => {
+  const unread = (at: number, since: number) => ({
+    at,
+    failure: { tier: "unavailable" as const, upstream: "Binance", status: 500 },
+    wallets: [{ name: "Earn", since }],
+  });
+
+  it("a wallet unread twice keeps the time its rows were first carried; others' issues stay theirs", async () => {
+    const acc = await accounts(USER_A).create({ connectorId: "binance", label: "B", creds: null });
+    await accounts(USER_A).recordSyncIssue(acc.id, unread(200, 100));
+    await accounts(USER_A).recordSyncIssue(acc.id, unread(300, 200));
+    expect(await accounts(USER_A).listSyncIssues()).toEqual([
+      { id: acc.id, issue: unread(300, 100) },
+    ]);
+    expect(await accounts(USER_B).listSyncIssues()).toEqual([]);
+    // Someone else's account id writes nothing.
+    await accounts(USER_B).recordSyncIssue(acc.id, null);
+    expect(await accounts(USER_A).listSyncIssues()).toHaveLength(1);
+  });
+
+  it("a clean sync or new credentials clear it", async () => {
+    const acc = await accounts(USER_A).create({ connectorId: "binance", label: "B", creds: null });
+    const auth = { at: 1, failure: { tier: "auth" as const, upstream: "Binance", status: 401 } };
+    await accounts(USER_A).recordSyncIssue(acc.id, auth);
+    await accounts(USER_A).setCredentials(acc.id, "{}");
+    expect(await accounts(USER_A).listSyncIssues()).toEqual([]);
+    await accounts(USER_A).recordSyncIssue(acc.id, auth);
+    await accounts(USER_A).recordSyncIssue(acc.id, null);
+    expect(await accounts(USER_A).listSyncIssues()).toEqual([]);
   });
 });
 

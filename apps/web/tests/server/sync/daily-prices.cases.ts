@@ -12,6 +12,7 @@ import { handleUpdateManualActivityAndRefill } from "@/lib/server/manual-activit
 import { handleGetPortfolioHistory } from "@/lib/server/portfolio/get-history";
 import { handleGetSnapshots } from "@/lib/server/portfolio/snapshots";
 import { dailyPricesJob } from "@/lib/server/prices/daily";
+import { pricesJob } from "@/lib/server/prices/job";
 import { sql } from "../_kit/database";
 import { db } from "../_kit/db";
 import { oracleDbFor } from "../_kit/db-effect";
@@ -230,7 +231,7 @@ describe("jobs/daily-prices", () => {
     expect(last?.totalUsd).toBeCloseTo(3 * 100 + 100 * 1.25);
   });
 
-  it("after adding an activity -> enqueues one targeted `daily-prices` carrying this account's coin ids", async () => {
+  it("after adding an activity -> enqueues one targeted `daily-prices` and one `prices` carrying this account's coin ids", async () => {
     const { account, queue } = await manualAccount(3);
     const daily = bodiesOf(dailyPricesJob, queue.sent);
     expect(daily).toHaveLength(1);
@@ -241,6 +242,9 @@ describe("jobs/daily-prices", () => {
     expect([...(body.tokenIds ?? [])].sort()).toEqual(ids);
     expect(ids).toHaveLength(4);
     expect(body.userId).toBe(USER);
+    // The current price too, so a new coin is valued at market now rather than after the next sync round.
+    const current = bodiesOf(pricesJob, queue.sent);
+    expect(current.map((b) => [...(b.tokenIds ?? [])].sort())).toEqual([ids]);
   });
 
   it("after editing an activity / creating a manual account also enqueues; an oversell rejection doesn't", async () => {
@@ -259,7 +263,7 @@ describe("jobs/daily-prices", () => {
         }),
       ),
     );
-    expect(edited.sent.map((m) => m.job.kind)).toEqual(["daily-prices"]);
+    expect(edited.sent.map((m) => m.job.kind)).toEqual(["daily-prices", "prices"]);
 
     const rejected = captureQueue();
     const out = await call(
@@ -298,6 +302,6 @@ describe("jobs/daily-prices", () => {
         }),
       ),
     );
-    expect(created.sent.map((m) => m.job.kind)).toEqual(["daily-prices"]);
+    expect(created.sent.map((m) => m.job.kind)).toEqual(["daily-prices", "prices"]);
   });
 });

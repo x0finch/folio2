@@ -3,9 +3,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { IntlProvider } from "use-intl";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { BalancePrivacyProvider } from "@/lib/hooks/use-balance-privacy";
 import { messages } from "@/lib/i18n/messages";
 import type { AccountHoldings, AccountListItem } from "@/lib/queries/accounts";
 import { accountKeys, tagKeys } from "@/lib/queries/keys";
+import { readableNumbers } from "./helpers/readable-text";
 
 // Accounts page list. The sheet and add-account modal have their own tests and are stubbed here;
 // we check what the page hands them.
@@ -106,7 +108,11 @@ const holdingRow = (id: string, totalUsd: number, takenAt: number | null = NOW -
   gain24h: null,
 });
 
-function mount(accounts: AccountListItem[], tagLinks: AccountTagLink[] = []) {
+function mount(
+  accounts: AccountListItem[],
+  tagLinks: AccountTagLink[] = [],
+  opts: { hide?: boolean } = {},
+) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(accountKeys.list("p1"), accounts);
   client.setQueryData(tagKeys.list("p1"), [{ id: "t1", name: "cold", portfolioId: "p1" }]);
@@ -114,7 +120,13 @@ function mount(accounts: AccountListItem[], tagLinks: AccountTagLink[] = []) {
   return render(
     <QueryClientProvider client={client}>
       <IntlProvider locale="en" messages={messages.en} timeZone="UTC" now={new Date(NOW)}>
-        <Accounts />
+        {opts.hide ? (
+          <BalancePrivacyProvider hideBalances>
+            <Accounts />
+          </BalancePrivacyProvider>
+        ) : (
+          <Accounts />
+        )}
       </IntlProvider>
     </QueryClientProvider>,
   );
@@ -171,6 +183,31 @@ describe("list", () => {
     expect(within(rowButton("Small")).getByText("25.0%")).toBeTruthy();
   });
 
+  it("hide balances on: no account value or 24h change is readable, shares stay", async () => {
+    holdingsView.current = () => ({
+      rows: [
+        { ...holdingRow("a", 3_000), gain24h: { amount: 45, pct: 1.5 } },
+        { ...holdingRow("b", 1_000), gain24h: { amount: -12.5, pct: -1.2 } },
+        holdingRow("z", 600),
+      ],
+    });
+    const { container } = mount(
+      [
+        acct({ id: "a", label: "Big" }),
+        acct({ id: "b", label: "Small" }),
+        acct({ id: "z", label: "Old", archivedAt: Date.UTC(2025, 0, 2) }),
+      ],
+      [],
+      { hide: true },
+    );
+
+    await screen.findByText("Big");
+    expect(within(rowButton("Big")).getByText("75.0%")).toBeTruthy();
+    // Sync times, the archive date and the section count are not amounts.
+    const notAmounts = ["1 hour ago", "Jan 2, 25", "Archived (1)"];
+    expect(readableNumbers(container, notAmounts)).toEqual([]);
+  });
+
   it("archived accounts collapse into the archived section", async () => {
     mount([
       acct({ id: "a", label: "Live one" }),
@@ -185,9 +222,13 @@ describe("list", () => {
     expect(within(archived).getByText("Sealed Jan 2, 25")).toBeTruthy();
   });
 
-  it("no accounts → empty state", async () => {
+  it("no accounts → empty state, whose 'Add one' opens the add-account modal", async () => {
     mount([]);
-    await screen.findByText("No accounts yet.");
+    await screen.findByText(/No accounts yet\./);
+
+    fireEvent.click(screen.getByRole("button", { name: "Add one" }));
+
+    expect(screen.getByTestId("add-modal").textContent).toBe("add-open");
   });
 
   it("values not loaded → list renders in original order, value slot not 0", async () => {
@@ -233,6 +274,32 @@ describe("row status line", () => {
     expect(within(rowButton("Fresh wallet")).getByText("Never synced")).toBeTruthy();
   });
 
+  it("manual account whose holdings all stand at the user's own price (no market price) → not 'live'", async () => {
+    const balance = (id: string, selfPrice: number | null) => ({
+      id,
+      amount: 1,
+      usdValue: 100,
+      kind: "spot",
+      selfPrice,
+      metaJson: null,
+    });
+    holdingsView.current = () => ({
+      rows: [
+        { ...holdingRow("c", 100, null), balances: [balance("c1", 100)] },
+        { ...holdingRow("m", 200, null), balances: [balance("m1", 100), balance("m2", null)] },
+      ],
+    });
+    mount([
+      acct({ id: "c", label: "Custom coin", connectorId: "manual" }),
+      acct({ id: "m", label: "Mixed", connectorId: "manual" }),
+    ]);
+
+    await screen.findByText("Custom coin");
+    expect(within(rowButton("Custom coin")).getByText("At your prices")).toBeTruthy();
+    expect(within(rowButton("Custom coin")).queryByText("Live")).toBeNull();
+    expect(within(rowButton("Mixed")).getByText("Live")).toBeTruthy();
+  });
+
   it("missing creds → clicking 'add credentials' hands the account to the creds modal, sheet stays closed", async () => {
     mount([
       acct({
@@ -268,6 +335,61 @@ describe("row status line", () => {
 
     expect(screen.getByTestId("add-modal").textContent).toContain('complete:{"accountId":"x"');
     expect(screen.queryByTestId("sheet")).toBeNull();
+  });
+
+  it("key rejected → the row says how old its data is and why, and that line opens the creds modal", async () => {
+    holdingsView.current = () => ({ rows: [holdingRow("x", 500, NOW - 3 * 24 * HOUR)] });
+    mount([
+      acct({
+        id: "x",
+        label: "Main",
+        connectorId: "binance",
+        needsCredentials: true,
+        syncIssue: { at: NOW, failure: { tier: "auth", upstream: "Binance", status: 401 } },
+      }),
+    ]);
+
+    const line = await screen.findByRole("button", {
+      name: "Synced 3 days ago · Binance rejected the API key (401)",
+    });
+    expect(within(rowButton("Main")).getByText("Warning")).toBeTruthy();
+    fireEvent.click(line);
+
+    expect(screen.getByTestId("add-modal").textContent).toContain('complete:{"accountId":"x"');
+    expect(screen.queryByTestId("sheet")).toBeNull();
+  });
+
+  it("last sync failed or left a wallet unread → the row warns with the data's age and the reason", async () => {
+    holdingsView.current = () => ({
+      rows: [holdingRow("down", 500, NOW - 2 * HOUR), holdingRow("part", 400)],
+    });
+    mount([
+      acct({
+        id: "down",
+        label: "Down",
+        connectorId: "binance",
+        syncIssue: { at: NOW, failure: { tier: "unavailable", upstream: "Binance", status: 503 } },
+      }),
+      acct({
+        id: "part",
+        label: "Part",
+        connectorId: "binance",
+        syncIssue: {
+          at: NOW,
+          failure: { tier: "unavailable", upstream: "Binance", status: 500 },
+          wallets: [{ name: "USDⓈ-M Futures", since: NOW - 2 * HOUR }],
+        },
+      }),
+    ]);
+
+    await screen.findByText("Down");
+    expect(
+      within(rowButton("Down")).getByText("Synced 2 hours ago · Binance is not responding (503)"),
+    ).toBeTruthy();
+    expect(
+      within(rowButton("Part")).getByText("Synced 1 hour ago · USDⓈ-M Futures not updated"),
+    ).toBeTruthy();
+    expect(within(rowButton("Part")).getByText("Warning")).toBeTruthy();
   });
 });
 

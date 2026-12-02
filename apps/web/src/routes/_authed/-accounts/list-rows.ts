@@ -1,5 +1,5 @@
 import type { Note } from "@folio/connectors-basic";
-import type { AccountTagLink } from "@folio/db";
+import type { AccountSyncIssue, AccountTagLink } from "@folio/db";
 import type { OverviewBalance } from "@/lib/core/account-view";
 import type { Gain } from "@/lib/core/portfolio";
 import type { AccountHoldings, AccountListItem } from "@/lib/queries/accounts";
@@ -25,6 +25,10 @@ export interface AccountRow {
   needsCredentials: boolean;
   missingCreds: readonly string[];
   credsSafe: Record<string, string>;
+  /** Has a secret, which "Update credentials" can replace. */
+  replaceableCreds: boolean;
+  /** The last sync's trouble; null after a clean one. */
+  syncIssue: AccountSyncIssue | null;
   portfolioId: string;
   tags: AccountTagView[];
 }
@@ -72,6 +76,8 @@ export function buildAccountRows(sources: {
       needsCredentials: a.needsCredentials,
       missingCreds: a.missingCreds,
       credsSafe: a.credsSafe,
+      replaceableCreds: a.replaceableCreds,
+      syncIssue: a.syncIssue,
       portfolioId: a.portfolioId,
       tags: tagsOfAccount.get(a.id) ?? [],
     };
@@ -95,4 +101,15 @@ export function accountShare(value: number, total: number): number {
 
 export function shareLabel(pct: number): string {
   return pct > 0 && pct < 1 ? "<1.0" : pct.toFixed(1);
+}
+
+/**
+ * A manual account reads "Live" only when something in it follows a market price; one valued
+ * entirely at the user's own prices (custom coins, or before the first market price) says so.
+ */
+export function manualStatusKey(
+  balances: readonly { amount: number; selfPrice?: number | null }[],
+): "liveValue" | "ownPrices" {
+  const held = balances.filter((b) => b.amount !== 0);
+  return held.length > 0 && held.every((b) => b.selfPrice != null) ? "ownPrices" : "liveValue";
 }

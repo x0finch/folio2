@@ -2,7 +2,7 @@ import { Oracle } from "@folio/oracle";
 import { getLogger } from "@logtape/logtape";
 import { Effect } from "effect";
 import { z } from "zod";
-import { toOption } from "@/lib/core/token-model";
+import { toPickerOption } from "@/lib/server/logos/picker";
 import { serverFn } from "@/lib/server/server-fn";
 import { searchCache, sharedCached } from "./shared-cache";
 
@@ -24,7 +24,7 @@ export const handleListTokens = serverFn("listTokens")(function* (
     `token-search?q=${encodeURIComponent(q)}`,
     Effect.map(
       Effect.flatMap(Oracle, (o) => o.tokens.search(q)),
-      (rows) => rows.map(toOption),
+      (rows) => rows.map(toPickerOption),
     ),
   );
   tokenLog.debug("searchTokens: ok", { query: q, count: out.length });

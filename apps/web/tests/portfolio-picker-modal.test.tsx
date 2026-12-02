@@ -39,12 +39,13 @@ const PORTFOLIOS: PortfolioSummary[] = [
   { id: "p2", name: "Degen", isDefault: false },
   { id: "p3", name: "Cold", isDefault: false },
 ];
+const selection = vi.hoisted(() => ({ selectedId: "p1", select: vi.fn() }));
 vi.mock("@/lib/hooks/use-portfolio", () => ({
   usePortfolio: () => ({
     portfolios: PORTFOLIOS,
-    selectedId: "p1",
+    selectedId: selection.selectedId,
     defaultId: "p1",
-    select: vi.fn(),
+    select: selection.select,
   }),
 }));
 
@@ -162,6 +163,22 @@ describe("PortfolioPickerModal — manage", () => {
     );
     await waitFor(() => expect(fns.toastSuccess).toHaveBeenCalledWith(tp.deleted));
     await waitFor(() => expect(heading()).toEqual([tp.manageTitle]));
+  });
+
+  it("deleting the portfolio on screen -> switches to the default (and so off the stale URL)", async () => {
+    fns.deletePortfolio.mockResolvedValue(undefined);
+    selection.selectedId = "p3";
+    try {
+      const { byLabel, byText, heading } = mount({ mode: "manage" });
+      fireEvent.click(byLabel(tc.delete)[1]);
+      await waitFor(() => expect(heading()).toEqual([tp.deleteTitle]));
+
+      fireEvent.click(byText(tc.delete));
+
+      await waitFor(() => expect(selection.select).toHaveBeenCalledWith("p1"));
+    } finally {
+      selection.selectedId = "p1";
+    }
   });
 
   it("delete fails -> error shown, stays on the confirm page", async () => {

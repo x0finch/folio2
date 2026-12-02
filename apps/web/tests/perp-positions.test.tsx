@@ -12,6 +12,7 @@ import {
   PerpPositionsList,
   type PerpSectionItem,
 } from "@/routes/_authed/-home/holdings/perp";
+import { readableNumbers } from "./helpers/readable-text";
 
 // The beUI hover Popover keeps details in the DOM when closed, so they are assertable.
 
@@ -237,5 +238,8 @@ describe("Privacy", () => {
     for (const m of screen.getAllByRole("button", { name: /balance hidden/i })) {
       expect(within(m).queryByText(/Entry/)).toBeNull();
     }
+    // Market prices and leverage describe the market and the position's shape, not the balance.
+    const notBalances = ["3.00x", "3x", "$2,000.00", "$50,000.00", "$60,000.00", "$40,000.00"];
+    expect(readableNumbers(container, notBalances)).toEqual([]);
   });
 });

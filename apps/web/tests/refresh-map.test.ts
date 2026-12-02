@@ -29,7 +29,8 @@ describe("refresh map", () => {
     queryClient = new QueryClient();
   });
 
-  it("sync.round refreshes accounts, snapshots and enrichment, without hitting other domains", async () => {
+  it("sync.round refreshes accounts, snapshots, enrichment and the display rate, without hitting other domains", async () => {
+    seed(preferenceKeys.currency("ETH"));
     seed(accountKeys.list(PF));
     seed(portfolioKeys.snapshots(PF, SNAPSHOT_AT));
     seed(tokenKeys.enrichment());
@@ -40,6 +41,7 @@ describe("refresh map", () => {
     expect(isInvalidated(accountKeys.list(PF))).toBe(true);
     expect(isInvalidated(portfolioKeys.snapshots(PF, SNAPSHOT_AT))).toBe(true);
     expect(isInvalidated(tokenKeys.enrichment())).toBe(true);
+    expect(isInvalidated(preferenceKeys.currency("ETH"))).toBe(true);
     expect(isInvalidated(settingsKeys.valuation())).toBe(false);
   });
 
@@ -147,8 +149,9 @@ describe("refresh map", () => {
     expect(isInvalidated(portfolioKeys.snapshots("pf-1", SNAPSHOT_AT))).toBe(false);
   });
 
-  it("settings.valuation refreshes only the valuation basis key", async () => {
+  it("settings.valuation refreshes the valuation basis and the display-currency rate (a crypto rate is the coin's valued price)", async () => {
     seed(settingsKeys.valuation());
+    seed(preferenceKeys.currency("BTC"));
     seed(portfolioKeys.snapshots("pf-1", SNAPSHOT_AT));
     seed(tokenKeys.enrichment());
     seed(syncKeys.round(PF));
@@ -156,6 +159,7 @@ describe("refresh map", () => {
     await invalidateFor(queryClient, "settings.valuation");
 
     expect(isInvalidated(settingsKeys.valuation())).toBe(true);
+    expect(isInvalidated(preferenceKeys.currency("BTC"))).toBe(true);
     expect(
       [
         portfolioKeys.snapshots("pf-1", SNAPSHOT_AT),

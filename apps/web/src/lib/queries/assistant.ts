@@ -18,6 +18,9 @@ export type AssistantStatus = Awaited<ReturnType<typeof getAssistantStatus>>;
 export type ConversationPage = Awaited<ReturnType<typeof getConversation>>;
 export type ConversationItem = ConversationPage["items"][number];
 export type PendingApproval = ConversationPage["approvals"][number];
+export type SettledApproval = NonNullable<
+  Extract<ConversationItem, { kind: "message" }>["approval"]
+>;
 export type ProviderModels = Awaited<ReturnType<typeof listModels>>[number];
 export type ModelKey = Awaited<ReturnType<typeof getModelKeys>>[number];
 

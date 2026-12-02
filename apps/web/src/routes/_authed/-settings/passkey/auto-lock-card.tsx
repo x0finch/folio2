@@ -8,7 +8,7 @@ import { useIdleTimeout } from "@/lib/hooks/use-idle-timeout";
 import { useLockDevice } from "@/lib/hooks/use-lock-device";
 import { SettingRow } from "@/routes/_authed/-settings/setting-row";
 import { SettingsSection } from "@/routes/_authed/-settings/settings-section";
-import { errorCode, type PasskeyRow, SESSION_NOT_FRESH } from "./passkey";
+import { errorCode, isPasskeyRefused, type PasskeyRow, SESSION_NOT_FRESH } from "./passkey";
 import { registerPasskey } from "./register-passkey";
 
 // Idle-lock preference is per device (localStorage).
@@ -79,7 +79,7 @@ export function AutoLockCard() {
       toast.error(
         code === SESSION_NOT_FRESH
           ? t("passkeyAddNeedsSignIn")
-          : (res?.error?.message ?? t("autoLockEnableFailed")),
+          : t(isPasskeyRefused(res?.error) ? "passkeyAddRefused" : "autoLockEnableFailed"),
       );
     } catch {
       toast.error(t("autoLockEnableFailed")); // cancelled ceremony / no usable biometrics
@@ -142,7 +142,7 @@ export function AutoLockCard() {
 
 // Idle-lock registration is platform-only; without one the browser stalls on "use another device"
 // with no error. null = unknown; defaulting to false would disable-then-enable on mount.
-function usePlatformAuthenticator(): boolean | null {
+export function usePlatformAuthenticator(): boolean | null {
   const [available, setAvailable] = useState<boolean | null>(null);
 
   useEffect(() => {

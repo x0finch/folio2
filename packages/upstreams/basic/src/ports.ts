@@ -14,3 +14,9 @@ export const FxUpstream = Context.Service<FxUpstream>("upstream/FxUpstream");
 
 export type PlatformUpstream = Market.PlatformUpstream;
 export const PlatformUpstream = Context.Service<PlatformUpstream>("upstream/PlatformUpstream");
+
+// One account fetch's successful reads by name, kept by the caller across its retries so a retry
+// re-sends only what failed. Optional: without it every try reads everything.
+export class FetchMemo extends Context.Service<FetchMemo, Map<string, unknown>>()(
+  "upstream/FetchMemo",
+) {}

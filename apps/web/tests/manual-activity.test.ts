@@ -4,6 +4,7 @@ import {
   deriveAmount,
   fallbackUnitPrice,
   type HistoryActivity,
+  isOverriddenByLaterSet,
   isReduceOversold,
   projectToken,
 } from "@/lib/core/manual";
@@ -150,5 +151,22 @@ describe("float: selling out is exactly 0, a normal sell is not oversold", () =>
       expect(amount === 0 || amount >= 1e-6).toBe(true);
     }
     expect(checked).toBeGreaterThan(1000);
+  });
+});
+
+describe("isOverriddenByLaterSet", () => {
+  // An Increase dated 2015 under an Adjust dated today leaves the holding unchanged.
+  it("an entry dated before a later Adjust → overridden; after it, or with no Adjust → not", () => {
+    const acts = [a("set", 10, 100, 1), a("add", 5, 200, 2)];
+    expect(isOverriddenByLaterSet(acts, { occurredAt: 50 })).toBe(true);
+    expect(isOverriddenByLaterSet(acts, { occurredAt: 150 })).toBe(false);
+    expect(isOverriddenByLaterSet([a("add", 1, 300)], { occurredAt: 50 })).toBe(false);
+  });
+
+  it("same moment as the Adjust: decided by write order; a draft (no createdAt) lands after it", () => {
+    const acts = [a("set", 10, 100, 5)];
+    expect(isOverriddenByLaterSet(acts, { occurredAt: 100, createdAt: 4 })).toBe(true);
+    expect(isOverriddenByLaterSet(acts, { occurredAt: 100, createdAt: 6 })).toBe(false);
+    expect(isOverriddenByLaterSet(acts, { occurredAt: 100 })).toBe(false);
   });
 });

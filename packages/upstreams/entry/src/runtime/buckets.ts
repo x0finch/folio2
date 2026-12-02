@@ -1,13 +1,14 @@
 import type { Note } from "@folio/connectors-basic";
-import { isRetryable, type UpstreamError } from "@folio/upstream-basic";
-import { Effect, Result } from "effect";
+import { isRetryable, type UnreadWallet, type UpstreamError } from "@folio/upstream-basic";
+import { FetchMemo } from "@folio/upstream-basic/ports";
+import { Effect, Option, Result } from "effect";
 
-// Verdict for CEX accounts fetched as several isolated buckets, by failure kind (not count):
-// - any transient failure (rate limit / timeout / 5xx) → fail the whole fetch and let sync retry;
-//   a partial snapshot would overwrite real holdings that the next round would fetch fine.
-// - only permanent failures (missing permission / changed shape) → degrade: keep what succeeded
-//   and return the failed buckets so the caller can name them in a note.
-// - everything failed → fail, so an empty snapshot never wipes the account.
+// Verdict for CEX accounts fetched as several isolated buckets:
+// - everything failed → fail, so an empty snapshot never wipes the account; a rate limit is
+//   preferred among the errors, since its Retry-After is what sync's backoff reads.
+// - some failed → degrade: keep what succeeded. A transient failure (rate limit / timeout / 5xx)
+//   leaves its wallet unread, and sync carries that wallet's last known rows over; a permanent one
+//   (missing permission / changed shape) is only named in a note.
 export const bestEffortVerdict = <
   T extends { readonly result: Result.Result<A, UpstreamError> },
   A,
@@ -15,30 +16,19 @@ export const bestEffortVerdict = <
   outcomes: readonly T[],
 ): Result.Result<readonly T[], UpstreamError> => {
   const failed = outcomes.filter((o) => Result.isFailure(o.result));
-
-  // Prefer a rate-limit error among transient ones: its Retry-After is what sync's backoff uses.
-  const transient =
-    failed.find(
-      (o) => Result.isFailure(o.result) && o.result.failure._tag === "UpstreamRateLimitError",
-    ) ?? failed.find((o) => Result.isFailure(o.result) && isRetryable(o.result.failure));
-  if (transient && Result.isFailure(transient.result)) return Result.fail(transient.result.failure);
-
-  const first = failed[0];
-  if (
-    outcomes.length > 0 &&
-    failed.length === outcomes.length &&
-    first &&
-    Result.isFailure(first.result)
-  ) {
-    return Result.fail(first.result.failure);
-  }
-
-  return Result.succeed(failed);
+  if (outcomes.length === 0 || failed.length < outcomes.length) return Result.succeed(failed);
+  const errors = failed.flatMap((o) => (Result.isFailure(o.result) ? [o.result.failure] : []));
+  const preferred =
+    errors.find((e) => e._tag === "UpstreamRateLimitError") ??
+    errors.find(isRetryable) ??
+    errors[0];
+  return Result.fail(preferred);
 };
 
 export interface FailedBucket {
   readonly name: string;
   readonly auth: boolean; // a missing permission, as opposed to a changed response shape
+  readonly transient: boolean; // its wallet's last known rows are carried over
 }
 
 // biome-ignore lint/suspicious/noExplicitAny: buckets may need any services; the result keeps them
@@ -48,45 +38,82 @@ export interface FetchedBuckets<B extends Buckets> {
   // Failed buckets are absent here and named in `failed`.
   readonly ok: { readonly [K in keyof B]?: Effect.Success<B[K]> };
   readonly failed: readonly FailedBucket[];
+  // The wallets of transiently failed buckets, for the caller's `unread`.
+  readonly unread: readonly UnreadWallet[];
 }
 
+// A read that succeeded earlier in the same fetch (an earlier try of sync's retry) is not sent again.
+export const remember = <A, E, R>(
+  key: string,
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> =>
+  Effect.flatMap(Effect.serviceOption(FetchMemo), (memo) => {
+    if (Option.isNone(memo)) return effect;
+    const store = memo.value;
+    if (store.has(key)) return Effect.succeed(store.get(key) as A);
+    return Effect.tap(effect, (value) => Effect.sync(() => store.set(key, value)));
+  });
+
 // Runs an account's buckets concurrently, keyed by the name a failure note shows, and applies
-// `bestEffortVerdict`.
+// `bestEffortVerdict`. `wallets` maps each bucket to the `walletOf` key of the rows it yields.
 export const fetchBuckets = <const B extends Buckets>(
   buckets: B,
+  wallets: { readonly [K in keyof B]: string },
 ): Effect.Effect<FetchedBuckets<B>, UpstreamError, Effect.Services<B[keyof B]>> =>
   Effect.all(
     Object.entries(buckets).map(([name, bucket]) =>
-      Effect.result(bucket).pipe(Effect.map((result) => ({ name, result }))),
+      Effect.result(remember(name, bucket)).pipe(Effect.map((result) => ({ name, result }))),
     ),
     { concurrency: "unbounded" },
   ).pipe(
     Effect.flatMap((outcomes) =>
       Effect.fromResult(bestEffortVerdict(outcomes)).pipe(
-        Effect.map((failed) => ({
-          ok: Object.fromEntries(
-            outcomes.flatMap((o) =>
-              Result.isSuccess(o.result) ? [[o.name, o.result.success]] : [],
-            ),
-          ) as FetchedBuckets<B>["ok"],
-          failed: failed.map((o) => ({
-            name: o.name,
-            auth: Result.isFailure(o.result) && o.result.failure._tag === "UpstreamAuthError",
-          })),
-        })),
+        Effect.map((failed) => {
+          const errorOf = (o: (typeof failed)[number]) =>
+            Result.isFailure(o.result) ? o.result.failure : undefined;
+          return {
+            ok: Object.fromEntries(
+              outcomes.flatMap((o) =>
+                Result.isSuccess(o.result) ? [[o.name, o.result.success]] : [],
+              ),
+            ) as FetchedBuckets<B>["ok"],
+            failed: failed.map((o) => {
+              const error = errorOf(o);
+              return {
+                name: o.name,
+                auth: error?._tag === "UpstreamAuthError",
+                transient: error !== undefined && isRetryable(error),
+              };
+            }),
+            unread: failed.flatMap((o) => {
+              const error = errorOf(o);
+              return error !== undefined && isRetryable(error)
+                ? [{ wallet: wallets[o.name as keyof B], name: o.name, error }]
+                : [];
+            }),
+          };
+        }),
       ),
     ),
   );
 
-// Only reached for permanent failures (transient ones already failed the account).
+const TAIL = {
+  transient: "showing the last balances read",
+  auth: "check the API key's permissions",
+  other: "couldn't be read this round",
+} as const;
+
+// Names every failed bucket, grouped by what it means for the user.
 export const failedBucketsNote = (
   title: string,
   failed: readonly FailedBucket[],
 ): Note | undefined => {
   if (failed.length === 0) return undefined;
-  const names = failed.map((f) => f.name).join(" / ");
-  const tail = failed.some((f) => f.auth)
-    ? "check the API key's permissions"
-    : "couldn't be read this round";
-  return { title, icon: "warning", content: `${names} — ${tail}` };
+  const reasonOf = (f: FailedBucket): keyof typeof TAIL =>
+    f.transient ? "transient" : f.auth ? "auth" : "other";
+  const parts = (Object.keys(TAIL) as (keyof typeof TAIL)[]).flatMap((reason) => {
+    const names = failed.filter((f) => reasonOf(f) === reason).map((f) => f.name);
+    return names.length > 0 ? [`${names.join(" / ")} — ${TAIL[reason]}`] : [];
+  });
+  return { title, icon: "warning", content: parts.join("; ") };
 };

@@ -17,4 +17,5 @@ export type {
   FetchOutcome,
   SyncLogger,
   SyncSkipReason,
+  UnreadWalletResult,
 } from "./types";

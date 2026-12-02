@@ -126,3 +126,39 @@ const gcra = (options: RateLimitOptions, cursor: Cursor): RateLimit => {
       Effect.andThen(task),
     );
 };
+
+// After a rate-limited answer with Retry-After, every request to that host waits out the hint by
+// failing at once as rate-limited, unsent: the quota is the upstream's, so other accounts asking
+// meanwhile would only prolong the ban. Same scopes as the gate; `none` never holds.
+export interface Cooldown {
+  // ms left before the host may be asked again; 0 = open.
+  readonly remaining: (now: number) => number;
+  readonly holdUntil: (until: number) => void;
+}
+
+const openCooldown: Cooldown = { remaining: () => 0, holdUntil: () => {} };
+
+const memoryCooldown = (): Cooldown => {
+  let until = Number.NEGATIVE_INFINITY;
+  return {
+    remaining: (now) => Math.max(0, until - now),
+    holdUntil: (next) => {
+      until = Math.max(until, next);
+    },
+  };
+};
+
+// Module-level for the same reason as `sharedCursors`.
+const sharedCooldowns = new Map<string, Cooldown>();
+
+export function cooldown(key: string): Effect.Effect<Cooldown> {
+  return Effect.map(scopeFor(), (scope) => {
+    if (scope === "none") return openCooldown;
+    if (scope === "memory") return memoryCooldown();
+    const found = sharedCooldowns.get(key);
+    if (found) return found;
+    const created = memoryCooldown();
+    sharedCooldowns.set(key, created);
+    return created;
+  });
+}

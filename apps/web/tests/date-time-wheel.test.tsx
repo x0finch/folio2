@@ -12,15 +12,20 @@ vi.mock("motion/react", async (orig) => ({
 
 const { DateTimeWheel } = await import("@/components/date-time-wheel");
 
-// Last year: always within the year window; expectations use local Date too, so leap years don't matter.
-const Y = new Date().getFullYear() - 1;
+// A fixed year, bounds passed in: nothing here reads the clock. Local Date throughout.
+const Y = 2020;
 const BASE = new Date(Y, 0, 31, 10, 20, 30, 999).getTime(); // Jan 31 10:20:30.999
+const WIDE = { min: new Date(Y - 5, 0, 1).getTime(), max: new Date(Y + 1, 11, 31).getTime() };
 
-function mount(part: "date" | "time") {
+function mount(
+  part: "date" | "time",
+  bounds: { min: number; max: number } = WIDE,
+  value: number = BASE,
+) {
   const onChange = vi.fn();
   const utils = render(
     <IntlProvider locale="en" timeZone="UTC">
-      <DateTimeWheel part={part} value={BASE} onChange={onChange} />
+      <DateTimeWheel part={part} value={value} onChange={onChange} {...bounds} />
     </IntlProvider>,
   );
   // The nth wheel (date: month/day/year; time: hour/minute/second).
@@ -30,8 +35,34 @@ function mount(part: "date" | "time") {
       (b) => b.textContent === label,
     ) as HTMLButtonElement;
   const picked = () => new Date(onChange.mock.calls.at(-1)?.[0] as number);
-  return { ...utils, onChange, cell, picked };
+  const labels = (n: number) => [...wheel(n).querySelectorAll("button")].map((b) => b.textContent);
+  return { ...utils, onChange, cell, picked, labels };
 }
+
+describe("DateTimeWheel — bounds", () => {
+  // `max` = today (Jun 15), `min` = Bitcoin's first block day.
+  const bounds = { min: new Date(2009, 0, 3).getTime(), max: new Date(Y, 5, 15, 12).getTime() };
+
+  it("years run from the first allowed year (2009) to this one: a 2013 buy can be picked", () => {
+    const { labels } = mount("date", bounds);
+    const years = labels(2);
+    expect(years[0]).toBe("2009");
+    expect(years.at(-1)).toBe(String(Y));
+    expect(years).toContain("2013");
+  });
+
+  it("this year offers no month after this one, this month no day after today", () => {
+    const { labels } = mount("date", bounds, new Date(Y, 5, 10, 9).getTime());
+    expect(labels(0).at(-1)).toBe("Jun");
+    expect(labels(1).at(-1)).toBe("15");
+  });
+
+  it("a time past `max` on the last day is pulled back to `max`", () => {
+    const { cell, picked } = mount("time", bounds, new Date(Y, 5, 15, 9).getTime());
+    fireEvent.click(cell(0, "23"));
+    expect(picked().getTime()).toBe(bounds.max);
+  });
+});
 
 describe("DateTimeWheel — date", () => {
   it("changing the day changes only the day; time kept, ms zeroed", () => {

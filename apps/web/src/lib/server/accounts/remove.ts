@@ -5,7 +5,7 @@ import { serverFn } from "@/lib/server/server-fn";
 
 const log = getLogger(["folio", "web", "accounts"]);
 
-// Irreversible; snapshots and manual activity cascade. A missing or foreign id is a silent no-op.
+// Irreversible; snapshots and manual activity cascade.
 export const RemoveAccountInput = z.object({ accountId: z.string().min(1) });
 
 export const handleRemoveAccount = serverFn("removeAccount")(function* (

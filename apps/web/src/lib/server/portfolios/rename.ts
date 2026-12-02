@@ -1,10 +1,11 @@
 import { Database } from "@folio/db";
 import { z } from "zod";
+import { NameInput } from "@/lib/server/name-input";
 import { serverFn } from "@/lib/server/server-fn";
 
 export const RenamePortfolioInput = z.object({
   portfolioId: z.string().min(1),
-  name: z.string().trim().min(1),
+  name: NameInput,
 });
 
 export const handleRenamePortfolio = serverFn("renamePortfolio")(function* (

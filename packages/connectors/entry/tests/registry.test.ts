@@ -151,5 +151,12 @@ describe("bitcoin creds", () => {
       await reject("0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045");
       await reject("not-an-address");
     });
+
+    it("rejects a well-shaped address or xpub whose checksum fails", async () => {
+      // One character changed from the accepted ones above.
+      await reject("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNb");
+      await reject("bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdr");
+      await reject(`${ZPUB84.slice(0, -1)}t`);
+    });
   });
 });

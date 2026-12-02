@@ -20,7 +20,8 @@ export function HoverDetail({
   className,
 }: {
   children: ReactNode; // trigger content
-  detail: ReactNode; // panel content
+  // Panel content; a function gets `close`, for actions in the panel that open something else.
+  detail: ReactNode | ((close: () => void) => ReactNode);
   className?: string; // trigger wrapper class (carries the row's flex layout)
 }) {
   const reduce = useReducedMotion() ?? false;
@@ -70,6 +71,10 @@ export function HoverDetail({
 
   // Nothing to expand: render the trigger content only.
   if (!detail) return <div className={className}>{children}</div>;
+  const close = () => {
+    clearTimer();
+    setPos(null);
+  };
 
   const flipped = pos?.bottom != null;
   return (
@@ -100,7 +105,7 @@ export function HoverDetail({
               }}
               className="z-[60] w-64 max-w-[calc(100vw-1rem)] rounded-xl border border-border bg-popover p-3 text-popover-foreground shadow-xl"
             >
-              {detail}
+              {typeof detail === "function" ? detail(close) : detail}
             </motion.div>
           )}
         </AnimatePresence>

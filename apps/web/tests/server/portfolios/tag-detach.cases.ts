@@ -6,7 +6,7 @@ import { handleDetachTag } from "@/lib/server/tags/detach";
 import { handleListTags } from "@/lib/server/tags/list";
 import { db } from "../_kit/db";
 import { blockOutbound } from "../_kit/outbound";
-import { call, callExit } from "../_kit/run";
+import { call, callExit, failureOf } from "../_kit/run";
 import { freshUser, otherUser } from "../_kit/user";
 
 describe("tags/detach", () => {
@@ -113,11 +113,12 @@ describe("tags/delete", () => {
       ]);
     });
 
-    it("deleting someone else's tagId -> their tag loses nothing", async () => {
+    it("deleting someone else's tagId -> NotFound, their tag loses nothing", async () => {
       const theirs = await seed(otherUser(USER));
 
-      await call(USER, handleDeleteTag({ tagId: theirs.tag.id }));
+      const exit = await callExit(USER, handleDeleteTag({ tagId: theirs.tag.id }));
 
+      expect(failureOf(exit)?._tag).toBe("db/NotFound");
       expect((await call(otherUser(USER), handleListTags())).map((t) => t.name)).toEqual([
         "Long-term",
       ]);

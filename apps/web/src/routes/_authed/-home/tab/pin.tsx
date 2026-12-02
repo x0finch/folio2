@@ -1,12 +1,15 @@
-import { cn, Skeleton, TabsTrigger, toast } from "@folio/ui";
+import { cn, Skeleton, TabsTrigger, Tooltip, toast } from "@folio/ui";
 import { Plus } from "@folio/ui/icons";
 import { useMutation, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useTranslations } from "use-intl";
 import { QueryBoundary } from "@/components/query-boundary";
 import { MAX_PINS_PER_PORTFOLIO } from "@/lib/core/accounts-in-view";
 import { connectorLabelFallback } from "@/lib/core/logo";
+import { useConnectorLabel } from "@/lib/hooks/use-connector-label";
 import { useHomeTabStrip } from "@/lib/hooks/use-home-tab-strip";
 import { usePortfolio } from "@/lib/hooks/use-portfolio";
+
+import { useSubmitMutation } from "@/lib/hooks/use-submit-mutation";
 import { accountListQuery } from "@/lib/queries/accounts";
 import { connectorCatalogQuery } from "@/lib/queries/connectors";
 import { refetchUntil } from "@/lib/queries/constants";
@@ -44,6 +47,8 @@ export function PinTab({ pin }: { pin: HomeTabStrip["pins"][number] }) {
     accountId: pin.accountId,
   };
   const tct = useTranslations("CustomTabs");
+  const labelOf = useConnectorLabel();
+  const pinName = pin.kind === "connector" && pin.connectorId ? labelOf(pin.connectorId) : pin.name;
   const failPin = () => toast.error(tct("actionFailed"));
   const repointMut = useMutation({
     mutationFn: (choice: PinTargetChoice) =>
@@ -87,9 +92,10 @@ export function PinTab({ pin }: { pin: HomeTabStrip["pins"][number] }) {
         >
           <PinTargetMark
             kind={selected.kind}
-            name={pin.name}
+            name={pinName}
             logo={pin.logo}
             onPrimary={isActive}
+            className="max-w-40"
           />
         </span>
       }
@@ -117,7 +123,13 @@ export function PinTab({ pin }: { pin: HomeTabStrip["pins"][number] }) {
     >
       <TabsTrigger value={pin.id}>
         {/* Target mark; onPrimary recolors the logo's backing when the pill is active (light fill). */}
-        <PinTargetMark kind={selected.kind} name={pin.name} logo={pin.logo} onPrimary={isActive} />
+        <PinTargetMark
+          kind={selected.kind}
+          name={pinName}
+          logo={pin.logo}
+          onPrimary={isActive}
+          className="max-w-40"
+        />
       </TabsTrigger>
     </PinPanel>
   );
@@ -136,7 +148,7 @@ export function AddPinButton() {
   const strip = useHomeTabStrip(selectedId);
   const { selectTab } = useHomeTabSelection(strip.pins);
   const tct = useTranslations("CustomTabs");
-  const addMut = useMutation({
+  const addMut = useSubmitMutation({
     mutationFn: (choice: PinTargetChoice) => createTabPin({ data: choice }),
     onSuccess: async (pin) => {
       // Wait for the new tab to appear on the strip before selecting it, else active points at a
@@ -147,10 +159,27 @@ export function AddPinButton() {
     },
     onError: () => toast.error(tct("actionFailed")),
   });
-  // Hidden at the cap. `pins.length` predates the refresh so + stays during the in-flight write;
-  // the real cap is server-side (`assertPinCap` in lib/server/tab-pins/create.ts), this just avoids
-  // a wasted pick plus an error.
-  if (strip.pins.length >= MAX_PINS_PER_PORTFOLIO) return null;
+  // Disabled at the cap, saying why. `pins.length` predates the refresh so + stays during the
+  // in-flight write; the real cap is server-side (`assertPinCap` in lib/server/tab-pins/create.ts),
+  // this just avoids a wasted pick plus an error.
+  if (strip.pins.length >= MAX_PINS_PER_PORTFOLIO) {
+    return (
+      <Tooltip content={tct("limitReached", { max: MAX_PINS_PER_PORTFOLIO })} side="bottom">
+        {/* A disabled button gets no pointer events, so the tooltip hangs on this wrapper. */}
+        <span className={cn("flex", REVEAL_ON_INTENT)}>
+          <button
+            type="button"
+            aria-label={tct("limitReached", { max: MAX_PINS_PER_PORTFOLIO })}
+            disabled
+            className="flex size-8 items-center justify-center rounded-full text-muted-foreground opacity-50"
+          >
+            <Plus />
+          </button>
+        </span>
+      </Tooltip>
+    );
+  }
+
   return (
     <PinPanel
       disabled={addMut.isPending}
@@ -225,9 +254,10 @@ function PinPickerOptions({
   const { data: tags } = useSuspenseQuery(tagListQuery(selectedId));
   // Archived accounts aren't pinnable: a pin is a perspective to watch, archived is sealed.
   const active = accounts.filter((a) => a.archivedAt == null);
+  const labelOf = useConnectorLabel();
   const connectorOptions = [...new Set(active.map((a) => a.connectorId))].map((id) => ({
     id,
-    label: catalog[id]?.label ?? connectorLabelFallback(id),
+    label: catalog[id] ? labelOf(id) : connectorLabelFallback(id),
   }));
   const tagOptions = tags.map((tg) => ({ id: tg.id, name: tg.name }));
   const accountOptions = active.map((a) => ({ id: a.id, label: a.label }));

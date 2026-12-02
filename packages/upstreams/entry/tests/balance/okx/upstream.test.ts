@@ -1,3 +1,4 @@
+import { walletOf } from "@folio/connectors-basic";
 import { isRetryable, type UpstreamError, type UpstreamNeeds } from "@folio/upstream-basic";
 import { Effect } from "effect";
 import { describe, expect, it } from "vitest";
@@ -149,8 +150,27 @@ describe("fetchBalances", () => {
     );
   });
 
-  it("a transient bucket failure fails the whole account into retry", async () => {
+  it("a transient bucket failure leaves only its wallet unread: the rest is returned, the wallet named for carry-over", async () => {
     const stub = upstream({ "/account/balance": () => json({}, { status: 504 }) });
+    const { balances, note, unread } = await run(stub, okxBalance.fetchBalances(ctx()));
+    expect(balances.length).toBeGreaterThan(0);
+    expect(balances.every((b) => walletOf(b) !== "spot")).toBe(true);
+    expect(unread?.map(({ wallet, name, error }) => [wallet, name, error._tag])).toEqual([
+      ["spot", "Trading", "UpstreamUnavailableError"],
+    ]);
+    expect(note?.find((n) => n.title === "Buckets not synced")?.content).toBe(
+      "Trading — showing the last balances read",
+    );
+  });
+
+  it("every bucket down: the whole account fails, retryable", async () => {
+    const down = () => json({}, { status: 504 });
+    const stub = upstream({
+      "/account/balance": down,
+      "/asset/balances": down,
+      "/finance/savings/balance": down,
+      "/finance/staking-defi/orders-active": down,
+    });
     expect(isRetryable(await failing(stub, okxBalance.fetchBalances(ctx())))).toBe(true);
   });
 

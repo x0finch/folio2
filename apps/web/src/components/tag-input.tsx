@@ -2,6 +2,7 @@ import { cn, SharedLayoutBg } from "@folio/ui";
 import { Check, CornerDownLeft, ListChecks, Settings2, Trash2, X } from "@folio/ui/icons";
 import { type KeyboardEvent, useRef, useState } from "react";
 import { useTranslations } from "use-intl";
+import { NAME_MAX_LENGTH } from "@/lib/core/names";
 
 interface TagInputItem {
   id: string;
@@ -29,13 +30,19 @@ export function TagInput({ items, onToggle, onCreate, onRename, onDelete }: TagI
   const [draft, setDraft] = useState("");
   const [manage, setManage] = useState(false);
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const typing = draft.trim().length > 0;
 
   const commit = () => {
     const name = stripHash(draft);
-    if (!name) return;
+    if (!name) {
+      setDraft("");
+      setNotice(t("emptyName"));
+      return;
+    }
+    setNotice(null);
     // An existing name (case-insensitive) is reused and attached rather than created.
     const existing = items.find((i) => i.name.toLowerCase() === name.toLowerCase());
     // A still-in-flight placeholder will be attached anyway; resubmitting would hit the unique index.
@@ -85,7 +92,11 @@ export function TagInput({ items, onToggle, onCreate, onRename, onDelete }: TagI
           items={items}
           confirmingId={confirmingId}
           setConfirmingId={setConfirmingId}
-          onRename={onRename}
+          onRename={(tagId, name) => {
+            setNotice(null);
+            onRename(tagId, name);
+          }}
+          onRefuse={setNotice}
           onDelete={onDelete}
           t={t}
           tc={tc}
@@ -126,7 +137,11 @@ export function TagInput({ items, onToggle, onCreate, onRename, onDelete }: TagI
             <input
               ref={inputRef}
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => {
+                setDraft(e.target.value);
+                setNotice(null);
+              }}
+              maxLength={NAME_MAX_LENGTH}
               onKeyDown={onInputKeyDown}
               placeholder={items.length ? t("addPlaceholder") : t("addFirstPlaceholder")}
               className="min-w-10 flex-1 bg-transparent text-foreground text-sm outline-none placeholder:text-muted-foreground"
@@ -147,6 +162,11 @@ export function TagInput({ items, onToggle, onCreate, onRename, onDelete }: TagI
           </span>
         </div>
       )}
+      {notice && (
+        <p role="alert" className="text-muted-foreground text-sm">
+          {notice}
+        </p>
+      )}
     </div>
   );
 }
@@ -156,6 +176,7 @@ function ManageList({
   confirmingId,
   setConfirmingId,
   onRename,
+  onRefuse,
   onDelete,
   t,
   tc,
@@ -164,6 +185,7 @@ function ManageList({
   confirmingId: string | null;
   setConfirmingId: (id: string | null) => void;
   onRename: (tagId: string, name: string) => void;
+  onRefuse: (why: string) => void;
   onDelete: (tagId: string) => void;
   t: ReturnType<typeof useTranslations<"Tags">>;
   tc: ReturnType<typeof useTranslations<"Common">>;
@@ -216,9 +238,21 @@ function ManageList({
                 key={`${item.id}:${item.name}`}
                 defaultValue={item.name}
                 disabled={item.pending} // no real id yet
+                maxLength={NAME_MAX_LENGTH}
                 onBlur={(e) => {
                   const next = stripHash(e.target.value);
-                  if (next && next !== item.name) onRename(item.id, next);
+                  if (next === item.name) return;
+                  // A blank or taken name never leaves the field: it would show until the server refused it.
+                  const taken = items.some(
+                    (other) =>
+                      other.id !== item.id && other.name.toLowerCase() === next.toLowerCase(),
+                  );
+                  if (!next || taken) {
+                    e.target.value = item.name;
+                    onRefuse(next ? t("nameTaken", { name: next }) : t("emptyName"));
+                    return;
+                  }
+                  onRename(item.id, next);
                 }}
                 onKeyDown={(e) => {
                   if (e.nativeEvent.isComposing) return;

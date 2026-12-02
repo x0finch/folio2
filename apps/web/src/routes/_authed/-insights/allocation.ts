@@ -2,7 +2,8 @@ import { z } from "zod";
 import type { Holding } from "@/lib/core/portfolio";
 
 // Slices holdings into pie slices; all dimensions derive from holdings/sources so totals agree.
-// The tail beyond topN collapses into one OTHERS_KEY slice.
+// The tail beyond topN collapses into one OTHERS_KEY slice, but only when it groups two or more:
+// a lone tail slice keeps its own name in the last colour.
 const ALLOC_DIMENSION = z.enum(["token", "chain", "account"]);
 export type AllocDimension = z.infer<typeof ALLOC_DIMENSION>;
 export const ALLOC_DIMENSIONS = ALLOC_DIMENSION.options;
@@ -42,7 +43,7 @@ export function buildAllocation(
     .map(([key, v]) => ({ key, label: v.label, value: v.value }))
     .filter((s) => s.value > 0)
     .sort((a, b) => b.value - a.value);
-  if (slices.length <= topN) return slices;
+  if (slices.length <= topN + 1) return slices;
   const top = slices.slice(0, topN);
   const othersValue = slices.slice(topN).reduce((s, x) => s + x.value, 0);
   top.push({ key: OTHERS_KEY, label: OTHERS_KEY, value: othersValue });

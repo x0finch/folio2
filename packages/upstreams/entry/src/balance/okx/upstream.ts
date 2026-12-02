@@ -40,19 +40,22 @@ export const okxBalance = balanceUpstream(okx, {
     Effect.gen(function* () {
       const [buckets, valuation, open] = yield* Effect.all(
         [
-          fetchBuckets({
-            Trading: balance(call, creds),
-            Funding: fundingBalances(call, creds),
-            Savings: savingsBalance(call, creds),
-            Staking: stakingOrders(call, creds),
-          }),
+          fetchBuckets(
+            {
+              Trading: balance(call, creds),
+              Funding: fundingBalances(call, creds),
+              Savings: savingsBalance(call, creds),
+              Staking: stakingOrders(call, creds),
+            },
+            { Trading: "spot", Funding: "funding", Savings: "earn", Staking: "earn" },
+          ),
           // Not balance sources: a failure only drops their notes this round.
           Effect.result(assetValuation(call, creds)),
           Effect.result(positions(call, creds)),
         ],
         { concurrency: "unbounded" },
       );
-      const { ok, failed } = buckets;
+      const { ok, failed, unread } = buckets;
 
       const details = ok.Trading?.data?.[0]?.details ?? [];
       // Trading prices value funding / earn rows; without them those wait for the oracle.
@@ -81,7 +84,7 @@ export const okxBalance = balanceUpstream(okx, {
       if (open._tag === "Success") notes.push(perpNote(open.success));
 
       const note = notes.filter((n) => n !== undefined);
-      return { balances, note: note.length ? note : undefined };
+      return { balances, note: note.length ? note : undefined, unread };
     }),
 
   // Bad credentials come back as HTTP 200 + a 50xxx code, which `api.ts` maps to auth.

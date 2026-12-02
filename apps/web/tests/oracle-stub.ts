@@ -28,6 +28,7 @@ const emptyTokens: StubOf<Oracle["Service"]["tokens"]> = {
 
 const emptyFx: StubOf<Oracle["Service"]["fx"]> = {
   resolve: () => Effect.succeed(Option.none()),
+  coinRef: () => Option.none(),
   warm: () => Effect.void,
   rateSeries: () => Effect.succeed([]),
   fillDaily: () => Effect.succeed({ calls: 0, done: true, failed: false }),

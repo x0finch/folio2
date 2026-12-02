@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { z } from "zod";
 import { addManualActivities } from "@/lib/server/manual/store";
-import { refillDailyPrices } from "@/lib/server/prices/daily";
+import { refillManualPrices } from "@/lib/server/prices/daily";
 import { serverFn } from "@/lib/server/server-fn";
 import { OccurredAt } from "./occurred-at";
 
@@ -41,6 +41,6 @@ export const handleCreateManualActivitiesAndRefill = serverFn("createManualActiv
   data: Parameters<typeof handleCreateManualActivities>[0],
 ) {
   const result = yield* handleCreateManualActivities(data);
-  if (result.ok) yield* refillDailyPrices(data.accountId);
+  if (result.ok) yield* refillManualPrices(data.accountId);
   return result;
 });

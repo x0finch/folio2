@@ -1,8 +1,13 @@
+import { Oracle } from "@folio/oracle";
+import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { handleGetCurrencyPreference } from "@/lib/server/preferences/currency";
 import { displayRate as rateOf } from "@/lib/server/preferences/fx";
 import { runEffect } from "@/lib/server/runtime";
+import { dbFor, oracleDbFor } from "../_kit/db-effect";
 import { consumeJob } from "../_kit/queue";
+import { call } from "../_kit/run";
+import { seedAccount, seedSnapshot } from "../_kit/seed";
 import { freshUser } from "../_kit/user";
 
 describe("settings/currency", () => {
@@ -118,6 +123,50 @@ describe("settings/currency", () => {
       const pref = await preferenceOf(USER, "DOGE");
       expect(pref).toMatchObject({ currency: { code: "USD" }, rate: 1 });
       expect(outbound).toEqual([]);
+    });
+  });
+
+  // A crypto display currency converts at the price the coin's holdings are valued at, so N BTC reads ₿N;
+  // the fx quote (here 1 BTC = $100,000) is a second, different price and must not be used while one is held.
+  describe("crypto display currency", () => {
+    const mintBtc = async (marketPrice: number): Promise<string> => {
+      const ids = await call(
+        USER,
+        Effect.flatMap(Oracle, (o) =>
+          o.tokens.mint([{ ref: "coingecko/issued:bitcoin", seed: { symbol: "BTC" } }]),
+        ),
+      );
+      const btc = ids.get("coingecko/issued:bitcoin") as string;
+      await oracleDbFor(USER).tokenPrices.put(
+        [{ tokenId: btc, unitPrice: marketPrice, asOf: Date.now() }],
+        60 * 60_000,
+      );
+      return btc;
+    };
+    const holdBtc = async () => {
+      const btc = await mintBtc(66_000);
+      // An exchange quoting its own BTC at 70,000.
+      const venue = await seedAccount(USER, "venue", "binance");
+      await seedSnapshot(USER, venue.id, Date.now(), [
+        { tokenId: btc, amount: 3, usdValue: 210_000, selfPrice: 70_000 },
+      ]);
+    };
+
+    it("held: the rate is the price that values the holding in each valuation mode, not the fx quote", async () => {
+      await warmFx(USER);
+      await holdBtc();
+      // Own price first: 3 BTC are worth 210,000, so ₿1 = 70,000 and they read ₿3.
+      expect(await displayRate(USER, "BTC")).toBe(70_000);
+      await dbFor(USER).settings.update({ valuationMode: "source-first" });
+      // Market price for everything: 3 × 66,000, ₿1 = 66,000.
+      expect(await displayRate(USER, "BTC")).toBe(66_000);
+    });
+
+    it("coin known but not held: its market price; unknown coin: the fx quote", async () => {
+      await warmFx(USER);
+      expect(await displayRate(USER, "BTC")).toBe(100_000);
+      await mintBtc(66_000);
+      expect(await displayRate(USER, "BTC")).toBe(66_000);
     });
   });
 });

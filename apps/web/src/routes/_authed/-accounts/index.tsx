@@ -33,10 +33,12 @@ import {
   accountShare,
   activeAccountsTotal,
   buildAccountRows,
+  manualStatusKey,
   shareLabel,
   sortActiveAccounts,
 } from "./list-rows";
 import { accountStackItems } from "./list-stack-items";
+import { useSyncIssueText } from "./use-sync-issue-text";
 
 const accountsRoute = getRouteApi("/_authed/{-$page}");
 
@@ -76,7 +78,7 @@ export function Accounts() {
           pending={<ListSkeleton />}
           failed={<ListFailed />}
         >
-          <AccountsList onComplete={startComplete} />
+          <AccountsList onComplete={startComplete} onAdd={() => setAddOpen(true)} />
         </QueryBoundary>
       </StaggerReveal>
     </>
@@ -112,7 +114,13 @@ function ListSkeleton() {
 
 // Rows are awaited by the outer boundary; balances and tags suspend in their own boundary (see
 // the note in ../-home/hero/index.tsx on why not `useQuery` + `isPending`).
-function AccountsList({ onComplete }: { onComplete: (a: AccountRow) => void }) {
+function AccountsList({
+  onComplete,
+  onAdd,
+}: {
+  onComplete: (a: AccountRow) => void;
+  onAdd: () => void;
+}) {
   // Already filtered to the selected portfolio server-side.
   const { selectedId } = usePortfolio();
   const { data: accounts } = useSuspenseQuery(accountListQuery(selectedId));
@@ -120,10 +128,10 @@ function AccountsList({ onComplete }: { onComplete: (a: AccountRow) => void }) {
   return (
     <QueryBoundary
       resetKey={`list-values:${JSON.stringify([accountKeys.list(selectedId), portfolioKeys.snapshots(selectedId, anchor)])}`}
-      pending={<AccountsListBody accounts={accounts} onComplete={onComplete} />}
-      failed={<AccountsListBody accounts={accounts} onComplete={onComplete} />}
+      pending={<AccountsListBody accounts={accounts} onComplete={onComplete} onAdd={onAdd} />}
+      failed={<AccountsListBody accounts={accounts} onComplete={onComplete} onAdd={onAdd} />}
     >
-      <AccountsListReady accounts={accounts} onComplete={onComplete} />
+      <AccountsListReady accounts={accounts} onComplete={onComplete} onAdd={onAdd} />
     </QueryBoundary>
   );
 }
@@ -131,9 +139,11 @@ function AccountsList({ onComplete }: { onComplete: (a: AccountRow) => void }) {
 function AccountsListReady({
   accounts,
   onComplete,
+  onAdd,
 }: {
   accounts: RowSources["accounts"];
   onComplete: (a: AccountRow) => void;
+  onAdd: () => void;
 }) {
   const { selectedId } = usePortfolio();
   const holdings = useAccountHoldingsView(
@@ -146,6 +156,7 @@ function AccountsListReady({
     <AccountsListBody
       accounts={accounts}
       onComplete={onComplete}
+      onAdd={onAdd}
       holdings={holdings}
       allTags={allTags}
       tagLinks={tagLinks}
@@ -159,12 +170,14 @@ type RowSources = Parameters<typeof buildAccountRows>[0];
 function AccountsListBody({
   accounts,
   onComplete,
+  onAdd,
   holdings,
   allTags = [],
   tagLinks = [],
 }: {
   accounts: RowSources["accounts"];
   onComplete: (a: AccountRow) => void;
+  onAdd: () => void;
   holdings?: RowSources["holdings"];
   // Not from RowSources: the list needs only an id + name projection, the sheet needs full rows.
   allTags?: TagList;
@@ -225,7 +238,13 @@ function AccountsListBody({
   return (
     <>
       {rows.length === 0 ? (
-        <p className="text-muted-foreground">{tc("noAccountsYet")}</p>
+        <p className="text-muted-foreground">
+          {tc("noAccountsYet")}{" "}
+          <button type="button" onClick={onAdd} className="underline">
+            {tc("addOne")}
+          </button>
+          .
+        </p>
       ) : (
         <SharedLayoutBg inset={0} pillClassName="rounded-xl bg-muted">
           {active.map((r) => (
@@ -279,20 +298,30 @@ function AccountStatusLine({
   takenAt,
   connectorId,
   archivedAt,
+  syncIssue,
+  balances,
   onComplete,
 }: {
   status: AccountSyncStatus;
   takenAt: number | null;
   connectorId: ConnectorId;
   archivedAt: number | null;
+  syncIssue: AccountRow["syncIssue"];
+  balances: AccountRow["balances"];
   onComplete?: () => void;
 }) {
   const t = useTranslations("Accounts");
   const format = useFormatter();
   const syncedAt = useRelativeSyncedAt();
+  const issueText = useSyncIssueText();
   const archived = archivedAt != null;
-  const warn = !archived && (status === "needsCreds" || status === "stale");
+  const warn = !archived && status !== "never" && status !== "fresh";
   const needsCreds = status === "needsCreds";
+  const synced =
+    takenAt != null ? t("lastSyncedAt", { when: syncedAt(takenAt) }) : t("neverSynced");
+  // The age of what is shown, then why it is that old.
+  const withIssue = syncIssue ? `${synced} · ${issueText(syncIssue)}` : synced;
+  const credsText = syncIssue ? withIssue : t("completePrompt");
   return (
     <span
       className={cn(
@@ -326,16 +355,14 @@ function AccountStatusLine({
           }}
           className="rounded-md underline-offset-2 outline-none hover:underline focus-visible:ring-1 focus-visible:ring-warn"
         >
-          {t("completePrompt")}
+          {credsText}
         </span>
       ) : needsCreds ? (
-        t("completePrompt")
+        credsText
       ) : isManual(connectorId) ? (
-        t("liveValue")
-      ) : takenAt != null ? (
-        t("lastSyncedAt", { when: syncedAt(takenAt) })
+        t(manualStatusKey(balances))
       ) : (
-        t("neverSynced")
+        withIssue
       )}
     </span>
   );
@@ -388,6 +415,8 @@ function AccountRowContent({
             takenAt={row.takenAt}
             connectorId={row.connectorId}
             archivedAt={row.archivedAt}
+            syncIssue={row.syncIssue}
+            balances={row.balances}
             onComplete={onComplete}
           />
         ) : (

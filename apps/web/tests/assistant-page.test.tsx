@@ -115,6 +115,7 @@ const letter = (over: Partial<Extract<ConversationItem, { kind: "letter" }>> = {
     text: "How am I doing?",
     status: "done",
     model: null,
+    failure: null,
     ...over,
   }) as ConversationItem;
 
@@ -127,6 +128,7 @@ const reply = (over: Partial<Extract<ConversationItem, { kind: "message" }>> = {
     status: "sent",
     system: false,
     reply: true,
+    approval: null,
     ...over,
   }) as ConversationItem;
 
@@ -166,6 +168,34 @@ describe("each kind of message", () => {
   it("a letter that will never be answered says so", () => {
     render(wrap(<ThreadItem item={letter({ status: "dead" })} />));
     expect(screen.getByText("Not answered")).toBeTruthy();
+  });
+
+  it("a letter the model provider kept failing on says why, then whether it tries again", () => {
+    render(
+      wrap(
+        <>
+          <ThreadItem
+            item={letter({
+              id: "a",
+              status: "dead",
+              failure: { cause: "unavailable", retryAt: null },
+            })}
+          />
+          <ThreadItem
+            item={letter({
+              id: "b",
+              status: "pending",
+              failure: { cause: "rate-limited", retryAt: AT + 60_000 },
+            })}
+          />
+        </>,
+      ),
+    );
+    expect(screen.getByText("Not answered · the model provider is unavailable")).toBeTruthy();
+    expect(
+      screen.getByText("Trying again at 9:31 AM · the model provider is rate limiting"),
+    ).toBeTruthy();
+    expect(screen.queryByText("Not answered")).toBeNull();
   });
 
   it("an older message shows its date as well", () => {
@@ -216,6 +246,41 @@ describe("a request for approval", () => {
     expect(screen.getByText("Cold")).toBeTruthy();
     expect(screen.getByText("2")).toBeTruthy();
     expect(screen.getByText("Waits for you until Dec 2, 9:30 AM")).toBeTruthy();
+  });
+
+  it("once settled, the notice that asked shows the decision and no longer promises to run", () => {
+    const notice = (status: "approved" | "denied" | "proceeded", ok: boolean | null) =>
+      reply({
+        id: `n-${status}`,
+        system: true,
+        reply: false,
+        text: `As you asked, I will run "propose_goals".\nIt will happen at 20:04 unless you say no.\nRequest id: r-${status}`,
+        approval: {
+          id: `r-${status}`,
+          tool: "propose_goals",
+          args: JSON.stringify({ text: "Watch BTC weekly" }),
+          status,
+          decidedAt: AT,
+          ok,
+        },
+      });
+    render(
+      wrap(
+        <>
+          <ThreadItem item={notice("denied", null)} />
+          <ThreadItem item={notice("approved", true)} />
+          <ThreadItem item={notice("proceeded", false)} />
+        </>,
+      ),
+    );
+    expect(screen.getByText("You declined this · it will not run")).toBeTruthy();
+    expect(screen.getByText("You approved this · Dec 1, 9:30 AM")).toBeTruthy();
+    expect(
+      screen.getByText("You didn't object · it ran at Dec 1, 9:30 AM · it didn't work"),
+    ).toBeTruthy();
+    expect(screen.getAllByText("Wanted to change its goals")).toHaveLength(3);
+    expect(screen.queryByText(/unless you say no/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
   });
 
   it("cannot be answered twice while the first answer is on its way", () => {
@@ -360,6 +425,25 @@ describe("a conversation", () => {
     const calls = server.getConversation.mock.calls.length;
     await act(() => vi.advanceTimersByTimeAsync(10_000));
     expect(server.getConversation.mock.calls.length).toBe(calls);
+  });
+
+  it("between tries it does not claim to be thinking: the letter says why it waits", () => {
+    mountConversation(
+      page({
+        items: [
+          letter({
+            id: "l0",
+            status: "pending",
+            failure: { cause: "unavailable", retryAt: AT + 30_000 },
+          }),
+        ],
+        waiting: 1,
+      }),
+    );
+    expect(
+      screen.getByText("Trying again at 9:30 AM · the model provider is unavailable"),
+    ).toBeTruthy();
+    expect(screen.queryByText("Thinking…")).toBeNull();
   });
 
   it("answers a pending request from the thread", async () => {

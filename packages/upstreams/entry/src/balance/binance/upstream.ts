@@ -1,6 +1,6 @@
 import { Duration, Effect, Fiber } from "effect";
 import { balanceUpstream } from "../../runtime/balance";
-import { failedBucketsNote, fetchBuckets } from "../../runtime/buckets";
+import { failedBucketsNote, fetchBuckets, remember } from "../../runtime/buckets";
 import { defineUpstream } from "../../runtime/define";
 import {
   BinanceCreds,
@@ -69,16 +69,25 @@ export const binanceBalance = balanceUpstream(binance, {
   fetch: (call, { creds }) =>
     Effect.gen(function* () {
       // Forked first: the gated public ticker must not hold up the signed calls.
-      const prices = yield* Effect.forkChild(tickerPrices(call));
+      const prices = yield* Effect.forkChild(remember("ticker", tickerPrices(call)));
 
-      const { ok, failed } = yield* fetchBuckets({
-        Spot: spotAccount(call, creds),
-        "USDⓈ-M Futures": usdmAccount(call, creds),
-        "COIN-M Futures": coinmAccount(call, creds),
-        Funding: fundingAssets(call, creds),
-        // Either endpoint failing fails the bucket.
-        Earn: Effect.all([earnFlexible(call, creds), earnLocked(call, creds)]),
-      });
+      const { ok, failed, unread } = yield* fetchBuckets(
+        {
+          Spot: spotAccount(call, creds),
+          "USDⓈ-M Futures": usdmAccount(call, creds),
+          "COIN-M Futures": coinmAccount(call, creds),
+          Funding: fundingAssets(call, creds),
+          // Either endpoint failing fails the bucket.
+          Earn: Effect.all([earnFlexible(call, creds), earnLocked(call, creds)]),
+        },
+        {
+          Spot: "spot",
+          "USDⓈ-M Futures": "perp",
+          "COIN-M Futures": "perp",
+          Funding: "funding",
+          Earn: "earn",
+        },
+      );
       const usdm = ok["USDⓈ-M Futures"];
       const { Spot: spot, "COIN-M Futures": coinm, Funding: funding, Earn: earn } = ok;
 
@@ -97,7 +106,7 @@ export const binanceBalance = balanceUpstream(binance, {
         ...(earn ? parseEarnPositions({ rows: earn[0] }, { rows: earn[1] }, priceMap) : []),
       ];
       const note = failedBucketsNote("Wallets not synced", failed);
-      return { balances, note: note ? [note] : undefined };
+      return { balances, note: note ? [note] : undefined, unread };
     }),
 
   // Spot only: a key without futures permission still syncs best-effort.

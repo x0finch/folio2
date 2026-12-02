@@ -134,6 +134,31 @@ describe("AccountForm — generic fields", () => {
     submit();
     await waitFor(() => expect(submitBtn().disabled).toBe(true));
   });
+
+  it("a second submit before the first settles (double click) → one createAccount", async () => {
+    s.createAccount.mockImplementation(() => new Promise(() => {}));
+    const { set, submit } = mount("binance", EXCHANGE_SPECS);
+    set("add-label", "x");
+    submit();
+    submit();
+    await waitFor(() => expect(s.createAccount).toHaveBeenCalled());
+    expect(s.createAccount).toHaveBeenCalledTimes(1);
+  });
+
+  it("server rejects a field → a sentence naming that field, not the raw reason", async () => {
+    s.createAccount.mockRejectedValue(
+      Object.assign(new Error("credentials: apiKey: too short"), {
+        code: "invalid",
+        field: "apiKey",
+        params: { fieldLabel: "API Key" },
+      }),
+    );
+    const { set, submit, text } = mount("binance", EXCHANGE_SPECS);
+    set("add-label", "x");
+    submit();
+    await waitFor(() => expect(text()).toContain("That API Key isn't valid."));
+    expect(text()).not.toContain("credentials:");
+  });
 });
 
 describe("AccountForm — Bitcoin", () => {

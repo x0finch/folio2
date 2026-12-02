@@ -36,7 +36,16 @@ export interface ImportState {
   readonly tags: Map<string, string>;
   /** How many pins the user had before this import's first one. */
   pinsBefore?: number;
+  /** The user's tokens, read before this import's first one: `importToken` reuses a token without saying so. */
+  knownTokens?: Set<string>;
+  /** The user's account-tag links as `accountId tagId`, read before this import's first one: `attach` is silent too. */
+  knownLinks?: Set<string>;
 }
+
+/** What one record did here: added a row, matched one already here, or was skipped. */
+export type Landing = "created" | "matched" | "skipped";
+
+const landing = (created: boolean): Landing => (created ? "created" : "matched");
 
 interface Section<Count extends string> {
   readonly type: string;
@@ -46,11 +55,11 @@ interface Section<Count extends string> {
   readonly export: Stream.Stream<unknown, never, Services>;
   /** Decodes one record without writing anything. */
   readonly check: (record: unknown) => Effect.Effect<void, Schema.SchemaError>;
-  /** Decodes and applies one record; false = skipped (its references didn't land, or it would break a rule here). */
+  /** Decodes and applies one record; skipped = its references didn't land, or it would break a rule here. */
   readonly import: (
     record: unknown,
     state: ImportState,
-  ) => Effect.Effect<boolean, Schema.SchemaError, Services>;
+  ) => Effect.Effect<Landing, Schema.SchemaError, Services>;
 }
 
 const ALL_ISSUES = { errors: "all" } as const;
@@ -66,7 +75,7 @@ const section = <
   readonly import: (
     record: S["Type"],
     state: ImportState,
-  ) => Effect.Effect<boolean, never, Services>;
+  ) => Effect.Effect<Landing, never, Services>;
 }): Section<Count> => {
   const decode = Schema.decodeUnknownEffect(def.schema, ALL_ISSUES);
   return {
@@ -112,7 +121,9 @@ export const SECTIONS = [
     export: fromDb((db) => db.transfer.listTokensForExport()).pipe(Stream.map(tokenRecord)),
     import: (r, state) =>
       Effect.gen(function* () {
-        const id = yield* (yield* Database).transfer.importToken(
+        const db = yield* Database;
+        state.knownTokens ??= new Set((yield* db.transfer.listTokensForExport()).map((t) => t.id));
+        const id = yield* db.transfer.importToken(
           {
             symbol: r.symbol,
             name: r.name ?? r.symbol,
@@ -123,7 +134,9 @@ export const SECTIONS = [
           r.refs,
         );
         state.tokens.set(r.id, id);
-        return true;
+        const created = !state.knownTokens.has(id);
+        state.knownTokens.add(id);
+        return landing(created);
       }),
   }),
 
@@ -146,7 +159,7 @@ export const SECTIONS = [
       Effect.gen(function* () {
         const landed = yield* (yield* Database).transfer.importPortfolio(input);
         state.portfolios.set(id, landed.id);
-        return true;
+        return landing(landed.created);
       }),
   }),
 
@@ -190,7 +203,7 @@ export const SECTIONS = [
           archivedAt: r.archivedAt,
         });
         state.accounts.set(r.id, landed);
-        return true;
+        return landing(landed.created);
       }),
   }),
 
@@ -206,11 +219,11 @@ export const SECTIONS = [
       Effect.gen(function* () {
         const account = state.accounts.get(r.accountId);
         const portfolioId = state.portfolios.get(r.portfolioId);
-        if (!account?.created || !portfolioId) return false;
+        if (!account?.created || !portfolioId) return "skipped";
         yield* (yield* Database).portfolios
           .assignAccount(account.id, portfolioId)
           .pipe(Effect.orDie);
-        return true;
+        return "created";
       }),
   }),
 
@@ -231,12 +244,12 @@ export const SECTIONS = [
     import: ({ id, type: _, ...input }, state) =>
       Effect.gen(function* () {
         const portfolioId = state.portfolios.get(input.portfolioId);
-        if (!portfolioId) return false;
+        if (!portfolioId) return "skipped";
         const landed = yield* (yield* Database).transfer
           .importTag({ ...input, portfolioId })
           .pipe(Effect.orDie);
         state.tags.set(id, landed.id);
-        return true;
+        return landing(landed.created);
       }),
   }),
 
@@ -252,10 +265,19 @@ export const SECTIONS = [
       Effect.gen(function* () {
         const accountId = state.accounts.get(r.accountId)?.id;
         const tagId = state.tags.get(r.tagId);
-        if (!accountId || !tagId) return false;
-        return yield* (yield* Database).tags.attach(accountId, tagId).pipe(
-          Effect.as(true),
-          Effect.catchTag("db/InvalidInput", () => Effect.succeed(false)),
+        if (!accountId || !tagId) return "skipped";
+        const db = yield* Database;
+        state.knownLinks ??= new Set(
+          (yield* db.tags.listAccountLinks()).map((l) => `${l.accountId} ${l.tagId}`),
+        );
+        const link = `${accountId} ${tagId}`;
+        const created = !state.knownLinks.has(link);
+        return yield* db.tags.attach(accountId, tagId).pipe(
+          Effect.map((): Landing => {
+            state.knownLinks?.add(link);
+            return landing(created);
+          }),
+          Effect.catchTag("db/InvalidInput", () => Effect.succeed<Landing>("skipped")),
           Effect.orDie,
         );
       }),
@@ -275,13 +297,13 @@ export const SECTIONS = [
     import: (r, state) =>
       Effect.gen(function* () {
         const accountId = state.accounts.get(r.accountId)?.id;
-        if (!accountId) return false;
+        if (!accountId) return "skipped";
         // token_id is required in the database: a balance whose token isn't in the file is dropped.
         const balances = r.balances.flatMap(({ tokenId, note, ...b }) => {
           const mapped = tokenId ? state.tokens.get(tokenId) : undefined;
           return mapped ? [{ ...b, tokenId: mapped, note: note as Note | undefined }] : [];
         });
-        yield* (yield* Database).transfer
+        const landed = yield* (yield* Database).transfer
           .importSnapshot(accountId, {
             takenAt: r.takenAt,
             totalUsd: r.totalUsd,
@@ -289,7 +311,7 @@ export const SECTIONS = [
             balances,
           })
           .pipe(Effect.orDie);
-        return true;
+        return landing(landed.created);
       }),
   }),
 
@@ -302,8 +324,8 @@ export const SECTIONS = [
       Effect.gen(function* () {
         const account = state.accounts.get(accountId)?.id;
         const token = tokenId ? state.tokens.get(tokenId) : undefined;
-        if (!account || !token) return false;
-        yield* (yield* Database).transfer
+        if (!account || !token) return "skipped";
+        const landed = yield* (yield* Database).transfer
           .importManualActivity(account, token, {
             ...activity,
             price: activity.price ?? null,
@@ -311,7 +333,7 @@ export const SECTIONS = [
             memo: activity.memo ?? null,
           })
           .pipe(Effect.orDie);
-        return true;
+        return landing(landed.created);
       }),
   }),
 
@@ -340,7 +362,7 @@ export const SECTIONS = [
             r.kind === "account" && r.accountId ? state.accounts.get(r.accountId)?.id : undefined,
           connectorId: r.kind === "connector" ? (r.connectorId as ConnectorId) : undefined,
         };
-        if (!(target.tagId ?? target.accountId ?? target.connectorId)) return false;
+        if (!(target.tagId ?? target.accountId ?? target.connectorId)) return "skipped";
         const db = yield* Database;
         const pins = yield* db.tabPins.list();
         state.pinsBefore ??= pins.length;
@@ -351,13 +373,13 @@ export const SECTIONS = [
             (p.accountId ?? undefined) === target.accountId &&
             (p.connectorId ?? undefined) === target.connectorId,
         );
-        if (pinned) return true;
+        if (pinned) return "matched";
         return yield* assertPinCap(target).pipe(
           Effect.andThen(
             db.tabPins.create({ ...target, sortOrder: state.pinsBefore + r.sortOrder }),
           ),
-          Effect.as(true),
-          Effect.catchTag("db/InvalidInput", () => Effect.succeed(false)),
+          Effect.as<Landing>("created"),
+          Effect.catchTag("db/InvalidInput", () => Effect.succeed<Landing>("skipped")),
           Effect.orDie,
         );
       }),
@@ -374,7 +396,7 @@ export const SECTIONS = [
     ),
     import: ({ type: _, ...settings }) =>
       Effect.gen(function* () {
-        return (yield* (yield* Database).transfer.importSettings(settings)).created;
+        return landing((yield* (yield* Database).transfer.importSettings(settings)).created);
       }),
   }),
 ] as const;

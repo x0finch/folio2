@@ -1,13 +1,14 @@
 import { Database } from "@folio/db";
 import { getLogger } from "@logtape/logtape";
 import { z } from "zod";
+import { NameInput } from "@/lib/server/name-input";
 import { serverFn } from "@/lib/server/server-fn";
 
 const log = getLogger(["folio", "web", "accounts"]);
 
 export const RenameAccountInput = z.object({
   accountId: z.string().min(1),
-  label: z.string().trim().min(1, "label is required"),
+  label: NameInput,
 });
 
 export const handleRenameAccount = serverFn("renameAccount")(function* (

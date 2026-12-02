@@ -1,4 +1,10 @@
-export type { BalanceUpstream, FetchContext, UpstreamNeeds } from "./balance";
+export type {
+  BalanceUpstream,
+  FetchContext,
+  FetchedBalances,
+  UnreadWallet,
+  UpstreamNeeds,
+} from "./balance";
 export {
   failureOf,
   isRetryable,

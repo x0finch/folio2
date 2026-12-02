@@ -19,6 +19,7 @@ import {
   buildManualAccountSeries,
   deriveAmount,
   fallbackUnitPrice,
+  flowValueSince,
   type HistoricalPriceAt,
   type HistoryToken,
   isManual,
@@ -520,8 +521,9 @@ export const editManualActivity = (
     return { ok: true };
   });
 
-// Synthesised 24h-ago snapshot for manual accounts, computed from the ledger at `start`. Accounts
-// with no activity at or before `start` are younger than 24h and get none.
+// Synthesised 24h-ago baseline for manual accounts: the ledger at `start` at that day's price, plus
+// what was put in or taken out since at the price it moved at, so the 24h change is price movement
+// only. The ledger knows every flow, so an account opened inside the window has a baseline too.
 export const injectManualPrevSnapshots = (
   accounts: AccountSafe[],
   prevByAccount: Map<string, SnapshotWithBalances>,
@@ -535,8 +537,14 @@ export const injectManualPrevSnapshots = (
       manual,
       (account) =>
         Effect.gen(function* () {
-          const tokens = yield* loadHistoryTokens(account.id);
-          if (!tokens.some((tk) => tk.activities.some((a) => a.occurredAt <= start))) return;
+          const held = yield* loadHistoryTokens(account.id);
+          if (!held.some((tk) => tk.activities.length > 0)) return;
+          // Last resort is the price the current value falls back to, so an unpriced flow of an
+          // unrecognised token nets to zero instead of counting as gain.
+          const tokens = held.map((tk) => ({
+            ...tk,
+            unitPrice: fallbackUnitPrice(tk.activities) ?? 0,
+          }));
           const priceAt = yield* buildHistoricalPriceAt(tokens, now);
           const balances = tokens.map((tk, i) => {
             const amount = tokenQuantityAt(tk, start);
@@ -544,8 +552,8 @@ export const injectManualPrevSnapshots = (
               id: `manual:${account.id}:${i}`,
               snapshotId: `manual:${account.id}`,
               amount,
-              // Historical price → latest priced activity → unitPrice.
-              usdValue: amount * tokenPriceAt(tk, start, priceAt),
+              usdValue:
+                amount * tokenPriceAt(tk, start, priceAt) + flowValueSince(tk, start, priceAt),
               kind: "spot" as const,
               platform: MANUAL_CONNECTOR_ID,
               selfPrice: null,

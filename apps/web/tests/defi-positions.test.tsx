@@ -2,10 +2,11 @@ import { cleanup, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { IntlProvider } from "use-intl";
 import { afterEach, describe, expect, it } from "vitest";
-import type { DefiGroup, DefiRow } from "@/lib/core/account-view";
+import { type DefiGroup, type DefiRow, mergeDefiGroups } from "@/lib/core/account-view";
 import { BalancePrivacyProvider } from "@/lib/hooks/use-balance-privacy";
 import { messages } from "@/lib/i18n/messages";
 import { DefiPositions } from "@/routes/_authed/-home/holdings/defi";
+import { readableNumbers } from "./helpers/readable-text";
 
 // DeFi positions (home DeFi tab and account sheet). The beUI hover Popover keeps its detail in the DOM
 // while closed (just inert), so tests read that DOM directly.
@@ -76,12 +77,12 @@ describe("protocol row", () => {
     expect(protocolRow("Aave").querySelector("[data-slot=skeleton]")).toBeTruthy();
   });
 
-  it("one row per protocol", () => {
-    wrap(
+  it("one row per protocol, largest net value first", () => {
+    const { container } = wrap(
       <DefiPositions groups={[aave, { protocol: "Lido", rows: [row("x", "stETH", 1, 3000)] }]} />,
     );
-    expect(screen.getByText("Aave", { selector: ".truncate" })).toBeTruthy();
-    expect(screen.getByText("Lido", { selector: ".truncate" })).toBeTruthy();
+    const names = [...container.querySelectorAll(".truncate")].map((e) => e.textContent);
+    expect(names).toEqual(["Lido", "Aave"]); // $3,000 before $1,224
   });
 });
 
@@ -102,6 +103,24 @@ describe("composition bar and detail", () => {
     // Role order: deposit first (legs sorted by |usd| desc, first-seen role first).
     expect(text.indexOf("deposit")).toBeLessThan(text.indexOf("loan"));
   });
+
+  it("merged from two accounts → each leg says whose it is; one account → no names", () => {
+    const merged = mergeDefiGroups([
+      { account: { label: "Main" }, defi: [{ protocol: "Aave", rows: [row("1", "GHO", 1, 1)] }] },
+      { account: { label: "Cold" }, defi: [{ protocol: "Aave", rows: [row("2", "GHO", 2, 2)] }] },
+    ]);
+    const { container, unmount } = wrap(<DefiPositions groups={merged} />);
+    const text = detail(container).textContent ?? "";
+    expect(text).toContain("1 GHO · Main");
+    expect(text).toContain("2 GHO · Cold");
+    unmount();
+
+    const single = mergeDefiGroups([
+      { account: { label: "Main" }, defi: [{ protocol: "Aave", rows: [row("1", "GHO", 1, 1)] }] },
+    ]);
+    const alone = wrap(<DefiPositions groups={single} />);
+    expect(detail(alone.container).textContent).not.toContain("Main");
+  });
 });
 
 describe("privacy", () => {
@@ -111,5 +130,6 @@ describe("privacy", () => {
       (m) => m.textContent,
     );
     expect(masked).toEqual(["843 GHO", "$843.00", "0.24 WETH", "$600.00", "−219 GHO", "−$219.00"]);
+    expect(readableNumbers(container)).toEqual([]);
   });
 });

@@ -1,10 +1,13 @@
+import { type Currency, SUPPORTED_CURRENCIES } from "@folio/oracle-basic";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { IntlProvider } from "use-intl";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Holding, HoldingSource } from "@/lib/core/portfolio";
 import { BalancePrivacyProvider } from "@/lib/hooks/use-balance-privacy";
+import { CurrencyProvider } from "@/lib/hooks/use-prefer-currency";
 import { messages } from "@/lib/i18n/messages";
+import { readableNumbers } from "./helpers/readable-text";
 import { tabPanel } from "./helpers/tabs";
 
 const { getTokenValueHistory } = vi.hoisted(() => ({
@@ -63,14 +66,22 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-function mount(holdings: Holding[], opts: { hide?: boolean } = {}) {
+const EUR = SUPPORTED_CURRENCIES.find((c) => c.code === "EUR") as Currency;
+
+function mount(
+  holdings: Holding[],
+  opts: { hide?: boolean; currency?: { currency: Currency; rate: number } } = {},
+) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const list = (
+    <HomeViewStateProvider>
+      <TokenHoldings holdings={holdings} />
+    </HomeViewStateProvider>
+  );
   const tree = (
     <QueryClientProvider client={client}>
       <IntlProvider locale="en" messages={messages.en} timeZone="UTC">
-        <HomeViewStateProvider>
-          <TokenHoldings holdings={holdings} />
-        </HomeViewStateProvider>
+        {opts.currency ? <CurrencyProvider value={opts.currency}>{list}</CurrencyProvider> : list}
       </IntlProvider>
     </QueryClientProvider>
   );
@@ -126,6 +137,21 @@ describe("list and small-holdings fold", () => {
     expect(rowNames()).not.toContain("Token 8");
   });
 
+  it("a coin nobody prices: listed (not folded) with its quantity and `—` for value", () => {
+    const unpriced: Holding = {
+      ...coin(9, 0),
+      token: { symbol: "NOPX", name: "No Price" },
+      totalAmount: 42,
+      unpriced: true,
+    };
+    mount([...Array.from({ length: 8 }, (_, i) => coin(i, 100 + i)), coin(8, 0.5), unpriced]);
+    expect(rowNames()).toContain("No Price");
+    const row = screen.getByText("No Price", { selector: "span" }).closest("button");
+    expect(row?.textContent).toContain("42 NOPX");
+    expect(row?.textContent).toContain("—");
+    expect(row?.textContent).not.toContain("$0.00");
+  });
+
   it("10 or more but no small holdings: no fold control", () => {
     mount(Array.from({ length: 10 }, (_, i) => coin(i, 100)));
     expect(rowNames()).toHaveLength(10);
@@ -164,14 +190,27 @@ describe("token detail drawer", () => {
     openRow("Bitcoin");
     const head = sheetHeading().parentElement as HTMLElement;
     expect(head.textContent).toBe("Bitcoin#1$60,000.00");
-    expect(baseElement.textContent).toContain("+$100.00 1.70%");
+    expect(baseElement.textContent).toContain("+$100.00 1.70% · 24h");
+  });
+
+  it("headline in EUR: same whole units as the row, not the truncated USD converted", () => {
+    // $1,101.50 at 1.1 USD/EUR = €1,001.36. Truncating to $1,101 first would give €1,000.91 → "€1,000".
+    mount([{ ...btc, totalValue: 1_101.5 }], { currency: { currency: EUR, rate: 1.1 } });
+    openRow("Bitcoin");
+    const headline = sheetHeading().closest(".pointer-events-none") as HTMLElement;
+    expect(within(headline).getByText("€1,001")).toBeTruthy();
+    expect(within(headline).getByText(".36")).toBeTruthy();
   });
 
   it("24h not computable: `—`; no rank or no unit price: no badge", () => {
     mount([{ ...btc, gain24h: null, token: { symbol: "BTC", name: "Bitcoin" } }]);
     openRow("Bitcoin");
     expect((sheetHeading().parentElement as HTMLElement).textContent).toBe("Bitcoin");
+    // Row and header both show the dash; the header also says why.
     expect(screen.getAllByText("—")).toHaveLength(2);
+    expect(
+      screen.getByText("24h change needs a value from 24h ago", { exact: false }),
+    ).toBeTruthy();
   });
 
   const chartDrawn = (c: HTMLElement) =>
@@ -219,6 +258,38 @@ describe("two source views", () => {
     ]);
   });
 
+  it("source shares add up to 100% (largest remainder), not 99.9% or 99% + 0.8%", () => {
+    const thirds: Holding = {
+      ...btc,
+      totalValue: 300,
+      sources: [
+        src("eth", "a", 1, 100, "Ethereum", "A"),
+        src("arb", "a", 1, 100, "Arbitrum", "A"),
+        src("base", "a", 1, 100, "Base", "A"),
+      ],
+    };
+    mount([thirds]);
+    openRow("Bitcoin");
+    expect(panelRows("Platforms").map((r) => /([\d.]+)%$/.exec(r ?? "")?.[1])).toEqual([
+      "33.4",
+      "33.3",
+      "33.3",
+    ]);
+    cleanup();
+
+    const skewed: Holding = {
+      ...btc,
+      totalValue: 1_000,
+      sources: [src("eth", "a", 1, 992, "Ethereum", "A"), src("arb", "a", 1, 8, "Arbitrum", "A")],
+    };
+    mount([skewed]);
+    openRow("Bitcoin");
+    expect(panelRows("Platforms").map((r) => /([\d.]+)%$/.exec(r ?? "")?.[1])).toEqual([
+      "99.2",
+      "0.8",
+    ]);
+  });
+
   it("by account: `@account` on the main row, platform name on the sub row", () => {
     mount([btc]);
     openRow("Bitcoin");
@@ -259,5 +330,7 @@ describe("privacy", () => {
       .map((m) => m.textContent);
     expect(masked).toEqual(["0.06", "0.04"]);
     expect(within(panel).getByText("60%")).toBeTruthy();
+    // The range tabs (7D / 30D / 1Y) and the "24h" window label are the only other digits on the drawer.
+    expect(readableNumbers(document.body, ["7D", "30D", "1Y", "24h"])).toEqual([]);
   });
 });

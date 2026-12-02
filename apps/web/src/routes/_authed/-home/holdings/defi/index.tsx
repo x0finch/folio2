@@ -108,6 +108,9 @@ function displayWeights(segs: RoleSeg[]): number[] {
 // names above aligned to segment widths and hidden as a whole when they don't fit (opacity:0 keeps
 // the space). The whole block is a hover trigger for a per-role detail popover (useHoverPopover).
 function CompositionBar({ segs, label }: { segs: RoleSeg[]; label: string }) {
+  // Merged from several accounts, alike legs would read as repeats without saying whose they are.
+  const accounts = new Set(segs.flatMap((s) => s.legs.map((r) => r.accountLabel)));
+  const showAccount = accounts.size > 1;
   const usd = useDisplayValue();
   const pop = useHoverPopover();
   const labelsRef = useRef<HTMLDivElement>(null);
@@ -212,9 +215,13 @@ function CompositionBar({ segs, label }: { segs: RoleSeg[]; label: string }) {
                     className="flex items-baseline justify-between gap-8 text-xs tabular-nums"
                   >
                     {/* Masks amount and USD value of legs in the hover detail. */}
-                    <span>
+                    <span className="min-w-0">
                       <Sensitive>{legText(r)}</Sensitive>
+                      {showAccount && r.accountLabel ? (
+                        <span className="text-muted-foreground"> · {r.accountLabel}</span>
+                      ) : null}
                     </span>
+
                     <span className="text-muted-foreground">
                       <Sensitive>
                         {r.usdValue < 0 ? "−" : ""}
@@ -232,6 +239,8 @@ function CompositionBar({ segs, label }: { segs: RoleSeg[]; label: string }) {
   );
 }
 
+const netValueOf = (group: DefiGroup): number => group.rows.reduce((s, r) => s + r.usdValue, 0);
+
 // DeFi protocol row: logo + name with <ValueDelta> on the right, and a composition bar below. The
 // hover trigger is only the bar, so scanning the list doesn't pop overlays.
 function DefiProtocolRowContent({
@@ -241,7 +250,7 @@ function DefiProtocolRowContent({
   group: DefiGroup;
   gainPending: boolean;
 }) {
-  const subtotal = group.rows.reduce((s, r) => s + r.usdValue, 0);
+  const subtotal = netValueOf(group);
   // 24h PnL: the protocol's current net value minus 24h ago. The percentage denominator is the
   // start net value (`gain24h.start`); cross-account merges recompute it (see `mergeDefiGroups`).
   // Position changes (deposits/withdrawals) show up in this number by design.
@@ -286,11 +295,13 @@ export function DefiPositions({
   gainPending?: boolean;
 }) {
   const t = useTranslations("Overview");
+  // Largest first, like the token list.
+  const byValue = [...groups].sort((a, b) => netValueOf(b) - netValueOf(a));
   return (
     <section className="flex flex-col gap-3">
       {!hideHeader && <SectionHeader title={t("defiSectionTitle")} />}
       <SharedLayoutBg inset={0} pillClassName="rounded-xl bg-muted">
-        {groups.map((g) => (
+        {byValue.map((g) => (
           // Lift the row above siblings while its inline popover is open (same as perp rows).
           <div key={g.protocol} className="group rounded-xl px-3 py-2 has-[[data-state=open]]:z-20">
             <DefiProtocolRowContent group={g} gainPending={gainPending} />

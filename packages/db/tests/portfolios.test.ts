@@ -611,14 +611,14 @@ describe("tab pins", () => {
       expect((await tabPinsOf(USER_A).list()).map((p) => p.id)).toEqual([b.id, a.id]);
     });
 
-    it("deleteTabPin unpins; modifying/deleting another user's pin has no effect", async () => {
+    it("deleteTabPin unpins; modifying/deleting another user's pin fails and has no effect", async () => {
       const pin = await tabPinsOf(USER_A).create({ kind: "connector", connectorId: "binance" });
       // B editing A's pin throws.
       await expect(
         tabPinsOf(USER_B).updateTarget(pin.id, { kind: "connector", connectorId: "okx" }),
       ).rejects.toThrow();
-      // B deleting A's pin is scoped away: 0 rows affected (no throw), A's pin remains.
-      await tabPinsOf(USER_B).remove(pin.id);
+      // B deleting A's pin is NotFound, and A's pin remains.
+      await expect(tabPinsOf(USER_B).remove(pin.id)).rejects.toThrow(/not found/);
       expect(await tabPinsOf(USER_A).list()).toHaveLength(1);
       // A deleting their own: gone.
       await tabPinsOf(USER_A).remove(pin.id);

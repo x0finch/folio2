@@ -14,8 +14,8 @@ export const exportRecords = async (userId: string): Promise<Record<string, unkn
     .filter((l) => l.length > 0)
     .map((l) => JSON.parse(l) as Record<string, unknown>);
 
-export const importText = (userId: string, text: string) =>
-  runForUser(userId, importData(new Response(text).body!.getReader()));
+export const importText = (userId: string, file: string | Uint8Array<ArrayBuffer>) =>
+  runForUser(userId, importData(new Response(file).body!.getReader()));
 
 const byText = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 

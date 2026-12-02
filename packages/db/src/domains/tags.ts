@@ -2,7 +2,7 @@ import { and, asc, eq, sql } from "drizzle-orm";
 import { Effect } from "effect";
 import type { DbClient } from "../client";
 import type { Drizzle } from "../connect";
-import { InvalidInput, type NotFound } from "../errors";
+import { InvalidInput, NotFound } from "../errors";
 import { accounts, accountTags, portfolioAccounts, tags } from "../schema";
 import type { Tag } from "../schema/types";
 import { assertAccountOwned, assertPortfolioOwned, assertTagOwned } from "./ownership";
@@ -42,7 +42,16 @@ async function tagNameTaken(
 }
 
 const nameTaken = (name: string) =>
-  new InvalidInput({ what: "tag", why: `name already used in this portfolio: ${name}` });
+  new InvalidInput({
+    what: "tag",
+    why: `name already used in this portfolio: ${name}`,
+    code: "duplicateName",
+    field: "name",
+    params: { name },
+  });
+
+// Check and write in one transaction: it takes the user's lock, so a double submit sees the first row.
+const TAKEN = Symbol("taken");
 
 export interface CreateTagInput {
   portfolioId: string;
@@ -64,10 +73,6 @@ export const makeTagStore = (client: DbClient["Service"], userId: string) => {
         const name = input.name.trim();
         // Still a defect: the boundary schema already trims and requires min(1).
         if (!name) return yield* Effect.die(new Error("tag name must not be empty"));
-        const taken = yield* client.query((db) =>
-          tagNameTaken(db, userId, input.portfolioId, name),
-        );
-        if (taken) return yield* Effect.fail(nameTaken(name));
         const row = {
           id: crypto.randomUUID(),
           userId,
@@ -76,8 +81,13 @@ export const makeTagStore = (client: DbClient["Service"], userId: string) => {
           sortOrder: input.sortOrder ?? 0,
           createdAt: Date.now(),
         };
-        yield* client.query((db) => db.insert(tags).values(row));
-        return row;
+        const written = yield* client.transaction(async (tx) => {
+          if (await tagNameTaken(tx, userId, input.portfolioId, name)) return TAKEN;
+          await tx.insert(tags).values(row);
+          return row;
+        });
+        if (written === TAKEN) return yield* Effect.fail(nameTaken(name));
+        return written;
       }),
 
     list: (): Effect.Effect<Tag[]> =>
@@ -103,25 +113,28 @@ export const makeTagStore = (client: DbClient["Service"], userId: string) => {
         const { portfolioId } = yield* assertTagOwned(client, userId, tagId);
         const next = name.trim();
         if (!next) return yield* Effect.die(new Error("tag name must not be empty"));
-        const taken = yield* client.query((db) =>
-          tagNameTaken(db, userId, portfolioId, next, tagId),
-        );
-        if (taken) return yield* Effect.fail(nameTaken(next));
-        yield* client.query((db) =>
-          db
+        const written = yield* client.transaction(async (tx) => {
+          if (await tagNameTaken(tx, userId, portfolioId, next, tagId)) return TAKEN;
+          await tx
             .update(tags)
             .set({ name: next })
-            .where(and(eq(tags.id, tagId), eq(tags.userId, userId))),
-        );
+            .where(and(eq(tags.id, tagId), eq(tags.userId, userId)));
+          return undefined;
+        });
+        if (written === TAKEN) return yield* Effect.fail(nameTaken(next));
       }),
 
     /** account_tags and tab_pins rows go with it via FK cascade. */
-    remove: (tagId: string): Effect.Effect<void> =>
-      Effect.asVoid(
-        client.query((db) =>
-          db.delete(tags).where(and(eq(tags.id, tagId), eq(tags.userId, userId))),
-        ),
-      ),
+    remove: (tagId: string): Effect.Effect<void, NotFound> =>
+      Effect.gen(function* () {
+        const removed = yield* client.query((db) =>
+          db
+            .delete(tags)
+            .where(and(eq(tags.id, tagId), eq(tags.userId, userId)))
+            .returning({ id: tags.id }),
+        );
+        if (removed.length === 0) return yield* new NotFound({ entity: "tag", id: tagId });
+      }),
 
     /** Idempotent. */
     attach: (accountId: string, tagId: string): Effect.Effect<void, NotFound | InvalidInput> =>

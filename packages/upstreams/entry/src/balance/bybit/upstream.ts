@@ -26,12 +26,20 @@ export const bybitBalance = balanceUpstream(bybit, {
 
   fetch: (call, { creds }) =>
     Effect.gen(function* () {
-      const { ok, failed } = yield* fetchBuckets({
-        Unified: walletBalance(call, creds),
-        Funding: fundingBalances(call, creds),
-        "Earn (Flexible)": earnPositions(call, creds, EARN_CATEGORY_FLEXIBLE),
-        "Earn (On-chain)": earnPositions(call, creds, EARN_CATEGORY_ONCHAIN),
-      });
+      const { ok, failed, unread } = yield* fetchBuckets(
+        {
+          Unified: walletBalance(call, creds),
+          Funding: fundingBalances(call, creds),
+          "Earn (Flexible)": earnPositions(call, creds, EARN_CATEGORY_FLEXIBLE),
+          "Earn (On-chain)": earnPositions(call, creds, EARN_CATEGORY_ONCHAIN),
+        },
+        {
+          Unified: "spot",
+          Funding: "funding",
+          "Earn (Flexible)": "earn",
+          "Earn (On-chain)": "earn",
+        },
+      );
 
       const unified = ok.Unified?.result?.list?.[0];
       const coins = unified?.coin ?? [];
@@ -49,7 +57,7 @@ export const bybitBalance = balanceUpstream(bybit, {
         failedBucketsNote("Buckets not synced", failed),
         unified && upl !== 0 ? perpFallbackNote(upl) : undefined,
       ].filter((n) => n !== undefined);
-      return { balances, note: note.length ? note : undefined };
+      return { balances, note: note.length ? note : undefined, unread };
     }),
 
   // Bad credentials come back as HTTP 200 + a 1000x retCode, which `api.ts` maps to auth.

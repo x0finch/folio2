@@ -1,8 +1,26 @@
 import type { Note } from "@folio/connectors-basic";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render as rtlRender, screen } from "@testing-library/react";
+import type { ReactElement, ReactNode } from "react";
+import { IntlProvider } from "use-intl";
 import { afterEach, describe, expect, it } from "vitest";
 import { NoteIndicator } from "@/components/notes/note-indicator";
 import { NoteView } from "@/components/notes/note-view";
+import { BalancePrivacyProvider } from "@/lib/hooks/use-balance-privacy";
+import { messages } from "@/lib/i18n/messages";
+import { readableNumbers } from "./helpers/readable-text";
+
+const render = (ui: ReactElement, opts: { hide?: boolean } = {}) =>
+  rtlRender(ui, {
+    wrapper: ({ children }: { children: ReactNode }) => (
+      <IntlProvider locale="en" messages={messages.en} timeZone="UTC">
+        {opts.hide ? (
+          <BalancePrivacyProvider hideBalances>{children}</BalancePrivacyProvider>
+        ) : (
+          children
+        )}
+      </IntlProvider>
+    ),
+  });
 
 afterEach(cleanup);
 
@@ -78,5 +96,24 @@ describe("<NoteIndicator>", () => {
     // Popover content stays in the DOM (inert when closed).
     expect(screen.getAllByText("Frozen").length).toBeGreaterThan(0);
     expect(screen.getByText("0.5 ETH · 25%")).toBeTruthy();
+  });
+});
+
+describe("notes with hide balances on", () => {
+  it("quantities in rows and amounts written into the text are masked; labels and addresses stay", () => {
+    const { container } = render(
+      <>
+        <NoteView
+          note={{ title: "Pending", content: [{ label: "Unconfirmed", value: 0.25, unit: "BTC" }] }}
+          formatNumber={(n) => String(n)}
+        />
+        <NoteView note={{ title: "Frozen", content: "0.5 ETH · 25%" }} />
+        <NoteView note={{ title: "Receive", content: [{ label: "Next", value: "bc1qexample" }] }} />
+      </>,
+      { hide: true },
+    );
+    expect(screen.getByText("Unconfirmed")).toBeTruthy();
+    expect(readableNumbers(container, ["bc1qexample"])).toEqual([]);
+    expect(screen.getByText("bc1qexample")).toBeTruthy();
   });
 });

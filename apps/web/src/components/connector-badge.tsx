@@ -1,8 +1,6 @@
 import type { ConnectorId } from "@folio/connectors";
 import { cn } from "@folio/ui";
-import { useQuery } from "@tanstack/react-query";
-import { connectorLabelFallback } from "@/lib/core/logo";
-import { connectorCatalogQuery } from "@/lib/queries/connectors";
+import { useConnectorLabel } from "@/lib/hooks/use-connector-label";
 
 export function ConnectorBadge({
   connectorId,
@@ -11,10 +9,8 @@ export function ConnectorBadge({
   connectorId: ConnectorId;
   className?: string;
 }) {
-  const { data: catalog } = useQuery(connectorCatalogQuery());
+  const labelOf = useConnectorLabel();
   return (
-    <span className={cn("text-sm text-muted-foreground", className)}>
-      {catalog?.[connectorId]?.label ?? connectorLabelFallback(connectorId)}
-    </span>
+    <span className={cn("text-sm text-muted-foreground", className)}>{labelOf(connectorId)}</span>
   );
 }

@@ -53,6 +53,12 @@ describe("formatNumber — large (compact, ≥1e8)", () => {
     expect(formatNumber(1e12)).toBe("1T");
   });
 
+  it("past the last suffix (≥1e15) → scientific, not '57,318,805,733,002,790,000,000T'", () => {
+    expect(formatNumber(999e12)).toBe("999T");
+    expect(formatNumber(5.731880573300279e25)).toBe("5.73e25");
+    expect(formatNumber(-1e15)).toBe("-1e15");
+  });
+
   it("compact:false → regular grouping", () => {
     expect(formatNumber(123_456_789, { compact: false })).toBe("123,456,789");
   });

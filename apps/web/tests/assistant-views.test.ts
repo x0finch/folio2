@@ -1,4 +1,4 @@
-import type { AssistantDoc, AssistantEvent, AssistantMessage } from "@folio/db";
+import type { AssistantDoc, AssistantEvent, AssistantMessage, AssistantRun } from "@folio/db";
 import { describe, expect, it } from "vitest";
 import type { OverviewView } from "@/lib/core/portfolio";
 import {
@@ -102,6 +102,98 @@ describe("the conversation", () => {
         limit: 1,
       }).map((item) => item.id),
     ).toEqual(["q2"]);
+  });
+
+  it("says why a letter went unanswered, by kind, and only when the provider failed or it crashed", () => {
+    const run = (
+      eventIds: string[],
+      status: AssistantRun["status"],
+      error?: string,
+    ): AssistantRun => ({
+      id: "r",
+      owner: "u",
+      kind: "message",
+      thread: "main",
+      provenance: "owner",
+      eventIds,
+      startedAt: 1,
+      endedAt: 1,
+      status,
+      error,
+      usage: { inputTokens: 0, outputTokens: 0 },
+      toolCalls: [],
+      messageIds: [],
+      summary: "",
+    });
+    const items = conversationItems(
+      [
+        {
+          ...letter("dead-500", 1),
+          status: "dead",
+          reason: "brain retryable: provider unavailable (HTTP 500)",
+        },
+        { ...letter("crashed", 2), status: "dead", reason: "the run crashed" },
+        { ...letter("waits", 3), status: "pending", attempts: 1, dueAt: 90 },
+        { ...letter("queued", 4), status: "pending", attempts: 0 },
+        { ...letter("answered", 5) },
+      ],
+      [],
+      { limit: 10 },
+      {
+        // Newest first: the latest run that took "waits" failed on a key.
+        runs: [
+          run(["waits"], "failed", "brain budget: authentication failed (HTTP 401)"),
+          run(["waits"], "ok"),
+        ],
+      },
+    );
+    expect(items.map((item) => item.kind === "letter" && item.failure)).toEqual([
+      { cause: "unavailable", retryAt: null },
+      { cause: "internal", retryAt: null },
+      { cause: "key-rejected", retryAt: 90 },
+      null,
+      null,
+    ]);
+  });
+
+  it("puts a settled request's decision on the notice that asked for it, and nothing on a pending one", () => {
+    const doc = (key: string, body: object, updatedAt: number): AssistantDoc => ({
+      owner: "u",
+      namespace: "approvals",
+      key,
+      body: JSON.stringify(body),
+      version: 2,
+      provenance: "self",
+      updatedAt,
+    });
+    const notice = (id: string, request: string) =>
+      message(id, 1, {
+        system: true,
+        reply: false,
+        text: `I will run "t".\nRequest id: ${request}`,
+      });
+    const items = conversationItems(
+      [],
+      [notice("n1", "r1"), notice("n2", "r2"), notice("n3", "r3"), message("plain", 2)],
+      { limit: 10 },
+      {
+        approvals: [
+          doc("r1", { tool: "t", args: { x: 1 }, status: "denied", requestedAt: 1 }, 50),
+          doc(
+            "r2",
+            { tool: "t", status: "approved", requestedAt: 1, outcome: { ok: false, detail: "no" } },
+            60,
+          ),
+          doc("r3", { tool: "t", status: "pending", requestedAt: 1 }, 1),
+        ],
+      },
+    );
+    expect(items.map((item) => item.kind === "message" && item.approval)).toEqual([
+      { id: "r1", tool: "t", args: '{"x":1}', status: "denied", decidedAt: 50, ok: null },
+      { id: "r2", tool: "t", args: "{}", status: "approved", decidedAt: 60, ok: false },
+      null,
+      null,
+    ]);
   });
 
   it("lists only pending approval requests, skipping unreadable ones", () => {

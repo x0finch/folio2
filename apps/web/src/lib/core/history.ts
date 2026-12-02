@@ -89,10 +89,38 @@ export function minMaxDownsampleHistory(
   return out.sort((a, b) => a.t - b.t);
 }
 
-// Never finer than a day: the Insights chart labels its X axis by day, so intraday points would
-// print the same date repeatedly.
-export const toDailySeries = (series: readonly HistoryPoint[]): HistoryPoint[] =>
-  downsampleSeries(series, TARGET_MAX_POINTS, DAY_MS);
+const TIME_GRID_SLOTS = 120;
+
+// The line chart spaces samples evenly, so uneven points are re-read on an even time grid: a slot
+// holds the value at its instant (latest point at or before it), or, when real points fall inside
+// it, the one furthest from the value carried in, so a spike narrower than a slot still shows.
+// The last slot is the last point exactly (the live value).
+export function onTimeGrid(
+  series: readonly HistoryPoint[],
+  slots = TIME_GRID_SLOTS,
+): HistoryPoint[] {
+  if (series.length < 2) return [...series];
+  const first = series[0];
+  const last = series[series.length - 1];
+  if (last.t === first.t) return [last];
+  const step = (last.t - first.t) / (slots - 1);
+  const out: HistoryPoint[] = [];
+  let next = 0;
+  let carried = first.total;
+  for (let i = 0; i < slots - 1; i++) {
+    const t = Math.round(first.t + i * step);
+    const before = carried;
+    let shown = before;
+    while (next < series.length && series[next].t <= t) {
+      const p = series[next++];
+      if (Math.abs(p.total - before) > Math.abs(shown - before)) shown = p.total;
+      carried = p.total;
+    }
+    out.push({ t, total: shown });
+  }
+  out.push(last);
+  return out;
+}
 
 // After archiving, an account stops contributing (earlier points stay). Without this, the step
 // rebuild would carry its frozen last value forward to a live point that excludes it, so the

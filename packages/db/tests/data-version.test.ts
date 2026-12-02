@@ -118,6 +118,19 @@ describe("behaviour", () => {
     expect(await bumpOf(USER_A, () => accounts(USER_A).remove(id))).toBeGreaterThan(0);
   });
 
+  it("a sync issue bumps when it changes, so rows show it; the same outcome again doesn't", async () => {
+    const { id } = await accounts(USER_A).create({
+      connectorId: "binance",
+      label: "B",
+      creds: null,
+    });
+    const issue = { at: 1, failure: { tier: "unavailable" as const, upstream: "Binance" } };
+    expect(await bumpOf(USER_A, () => accounts(USER_A).recordSyncIssue(id, issue))).toBe(1);
+    expect(await bumpOf(USER_A, () => accounts(USER_A).recordSyncIssue(id, issue))).toBe(0);
+    expect(await bumpOf(USER_A, () => accounts(USER_A).recordSyncIssue(id, null))).toBe(1);
+    expect(await bumpOf(USER_A, () => accounts(USER_A).recordSyncIssue(id, null))).toBe(0);
+  });
+
   it("writing a snapshot bumps once regardless of balance rows (balance rows have no trigger)", async () => {
     const acc = await manualAccount(USER_A);
     const tokenId = await tokensOf(USER_A, NAMER).create({ symbol: "BTC" }, []);

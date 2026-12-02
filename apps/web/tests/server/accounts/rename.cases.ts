@@ -5,7 +5,7 @@ import { handleRenameAccount, RenameAccountInput } from "@/lib/server/accounts/r
 import { countRows, db } from "../_kit/db";
 import { fakeRegistry } from "../_kit/fakes";
 import { blockOutbound } from "../_kit/outbound";
-import { call, callExit, callWithRegistry, readOverview } from "../_kit/run";
+import { call, callExit, callWithRegistry, failureOf, readOverview } from "../_kit/run";
 import { seedAccount, seedSnapshot } from "../_kit/seed";
 import { freshUser, otherUser } from "../_kit/user";
 
@@ -33,11 +33,15 @@ describe("accounts/rename", () => {
       expect(await labels()).toEqual(["新名"]);
     });
 
-    it("renaming someone else's account → their name unchanged", async () => {
+    it("renaming someone else's account → NotFound, their name unchanged", async () => {
       const theirs = await seedAccount(otherUser(USER), "他们的", "bitcoin");
 
-      await callExit(USER, handleRenameAccount({ accountId: theirs.id, label: "被我改了" }));
+      const exit = await callExit(
+        USER,
+        handleRenameAccount({ accountId: theirs.id, label: "被我改了" }),
+      );
 
+      expect(failureOf(exit)?._tag).toBe("db/NotFound");
       expect((await db(otherUser(USER)).accounts.getById(theirs.id))?.label).toBe("他们的");
     });
 
@@ -70,11 +74,12 @@ describe("accounts/remove", () => {
       expect((await readOverview(USER, {})).totalUsd).toBe(100);
     });
 
-    it("removing someone else's account → theirs remains", async () => {
+    it("removing someone else's account → NotFound, theirs remains", async () => {
       const theirs = await seedAccount(otherUser(USER), "他们的", "bitcoin");
 
-      await call(USER, handleRemoveAccount({ accountId: theirs.id }));
+      const exit = await callExit(USER, handleRemoveAccount({ accountId: theirs.id }));
 
+      expect(failureOf(exit)?._tag).toBe("db/NotFound");
       expect(await countRows("accounts", otherUser(USER))).toBe(1);
     });
   });

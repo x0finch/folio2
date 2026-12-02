@@ -121,6 +121,19 @@ describe("TokenCombobox: browse and search", () => {
     expect(t).toContain("US Dollar");
   });
 
+  it("logos load only from our own proxy: a third-party URL falls back to initials", async () => {
+    const proxied = tok("btc", "Bitcoin", { logo: "/api/logo/ticket/YnRj" });
+    const leaky = tok("eth", "Ethereum", {
+      logo: "https://coin-images.coingecko.com/coins/images/279/large/ethereum.png",
+    });
+    const { open, row, container } = mount({}, [proxied, leaky]);
+    open();
+    await waitFor(() => expect(row("Ethereum")).toBeTruthy());
+    const sources = [...container.querySelectorAll("img")].map((img) => img.getAttribute("src"));
+    expect(sources).toEqual(["/api/logo/ticket/YnRj"]);
+    expect(row("Ethereum").textContent).toContain("E");
+  });
+
   it("rows show price and 24h change", async () => {
     const { open, row } = mount();
     open();

@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider, queryOptions } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
 import { IntlProvider } from "use-intl";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HistoryPoint, PortfolioHistoryRaw } from "@/lib/core/history";
@@ -14,9 +15,13 @@ const h = vi.hoisted(() => ({
   history: vi.fn<(id: string, range: string) => Promise<PortfolioHistoryRaw>>(),
   overview: vi.fn<() => PortfolioOverview>(),
   chartSeries: [] as HistoryPoint[][],
+  chartMounts: 0,
+  selectedId: "p1",
 }));
 
-vi.mock("@/lib/hooks/use-portfolio", () => ({ usePortfolio: () => ({ selectedId: "p1" }) }));
+vi.mock("@/lib/hooks/use-portfolio", () => ({
+  usePortfolio: () => ({ selectedId: h.selectedId }),
+}));
 vi.mock("@/lib/queries/portfolio", () => ({
   portfolioHistoryQuery: (id: string, range: string) =>
     queryOptions({ queryKey: ["history", id, range], queryFn: () => h.history(id, range) }),
@@ -28,7 +33,12 @@ vi.mock("@/routes/_authed/-home/header-sync", () => ({ HeaderSync: () => null })
 vi.mock("@/routes/_authed/-insights/portfolio-chart", () => ({
   PortfolioChart: ({ series }: { series: HistoryPoint[] }) => {
     h.chartSeries.push(series);
-    return <div data-testid="chart">{series.length} points</div>;
+    const [mount] = useState(() => ++h.chartMounts);
+    return (
+      <div data-testid="chart" data-mount={mount}>
+        {series.length} points
+      </div>
+    );
   },
 }));
 
@@ -84,18 +94,22 @@ beforeEach(() => {
   h.overview.mockReset();
   h.overview.mockImplementation(overview);
   h.chartSeries = [];
+  h.chartMounts = 0;
+  h.selectedId = "p1";
 });
 afterEach(cleanup);
 
 function mount() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  const tree = () => (
     <QueryClientProvider client={client}>
       <IntlProvider locale="en" messages={messages.en} timeZone="UTC">
         <Insights />
       </IntlProvider>
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  const view = render(tree());
+  return { ...view, rerender: () => view.rerender(tree()) };
 }
 
 const lastSeries = () => h.chartSeries.at(-1) ?? [];
@@ -115,20 +129,27 @@ describe("trend card", () => {
     expect(container.querySelector("[data-slot=skeleton]")).toBeTruthy();
   });
 
-  it("unsampled (short window): aggregated by day, last point replaced with the live overview value", async () => {
+  it("every point reaches the chart, the last replaced with the live overview value", async () => {
     mount();
     await screen.findByTestId("chart");
-    const s = lastSeries();
-    expect(s).toHaveLength(2);
-    expect(s.at(-1)?.total).toBe(200);
+    expect(lastSeries().map((p) => p.total)).toEqual([100, 120, 200]);
   });
 
-  it("sampled (long window): not aggregated by day, every sample point is kept", async () => {
-    h.history.mockImplementation(async () => raw({ sampled: true }));
+  it("the range control refetches that window", async () => {
     mount();
     await screen.findByTestId("chart");
-    expect(lastSeries()).toHaveLength(3);
-    expect(lastSeries().at(-1)?.total).toBe(200);
+    fireEvent.click(screen.getByRole("tab", { name: "7D" }));
+    await waitFor(() => expect(h.history).toHaveBeenCalledWith("p1", "7d"));
+    await screen.findByTestId("chart");
+  });
+
+  it("another portfolio mounts a fresh chart instead of morphing the old one", async () => {
+    const view = mount();
+    expect((await screen.findByTestId("chart")).dataset.mount).toBe("1");
+    h.selectedId = "p2";
+    view.rerender();
+    await waitFor(() => expect(h.history).toHaveBeenCalledWith("p2", "all"));
+    await waitFor(() => expect(screen.getByTestId("chart").dataset.mount).toBe("2"));
   });
 
   it('fewer than two points: "No data yet.", no chart', async () => {
@@ -156,5 +177,19 @@ describe("distribution card", () => {
     expect(legend()).toEqual(["Binance60%$600.00", "Ethereum40%$400.00"]);
     fireEvent.click(screen.getByRole("tab", { name: "By account" }));
     expect(legend()).toEqual(["Hot70%$700.00", "Cold30%$300.00"]);
+  });
+
+  it("the total is token holdings, and what net worth adds (DeFi, perps) is stated", () => {
+    h.overview.mockImplementation(() => ({ ...overview(), totalUsd: 1_250, defiSubtotal: 250 }));
+    mount();
+    expect(screen.getByText("Token holdings")).toBeTruthy();
+    expect(screen.getByText(/Excludes DeFi and perp positions/).textContent).toBe(
+      "Excludes DeFi and perp positions: $250.00",
+    );
+  });
+
+  it("nothing outside the slices: no exclusion line", () => {
+    mount();
+    expect(screen.queryByText(/Excludes/)).toBeNull();
   });
 });

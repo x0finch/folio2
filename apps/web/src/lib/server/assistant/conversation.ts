@@ -18,6 +18,8 @@ const TEXT_MAX_CHARS = 8_000;
 const NOTE_MAX_CHARS = 2_000;
 const PAGE_DEFAULT = 50;
 const PAGE_MAX = 200;
+/** Recent runs, read for why a letter waits on a retry: a waiting letter's failed run is among the latest. */
+const RUNS_FOR_FAILURES = 20;
 
 export const SendMessageInput = z.object({
   text: z.string().trim().min(1).max(TEXT_MAX_CHARS),
@@ -56,16 +58,17 @@ export const handleGetConversation = serverFn("getConversation")(function* (
   data: z.infer<typeof GetConversationInput>,
 ) {
   const store = (yield* Database).assistant;
-  const [letters, messages, approvals] = yield* Effect.all([
+  const [letters, messages, approvals, runs] = yield* Effect.all([
     store.events({ kind: MESSAGE, thread: MAIN_THREAD }),
     store.messages({ thread: MAIN_THREAD }),
     store.docs(APPROVALS_NAMESPACE),
+    store.runs(RUNS_FOR_FAILURES),
   ]);
   const ownLetters = letters.filter((event) => event.provenance === "owner");
   const pending = ownLetters.filter((event) => event.status === "pending");
   const now = yield* Clock.currentTimeMillis;
   return {
-    items: conversationItems(ownLetters, messages, data),
+    items: conversationItems(ownLetters, messages, data, { runs, approvals }),
     running: pending.some((event) => event.claimedAt !== undefined),
     waiting: pending.filter((event) => event.claimedAt === undefined).length,
     delivering: replyOnItsWay(messages, now),

@@ -2,7 +2,7 @@ import { Oracle } from "@folio/oracle";
 import { DEFAULT_TOP_N } from "@folio/oracle-basic";
 import { getLogger } from "@logtape/logtape";
 import { Effect } from "effect";
-import { toOption } from "@/lib/core/token-model";
+import { toPickerOption } from "@/lib/server/logos/picker";
 import { serverFn } from "@/lib/server/server-fn";
 import { catalogueCache, sharedCached } from "./shared-cache";
 
@@ -18,7 +18,7 @@ export const handleListTokenCatalogue = serverFn("listTokenCatalogue")(function*
     // Already sorted by market cap: order is the rank, so no rank column is sent.
     Effect.map(
       Effect.flatMap(Oracle, (o) => o.tokens.topTokens(DEFAULT_TOP_N)),
-      (rows) => rows.map(toOption),
+      (rows) => rows.map(toPickerOption),
     ),
   );
   tokenLog.debug("catalogue: ok", { count: out.length });

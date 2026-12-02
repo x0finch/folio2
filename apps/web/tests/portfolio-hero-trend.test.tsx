@@ -6,6 +6,7 @@ import { BalancePrivacyProvider } from "@/lib/hooks/use-balance-privacy";
 import { messages } from "@/lib/i18n/messages";
 import type { HoldingLike } from "@/routes/_authed/-home/hero/hero-stats";
 import { PortfolioHero } from "@/routes/_authed/-home/hero/portfolio-hero";
+import { readableNumbers } from "./helpers/readable-text";
 
 const overview = vi.hoisted(() => ({ current: {} as object }));
 vi.mock("@/lib/hooks/use-portfolio", () => ({ usePortfolio: () => ({ selectedId: "p1" }) }));
@@ -52,8 +53,8 @@ describe("Hero trend area's three states", () => {
     expect(emptyText()).toBeNull();
   });
 
-  it("(3) nothing yet (no holdings + total 0) -> keeps the decorative curve, no 'not enough data'", () => {
-    // Nothing here can contradict the decorative curve, and the add-account prompt says enough.
+  it("(3) nothing yet (no holdings + total 0) -> flat baseline, no 'not enough data'", () => {
+    // Nothing here can contradict a flat zero line, and the add-account prompt says enough.
     renderHero([], 0, []);
 
     expect(emptyText()).toBeNull();
@@ -67,7 +68,7 @@ describe("Hero trend area's three states", () => {
     expect(emptyText()).toBeTruthy();
   });
 
-  it("negative net value -> explains, never draws the rising decorative curve", () => {
+  it("negative net value -> explains, never draws the zero baseline", () => {
     // Why the check is `nothingYet`, not `totalUsd > 0`: a blown-up perp makes net value negative.
     renderHero([{ t: T0, total: -500 }], -500);
 
@@ -135,5 +136,7 @@ describe("Hero with balance privacy on", () => {
     const outside = container.cloneNode(true) as HTMLElement;
     for (const el of outside.querySelectorAll('[role="button"]')) el.remove();
     expect(outside.textContent).not.toMatch(/\$\d/);
+    // "24h" names the change window, not an amount.
+    expect(readableNumbers(container, ["24h"])).toEqual([]);
   });
 });

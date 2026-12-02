@@ -1,18 +1,7 @@
-import {
-  createContext,
-  type ReactNode,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useReducer,
-} from "react";
+import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from "react";
 import {
   HIDE_BALANCES_CACHE_KEY,
-  isHidden,
   parseCachedHideBalances,
-  privacyReducer,
-  REVEAL_IDLE_MS,
   resolveInitialEnabled,
   serializeHideBalances,
 } from "./balance-privacy";
@@ -21,13 +10,13 @@ import {
 // the server-fn surface, which node component tests of <Sensitive> can't load.
 
 interface BalancePrivacy {
+  /** The hide-balances setting as it applies now. Nothing reveals every value at once: a tap on
+   * one <Sensitive> peeks at that figure only, so the screen never contradicts the setting. */
   hidden: boolean;
-  /** Reveals every value, not just the one clicked. */
-  reveal: () => void;
 }
 
 // Without a provider (isolated component tests) render unhidden rather than throw.
-const PRIVACY_OFF: BalancePrivacy = { hidden: false, reveal: () => {} };
+const PRIVACY_OFF: BalancePrivacy = { hidden: false };
 
 const BalancePrivacyContext = createContext<BalancePrivacy | null>(null);
 
@@ -50,15 +39,6 @@ function writeCachedHideBalances(value: boolean): void {
   } catch {}
 }
 
-const ACTIVITY_EVENTS = [
-  "mousemove",
-  "keydown",
-  "pointerdown",
-  "touchstart",
-  "scroll",
-  "wheel",
-] as const;
-
 export function BalancePrivacyProvider({
   hideBalances,
   children,
@@ -67,50 +47,13 @@ export function BalancePrivacyProvider({
   hideBalances: boolean | undefined;
   children: ReactNode;
 }) {
-  const [state, dispatch] = useReducer(privacyReducer, null, () => ({
-    enabled: resolveInitialEnabled(readCachedHideBalances()),
-    revealed: false,
-  }));
+  const [cached] = useState(() => resolveInitialEnabled(readCachedHideBalances()));
+  const hidden = hideBalances ?? cached;
 
   useEffect(() => {
-    if (hideBalances === undefined) return;
-    dispatch({ type: "sync", hideBalances });
-    writeCachedHideBalances(hideBalances);
+    if (hideBalances !== undefined) writeCachedHideBalances(hideBalances);
   }, [hideBalances]);
 
-  const reveal = useCallback(() => dispatch({ type: "reveal" }), []);
-  const leave = useCallback(() => dispatch({ type: "leave" }), []);
-
-  // Reveal is withdrawn only at leave boundaries (background, blur), not on return.
-  useEffect(() => {
-    const onVisibility = () => {
-      if (document.visibilityState === "hidden") leave();
-    };
-    document.addEventListener("visibilitychange", onVisibility);
-    window.addEventListener("blur", leave);
-    return () => {
-      document.removeEventListener("visibilitychange", onVisibility);
-      window.removeEventListener("blur", leave);
-    };
-  }, [leave]);
-
-  useEffect(() => {
-    if (!state.revealed) return;
-    let timer = window.setTimeout(leave, REVEAL_IDLE_MS);
-    const bump = () => {
-      clearTimeout(timer);
-      timer = window.setTimeout(leave, REVEAL_IDLE_MS);
-    };
-    for (const e of ACTIVITY_EVENTS) window.addEventListener(e, bump, { passive: true });
-    return () => {
-      clearTimeout(timer);
-      for (const e of ACTIVITY_EVENTS) window.removeEventListener(e, bump);
-    };
-  }, [state.revealed, leave]);
-
-  const value = useMemo<BalancePrivacy>(
-    () => ({ hidden: isHidden(state), reveal }),
-    [state, reveal],
-  );
+  const value = useMemo<BalancePrivacy>(() => ({ hidden }), [hidden]);
   return <BalancePrivacyContext.Provider value={value}>{children}</BalancePrivacyContext.Provider>;
 }

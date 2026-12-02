@@ -1,7 +1,12 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { Activity, type ReactNode } from "react";
+import { IntlProvider } from "use-intl";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { HIDE_BALANCES_CACHE_KEY, REVEAL_IDLE_MS } from "@/lib/hooks/balance-privacy";
+import { Sensitive } from "@/components/sensitive";
+import { HIDE_BALANCES_CACHE_KEY, PEEK_MS } from "@/lib/hooks/balance-privacy";
 import { BalancePrivacyProvider, useBalancePrivacy } from "@/lib/hooks/use-balance-privacy";
+import { messages } from "@/lib/i18n/messages";
+import { readableText } from "./helpers/readable-text";
 
 afterEach(cleanup);
 beforeEach(() => {
@@ -13,12 +18,8 @@ afterEach(() => {
 });
 
 function Probe() {
-  const { hidden, reveal } = useBalancePrivacy();
-  return (
-    <button type="button" onClick={reveal}>
-      {hidden ? "hidden" : "shown"}
-    </button>
-  );
+  const { hidden } = useBalancePrivacy();
+  return <output>{hidden ? "hidden" : "shown"}</output>;
 }
 
 function mount(hideBalances: boolean | undefined) {
@@ -38,7 +39,7 @@ function mount(hideBalances: boolean | undefined) {
   };
 }
 
-const state = () => screen.getByRole("button").textContent;
+const state = () => screen.getByRole("status").textContent;
 
 describe("cold start: the cache decides the initial value", () => {
   it("no Provider: not masked (an isolated component should not be blurred, nor throw)", () => {
@@ -97,66 +98,99 @@ describe("authoritative server value: calibrates + writes back to the cache", ()
   });
 });
 
-describe("temporary reveal and re-hide", () => {
-  it("one click reveals; the window losing focus hides again", () => {
-    mount(true);
-    fireEvent.click(screen.getByRole("button"));
-    expect(state()).toBe("shown");
-    act(() => {
-      window.dispatchEvent(new Event("blur"));
-    });
+describe("peeking at one figure", () => {
+  function figures() {
+    const r = render(
+      <IntlProvider locale="en" messages={messages.en} timeZone="UTC">
+        <BalancePrivacyProvider hideBalances>
+          <Probe />
+          <Sensitive>$1,234.50</Sensitive>
+          <Sensitive>$99.00</Sensitive>
+        </BalancePrivacyProvider>
+      </IntlProvider>,
+    );
+    const masked = () => screen.getAllByRole("button");
+    const readable = () => readableText(r.container);
+    return { masked, readable };
+  }
+
+  it("a tap shows that figure only; the setting stays on and the rest stays hidden", () => {
+    const { masked, readable } = figures();
+    expect(readable()).not.toMatch(/\d/);
+
+    fireEvent.click(masked()[0]);
+
+    expect(readable()).toContain("$1,234.50");
+    expect(readable()).not.toContain("$99.00");
     expect(state()).toBe("hidden");
   });
 
-  it("goes to background (visibilitychange hidden): hides again; the return to foreground does not count", () => {
-    mount(true);
-    fireEvent.click(screen.getByRole("button"));
+  it("ends on its own after the peek time, however busy the pointer is", () => {
+    vi.useFakeTimers();
+    const { masked, readable } = figures();
+    fireEvent.click(masked()[0]);
+    act(() => {
+      vi.advanceTimersByTime(PEEK_MS - 1);
+      window.dispatchEvent(new Event("mousemove"));
+    });
+    expect(readable()).toContain("$1,234.50");
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(readable()).not.toMatch(/\d/);
+  });
+
+  it("a second tap hides it again", () => {
+    const { masked, readable } = figures();
+    fireEvent.click(masked()[0]);
+    fireEvent.click(masked()[0]);
+    expect(readable()).not.toMatch(/\d/);
+  });
+
+  it("the window losing focus ends the peek", () => {
+    const { masked, readable } = figures();
+    fireEvent.click(masked()[0]);
+    act(() => {
+      window.dispatchEvent(new Event("blur"));
+    });
+    expect(readable()).not.toMatch(/\d/);
+  });
+
+  it("going to the background ends the peek; coming back does not", () => {
+    const { masked, readable } = figures();
+    fireEvent.click(masked()[0]);
     const vis = vi.spyOn(document, "visibilityState", "get");
 
     vis.mockReturnValue("visible");
     act(() => {
       document.dispatchEvent(new Event("visibilitychange"));
     });
-    expect(state()).toBe("shown");
+    expect(readable()).toContain("$1,234.50");
 
     vis.mockReturnValue("hidden");
     act(() => {
       document.dispatchEvent(new Event("visibilitychange"));
     });
-    expect(state()).toBe("hidden");
+    expect(readable()).not.toMatch(/\d/);
   });
 
-  it("idle timeout: hides automatically", () => {
-    vi.useFakeTimers();
-    mount(true);
+  it("leaving the page (a kept-alive page hidden) ends the peek", () => {
+    const page = (mode: "visible" | "hidden"): ReactNode => (
+      <IntlProvider locale="en" messages={messages.en} timeZone="UTC">
+        <BalancePrivacyProvider hideBalances>
+          <Activity mode={mode}>
+            <Sensitive>$1,234.50</Sensitive>
+          </Activity>
+        </BalancePrivacyProvider>
+      </IntlProvider>
+    );
+    const r = render(page("visible"));
     fireEvent.click(screen.getByRole("button"));
-    act(() => {
-      vi.advanceTimersByTime(REVEAL_IDLE_MS - 1);
-    });
-    expect(state()).toBe("shown");
-    act(() => {
-      vi.advanceTimersByTime(1);
-    });
-    expect(state()).toBe("hidden");
-  });
+    expect(readableText(r.container)).toContain("$1,234.50");
 
-  it("activity midway: idle timer restarts (only real idleness re-hides)", () => {
-    vi.useFakeTimers();
-    mount(true);
-    fireEvent.click(screen.getByRole("button"));
-    act(() => {
-      vi.advanceTimersByTime(REVEAL_IDLE_MS - 1_000);
-    });
-    act(() => {
-      window.dispatchEvent(new Event("mousemove"));
-    });
-    act(() => {
-      vi.advanceTimersByTime(REVEAL_IDLE_MS - 1_000);
-    });
-    expect(state()).toBe("shown");
-    act(() => {
-      vi.advanceTimersByTime(1_000);
-    });
-    expect(state()).toBe("hidden");
+    r.rerender(page("hidden"));
+    r.rerender(page("visible"));
+
+    expect(readableText(r.container)).not.toMatch(/\d/);
   });
 });
