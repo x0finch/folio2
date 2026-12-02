@@ -5,6 +5,7 @@ import {
   accountRecord,
   EXPORT_VERSION,
   ManualActivityRecord,
+  MetaRecord,
   manualActivityRecord,
   metaRecord,
   ndjsonLine,
@@ -21,14 +22,11 @@ import {
 const line = (rec: unknown) => JSON.parse(ndjsonLine(rec)); // round-trip through JSON: undefined fields disappear
 
 describe("metaRecord", () => {
-  it("v4: version=4 + app + exportedAt (first line)", () => {
-    expect(EXPORT_VERSION).toBe(4);
-    expect(metaRecord(1700000000000)).toEqual({
-      type: "meta",
-      version: 4,
-      app: "folio",
-      exportedAt: 1700000000000,
-    });
+  // Which versions the importer accepts is pinned against the real import in server/import-records.
+  it("first line: decodes as the meta header, keeps exportedAt and stamps the current version", () => {
+    const meta = Schema.decodeUnknownSync(MetaRecord)(line(metaRecord(1700000000000)));
+    expect(meta).toMatchObject({ type: "meta", app: "folio", exportedAt: 1700000000000 });
+    expect(meta.version).toBe(EXPORT_VERSION);
   });
 });
 

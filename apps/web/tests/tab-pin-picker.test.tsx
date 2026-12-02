@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { IntlProvider } from "use-intl";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { messages } from "@/lib/i18n/messages";
+import { PinTargetMark } from "@/routes/_authed/-home/tab/pin-target-mark";
 
 const { listConnectors } = vi.hoisted(() => ({ listConnectors: vi.fn() }));
 vi.mock("@/lib/server/connectors", () => ({
@@ -91,5 +92,16 @@ describe("clicking an item: callback receives the target", () => {
     const onPick = mount({ connectorOptions: [{ id: "binance", label: "Binance" }] });
     fireEvent.click(await screen.findByRole("button", { name: "Binance" }));
     expect(onPick).toHaveBeenCalledWith({ kind: "connector", connectorId: "binance" });
+  });
+});
+
+describe("PinTargetMark: display marks of the three target kinds", () => {
+  it("connector: type name, no #/@, image uses the resolved address", () => {
+    const { container } = render(
+      <PinTargetMark kind="connector" name="Binance" logo="/api/logo/platform/binance" />,
+    );
+    expect(container.textContent).toContain("Binance");
+    expect(container.textContent).not.toMatch(/[#@]/);
+    expect(container.querySelector("img")?.getAttribute("src")).toBe("/api/logo/platform/binance");
   });
 });

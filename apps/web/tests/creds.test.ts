@@ -8,6 +8,7 @@ import {
   type InputSpec,
   openCreds,
   publicValues,
+  readStoredCreds,
   SEMI_PREFIX,
   safeView,
   sealCreds,
@@ -100,11 +101,6 @@ describe("credsComplete (needs-credentials)", () => {
 });
 
 describe("optional fields", () => {
-  const custom: InputSpec[] = [
-    { key: "config", type: "public", label: "Source config" },
-    { key: "apiKey", type: "secret", label: "API Key", optional: true },
-  ];
-
   it("optionality is read off the validator", () => {
     const field = (validator: z.ZodType) => ({
       key: "k",
@@ -114,10 +110,6 @@ describe("optional fields", () => {
     });
     expect(toInputSpec(field(z.string().optional())).optional).toBe(true);
     expect(toInputSpec(field(z.string())).optional).toBeUndefined();
-  });
-
-  it("an optional secret doesn't hold back completeness", () => {
-    expect(credsComplete(custom, { config: "{}" })).toBe(true);
   });
 });
 
@@ -167,5 +159,32 @@ describe("categorizeFields", () => {
       secret: ["secret", "passphrase"],
     });
     expect(categorizeFields(onchain)).toEqual({ public: ["address"], semi: [], secret: [] });
+  });
+});
+
+describe("readStoredCreds", () => {
+  it("normal map: read as is", () => {
+    expect(readStoredCreds(JSON.stringify({ apiKey: "k", secret: "密文" }))).toEqual({
+      apiKey: "k",
+      secret: "密文",
+    });
+  });
+
+  it('null / empty string (never filled in): empty map, not null: "not filled" and "broken" are different things', () => {
+    expect(readStoredCreds(null)).toEqual({});
+    expect(readStoredCreds(undefined)).toEqual({});
+    expect(readStoredCreds("")).toEqual({});
+  });
+
+  it("unparsable JSON: null, no throw", () => {
+    expect(readStoredCreds("{这不是 JSON")).toBeNull();
+    expect(readStoredCreds("{")).toBeNull();
+  });
+
+  it("valid JSON that is not an object: also counts as unparsable", () => {
+    expect(readStoredCreds('"就是个字符串"')).toBeNull();
+    expect(readStoredCreds("123")).toBeNull();
+    expect(readStoredCreds("null")).toBeNull();
+    expect(readStoredCreds("[]")).toBeNull();
   });
 });

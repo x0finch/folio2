@@ -1,8 +1,27 @@
+import type { AccountSafe, SyncRoundAccount, SyncRoundRecord } from "@folio/db";
 import { describe, expect, it } from "vitest";
-import { STALE_SYNC_MS, type SyncAccountInput, summarizeSync } from "@/lib/server/sync/status";
+import type { AccountSnapshotEntry as AccountSnapshot } from "@/lib/core/portfolio";
+import {
+  dataFreshness,
+  isDataStale,
+  isSyncDue,
+  SYNC_DUE_MS,
+  SYNC_WARN_MS,
+} from "@/lib/core/sync-status";
+import { deriveSyncStatus } from "@/lib/core/sync-summary";
+import type { AccountListItem } from "@/lib/queries/accounts";
+import {
+  accountSyncStatus,
+  isSyncableAccount,
+  STALE_SYNC_MS,
+  type SyncAccountInput,
+  summarizeSync,
+  syncRoundView,
+} from "@/lib/server/sync/status";
 
-//
-const NOW = 5_000;
+// Pure: fed lastSyncedAt + now, asserts exact boundaries without reading the wall clock.
+const NOW = 1_700_000_000_000;
+const SUMMARY_NOW = 5_000;
 
 const acc = (over: Partial<SyncAccountInput>): SyncAccountInput => ({
   id: crypto.randomUUID(),
@@ -16,7 +35,7 @@ const acc = (over: Partial<SyncAccountInput>): SyncAccountInput => ({
 
 describe("summarizeSync", () => {
   it("all synced: list is empty", () => {
-    const s = summarizeSync([acc({ takenAt: 1000 }), acc({ takenAt: 2000 })], NOW);
+    const s = summarizeSync([acc({ takenAt: 1000 }), acc({ takenAt: 2000 })], SUMMARY_NOW);
     expect(s.total).toBe(2);
     expect(s.attention).toEqual([]);
   });
@@ -27,7 +46,7 @@ describe("summarizeSync", () => {
         acc({ id: "a", label: "regression evm", takenAt: null }),
         acc({ id: "b", label: "H1", takenAt: 1000 }),
       ],
-      NOW,
+      SUMMARY_NOW,
     );
     expect(s.total).toBe(2);
     expect(s.attention).toEqual([
@@ -44,21 +63,21 @@ describe("summarizeSync", () => {
   it("lists incomplete-cred accounts and drops them from ok", () => {
     const s = summarizeSync(
       [acc({ id: "a", label: "Zerion", complete: false }), acc({ id: "b", label: "OKX" })],
-      NOW,
+      SUMMARY_NOW,
     );
     expect(s.total).toBe(2);
     expect(s.attention.map((a) => [a.id, a.kind])).toEqual([["a", "missing-credentials"]]);
   });
 
   it("reports missing creds once, not twice, when it also never synced", () => {
-    const s = summarizeSync([acc({ id: "a", complete: false, takenAt: null })], NOW);
+    const s = summarizeSync([acc({ id: "a", complete: false, takenAt: null })], SUMMARY_NOW);
     expect(s.attention.map((a) => a.kind)).toEqual(["missing-credentials"]);
   });
 
   it("excludes archived accounts from every tally", () => {
     const s = summarizeSync(
       [acc({ id: "a", takenAt: 100 }), acc({ id: "z", archivedAt: 5, complete: false })],
-      NOW,
+      SUMMARY_NOW,
     );
     expect(s.total).toBe(1);
     expect(s.accounts).toEqual([{ id: "a", label: "wallet" }]);
@@ -69,18 +88,18 @@ describe("summarizeSync", () => {
   it("takes the newest snapshot time across active accounts", () => {
     const s = summarizeSync(
       [acc({ takenAt: 100 }), acc({ takenAt: 300 }), acc({ takenAt: null })],
-      NOW,
+      SUMMARY_NOW,
     );
     expect(s.lastSyncedAt).toBe(300);
   });
 
   it("lastSyncedAt is null when no active account has ever synced", () => {
-    const s = summarizeSync([acc({ takenAt: null }), acc({ takenAt: null })], NOW);
+    const s = summarizeSync([acc({ takenAt: null }), acc({ takenAt: null })], SUMMARY_NOW);
     expect(s.lastSyncedAt).toBeNull();
   });
 
   it("handles an empty account set", () => {
-    const s = summarizeSync([], NOW);
+    const s = summarizeSync([], SUMMARY_NOW);
     expect(s).toEqual({
       accounts: [],
       total: 0,
@@ -172,7 +191,7 @@ describe("summarizeSync", () => {
 
   describe("manual accounts", () => {
     it('manual accounts only: counts as one source, but "sync now" has nothing to sync', () => {
-      const s = summarizeSync([acc({ connectorId: "manual", takenAt: null })], NOW);
+      const s = summarizeSync([acc({ connectorId: "manual", takenAt: null })], SUMMARY_NOW);
       expect(s.total).toBe(1);
       expect(s.accounts).toEqual([]);
       expect(s.attention).toEqual([]);
@@ -181,7 +200,7 @@ describe("summarizeSync", () => {
     it('not listed as "never synced": it does not sync at all', () => {
       const s = summarizeSync(
         [acc({ id: "m", connectorId: "manual", takenAt: null }), acc({ id: "c", takenAt: 1000 })],
-        NOW,
+        SUMMARY_NOW,
       );
       expect(s.attention).toEqual([]);
       expect(s.total).toBe(2);
@@ -191,9 +210,338 @@ describe("summarizeSync", () => {
     it('its takenAt does not pollute "last updated"', () => {
       const s = summarizeSync(
         [acc({ connectorId: "manual", takenAt: 4000 }), acc({ takenAt: 100 })],
-        NOW,
+        SUMMARY_NOW,
       );
       expect(s.lastSyncedAt).toBe(100);
     });
+  });
+});
+
+describe("dataFreshness", () => {
+  it("never synced → never", () => {
+    expect(dataFreshness(null, NOW)).toBe("never");
+  });
+
+  it("just synced (within 1 hour) → fresh", () => {
+    expect(dataFreshness(NOW - SYNC_DUE_MS + 1, NOW)).toBe("fresh");
+  });
+
+  it("exactly 1 hour → still fresh (boundary exclusive)", () => {
+    expect(dataFreshness(NOW - SYNC_DUE_MS, NOW)).toBe("fresh");
+  });
+
+  it("just past 1 hour, under 26 → syncDue", () => {
+    expect(dataFreshness(NOW - SYNC_DUE_MS - 1, NOW)).toBe("syncDue");
+  });
+
+  it("exactly 26 hours → still syncDue (boundary exclusive)", () => {
+    expect(dataFreshness(NOW - SYNC_WARN_MS, NOW)).toBe("syncDue");
+  });
+
+  it("just past 26 hours → stale", () => {
+    expect(dataFreshness(NOW - SYNC_WARN_MS - 1, NOW)).toBe("stale");
+  });
+
+  it("future timestamp (clock skew) → fresh, not treated as expired", () => {
+    expect(dataFreshness(NOW + 60 * 60 * 1000, NOW)).toBe("fresh");
+  });
+});
+
+describe("isDataStale (pill turns amber)", () => {
+  it("true only in the stale tier", () => {
+    expect(isDataStale(null, NOW)).toBe(false); // never-synced is handled by attention, not here
+    expect(isDataStale(NOW - SYNC_DUE_MS - 1, NOW)).toBe(false); // syncDue doesn't turn amber
+    expect(isDataStale(NOW - SYNC_WARN_MS - 1, NOW)).toBe(true);
+  });
+});
+
+describe("isSyncDue (auto-run a round)", () => {
+  it("never synced also counts as due (a new user needs a first round)", () => {
+    expect(isSyncDue(null, NOW)).toBe(true);
+  });
+
+  it("over 1 hour (stale included) is due; within 1 hour is not", () => {
+    expect(isSyncDue(NOW - SYNC_DUE_MS, NOW)).toBe(false);
+    expect(isSyncDue(NOW - SYNC_DUE_MS - 1, NOW)).toBe(true);
+    expect(isSyncDue(NOW - SYNC_WARN_MS - 1, NOW)).toBe(true);
+  });
+
+  it("future timestamp is not due", () => {
+    expect(isSyncDue(NOW + 1, NOW)).toBe(false);
+  });
+});
+
+const HOUR = 60 * 60 * 1000;
+
+describe("accountSyncStatus", () => {
+  it("missing creds wins (even right after a sync) → needsCreds", () => {
+    expect(accountSyncStatus({ needsCredentials: true, takenAt: NOW - HOUR }, NOW)).toBe(
+      "needsCreds",
+    );
+  });
+
+  it("no snapshot (takenAt=null) and creds complete → never", () => {
+    expect(accountSyncStatus({ needsCredentials: false, takenAt: null }, NOW)).toBe("never");
+  });
+
+  // Threshold is 3 days: syncing is manual, and this also drives the header badge's amber state.
+  it("synced too long ago (past threshold) → stale", () => {
+    expect(
+      accountSyncStatus({ needsCredentials: false, takenAt: NOW - STALE_SYNC_MS - 1 }, NOW),
+    ).toBe("stale");
+  });
+
+  it("recent sync (within threshold) → fresh", () => {
+    expect(accountSyncStatus({ needsCredentials: false, takenAt: NOW - HOUR }, NOW)).toBe("fresh");
+  });
+
+  it("exactly at the threshold → still fresh (stale only when strictly past)", () => {
+    expect(accountSyncStatus({ needsCredentials: false, takenAt: NOW - STALE_SYNC_MS }, NOW)).toBe(
+      "fresh",
+    );
+  });
+});
+
+type A = Pick<AccountSafe, "archivedAt" | "connectorId">;
+const a = (over: Partial<A>): A => ({ archivedAt: null, connectorId: "bitcoin", ...over });
+
+describe("isSyncableAccount", () => {
+  it("active non-manual accounts are syncable", () => {
+    expect(isSyncableAccount(a({ connectorId: "bitcoin" }))).toBe(true);
+    expect(isSyncableAccount(a({ connectorId: "evm" }))).toBe(true);
+  });
+
+  it("manual is not a sync source → excluded", () => {
+    expect(isSyncableAccount(a({ connectorId: "manual" }))).toBe(false);
+  });
+
+  it("archived accounts excluded (even non-manual)", () => {
+    expect(isSyncableAccount(a({ connectorId: "bitcoin", archivedAt: 123 }))).toBe(false);
+  });
+});
+
+const DAY = 24 * 60 * 60 * 1000;
+const BTC = "token-btc";
+
+const listAccount = (over: Partial<AccountListItem> = {}): AccountListItem =>
+  ({
+    id: "a1",
+    label: "CEX",
+    connectorId: "binance",
+    archivedAt: null,
+    needsCredentials: false,
+    portfolioId: "pf-1",
+    credsSafe: {},
+    createdAt: 0,
+    updatedAt: 0,
+    ...over,
+  }) as AccountListItem;
+
+const snapshot = (accountId: string, takenAt: number): AccountSnapshot => ({
+  accountId,
+  takenAt,
+  totalUsd: 100,
+  balances: [{ id: "b1", amount: 1, usdValue: 100, kind: "token", tokenId: BTC, metaJson: null }],
+});
+
+describe("deriveSyncStatus", () => {
+  it("missing creds and stale data both need attention", () => {
+    const accounts = [
+      listAccount({ id: "fresh", label: "Just synced" }),
+      listAccount({ id: "stale", label: "Long unsynced" }),
+      listAccount({ id: "creds", label: "Missing creds", needsCredentials: true }),
+    ];
+    const snapshots = [snapshot("fresh", NOW), snapshot("stale", NOW - 30 * DAY)];
+    const out = deriveSyncStatus(accounts, snapshots, NOW);
+
+    expect(out.total).toBe(3);
+    expect(out.attention.map((a) => [a.label, a.kind])).toEqual([
+      ["Missing creds", "missing-credentials"],
+      ["Long unsynced", "stale"],
+    ]);
+    expect(out.lastSyncedAt).toBe(NOW);
+  });
+
+  it("never-synced account → last sync time is null, not 1970", () => {
+    const out = deriveSyncStatus([listAccount({ id: "never", label: "Never synced" })], [], NOW);
+
+    expect(out.lastSyncedAt).toBeNull();
+    expect(out.attention.map((a) => a.kind)).toEqual(["never-synced"]);
+  });
+});
+
+const roundAccount = (label: string, over: Partial<SyncRoundAccount> = {}): SyncRoundAccount => ({
+  label,
+  status: "pending",
+  ...over,
+});
+
+const record = (over: Partial<SyncRoundRecord> = {}): SyncRoundRecord => ({
+  roundId: "r1",
+  portfolioId: "pf-1",
+  trigger: "manual",
+  startedAt: NOW - 5_000,
+  finishedAt: null,
+  accounts: {
+    "acc-1": roundAccount("Binance"),
+    "acc-2": roundAccount("Kraken"),
+    "acc-3": roundAccount("Bybit"),
+  },
+  expiresAt: NOW + 120_000,
+  ...over,
+});
+
+describe("round status", () => {
+  it("not finalized, heartbeat alive: running", () => {
+    expect(syncRoundView(record(), NOW).state).toBe("running");
+  });
+
+  it("finalized: finished (even long past the retention period)", () => {
+    const view = syncRoundView(record({ finishedAt: NOW - 1_000, expiresAt: NOW - 500 }), NOW);
+    expect(view.state).toBe("done");
+  });
+
+  it("not finalized and heartbeat lost: interrupted", () => {
+    expect(syncRoundView(record({ expiresAt: NOW - 1 }), NOW).state).toBe("interrupted");
+  });
+
+  it("counts as lost at the expiry instant (`<=`, same rule as the round-opening coverage check)", () => {
+    expect(syncRoundView(record({ expiresAt: NOW }), NOW).state).toBe("interrupted");
+  });
+});
+
+describe("three-segment counts", () => {
+  it("the three segments are independent: failed is not synced, missing credentials is not failed", () => {
+    const view = syncRoundView(
+      record({
+        finishedAt: NOW,
+        accounts: {
+          "acc-1": roundAccount("Binance", { status: "synced" }),
+          "acc-2": roundAccount("Kraken", { status: "failed", error: "401 from upstream" }),
+          "acc-3": roundAccount("Bybit", { status: "needs-keys" }),
+        },
+      }),
+      NOW,
+    );
+    expect(view.synced).toBe(1);
+    expect(view.needsKeys).toBe(1);
+    expect(view.failed).toEqual([
+      { accountId: "acc-2", label: "Kraken", error: "401 from upstream" },
+    ]);
+  });
+
+  it("skipped is its own segment, counts into settled, not mixed into synced/failed", () => {
+    const view = syncRoundView(
+      record({
+        finishedAt: NOW,
+        accounts: {
+          "acc-1": roundAccount("Binance", { status: "synced" }),
+          "acc-2": roundAccount("Kraken", { status: "skipped" }),
+          "acc-3": roundAccount("Bybit", { status: "skipped" }),
+        },
+      }),
+      NOW,
+    );
+    expect(view.synced).toBe(1);
+    expect(view.skipped).toBe(2);
+    expect(view.failed).toEqual([]);
+    expect(view.settled).toBe(3);
+    expect(view.total).toBe(3);
+  });
+
+  it("a failure without a message still has a displayable line: the panel never shows a blank row", () => {
+    const view = syncRoundView(
+      record({ accounts: { "acc-1": roundAccount("Binance", { status: "failed" }) } }),
+      NOW,
+    );
+    expect(view.failed[0]?.error).toBeTruthy();
+  });
+
+  it('`x / N` counts "with a result / total"; accounts not yet reached do not count', () => {
+    const view = syncRoundView(
+      record({
+        accounts: {
+          "acc-1": roundAccount("Binance", { status: "synced" }),
+          "acc-2": roundAccount("Kraken", { status: "failed", error: "boom" }),
+          "acc-3": roundAccount("Bybit"),
+        },
+      }),
+      NOW,
+    );
+    expect(view.settled).toBe(2);
+    expect(view.total).toBe(3);
+  });
+
+  it("the whole-round failure message is carried verbatim", () => {
+    const view = syncRoundView(record({ finishedAt: NOW, error: "account store exploded" }), NOW);
+    expect(view.error).toBe("account store exploded");
+    expect(view.failed).toEqual([]);
+  });
+
+  it("no whole-round failure: error is null, not undefined", () => {
+    expect(syncRoundView(record(), NOW).error).toBeNull();
+  });
+});
+
+describe("who is syncing", () => {
+  it("first one not yet reached: this is what polling sees", () => {
+    const view = syncRoundView(
+      record({
+        accounts: {
+          "acc-1": roundAccount("Binance", { status: "synced" }),
+          "acc-2": roundAccount("Kraken"),
+          "acc-3": roundAccount("Bybit"),
+        },
+      }),
+      NOW,
+    );
+    expect(view.current).toBe("Kraken");
+  });
+
+  it("all have results: nobody is syncing", () => {
+    const view = syncRoundView(
+      record({ accounts: { "acc-1": roundAccount("Binance", { status: "synced" }) } }),
+      NOW,
+    );
+    expect(view.current).toBeNull();
+  });
+
+  it("finalized round: still-pending accounts leave the denominator and go into unresolved", () => {
+    const view = syncRoundView(
+      record({
+        finishedAt: NOW,
+        accounts: {
+          "acc-1": roundAccount("Binance", { status: "synced" }),
+          "acc-2": roundAccount("Kraken", { status: "synced" }),
+          "acc-3": roundAccount("已归档的"),
+        },
+      }),
+      NOW,
+    );
+    expect(view.total).toBe(2);
+    expect(view.settled).toBe(2);
+    expect(view.synced).toBe(2);
+    expect(view.unresolved).toBe(1);
+  });
+
+  it("running round: pending means not yet reached, stays in the denominator, unresolved is 0", () => {
+    const view = syncRoundView(
+      record({
+        accounts: {
+          "acc-1": roundAccount("Binance", { status: "synced" }),
+          "acc-2": roundAccount("Kraken"),
+        },
+      }),
+      NOW,
+    );
+    expect(view.total).toBe(2);
+    expect(view.unresolved).toBe(0);
+  });
+
+  it("round with no accounts: denominator 0, no crash", () => {
+    const view = syncRoundView(record({ accounts: {}, finishedAt: NOW }), NOW);
+    expect(view.total).toBe(0);
+    expect(view.settled).toBe(0);
+    expect(view.current).toBeNull();
   });
 });

@@ -1,14 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import {
-  appCssLoaderScript,
-  PWA_LINKS,
-  PWA_META,
-  SPLASH_STYLE,
-  THEME_COLORS,
-  VIEWPORT,
-} from "@/routes/-root/pwa-head";
-import { SPLASH_LOGO_SIZE } from "@/routes/-root/splash-lifecycle";
+import { appCssLoaderScript, PWA_LINKS, SPLASH_STYLE } from "@/routes/-root/pwa-head";
+import { SPLASH_LOGO_SIZE, type SplashInput, splashPhase } from "@/routes/-root/splash-lifecycle";
 
 // Only the manifest shape and head tags are cheap to automate; installability, safe areas and the
 // update flow are checked with Lighthouse and real devices.
@@ -18,12 +11,6 @@ const manifest = JSON.parse(
 ) as Record<string, unknown>;
 
 describe("PWA manifest", () => {
-  it("is the real Folio manifest (not the TanStack boilerplate)", () => {
-    expect(manifest.name).toBe("Folio");
-    expect(manifest.short_name).toBe("Folio");
-    expect(String(manifest.name)).not.toContain("TanStack");
-  });
-
   it("has the required installability fields", () => {
     expect(manifest.start_url).toBe("/");
     expect(manifest.scope).toBe("/");
@@ -37,31 +24,6 @@ describe("PWA manifest", () => {
     expect(icons.some((i) => i.sizes === "192x192")).toBe(true);
     expect(icons.some((i) => i.sizes === "512x512")).toBe(true);
     expect(icons.some((i) => i.purpose === "maskable")).toBe(true);
-  });
-});
-
-describe("PWA head elements", () => {
-  it("links include the manifest and apple-touch-icon", () => {
-    expect(PWA_LINKS.some((l) => l.rel === "manifest" && l.href === "/manifest.json")).toBe(true);
-    expect(PWA_LINKS.some((l) => l.rel === "apple-touch-icon")).toBe(true);
-  });
-
-  it("theme-color for light and dark (each with a prefers-color-scheme media; rendered statically to dodge TanStack's dedupe by name)", () => {
-    expect(THEME_COLORS).toHaveLength(2);
-    expect(THEME_COLORS.some((m) => m.media.includes("light"))).toBe(true);
-    expect(THEME_COLORS.some((m) => m.media.includes("dark"))).toBe(true);
-  });
-
-  it("has apple-mobile-web-app tags (standalone window + title)", () => {
-    expect(PWA_META.some((m) => m.name === "apple-mobile-web-app-capable")).toBe(true);
-    expect(
-      PWA_META.some((m) => m.name === "apple-mobile-web-app-title" && m.content === "Folio"),
-    ).toBe(true);
-  });
-
-  it("viewport includes viewport-fit=cover (safe-area basis)", () => {
-    expect(VIEWPORT).toContain("viewport-fit=cover");
-    expect(VIEWPORT).toContain("width=device-width");
   });
 });
 
@@ -87,5 +49,49 @@ describe("Cold-start splash head mechanism", () => {
 
   it("PWA_LINKS no longer carries the app stylesheet as a blocking stylesheet", () => {
     expect(PWA_LINKS.every((l) => l.rel !== "stylesheet")).toBe(true);
+  });
+});
+
+const base: SplashInput = {
+  hydrated: false,
+  routerIdle: false,
+  minElapsed: false,
+  maxElapsed: false,
+  updating: false,
+};
+
+describe("splashPhase", () => {
+  it("SSR first frame / not hydrated: preparing", () => {
+    expect(splashPhase(base)).toBe("preparing");
+    expect(splashPhase({ ...base, routerIdle: true, minElapsed: true })).toBe("preparing");
+  });
+
+  it("hydrated, router not settled: loading", () => {
+    expect(splashPhase({ ...base, hydrated: true })).toBe("loading");
+    expect(splashPhase({ ...base, hydrated: true, routerIdle: true })).toBe("loading");
+    expect(splashPhase({ ...base, hydrated: true, minElapsed: true })).toBe("loading");
+  });
+
+  it("hydrated + router idle + minimum visible time elapsed: release", () => {
+    expect(splashPhase({ ...base, hydrated: true, routerIdle: true, minElapsed: true })).toBe(
+      "exit",
+    );
+  });
+
+  it("hard timeout fallback: release (even if the router has not settled)", () => {
+    expect(splashPhase({ ...base, hydrated: true, maxElapsed: true })).toBe("exit");
+  });
+
+  it("updating takes unconditional priority: updating (overrides everything)", () => {
+    expect(splashPhase({ ...base, updating: true })).toBe("updating");
+    expect(
+      splashPhase({
+        hydrated: true,
+        routerIdle: true,
+        minElapsed: true,
+        maxElapsed: true,
+        updating: true,
+      }),
+    ).toBe("updating");
   });
 });

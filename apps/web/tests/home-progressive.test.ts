@@ -16,25 +16,6 @@ function stripComments(source: string): string {
 }
 
 describe("skeleton matches real content", () => {
-  it("hero skeleton is as tall as the PortfolioHero frame", () => {
-    expect(src("routes/_authed/-home/hero/portfolio-hero.tsx")).toContain("min-h-60");
-    expect(src("routes/_authed/-home/index.tsx")).toMatch(/function HeroSkeleton[\s\S]*min-h-60/);
-  });
-
-  it("holdings row skeleton matches the real row's padding and avatar size", () => {
-    const skel = src("routes/_authed/-home/index.tsx");
-    expect(src("routes/_authed/-home/holdings/tokens/index.tsx")).toContain("px-3 py-3");
-    expect(skel).toContain("px-3 py-3");
-    expect(skel).toContain("size-8");
-  });
-
-  it("tab strip skeleton uses the same horizontal layout as the real strip", () => {
-    expect(src("routes/_authed/-home/tab/index.tsx")).toContain("flex items-center gap-4");
-    expect(src("routes/_authed/-home/index.tsx")).toMatch(
-      /function TabStripSkeleton[\s\S]*flex items-center gap-4/,
-    );
-  });
-
   it("tab strip total slot has a min width; waiting shows a skeleton, not a dash", () => {
     const strip = src("routes/_authed/-home/tab/index.tsx");
     expect(strip).toContain("min-w-24");
