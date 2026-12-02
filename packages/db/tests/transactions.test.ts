@@ -3,7 +3,8 @@ import { Effect, Exit } from "effect";
 import { beforeEach, describe, expect, it } from "vitest";
 import { connectTo, provideDbClient } from "../src/client";
 import { provideCurrentUser } from "../src/current-user";
-import { Database } from "../src/database";
+import { Database, type DbRequest, inOneTransaction } from "../src/database";
+import { NotFound } from "../src/errors";
 import {
   accounts,
   manualActivity,
@@ -225,6 +226,71 @@ describe("ops that fail midway leave nothing behind", () => {
 
     expect(await db.select().from(tokens)).toEqual([]);
     expect(await db.select().from(tokenRefs)).toEqual([]);
+  });
+});
+
+describe("ops grouped in one transaction land whole or not at all", () => {
+  const asUser = <A, E>(effect: Effect.Effect<A, E, Database | DbRequest>) =>
+    effect.pipe(
+      Effect.provide(Database.layer),
+      provideCurrentUser(USER),
+      provideDbClient(connection),
+    );
+
+  // Ops that open their own transaction (account create, snapshot write) and single statements alike.
+  const createThenWrite = Effect.gen(function* () {
+    const db = yield* Database;
+    const acc = yield* db.accounts.create({ connectorId: "manual", label: "a", creds: null });
+    yield* db.snapshots.write(acc.id, { takenAt: 3_600_000, totalUsd: 1, balances: [] });
+    yield* db.settings.update({ hideBalances: true });
+  });
+
+  it("a typed failure after several ops: none of them is stored, and the caller gets the failure", async () => {
+    const before = await version();
+
+    const exit = await Effect.runPromiseExit(
+      asUser(
+        inOneTransaction(
+          Effect.andThen(createThenWrite, Effect.fail(new NotFound({ entity: "x", id: "y" }))),
+        ),
+      ),
+    );
+
+    expect(Exit.findErrorOption(exit)).toMatchObject({
+      value: { _tag: "db/NotFound" },
+    });
+    expect(await count("accounts")).toBe(0);
+    expect(await count("snapshots")).toBe(0);
+    expect(await count("user_settings")).toBe(0);
+    expect(await version()).toBe(before);
+  });
+
+  it("interrupted part-way: nothing it wrote is stored", async () => {
+    const stop = new AbortController();
+    const exit = await Effect.runPromiseExit(
+      asUser(
+        inOneTransaction(
+          createThenWrite.pipe(
+            Effect.tap(() => Effect.sync(() => stop.abort())),
+            Effect.andThen(Effect.never),
+          ),
+        ),
+      ),
+      { signal: stop.signal },
+    );
+
+    expect(Exit.hasInterrupts(exit)).toBe(true);
+    // On PGlite this read queues behind the transaction, so it also checks the transaction ended.
+    expect(await count("accounts")).toBe(0);
+    expect(await count("user_settings")).toBe(0);
+  });
+
+  it("success: every op's writes are stored", async () => {
+    await Effect.runPromise(asUser(inOneTransaction(createThenWrite)));
+
+    expect(await count("accounts")).toBe(1);
+    expect(await count("snapshots")).toBe(1);
+    expect(await count("user_settings")).toBe(1);
   });
 });
 

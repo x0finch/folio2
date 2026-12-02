@@ -15,12 +15,19 @@ export const connectTo = (db: Drizzle) => {
       ),
 
     // All statements must go through `tx`: one issued on the outer handle would commit on its own.
-    transaction: <A>(run: (tx: Drizzle) => Promise<A>): Effect.Effect<A> =>
-      Effect.promise(() => db.transaction(run)).pipe(
+    // `signal` aborts when the calling fiber is interrupted.
+    transaction: <A>(run: (tx: Drizzle, signal: AbortSignal) => Promise<A>): Effect.Effect<A> =>
+      Effect.promise((signal) => db.transaction((tx) => run(tx, signal))).pipe(
         Effect.withSpan("db.transaction", undefined, { captureStackTrace: false }),
       ),
   };
 };
+
+/** Statements on an open transaction; an op's own `transaction` joins it rather than opening a savepoint. */
+export const joinTransaction = (tx: Drizzle): DbClient["Service"] => ({
+  query: connectTo(tx).query,
+  transaction: (run) => Effect.promise((signal) => run(tx, signal)),
+});
 
 export class DbClient extends Context.Service<DbClient, ReturnType<typeof connectTo>>()(
   "db/DbClient",

@@ -72,6 +72,7 @@ export const dbFor = (userId: string) => {
     tabPins: of((db) => db.tabPins),
     transfer: of((db) => db.transfer),
     cache: of((db) => db.cache),
+    dataVersion: of((db) => db.dataVersion),
   };
 };
 

@@ -6,6 +6,12 @@ import { requireUserId } from "@/lib/server/session/route-auth";
 
 const log = getLogger(["folio", "web", "import"]);
 
+// An import lands whole or not at all, so every refusal and failure says the user's data is as it was.
+const refuse = (reason: string, status: number) =>
+  new Response(`${/[.?!]$/.test(reason) ? reason : `${reason}.`} Nothing was imported.`, {
+    status,
+  });
+
 export const Route = createFileRoute("/api/import")({
   server: {
     handlers: {
@@ -19,7 +25,7 @@ export const Route = createFileRoute("/api/import")({
         // since the header is optional and can lie.
         if (Number(request.headers.get("content-length")) > IMPORT_MAX_BYTES) {
           log.warning("import refused", { userId, limit: "file" });
-          return new Response(new ImportTooLarge({ limit: "file" }).message, { status: 413 });
+          return refuse(new ImportTooLarge({ limit: "file" }).message, 413);
         }
         const reader = request.body?.getReader();
         if (!reader) return new Response("empty body", { status: 400 });
@@ -27,15 +33,15 @@ export const Route = createFileRoute("/api/import")({
         const outcome = await runForUser(userId, importData(reader));
         if (outcome.kind === "too-large") {
           log.warning("import refused", { userId, error: outcome.message });
-          return new Response(outcome.message, { status: 413 });
+          return refuse(outcome.message, 413);
         }
         if (outcome.kind === "rejected") {
           log.warning("import rejected", { userId, error: outcome.message });
-          return new Response(outcome.message, { status: 400 });
+          return refuse(outcome.message, 400);
         }
         if (outcome.kind === "failed") {
           log.error("import failed", { userId, error: outcome.message });
-          return new Response("import failed", { status: 500 });
+          return refuse("import failed", 500);
         }
         log.info("import complete", { userId, ...outcome.counts });
         return Response.json({ imported: outcome.counts });

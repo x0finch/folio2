@@ -378,13 +378,13 @@ Path prefixes: `srv/` = `apps/web/src/lib/server/` · `rt/` = `apps/web/src/rout
 | bak.import.idempotent | Importing the same file twice adds nothing the second time; two different files merge. | H | `srv/io/sections.ts`, `transfer.ts` (find-or-create) | handler | `t/server/io/roundtrip.cases.ts` :: "idempotent: importing the same file three times stores what one import does" |
 | bak.import.existing-stays | An account that already exists is matched, not moved to the file's portfolio. | M | `srv/io/sections.ts` `portfolioMember` | handler | `t/server/io/roundtrip.cases.ts` :: "into a user with data: matched rows keep their place, new ones land as in the file, settings stay" |
 | bak.import.needs-creds | Imported exchange accounts arrive needing their secrets re-entered, with the masked key shown as a hint. | H | `srv/io/sections.ts` account import (`SEMI_PREFIX`) | handler | `t/server/io/import-records.cases.ts` :: "creds: public kept, the masked semi key stored as a placeholder, anything else dropped" |
-| bak.import.meta-required | A file whose first record isn't the meta line, or whose version is too old / unsupported, is refused (400) with a readable message. | M | `srv/io/import.ts` `checkVersion` | handler | `t/server/io/import-records.cases.ts` :: "no meta first: rejected, nothing written"; `t/server/io/import-records.cases.ts` :: "v2 and older are too old; a future version is unsupported; v3 and v4 are read"; `t/server/routes/api.cases.ts` :: "bad file header -> 400 with the reason, nothing written" |
-| bak.import.bad-record | An invalid record is refused (400) naming the line and section, without echoing values from the file. | M | `srv/io/import.ts`, `records.ts` `describeIssue` | handler | `t/server/io/import-records.cases.ts` :: "rejected with the line, the section, each path and issue kind, and never a value from the file" |
+| bak.import.meta-required | A file whose first record isn't the meta line, or whose version is too old / unsupported, is refused (400) with a readable message that says nothing was imported. | M | `srv/io/import.ts` `checkVersion` | handler | `t/server/io/import-records.cases.ts` :: "no meta first: rejected, nothing written"; `t/server/io/import-records.cases.ts` :: "v2 and older are too old; a future version is unsupported; v3 and v4 are read"; `t/server/routes/api.cases.ts` :: "bad file header -> 400 with the reason, nothing written" |
+| bak.import.bad-record | An invalid record anywhere in the file is refused (400) naming the line and section, without echoing values from the file, before anything is written. | M | `srv/io/import.ts` `check`, `records.ts` `describeIssue` | handler | `t/server/io/import-records.cases.ts` :: "rejected with the line, the section, each path and issue kind, and never a value from the file" |
 | bak.import.unknown-type | Records of an unknown type are skipped, so a newer file restores what this version understands. | L | `srv/io/import.ts` | handler | `t/server/io/import-records.cases.ts` :: "unknown record types and garbage lines are skipped" |
-| bak.import.size | An upload declared over 64 MB is refused (413) before reading; one exceeding it while streaming, or a line over 1 MB, is cut off with 413. | M | `routes/api/import.ts`, `srv/io/import-data.ts` | handler | `t/server/routes/api.cases.ts` :: "a declared size over the cap -> 413 before the body is read"; `t/server/routes/api.cases.ts` :: "a stream that runs past the total cap -> 413 with the reason, nothing past the cap is read"; `t/server/routes/api.cases.ts` :: "one line over the line cap -> 413 with the reason, nothing written" |
+| bak.import.size | An upload declared over 64 MB is refused (413) before reading; one exceeding it while streaming, or a line over 1 MB anywhere in the file, is cut off with 413 and nothing is written. | M | `routes/api/import.ts`, `srv/io/import-data.ts` | handler | `t/server/routes/api.cases.ts` :: "a declared size over the cap -> 413 before the body is read"; `t/server/routes/api.cases.ts` :: "a stream that runs past the total cap -> 413 with the reason, nothing past the cap is read"; `t/server/routes/api.cases.ts` :: "one line over the line cap in the middle -> 413 with the reason, nothing written" |
 | bak.import.dangling | Balances whose token isn't in the file, activities without their account/token, cross-portfolio tag links and pins over the cap are skipped, not errors. | M | `srv/io/sections.ts` | handler | `t/server/io/import-records.cases.ts` :: "ids are remapped; a balance or activity whose token isn't in the file is dropped"; `t/server/io/roundtrip.cases.ts` :: "into a user with data: matched rows keep their place, new ones land as in the file, settings stay"; `t/server/io/roundtrip.cases.ts` :: "a pin over the per-portfolio cap is skipped; one already pinned matches" |
 | bak.import.old-dates | Old backups with activity dates that would now fail the "no future date" rule still restore. | L | `srv/io/sections.ts` (no `OccurredAt` gate) | handler | none (accepted): the promise is an absent check (`occurredAt` has no gate on import); a test would only pin today's schema |
-| bak.import.partial | An import that fails part-way keeps the records already applied (no whole-file transaction); re-importing the file completes it without duplicates. | M | `srv/io/import-data.ts` | handler | open: applied line by line with no whole-file transaction, so no one-line break exists; whether a partial import is intended is the maintainer's call. Kept records: `t/server/io/import-records.cases.ts` :: "rejected with the line, the section, each path and issue kind, and never a value from the file"; re-import: `t/server/io/roundtrip.cases.ts` :: "idempotent: importing the same file three times stores what one import does" |
+| bak.import.atomic | An import lands whole or not at all: a bad or oversized line anywhere in the file, a database failure part-way, or an interrupted run leaves the user's data exactly as it was (data version included), and the error says nothing was imported. The file is checked whole before the first write, then applied in one transaction under the user's lock. | H | `srv/io/import-data.ts`, `srv/io/import.ts`, `rt/api/import.ts`, `pkg/db/src/database.ts` `inOneTransaction` | handler | `t/server/io/roundtrip.cases.ts` :: "a malformed last line: rejected with its line, and nothing from the file is stored"; `t/server/io/roundtrip.cases.ts` :: "a database failure part-way: the records before it are rolled back too"; `t/server/routes/api.cases.ts` :: "one line over the line cap in the middle -> 413 with the reason, nothing written"; `t/server/routes/api.cases.ts` :: "the DB write step blows up -> 500, internal error not returned to the client, nothing written"; interruption and ops that open their own transaction: `pkg/db/tests/transactions.test.ts` :: "a typed failure after several ops: none of them is stored, and the caller gets the failure"; `pkg/db/tests/transactions.test.ts` :: "interrupted part-way: nothing it wrote is stored" |
 | bak.import.counts | A successful import reports counts per section and the UI shows them. | L | `routes/api/import.ts`, `rt/_authed/-settings/data-card.tsx` | component | `t/settings-data-card.test.tsx` :: "empty library: picking a file POSTs straight to /api/import and shows the imported count"; `t/server/io/import-records.cases.ts` :: "ids are remapped; a balance or activity whose token isn't in the file is dropped" |
 | bak.import.older-versions | A v3 export imports exactly as the v3 build stored it, and importing it twice adds nothing. | M | `srv/io/import.ts`, `srv/io/sections.ts` | handler | `t/server/io/import-v3.cases.ts` :: "stores what the v3 importer stored, and the counts it reported"; `t/server/io/import-v3.cases.ts` :: "a second import stores nothing more" |
 
@@ -412,7 +412,7 @@ Path prefixes: `srv/` = `apps/web/src/lib/server/` · `rt/` = `apps/web/src/rout
 | sec.static-traversal | The static server serves only GET/HEAD; never shadows app paths (`/api`, `/_serverFn`); a path cannot climb out of the client directory. | H | `srv/platform/static-files.ts` | unit | `t/static-files.test.ts` :: "a path cannot climb out of the client directory" (the guard itself is srvx `serveStatic`) |
 | sec.sw-no-api-cache | The service worker never caches `/api`, non-GET or cross-origin requests; it caches only content-hashed `/assets` whose content type matches (HTML served as JS is never cached). | H | `public/sw.js` `swRoute`, `isCacheableAsset` | unit | `t/sw-route.test.ts` :: "/api/*: network-only (data / auth, never cached)"; `t/sw-route.test.ts` :: "non-GET (server fn / mutation): network-only"; `t/sw-route.test.ts` :: "cross-origin: network-only (e.g. logo proxy targets)" (the fetch handler honouring `isCacheableAsset`: e2e needed) |
 | sec.custom-own-domain | The custom source refuses the deployment's own domain (host of `BETTER_AUTH_URL`), and the form shows the reason. | H | `cn/custom.ts`, `srv/connectors/registry.ts` | handler | `upt/balance/custom/upstream.test.ts` :: "refuses the deployment's own domain and its subdomains"; `t/server/connectors/registry.cases.ts` :: "the probe refuses the deployment's own domain" |
-| sec.client-errors | A failed server fn sends the browser only a message written for the user (InvalidInput, NotFound, upstream tag + path + status) or a generic "internal error (ref xxxxxxxx)"; the full cause is logged under that ref, never sent. `/api/import` answers 500 "import failed". | H | `srv/errors.ts`, `srv/runtime.ts` `runEffect`, `routes/api/import.ts` | handler | `t/server/runtime/client-errors.cases.ts` :: "a defect with a database error's text: the generic message and a ref, nothing else"; `t/server/runtime/client-errors.cases.ts` :: "a typed failure no handler should surface is treated like a defect"; `t/server/runtime/client-errors.cases.ts` :: "an upstream error: tag, pathname and status only, never its cause"; `t/server/routes/api.cases.ts` :: "the DB write step blows up -> 500, internal error not returned to the client" |
+| sec.client-errors | A failed server fn sends the browser only a message written for the user (InvalidInput, NotFound, upstream tag + path + status) or a generic "internal error (ref xxxxxxxx)"; the full cause is logged under that ref, never sent. `/api/import` answers 500 "import failed. Nothing was imported." | H | `srv/errors.ts`, `srv/runtime.ts` `runEffect`, `routes/api/import.ts` | handler | `t/server/runtime/client-errors.cases.ts` :: "a defect with a database error's text: the generic message and a ref, nothing else"; `t/server/runtime/client-errors.cases.ts` :: "a typed failure no handler should surface is treated like a defect"; `t/server/runtime/client-errors.cases.ts` :: "an upstream error: tag, pathname and status only, never its cause"; `t/server/routes/api.cases.ts` :: "the DB write step blows up -> 500, internal error not returned to the client, nothing written" |
 
 ## 13. Operations: start-up, shutdown, jobs, schedules, health (35)
 
@@ -498,21 +498,21 @@ of the promise open; see Open items).
 | 8 Prices, tokens, FX | 31 | 8 | 14 | 9 | 8 |
 | 9 Assistant | 22 | 7 | 12 | 3 | 7 |
 | 10 Settings, i18n | 14 | 3 | 2 | 9 | 3 |
-| 11 Backup | 17 | 6 | 8 | 3 | 6 |
+| 11 Backup | 17 | 7 | 7 | 3 | 7 |
 | 12 Security & privacy | 21 | 16 | 4 | 1 | 16 |
 | 13 Operations | 35 | 7 | 20 | 8 | 7 |
 | 14 Assistant kernel | 18 | 2 | 14 | 2 | 2 |
-| **total** | **373** | **131** | **164** | **78** | **130** |
+| **total** | **373** | **132** | **163** | **78** | **131** |
 
 By the state of `protected by` (a row that names a test counts as protected even when a bracketed
 part is still open, e2e-only or accepted; those parts are listed under Open items):
 
 | impact | protected | accepted, no test | e2e needed | open | `?` | `—` |
 |---|---|---|---|---|---|---|
-| H | 130 | 0 | 1 | 0 | 0 | 0 |
-| M | 162 | 0 | 1 | 1 | 0 | 0 |
+| H | 131 | 0 | 1 | 0 | 0 | 0 |
+| M | 162 | 0 | 1 | 0 | 0 | 0 |
 | L | 76 | 2 | 0 | 0 | 0 | 0 |
-| **total** | **368** | **2** | **2** | **1** | **0** | **0** |
+| **total** | **369** | **2** | **2** | **0** | **0** | **0** |
 
 ## Product bugs found by this audit
 
@@ -524,12 +524,10 @@ part is still open, e2e-only or accepted; those parts are listed under Open item
 | The token drawer's value history covers the token across every portfolio (archived accounts included), not the selected one, so the curve could sit far above the holding shown above it (`view.holdings.token-history`). | fixed |
 | The token drawer's value chart left out manual accounts, so a token held mostly in manual accounts drew far below the holding value above it (`view.holdings.token-history`). | fixed |
 | A failed BTC sync shows the raw upstream message, with the full address, on the owner's sync panel. | maintainer's call |
-| An import is applied line by line: a failure mid-file leaves a partial import (`bak.import.partial`). | maintainer's call |
+| An import was applied line by line: a failure mid-file left a partial import with no sign of it; an import now lands whole or not at all (`bak.import.atomic`). | fixed |
 
 ## Where intended behaviour was least clear
 
-- **Import atomicity** (`bak.import.partial`): confirmed from code, no whole-file transaction; whether a
-  half-applied import is intended is not stated (see Product bugs).
 - **Upstream text in the sync panel**: a failed account's round message is the raw upstream text, which
   for Blockbook embeds the BTC address. Only the owner sees it, and the "never log addresses" rule is
   about logs (see Product bugs).
@@ -557,7 +555,8 @@ part is still open, e2e-only or accepted; those parts are listed under Open item
   (7 days, 5-minute cookie cache) and per-client rate limits are confirmed from `srv/session/auth.ts`;
   account / token histories with a foreign id return nothing (`sec.history-foreign-id`); assistant
   kernel behaviour is read from the `@folio/bot` tests (section 14); logs carry no creds
-  (`sec.logs-safe`).
+  (`sec.logs-safe`); import atomicity (the maintainer decided an import lands whole or not at all,
+  `bak.import.atomic`).
 
 ## Open items
 
@@ -582,7 +581,6 @@ part is still open, e2e-only or accepted; those parts are listed under Open item
   (`lock-screen.spec`).
 
 **Open**
-- `bak.import.partial` (M, whole row): no one-line break exists; maintainer's call (Product bugs).
 - `set.valuation` (H): "history stays frozen" holds because past points are stored values with no
   rewrite path; no line can be broken to test it.
 - `sec.sensitive-everywhere` (H): the day change in `account-detail-sheet.tsx` and the row values in
@@ -632,7 +630,7 @@ was checked on PGlite only.
 
 ## Needs re-check
 
-None. Every test named in `protected by` was found in the repository by its title (658 references).
+None. Every test named in `protected by` was found in the repository by its title (662 references).
 One title a report named no longer exists: `upt/balance/zerion/upstream.test.ts` :: "without
 ZERION_API_KEY: auth, and no request sent" (`src.evm.zerion`); the row names the two
 `upt/deployment-keys.test.ts` cases that the same report says go red for the same break.

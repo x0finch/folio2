@@ -168,6 +168,7 @@ describe("@folio/db encapsulation", () => {
       "TABLE_BACKUP",
       "connectPostgres",
       "createAuthAdapter",
+      "inOneTransaction",
       "isStartupParameterRefusal",
       "ping",
       "provideCurrentUser",
