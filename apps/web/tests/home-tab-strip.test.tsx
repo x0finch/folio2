@@ -9,6 +9,7 @@ import { messages } from "@/lib/i18n/messages";
 import type { PinScopeKey } from "@/lib/queries/keys";
 import type { PortfolioOverview } from "@/lib/queries/portfolio";
 import { useHomeTabSelection } from "@/routes/_authed/-home/tab/selection";
+import { readableNumbers } from "./helpers/readable-text";
 import { tabLabel } from "./helpers/tabs";
 
 const h = vi.hoisted(() => ({
@@ -214,6 +215,7 @@ describe("right-hand total", () => {
     expect(
       within(total(container)).getByRole("button", { name: /balance hidden/i }).textContent,
     ).toBe("$1,500.00");
+    expect(readableNumbers(container)).toEqual([]);
   });
 });
 

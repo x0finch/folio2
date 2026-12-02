@@ -11,6 +11,7 @@ import { messages } from "@/lib/i18n/messages";
 import { OTHERS_KEY } from "@/routes/_authed/-insights/allocation";
 import { AllocationPie } from "@/routes/_authed/-insights/allocation-pie";
 import { PortfolioChart } from "@/routes/_authed/-insights/portfolio-chart";
+import { readableNumbers } from "./helpers/readable-text";
 
 //
 
@@ -56,6 +57,8 @@ function wrap(
   return render(tree);
 }
 
+// The points are Jan 5 and Jan 10 and the time grid fills the days between; date labels are not amounts.
+const CHART_DATES = ["Jan 5", "Jan 6", "Jan 7", "Jan 8", "Jan 9", "Jan 10"];
 const series = (points: [number, number][]): HistoryPoint[] =>
   points.map(([t, total]) => ({ t, total }));
 
@@ -77,6 +80,8 @@ describe("PortfolioChart: currency and privacy", () => {
   });
 
   it("privacy on: values are withheld, not just blurred", () => {
+    // jsdom lays nothing out; the plot draws its axis only once it has a width.
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
     const { container } = wrap(
       <PortfolioChart
         series={series([
@@ -89,6 +94,8 @@ describe("PortfolioChart: currency and privacy", () => {
     const text = container.textContent ?? "";
     expect(text).not.toContain("13,100");
     expect(container.querySelector("table")?.textContent).toContain("•••");
+    // Axis ticks too: "$0 … $15K" gives the magnitude away as surely as the readout.
+    expect(readableNumbers(container, CHART_DATES)).toEqual([]);
   });
 });
 
@@ -205,7 +212,7 @@ describe("AllocationPie: legend", () => {
   });
 
   it("privacy on: the centre total and each slice amount masked, share kept", () => {
-    wrap(
+    const { container } = wrap(
       <AllocationPie
         slices={[
           { key: "btc", label: "BTC", value: 75 },
@@ -217,5 +224,6 @@ describe("AllocationPie: legend", () => {
     const masked = screen.getAllByRole("button", { name: /balance hidden/i });
     expect(masked.map((m) => m.textContent)).toEqual(["$100.00", "$75.00", "$25.00"]);
     expect(screen.getByText("75%")).toBeTruthy();
+    expect(readableNumbers(container)).toEqual([]);
   });
 });

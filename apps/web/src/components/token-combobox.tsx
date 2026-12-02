@@ -12,6 +12,7 @@ import { AnimatePresence, motion } from "motion/react";
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 import { useLocale, useTranslations } from "use-intl";
 import { formatNumber } from "@/lib/core/format-number";
+import { sameOriginLogo } from "@/lib/core/logo";
 import type { TokenOption } from "@/lib/core/token-model";
 import { useDebouncedValue } from "@/lib/hooks/use-debounced-value";
 import { fiatOptionsQuery, tokenCatalogueQuery, tokenSearchQuery } from "@/lib/queries/tokens";
@@ -65,7 +66,7 @@ function Highlighted({ text, query }: { text: string; query: string }) {
 function TokenTriggerLabel({ token }: { token: TokenOption }) {
   return (
     <>
-      <LogoAvatar src={token.logo} fallback={token.symbol} size="sm" />
+      <LogoAvatar src={sameOriginLogo(token.logo)} fallback={token.symbol} size="sm" />
       <span className="shrink-0 font-medium">{token.symbol.toUpperCase()}</span>
       <span className="truncate text-muted-foreground">{token.name}</span>
     </>
@@ -90,7 +91,7 @@ function TokenListRow({
 }) {
   return (
     <div className="flex w-full items-center gap-3">
-      <LogoAvatar src={token.logo} fallback={token.symbol} size="sm" />
+      <LogoAvatar src={sameOriginLogo(token.logo)} fallback={token.symbol} size="sm" />
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-2">
           <span className="min-w-0 truncate font-medium">
@@ -108,6 +109,7 @@ function TokenListRow({
       </div>
       <div className="shrink-0 text-right">
         <div className="text-sm tabular-nums">
+          {/* sensitive-ok: a market price */}
           {price != null ? formatNumber(price, { unit: "$" }) : "—"}
         </div>
         {change24h != null && (

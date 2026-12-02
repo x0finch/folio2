@@ -8,6 +8,7 @@ import {
   Info,
   TriangleAlert,
 } from "@folio/ui/icons";
+import { Sensitive } from "@/components/sensitive";
 
 // Renders one Note (status icon + title + content). content: string is plain text, NoteRow[] a row
 // list (a row with href links out). Numbers go through the injected formatNumber; row keys are indexes (read-only list).
@@ -29,7 +30,7 @@ const NOTE_ICON_CLASS: Record<string, string> = {
 
 export interface NoteViewProps {
   note: Note;
-  // Injected by the app (this package doesn't depend on use-intl / @folio/fx); defaults to String.
+  // Injected by the caller, which owns locale and precision; defaults to String.
   formatNumber?: (n: number) => string;
   // Render content only, for accordion bodies whose trigger already shows icon + title.
   hideHeader?: boolean;
@@ -44,17 +45,19 @@ export function NoteIconGlyph({ icon, className }: { icon?: Note["icon"]; classN
 }
 
 function RowLine({ row, formatNumber }: { row: NoteRow; formatNumber: (n: number) => string }) {
-  const valueText =
-    row.value == null
-      ? null
-      : `${typeof row.value === "number" ? formatNumber(row.value) : row.value}${
-          row.unit ? ` ${row.unit}` : ""
-        }`;
+  const unit = row.unit ? ` ${row.unit}` : "";
   const body = (
     <div className="flex items-center justify-between gap-3">
       <span className="min-w-0 truncate">{row.label}</span>
-      {valueText != null && (
-        <span className="shrink-0 font-medium text-foreground">{valueText}</span>
+      {row.value != null && (
+        <span className="shrink-0 font-medium text-foreground">
+          {/* A number here is a quantity or a value; a string is an address or a label. */}
+          {typeof row.value === "number" ? (
+            <Sensitive>{`${formatNumber(row.value)}${unit}`}</Sensitive>
+          ) : (
+            `${row.value}${unit}`
+          )}
+        </span>
       )}
     </div>
   );
@@ -80,7 +83,9 @@ function NoteContent({
   content: Note["content"];
   formatNumber: (n: number) => string;
 }) {
-  if (typeof content === "string") return <p>{content}</p>;
+  // Providers write amounts into prose ("0.5 BTC · 20%", "About $1,234 sits in…").
+  if (typeof content === "string")
+    return <p>{/\d/.test(content) ? <Sensitive>{content}</Sensitive> : content}</p>;
   return (
     <div className="flex flex-col gap-2">
       {content.map((row, i) => (

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Holding, HoldingSource } from "@/lib/core/portfolio";
 import { BalancePrivacyProvider } from "@/lib/hooks/use-balance-privacy";
 import { messages } from "@/lib/i18n/messages";
+import { readableNumbers } from "./helpers/readable-text";
 import { tabPanel } from "./helpers/tabs";
 
 const { getTokenValueHistory } = vi.hoisted(() => ({
@@ -274,5 +275,7 @@ describe("privacy", () => {
       .map((m) => m.textContent);
     expect(masked).toEqual(["0.06", "0.04"]);
     expect(within(panel).getByText("60%")).toBeTruthy();
+    // The range tabs (7D / 30D / 1Y) are the only other digits on the drawer.
+    expect(readableNumbers(document.body, ["7D", "30D", "1Y"])).toEqual([]);
   });
 });

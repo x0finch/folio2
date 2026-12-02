@@ -117,6 +117,7 @@ export function LiqRing({ risk, position }: { risk: LiqRisk; position: PerpPosit
             value={`${Math.round(risk.distance * 100)}%`}
             className={cn("font-medium", arcClass[risk.state])}
           />
+          {/* sensitive-ok: market prices */}
           <DetailRow label={t("entry")} value={usd(position.entryPx)} />
           <DetailRow label={t("mark")} value={usd(risk.mark)} />
           <DetailRow label={t("liq")} value={usd(risk.liquidationPx)} />

@@ -18,6 +18,7 @@ import { Route as ApiExportRouteImport } from './routes/api/export'
 import { Route as AuthedChar123PageChar125RouteImport } from './routes/_authed/{-$page}'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiLogoTokenIdRouteImport } from './routes/api/logo/token/$id'
+import { Route as ApiLogoTicketTicketRouteImport } from './routes/api/logo/ticket/$ticket'
 import { Route as ApiLogoPlatformKeyRouteImport } from './routes/api/logo/platform/$key'
 import { Route as ApiLogoDefiProtocolRouteImport } from './routes/api/logo/defi/$protocol'
 
@@ -66,6 +67,11 @@ const ApiLogoTokenIdRoute = ApiLogoTokenIdRouteImport.update({
   path: '/api/logo/token/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiLogoTicketTicketRoute = ApiLogoTicketTicketRouteImport.update({
+  id: '/api/logo/ticket/$ticket',
+  path: '/api/logo/ticket/$ticket',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiLogoPlatformKeyRoute = ApiLogoPlatformKeyRouteImport.update({
   id: '/api/logo/platform/$key',
   path: '/api/logo/platform/$key',
@@ -88,6 +94,7 @@ export interface FileRoutesByFullPath {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/logo/defi/$protocol': typeof ApiLogoDefiProtocolRoute
   '/api/logo/platform/$key': typeof ApiLogoPlatformKeyRoute
+  '/api/logo/ticket/$ticket': typeof ApiLogoTicketTicketRoute
   '/api/logo/token/$id': typeof ApiLogoTokenIdRoute
 }
 export interface FileRoutesByTo {
@@ -101,6 +108,7 @@ export interface FileRoutesByTo {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/logo/defi/$protocol': typeof ApiLogoDefiProtocolRoute
   '/api/logo/platform/$key': typeof ApiLogoPlatformKeyRoute
+  '/api/logo/ticket/$ticket': typeof ApiLogoTicketTicketRoute
   '/api/logo/token/$id': typeof ApiLogoTokenIdRoute
 }
 export interface FileRoutesById {
@@ -115,6 +123,7 @@ export interface FileRoutesById {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/logo/defi/$protocol': typeof ApiLogoDefiProtocolRoute
   '/api/logo/platform/$key': typeof ApiLogoPlatformKeyRoute
+  '/api/logo/ticket/$ticket': typeof ApiLogoTicketTicketRoute
   '/api/logo/token/$id': typeof ApiLogoTokenIdRoute
 }
 export interface FileRouteTypes {
@@ -130,6 +139,7 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/api/logo/defi/$protocol'
     | '/api/logo/platform/$key'
+    | '/api/logo/ticket/$ticket'
     | '/api/logo/token/$id'
   fileRoutesByTo: FileRoutesByTo
   to:
@@ -143,6 +153,7 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/api/logo/defi/$protocol'
     | '/api/logo/platform/$key'
+    | '/api/logo/ticket/$ticket'
     | '/api/logo/token/$id'
   id:
     | '__root__'
@@ -156,6 +167,7 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/api/logo/defi/$protocol'
     | '/api/logo/platform/$key'
+    | '/api/logo/ticket/$ticket'
     | '/api/logo/token/$id'
   fileRoutesById: FileRoutesById
 }
@@ -169,6 +181,7 @@ export interface RootRouteChildren {
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiLogoDefiProtocolRoute: typeof ApiLogoDefiProtocolRoute
   ApiLogoPlatformKeyRoute: typeof ApiLogoPlatformKeyRoute
+  ApiLogoTicketTicketRoute: typeof ApiLogoTicketTicketRoute
   ApiLogoTokenIdRoute: typeof ApiLogoTokenIdRoute
 }
 
@@ -237,6 +250,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiLogoTokenIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/logo/ticket/$ticket': {
+      id: '/api/logo/ticket/$ticket'
+      path: '/api/logo/ticket/$ticket'
+      fullPath: '/api/logo/ticket/$ticket'
+      preLoaderRoute: typeof ApiLogoTicketTicketRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/logo/platform/$key': {
       id: '/api/logo/platform/$key'
       path: '/api/logo/platform/$key'
@@ -275,6 +295,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiLogoDefiProtocolRoute: ApiLogoDefiProtocolRoute,
   ApiLogoPlatformKeyRoute: ApiLogoPlatformKeyRoute,
+  ApiLogoTicketTicketRoute: ApiLogoTicketTicketRoute,
   ApiLogoTokenIdRoute: ApiLogoTokenIdRoute,
 }
 export const routeTree = rootRouteImport

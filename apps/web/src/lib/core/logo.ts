@@ -13,6 +13,19 @@ export function tokenLogoUrl(e: LogoSource): string | undefined {
   return undefined;
 }
 
+/** A picker row (catalogue or search result): keyed by its ticket, since it has no token id. */
+export function pickerLogoUrl(ticket: string): string {
+  return `/api/logo/ticket/${encodeURIComponent(ticket)}`;
+}
+
+/** Only our own proxy paths and inline images reach an <img>; anything else would let a third
+ * party see the request, so it falls back to initials. */
+export function sameOriginLogo(src: string | undefined): string | undefined {
+  if (!src) return undefined;
+  if (src.startsWith("data:image/")) return src;
+  return src.startsWith("/") && !src.startsWith("//") ? src : undefined;
+}
+
 // Narrow before sending to the browser so upstream URLs never reach the payload.
 export function toLogoSource(e: { id?: string; logo?: string; providerLogo?: string }): {
   id?: string;

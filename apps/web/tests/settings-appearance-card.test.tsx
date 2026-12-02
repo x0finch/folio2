@@ -88,6 +88,17 @@ describe("hide balances", () => {
     expect(updatePrivacySettings).not.toHaveBeenCalled();
   });
 
+  it("clicking the words 'Hide balances' toggles the switch, once", async () => {
+    updatePrivacySettings.mockImplementation(() => new Promise(() => {}));
+    const { hideSwitch } = mount({ valuationMode: "self-first", hideBalances: false });
+
+    fireEvent.click(screen.getByText("Hide balances"));
+
+    await waitFor(() => expect(hideSwitch().getAttribute("aria-checked")).toBe("true"));
+    expect(updatePrivacySettings).toHaveBeenCalledTimes(1);
+    expect(updatePrivacySettings).toHaveBeenCalledWith({ data: { hideBalances: true } });
+  });
+
   it("toggle on: shows on without waiting for the server, and writes hideBalances: true", async () => {
     updatePrivacySettings.mockImplementation(() => new Promise(() => {}));
     const { hideSwitch, client } = mount({ valuationMode: "self-first", hideBalances: false });

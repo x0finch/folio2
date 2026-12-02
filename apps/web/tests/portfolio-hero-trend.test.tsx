@@ -6,6 +6,7 @@ import { BalancePrivacyProvider } from "@/lib/hooks/use-balance-privacy";
 import { messages } from "@/lib/i18n/messages";
 import type { HoldingLike } from "@/routes/_authed/-home/hero/hero-stats";
 import { PortfolioHero } from "@/routes/_authed/-home/hero/portfolio-hero";
+import { readableNumbers } from "./helpers/readable-text";
 
 const overview = vi.hoisted(() => ({ current: {} as object }));
 vi.mock("@/lib/hooks/use-portfolio", () => ({ usePortfolio: () => ({ selectedId: "p1" }) }));
@@ -135,5 +136,6 @@ describe("Hero with balance privacy on", () => {
     const outside = container.cloneNode(true) as HTMLElement;
     for (const el of outside.querySelectorAll('[role="button"]')) el.remove();
     expect(outside.textContent).not.toMatch(/\$\d/);
+    expect(readableNumbers(container)).toEqual([]);
   });
 });

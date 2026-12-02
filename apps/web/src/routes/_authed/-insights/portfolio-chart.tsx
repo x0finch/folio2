@@ -66,9 +66,9 @@ export function PortfolioChart({ series }: { series: HistoryPoint[] }) {
           values: points.map((p) => p.total),
         },
       ]}
-      // Axis ticks are scale, not amounts, so only the readout is hidden.
+      // The axis scale gives the magnitude away as surely as the readout does.
       formatValue={hidden ? () => HIDDEN_VALUE : fullMoney}
-      formatTick={axisMoney}
+      formatTick={hidden ? () => HIDDEN_VALUE : axisMoney}
     >
       <LineChartPlot />
       {/* `formatValue` covers what a screen reader hears; on screen the amount goes through

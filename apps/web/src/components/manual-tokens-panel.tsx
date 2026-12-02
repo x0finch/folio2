@@ -380,11 +380,13 @@ export function ManualTokensPanel({
           <div className="shrink-0 text-right">
             {a.price != null ? (
               <div className="font-medium text-sm tabular-nums">
-                {format.number(a.amount * a.price, {
-                  style: "currency",
-                  currency: "USD",
-                  maximumFractionDigits: 2,
-                })}
+                <Sensitive>
+                  {format.number(a.amount * a.price, {
+                    style: "currency",
+                    currency: "USD",
+                    maximumFractionDigits: 2,
+                  })}
+                </Sensitive>
               </div>
             ) : null}
             <div className="text-muted-foreground text-xs tabular-nums">
@@ -560,9 +562,9 @@ function ActivityDetail({
         <span className={kindTone[row.kind]}>{t(row.kind)}</span>
       </DetailRow>
       <DetailRow label={t("amountLabel")}>
-        {/* Unit price is market data, so it isn't masked; amount, value and fee are. */}
         <Sensitive>{formatNumber(row.amount)}</Sensitive> {row.symbol.toUpperCase()}
       </DetailRow>
+      {/* sensitive-ok: the price the trade was made at says nothing about the balance */}
       {row.price != null && <DetailRow label={t("priceLabel")}>{usd(row.price)}</DetailRow>}
       {row.price != null && (
         <DetailRow label={t("valuePreview")}>

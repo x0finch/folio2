@@ -6,6 +6,7 @@ import type { DefiGroup, DefiRow } from "@/lib/core/account-view";
 import { BalancePrivacyProvider } from "@/lib/hooks/use-balance-privacy";
 import { messages } from "@/lib/i18n/messages";
 import { DefiPositions } from "@/routes/_authed/-home/holdings/defi";
+import { readableNumbers } from "./helpers/readable-text";
 
 // DeFi positions (home DeFi tab and account sheet). The beUI hover Popover keeps its detail in the DOM
 // while closed (just inert), so tests read that DOM directly.
@@ -111,5 +112,6 @@ describe("privacy", () => {
       (m) => m.textContent,
     );
     expect(masked).toEqual(["843 GHO", "$843.00", "0.24 WETH", "$600.00", "−219 GHO", "−$219.00"]);
+    expect(readableNumbers(container)).toEqual([]);
   });
 });

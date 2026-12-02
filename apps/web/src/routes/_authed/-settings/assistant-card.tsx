@@ -99,6 +99,7 @@ function TokensToday({ status }: { status: AssistantStatus }) {
   return (
     <span className="text-muted-foreground text-sm tabular-nums">
       {t("tokensOfBudget", {
+        // sensitive-ok: model tokens used today, not money
         used: format.number(status.tokensToday),
         budget: format.number(status.dailyTokenBudget),
       })}

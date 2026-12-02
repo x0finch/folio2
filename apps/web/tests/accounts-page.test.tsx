@@ -3,9 +3,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { IntlProvider } from "use-intl";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { BalancePrivacyProvider } from "@/lib/hooks/use-balance-privacy";
 import { messages } from "@/lib/i18n/messages";
 import type { AccountHoldings, AccountListItem } from "@/lib/queries/accounts";
 import { accountKeys, tagKeys } from "@/lib/queries/keys";
+import { readableNumbers } from "./helpers/readable-text";
 
 // Accounts page list. The sheet and add-account modal have their own tests and are stubbed here;
 // we check what the page hands them.
@@ -106,7 +108,11 @@ const holdingRow = (id: string, totalUsd: number, takenAt: number | null = NOW -
   gain24h: null,
 });
 
-function mount(accounts: AccountListItem[], tagLinks: AccountTagLink[] = []) {
+function mount(
+  accounts: AccountListItem[],
+  tagLinks: AccountTagLink[] = [],
+  opts: { hide?: boolean } = {},
+) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   client.setQueryData(accountKeys.list("p1"), accounts);
   client.setQueryData(tagKeys.list("p1"), [{ id: "t1", name: "cold", portfolioId: "p1" }]);
@@ -114,7 +120,13 @@ function mount(accounts: AccountListItem[], tagLinks: AccountTagLink[] = []) {
   return render(
     <QueryClientProvider client={client}>
       <IntlProvider locale="en" messages={messages.en} timeZone="UTC" now={new Date(NOW)}>
-        <Accounts />
+        {opts.hide ? (
+          <BalancePrivacyProvider hideBalances>
+            <Accounts />
+          </BalancePrivacyProvider>
+        ) : (
+          <Accounts />
+        )}
       </IntlProvider>
     </QueryClientProvider>,
   );
@@ -169,6 +181,31 @@ describe("list", () => {
     await screen.findByText("Big");
     expect(within(rowButton("Big")).getByText("75.0%")).toBeTruthy();
     expect(within(rowButton("Small")).getByText("25.0%")).toBeTruthy();
+  });
+
+  it("hide balances on: no account value or 24h change is readable, shares stay", async () => {
+    holdingsView.current = () => ({
+      rows: [
+        { ...holdingRow("a", 3_000), gain24h: { amount: 45, pct: 1.5 } },
+        { ...holdingRow("b", 1_000), gain24h: { amount: -12.5, pct: -1.2 } },
+        holdingRow("z", 600),
+      ],
+    });
+    const { container } = mount(
+      [
+        acct({ id: "a", label: "Big" }),
+        acct({ id: "b", label: "Small" }),
+        acct({ id: "z", label: "Old", archivedAt: Date.UTC(2025, 0, 2) }),
+      ],
+      [],
+      { hide: true },
+    );
+
+    await screen.findByText("Big");
+    expect(within(rowButton("Big")).getByText("75.0%")).toBeTruthy();
+    // Sync times, the archive date and the section count are not amounts.
+    const notAmounts = ["1 hour ago", "Jan 2, 25", "Archived (1)"];
+    expect(readableNumbers(container, notAmounts)).toEqual([]);
   });
 
   it("archived accounts collapse into the archived section", async () => {

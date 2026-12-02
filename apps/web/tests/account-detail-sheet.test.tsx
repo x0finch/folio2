@@ -3,9 +3,11 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { IntlProvider } from "use-intl";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { rangeSince } from "@/lib/core/history-range";
+import { BalancePrivacyProvider } from "@/lib/hooks/use-balance-privacy";
 import { messages } from "@/lib/i18n/messages";
 import { accountKeys, portfolioKeys } from "@/lib/queries/keys";
 import type { AccountRow } from "@/routes/_authed/-accounts/list-rows";
+import { readableNumbers } from "./helpers/readable-text";
 
 // Account detail sheet: header, overflow menu and inline rename.
 // The chart and holdings list are stubbed; we only check what the sheet hands them.
@@ -119,22 +121,24 @@ const LINKS = [
   { accountId: "acc_2", tagId: "t2" },
 ];
 
-function mount(account: AccountRow, opts: { total?: number } = {}) {
+function mount(account: AccountRow, opts: { total?: number; hide?: boolean } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const onOpenChange = vi.fn();
   const onComplete = vi.fn();
   const utils = render(
     <QueryClientProvider client={client}>
       <IntlProvider locale="en" messages={messages.en} timeZone="UTC" now={new Date(NOW)}>
-        <AccountDetailSheet
-          account={account}
-          total={opts.total ?? 1_000}
-          allTags={TAGS as never}
-          tagLinks={LINKS as never}
-          open
-          onOpenChange={onOpenChange}
-          onComplete={onComplete}
-        />
+        <BalancePrivacyProvider hideBalances={opts.hide ?? false}>
+          <AccountDetailSheet
+            account={account}
+            total={opts.total ?? 1_000}
+            allTags={TAGS as never}
+            tagLinks={LINKS as never}
+            open
+            onOpenChange={onOpenChange}
+            onComplete={onComplete}
+          />
+        </BalancePrivacyProvider>
       </IntlProvider>
     </QueryClientProvider>,
   );
@@ -160,6 +164,13 @@ describe("header", () => {
     expect(screen.getByText(/1\.50%/)).toBeTruthy();
     expect(screen.getByText(/50\.0% of total/)).toBeTruthy();
     expect(screen.getByText(/Synced/)).toBeTruthy();
+  });
+
+  it("hide balances on: neither the value nor the 24h change is readable; share and percent stay", () => {
+    mount(row({ totalUsd: 1_234.5 }), { hide: true });
+    expect(screen.getByText(/1\.50%/)).toBeTruthy();
+    // The range tabs are labels, not amounts.
+    expect(readableNumbers(document.body, ["7D", "30D", "1Y", "1 hour ago"])).toEqual([]);
   });
 
   it("the account's note reaches its holdings", () => {

@@ -491,6 +491,7 @@ function ActivityForm({
                 value={value}
                 startOnView={false}
                 format={(v) =>
+                  // sensitive-ok: previews the trade being typed into this form
                   format.number(v, { style: "currency", currency: "USD", maximumFractionDigits: 0 })
                 }
               />

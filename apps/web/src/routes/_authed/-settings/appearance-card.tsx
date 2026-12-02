@@ -1,4 +1,4 @@
-import { Switch, Tabs, TabsList, TabsTrigger, toast } from "@folio/ui";
+import { Tabs, TabsList, TabsTrigger, toast } from "@folio/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocale, useTranslations } from "use-intl";
 import { CurrencySwitcher } from "@/components/currency-switcher";
@@ -6,7 +6,7 @@ import { type Theme, useMountedTheme } from "@/lib/hooks/use-theme";
 import { storeLocale } from "@/lib/i18n/locale-preference";
 import { valuationSettingsQuery } from "@/lib/queries/settings";
 import { updatePrivacySettings } from "@/lib/server/settings";
-import { SettingRow } from "./setting-row";
+import { SettingRow, SettingSwitchRow } from "./setting-row";
 import { SettingsSection } from "./settings-section";
 
 // Language tabs show autonyms, which are not localized.
@@ -63,15 +63,13 @@ export function AppearanceCard() {
       <SettingRow label={t("currency")}>
         <CurrencySwitcher />
       </SettingRow>
-      <SettingRow label={t("hideBalances")}>
-        <Switch
-          // Renders off (disabled) until loaded; fail-closed hiding is handled by the provider.
-          checked={hideBalances ?? false}
-          disabled={hideBalances == null}
-          onCheckedChange={(next) => hideMut.mutate(next)}
-          ariaLabel={t("hideBalances")}
-        />
-      </SettingRow>
+      <SettingSwitchRow
+        label={t("hideBalances")}
+        // Renders off (disabled) until loaded; fail-closed hiding is handled by the provider.
+        checked={hideBalances ?? false}
+        disabled={hideBalances == null}
+        onCheckedChange={(next) => hideMut.mutate(next)}
+      />
     </SettingsSection>
   );
 }

@@ -563,7 +563,6 @@ function SheetHeaderValue({
   scrubbed: HistoryPoint | null;
   scrubLabel: string | null;
 }) {
-  const usd = useDisplayValue();
   if (!valuesReady) {
     return (
       <div className="flex flex-col gap-1">
@@ -586,7 +585,7 @@ function SheetHeaderValue({
         <div className="mt-1 text-muted-foreground text-sm tabular-nums">{scrubLabel}</div>
       ) : null}
       {!scrubbed && hasDayChange && (
-        <SheetHeaderGain gainPending={gainPending} dayChange={dayChange} usd={usd} />
+        <SheetHeaderGain gainPending={gainPending} dayChange={dayChange} />
       )}
     </>
   );
@@ -595,12 +594,11 @@ function SheetHeaderValue({
 function SheetHeaderGain({
   gainPending,
   dayChange,
-  usd,
 }: {
   gainPending: boolean;
   dayChange: Gain | null | undefined;
-  usd: (n: number) => string;
 }) {
+  const usd = useDisplayValue();
   if (gainPending) {
     return (
       <div className="mt-1">

@@ -11,7 +11,9 @@ import type {
   SubmitResult,
 } from "@/components/manual-activity-modal";
 import type { OverviewBalance } from "@/lib/core/account-view";
+import { BalancePrivacyProvider } from "@/lib/hooks/use-balance-privacy";
 import { messages } from "@/lib/i18n/messages";
+import { readableNumbers } from "./helpers/readable-text";
 import { tabLabel, tabPanel } from "./helpers/tabs";
 
 // The panel only orchestrates (list, delete with confirm, open the entry modal, send drafts); the
@@ -116,14 +118,15 @@ const BALANCES = [
   } as OverviewBalance,
 ];
 
-function mount(detail: unknown = DETAIL) {
+function mount(detail: unknown = DETAIL, opts: { hide?: boolean } = {}) {
   if (detail instanceof Promise) s.getManualAccount.mockReturnValue(detail);
   else s.getManualAccount.mockResolvedValue(detail);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const ui = <ManualTokensPanel accountId="acc1" balances={BALANCES} />;
   const utils = render(
     <QueryClientProvider client={client}>
       <IntlProvider locale="en" messages={messages.en} timeZone="UTC">
-        <ManualTokensPanel accountId="acc1" balances={BALANCES} />
+        {opts.hide ? <BalancePrivacyProvider hideBalances>{ui}</BalancePrivacyProvider> : ui}
       </IntlProvider>
     </QueryClientProvider>,
   );
@@ -232,6 +235,37 @@ describe("ManualTokensPanel — list", () => {
     const trigger = hoverTrigger("5 ETH");
     fireEvent.mouseEnter(trigger);
     expect(document.body.textContent).toContain(t.oversoldNotice);
+  });
+});
+
+describe("ManualTokensPanel — hide balances on", () => {
+  // Dates and the unit price a trade was made at are not the user's balances.
+  const NOT_BALANCES = [
+    "Jan 1, 2024",
+    "Jan 15, 2024",
+    "Feb 1, 2024",
+    "Mar 1, 2024",
+    "12:00:00",
+    "$50,000.00",
+  ];
+
+  it("no quantity, value or total is readable in either tab or in an activity's details", async () => {
+    const m = mount(DETAIL, { hide: true });
+    await m.ready();
+    expect(readableNumbers(m.panel("tokens"))).toEqual([]);
+
+    fireEvent.click(m.tab(t.title));
+    expect(readableNumbers(m.panel("activity"), NOT_BALANCES)).toEqual([]);
+
+    const masked = [
+      ...m.panel("activity").querySelectorAll('[aria-label="Balance hidden — tap to reveal"]'),
+    ];
+    fireEvent.mouseEnter(masked[1].parentElement as HTMLElement);
+    const detail = [...document.body.querySelectorAll("div")].find(
+      (d) => d.style.position === "fixed",
+    ) as HTMLElement;
+    expect(detail.textContent).toContain(t.accountTotalThen);
+    expect(readableNumbers(detail, NOT_BALANCES)).toEqual([]);
   });
 });
 

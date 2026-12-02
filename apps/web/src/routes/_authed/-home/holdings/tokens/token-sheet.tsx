@@ -231,6 +231,7 @@ function TokenSheetContent({ holding }: { holding: Holding }) {
                       {token.marketCapRank != null && (
                         <span className="text-foreground">#{token.marketCapRank}</span>
                       )}
+                      {/* sensitive-ok: a market price */}
                       {token.unitPrice != null && <span>{usd(token.unitPrice)}</span>}
                     </span>
                   </Badge>

@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { handleListTokenCatalogue } from "@/lib/server/tokens/catalogue";
+import { handleGetTokenEnrichment } from "@/lib/server/tokens/enrichment";
 import { handleListTokens } from "@/lib/server/tokens/list";
+import { handleListFiatOptions } from "@/lib/server/tokens/list-fiat-options";
 import { countRows } from "../_kit/db";
+import { oracleDbFor } from "../_kit/db-effect";
 import { blockOutbound, json, stubOutbound } from "../_kit/outbound";
 import { call } from "../_kit/run";
 import { freshUser } from "../_kit/user";
@@ -11,13 +14,40 @@ describe("tokens/list", () => {
   // must not leave ten junk rows. The upstream is stubbed with fixed answers; both endpoints' results are user-independent (no userId in the shared cache key).
   const USER = "h-tok-list";
 
+  // CoinGecko answers with its own image CDN URLs; those must never reach the browser.
+  const BTC_IMAGE = "https://coin-images.coingecko.com/coins/images/1/large/bitcoin.png";
+  const ETH_IMAGE = "https://coin-images.coingecko.com/coins/images/279/large/ethereum.png";
   const MARKETS = [
-    { id: "bitcoin", symbol: "btc", name: "Bitcoin", current_price: 50_000, market_cap_rank: 1 },
-    { id: "ethereum", symbol: "eth", name: "Ethereum", current_price: 3_000, market_cap_rank: 2 },
+    {
+      id: "bitcoin",
+      symbol: "btc",
+      name: "Bitcoin",
+      image: BTC_IMAGE,
+      current_price: 50_000,
+      market_cap_rank: 1,
+    },
+    {
+      id: "ethereum",
+      symbol: "eth",
+      name: "Ethereum",
+      image: ETH_IMAGE,
+      current_price: 3_000,
+      market_cap_rank: 2,
+    },
   ];
   const SEARCH = {
-    coins: [{ id: "bitcoin", symbol: "btc", name: "Bitcoin", market_cap_rank: 1 }],
+    coins: [
+      {
+        id: "bitcoin",
+        symbol: "btc",
+        name: "Bitcoin",
+        market_cap_rank: 1,
+        thumb: BTC_IMAGE.replace("large", "thumb"),
+        large: BTC_IMAGE,
+      },
+    ],
   };
+  const ABSOLUTE_URL = /\b[a-z][a-z0-9+.-]*:\/\//i;
 
   beforeEach(async () => {
     await freshUser(USER);
@@ -52,6 +82,42 @@ describe("tokens/list", () => {
       const out = await call(USER, handleListTokenCatalogue());
 
       expect(out).toEqual(warm);
+    });
+  });
+
+  describe("no third-party image URL reaches the browser", () => {
+    it("catalogue rows carry our proxy path for their logo, never the upstream's URL", async () => {
+      stubOutbound([["/coins/markets", () => json(MARKETS)]]);
+
+      const out = await call(USER, handleListTokenCatalogue());
+
+      expect(JSON.stringify(out)).not.toMatch(ABSOLUTE_URL);
+      expect(out.find((o) => o.symbol === "btc")?.logo).toMatch(/^\/api\/logo\/ticket\/[\w%-]+$/);
+    });
+
+    it("search results carry our proxy path for their logo, never the upstream's URL", async () => {
+      stubOutbound([["/search", () => json(SEARCH)]]);
+
+      const out = await call(USER, handleListTokens({ query: "logo-proxy keyword" }));
+
+      expect(JSON.stringify(out)).not.toMatch(ABSOLUTE_URL);
+      expect(out[0]?.logo).toMatch(/^\/api\/logo\/ticket\/[\w%-]+$/);
+    });
+
+    it("fiat options and the token enrichment carry no absolute URL either", async () => {
+      stubOutbound([["/exchange_rates", () => json({ rates: {} })]]);
+      const id = await oracleDbFor(USER).tokens.create(
+        { symbol: "BTC", providerLogo: BTC_IMAGE },
+        [],
+      );
+
+      const fiat = await call(USER, handleListFiatOptions({ locale: "en" }));
+      const enrichment = await call(USER, handleGetTokenEnrichment());
+
+      expect(JSON.stringify(fiat)).not.toMatch(ABSOLUTE_URL);
+      expect(JSON.stringify(enrichment)).not.toMatch(ABSOLUTE_URL);
+      // Only whether a logo exists; the browser builds the proxy path from the id.
+      expect(enrichment.enriched[0]?.[1]).toMatchObject({ id, hasLogo: true });
     });
   });
 
