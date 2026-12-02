@@ -74,6 +74,7 @@ TanStack Start + Vite, one Node process (`apps/web/server.mjs`) in Docker; Postg
 - `HttpClient` spans record full URLs/headers by default — record by allowlist and test what's absent.
 
 ### Tests
+- What earns a test, where it goes and how to check it can fail: `.claude/skills/testing/SKILL.md`. Read it before writing or deleting a test.
 - Don't unit-test vendored beUI. Scenario tests (`apps/web/tests/server/scenarios.test.ts`) assert what was stored, its values, and what the screen shows; break the covered line to confirm the test goes red.
 - `apps/web`: `*.test.ts` → node, `*.test.tsx` → jsdom.
 - Never assert wall-clock time; use fake timers / `TestClock`.
