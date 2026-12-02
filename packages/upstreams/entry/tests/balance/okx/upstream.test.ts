@@ -103,12 +103,13 @@ describe("signing", () => {
     );
   });
 
-  it("secret and passphrase never go in the URL", async () => {
+  it("secret and passphrase never go in the URL; the secret never in a header", async () => {
     const stub = upstream();
     await run(stub, okxBalance.fetchBalances(ctx()));
     for (const { request } of stub.calls) {
       expect(request.url.href).not.toContain(CREDS.secret);
       expect(request.url.href).not.toContain(CREDS.passphrase);
+      expect(JSON.stringify(request.headers)).not.toContain(CREDS.secret);
     }
   });
 });
@@ -311,6 +312,8 @@ describe("parse", () => {
 
     it("earn bucket ~ fetched sum (difference <= threshold): no row", () => {
       expect(earnResidualRow(11000, earnItems, hint)).toBeUndefined();
+      // Rounding between the bucket total and the items is not an uncategorized holding.
+      expect(earnResidualRow(11000.5, earnItems, hint)).toBeUndefined();
     });
 
     it("an earn sub-item cannot be priced (residual untrustworthy): no row (do not pollute net worth with dirty data)", () => {

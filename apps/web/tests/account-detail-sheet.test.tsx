@@ -50,7 +50,9 @@ vi.mock("@folio/ui", async (orig) => ({
 }));
 vi.mock("@/routes/_authed/-home/hero/trend-panel", () => ({ TrendPanel: () => null }));
 vi.mock("@/components/holdings-cards", () => ({
-  AccountHoldingsCards: () => <div data-testid="holdings-cards" />,
+  AccountHoldingsCards: ({ accountNote }: { accountNote?: { title: string }[] }) => (
+    <div data-testid="holdings-cards">{accountNote?.map((n) => n.title).join(",")}</div>
+  ),
 }));
 vi.mock("@/components/manual-tokens-panel", () => ({
   ManualTokensPanel: ({ accountId }: { accountId: string }) => (
@@ -155,6 +157,11 @@ describe("header", () => {
     expect(screen.getByText(/1\.50%/)).toBeTruthy();
     expect(screen.getByText(/50\.0% of total/)).toBeTruthy();
     expect(screen.getByText(/Synced/)).toBeTruthy();
+  });
+
+  it("the account's note reaches its holdings", () => {
+    mount(row({ note: [{ title: "Wallets not synced: Earn", content: [] }] }));
+    expect(screen.getByTestId("holdings-cards").textContent).toBe("Wallets not synced: Earn");
   });
 
   it("archived: shows the archived badge and date, no 24h or share", () => {

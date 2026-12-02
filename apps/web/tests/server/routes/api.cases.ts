@@ -3,9 +3,11 @@ import { IMPORT_MAX_BYTES, IMPORT_MAX_LINE_BYTES } from "@/lib/server/io/import-
 import { Route as AuthRoute } from "@/routes/api/auth/$";
 import { Route as ExportRoute } from "@/routes/api/export";
 import { Route as ImportRoute } from "@/routes/api/import";
+import { Route as TokenLogoRoute } from "@/routes/api/logo/token/$id";
 import { Route as SyncRoute } from "@/routes/api/sync";
 import { sql } from "../_kit/database";
 import { db } from "../_kit/db";
+import { oracleDbFor } from "../_kit/db-effect";
 import { clearJobs, queuedJobs } from "../_kit/ledger";
 import { appRequest, type SignedIn, signUp } from "../_kit/session";
 
@@ -348,6 +350,35 @@ describe("routes/api", () => {
       };
       expect(options.rp).toEqual({ id: "localhost", name: "Folio" });
       expect(options.authenticatorSelection.userVerification).toBe("required");
+    });
+  });
+
+  describe("GET /api/logo/token/:id", () => {
+    const logoGet = (
+      TokenLogoRoute as unknown as {
+        options: { server: { handlers: { GET: (ctx: object) => Promise<Response> } } };
+      }
+    ).options.server.handlers.GET;
+    const logoOf = (id: string, who?: SignedIn) =>
+      logoGet({ params: { id }, request: appRequest(`/api/logo/token/${id}`, {}, who) });
+
+    it("only the token's owner gets its logo, kept out of shared caches; anyone else gets the unknown-id 404", async () => {
+      const id = await oracleDbFor(alice.userId).tokens.create(
+        { symbol: "ABC", providerLogo: "data:image/png;base64,iVBORw0KGgo=" },
+        [],
+      );
+
+      const mine = await logoOf(id, alice);
+      expect(mine.status).toBe(200);
+      expect(mine.headers.get("cache-control")).toMatch(/^private,/);
+
+      const unknown = await logoOf("no-such-token", alice);
+      const theirs = await logoOf(id, bob);
+      const anonymous = await logoOf(id);
+      for (const res of [theirs, anonymous]) {
+        expect(res.status).toBe(404);
+        expect(res.headers.get("cache-control")).toBe(unknown.headers.get("cache-control"));
+      }
     });
   });
 });

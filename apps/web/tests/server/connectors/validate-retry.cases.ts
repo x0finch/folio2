@@ -69,7 +69,7 @@ describe("connectors/validate-retry", () => {
       const spy = scriptedFetch([429]); // every call 429
       await expect(
         validateAccountCreds("evm", { address: ADDRESS }, { liveness: true }),
-      ).rejects.toThrow(); // rate-limit error surfaces (not "could not verify")
+      ).rejects.toMatchObject({ _tag: "UpstreamRateLimitError" });
       expect(spy).toHaveBeenCalledTimes(2); // VALIDATE_RETRY_ATTEMPTS = 1 + 1 retry
     });
 

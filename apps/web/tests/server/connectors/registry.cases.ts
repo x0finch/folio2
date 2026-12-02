@@ -18,7 +18,10 @@ describe("connectors/registry", () => {
         expect(catalog[cid], `${cid} missing from catalog`).toBeDefined();
         expect(catalog[cid].label, `${cid} has no display name`).toBeTruthy();
         expect(catalog[cid].label, `${cid} display name is just its id`).not.toBe(cid);
-        expect(catalog[cid].logo, `${cid} has no logo`).toBeTruthy();
+        // Proxied, or inline: the browser never loads a third-party image.
+        expect(catalog[cid].logo, `${cid} logo is not ours`).toMatch(
+          new RegExp(`^(/api/logo/platform/${cid}$|data:image/)`),
+        );
       }
     });
   });
@@ -85,12 +88,11 @@ describe("connectors/registry", () => {
       try {
         const { validate } = await realRegistry();
         const probe = (host: string) =>
-          Effect.runPromiseExit(validate("custom", { config: config(host) }, { liveness: true }));
-        const own = await probe("folio.example.com");
-        expect(own._tag).toBe("Failure");
-        // The form gets the reason, not just "custom refused at (config)".
-        expect(String(own)).toContain("own domain");
-        expect((await probe("api.vault.example"))._tag).toBe("Success");
+          validate("custom", { config: config(host) }, { liveness: true });
+        const own = await Effect.runPromise(Effect.flip(probe("folio.example.com")));
+        // The form shows `message`: the reason, not just "custom refused at (config)".
+        expect(own.message).toBe("source: host: this deployment's own domain is not allowed");
+        expect((await Effect.runPromiseExit(probe("api.vault.example")))._tag).toBe("Success");
         expect(outbound.calls).toEqual([]);
       } finally {
         e.BETTER_AUTH_URL = before;

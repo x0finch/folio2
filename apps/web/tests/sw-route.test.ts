@@ -51,11 +51,22 @@ describe("swRoute", () => {
   });
 
   it("non-GET (server fn / mutation): network-only", () => {
-    expect(swRoute({ ...base, method: "POST", destination: "script" })).toBe("network-only");
+    // Even where a GET would be cache-first.
+    const asset = { ...base, destination: "script", pathname: "/assets/app-abc12345.js" };
+    expect(swRoute({ ...asset, method: "POST" })).toBe("network-only");
   });
 
   it("cross-origin: network-only (e.g. logo proxy targets)", () => {
     expect(swRoute({ ...base, destination: "image", sameOrigin: false })).toBe("network-only");
+    // Another origin's /assets/ is not our content-hashed build.
+    expect(
+      swRoute({
+        ...base,
+        destination: "script",
+        pathname: "/assets/app-abc12345.js",
+        sameOrigin: false,
+      }),
+    ).toBe("network-only");
   });
 
   it("same-origin images / other: network-only (stay fresh, no offline-first)", () => {

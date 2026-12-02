@@ -83,6 +83,16 @@ describe("runtime/client-errors", () => {
       expect(error.message).toContain(INTERNAL_ERROR_MESSAGE);
       expect(error.message).not.toContain(SECRET);
       expect(internalLogs()).toHaveLength(1);
+
+      // A tag alone (a driver's or a library's tagged error) doesn't make a message user-facing.
+      const tagged = await rejectionOf(
+        () =>
+          Effect.fail(
+            Object.assign(new Error(`Failed query: ${SECRET}`), { _tag: "SqlError" }),
+          ) as Effect.Effect<never, AppError>,
+      );
+      expect(tagged.message).toContain(INTERNAL_ERROR_MESSAGE);
+      expect(tagged.message).not.toContain(SECRET);
     });
 
     it("InvalidInput: its message reaches the form as is", async () => {

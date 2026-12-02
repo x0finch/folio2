@@ -112,6 +112,25 @@ describe("accounts/credentials", () => {
       expect(await rawOf(USER, account.id)).toBe(before);
     });
 
+    it("stored secret can't be decrypted (rotated key) → asks for all of them again, nothing written", async () => {
+      const account = await db(USER).accounts.create({
+        connectorId: "binance",
+        label: "币安",
+        creds: JSON.stringify({ apiKey: "旧的 key", secret: "sealed-with-an-old-key" }),
+      });
+      const before = await rawOf(USER, account.id);
+      const { registry } = await fakeRegistry();
+
+      const shown = await callWithRegistry(
+        USER,
+        registry,
+        handleReplaceAccountCredentials({ accountId: account.id, creds: { apiKey: "新的 key" } }),
+      ).catch((error: Error) => error.message);
+
+      expect(shown).toBe("stored credentials: can't be read; enter them all again");
+      expect(await rawOf(USER, account.id)).toBe(before);
+    });
+
     it("unknown account → rejected, nothing created", async () => {
       const { registry } = await fakeRegistry();
 

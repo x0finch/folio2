@@ -121,6 +121,33 @@ describe("jobs/sync-round", () => {
     expect(latest.map((s) => s.snapshot.accountId)).toEqual([good.id]);
   });
 
+  it("the source's account note is stored with the snapshot, for the account to show", async () => {
+    const config = {
+      host: "api.vault.example",
+      path: "/v1/h/{page}",
+      pagination: { type: "page" },
+      rows: "data",
+      fields: { symbol: "s", amount: "a" },
+    };
+    const acc = await db(USER).accounts.create({
+      connectorId: "custom",
+      label: "vault",
+      creds: JSON.stringify({ config: JSON.stringify(config) }),
+    });
+    const job = await oneJob();
+    stubOutbound([
+      ["/v1/h/1", () => json({ data: [{ s: "ETH", a: "2" }] })],
+      ["/v1/h/2", () => json({ unexpected: true })],
+    ]);
+
+    expect(await consume(job)).toEqual("done");
+
+    const [latest] = await db(USER).snapshots.latest();
+    expect(latest?.snapshot.accountId).toBe(acc.id);
+    const notes: { title: string }[] = JSON.parse(latest?.snapshot.note ?? "[]");
+    expect(notes.map((n) => n.title)).toEqual(["Some pages may not have been read"]);
+  });
+
   // Revaluation uses the price table's prices (even stale ones) and doesn't go back to source.
   it("valuation uses prices already in the table, zero CoinGecko requests", async () => {
     await bitcoin();

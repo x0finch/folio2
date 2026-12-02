@@ -1,7 +1,9 @@
-import { Clock, Duration, Effect, Fiber } from "effect";
+import { Clock, Duration, Effect, Fiber, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { describe, expect, it } from "vitest";
+import { defineUpstream } from "../../src/runtime/define";
 import { make, type RateLimit, type RateLimitOptions } from "../../src/runtime/ratelimit";
+import { httpStub, jsonResponse, runClient } from "../../src/runtime/testing";
 
 // Timing asserts run on TestClock, never the wall clock. `process` cursors are module-level per
 // key, so each case uses a distinct key.
@@ -112,5 +114,32 @@ describe("scope: process — concurrency", () => {
 
     // 100ms spacing, 200ms burst → first 3 at 0, then one every 100ms.
     expect([...seen].sort((a, b) => a - b)).toEqual([0, 0, 0, 100, 200]);
+  });
+
+  it("two connections of one upstream (two accounts, two requests) draw from one budget", async () => {
+    const acme = defineUpstream({
+      id: `acme-${seq++}`,
+      label: "Acme",
+      base: "https://api.acme.test",
+      limits: { default: { limit: 1, window: "1 seconds", scope: "egress" } },
+    });
+    const stub = httpStub(() => jsonResponse({}));
+    const settled = await runClient(
+      stub,
+      Effect.gen(function* () {
+        const first = yield* acme.connect({});
+        const second = yield* acme.connect({});
+        yield* first.request("/a", Schema.Unknown);
+        const fiber = yield* Effect.forkChild(second.request("/b", Schema.Unknown));
+        yield* TestClock.adjust(Duration.millis(999));
+        const early = fiber.pollUnsafe() !== undefined;
+        yield* TestClock.adjust(Duration.millis(1));
+        yield* Fiber.join(fiber);
+        return early;
+      }),
+      "process",
+    );
+    expect(settled).toBe(false);
+    expect(stub.calls).toHaveLength(2);
   });
 });

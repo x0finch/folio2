@@ -204,6 +204,15 @@ describe("parse", () => {
     it("maps recorded UNIFIED coins to expected-unified-balances", () => {
       expect(parseUnified(coins)).toEqual(expectedUnified);
     });
+
+    // A zero price would pin the coin at $0; an absent one lets the oracle value it.
+    it("a coin Bybit doesn't price (usdValue 0): price omitted, value 0", () => {
+      const [row] = parseUnified([
+        { coin: "WLFI", walletBalance: "120", usdValue: "0", locked: "0" },
+      ]);
+      expect(row).toMatchObject({ symbol: "WLFI", amount: 120, value: 0 });
+      expect(row?.price).toBeUndefined();
+    });
   });
 
   // Funding account (FUND) golden: funding.json (the recorded /asset/transfer/query-account-coins-balance response) + the unified account's price hint

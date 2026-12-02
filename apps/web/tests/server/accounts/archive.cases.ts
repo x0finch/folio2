@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { buildAccountValueHistory } from "@/lib/core/history";
 import { handleArchiveAccount } from "@/lib/server/accounts/archive";
 import { handleGetAccountHistory } from "@/lib/server/accounts/history";
@@ -56,10 +56,18 @@ describe("accounts/archive", () => {
       });
       await call(USER, handleArchiveAccount({ accountId: acc.id, archived: true }));
       expect(await snapshotCount(acc.id)).toBe(1);
+      const sealedAt = (await db(USER).accounts.getById(acc.id))?.archivedAt;
 
-      await call(USER, handleArchiveAccount({ accountId: acc.id, archived: true }));
+      vi.spyOn(Date, "now").mockReturnValue((sealedAt ?? 0) + 60_000);
+      try {
+        await call(USER, handleArchiveAccount({ accountId: acc.id, archived: true }));
+      } finally {
+        vi.restoreAllMocks();
+      }
 
       expect(await snapshotCount(acc.id)).toBe(1);
+      // The "Sealed <date>" label must not move to the second click.
+      expect((await db(USER).accounts.getById(acc.id))?.archivedAt).toBe(sealedAt);
     });
 
     it("archived manual account → curve ends at the seal, no live point appended", async () => {

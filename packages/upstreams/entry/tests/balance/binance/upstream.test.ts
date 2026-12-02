@@ -109,6 +109,7 @@ describe("signing", () => {
     expect(headers["X-MBX-APIKEY"]).toBe(CREDS.apiKey);
     expect(url.href).not.toContain(CREDS.apiKey);
     expect(url.href).not.toContain(CREDS.secret);
+    expect(JSON.stringify(headers)).not.toContain(CREDS.secret);
   });
 
   it("paged earn requests sign their page params too", async () => {

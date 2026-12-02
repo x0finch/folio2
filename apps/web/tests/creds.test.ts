@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { generateSecret } from "@folio/connectors-basic";
 import { describe, expect, it } from "vitest";
 import {
@@ -36,6 +38,26 @@ describe("sealCreds / openCreds", () => {
     const sealed = await sealCreds(onchain, { address: "0xabc" }, key);
     expect(sealed).toEqual({ address: "0xabc" });
     expect(await openCreds(onchain, sealed, key)).toEqual({ address: "0xabc" });
+  });
+});
+
+// Guard: secrets are opened only where they are about to be used, never by a reader of the account.
+describe("where secrets are decrypted", () => {
+  const SRC = join(import.meta.dirname, "../src");
+  const DECRYPTS = /\b(openCreds|decrypt)\(/;
+  const ALLOWED = [
+    "lib/server/creds.ts", // defines openCreds
+    "lib/server/sync/deps.ts", // a sync fetch
+    "lib/server/accounts/credentials.ts", // the liveness probe of a creds update
+    "lib/server/assistant/model-keys.ts", // model keys, not account creds
+  ];
+
+  it("only a sync fetch or a liveness probe opens account creds", () => {
+    const offenders = readdirSync(SRC, { recursive: true, encoding: "utf8" })
+      .filter((file) => /\.tsx?$/.test(file))
+      .filter((file) => DECRYPTS.test(readFileSync(join(SRC, file), "utf8")))
+      .sort();
+    expect(offenders).toEqual([...ALLOWED].sort());
   });
 });
 

@@ -1,11 +1,18 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { IntlProvider } from "use-intl";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { HistoryPoint } from "@/lib/core/history";
 import { BalancePrivacyProvider } from "@/lib/hooks/use-balance-privacy";
 import { messages } from "@/lib/i18n/messages";
 import type { HoldingLike } from "@/routes/_authed/-home/hero/hero-stats";
 import { PortfolioHero } from "@/routes/_authed/-home/hero/portfolio-hero";
+
+const overview = vi.hoisted(() => ({ current: {} as object }));
+vi.mock("@/lib/hooks/use-portfolio", () => ({ usePortfolio: () => ({ selectedId: "p1" }) }));
+vi.mock("@/lib/queries/portfolio-overview-compose", () => ({
+  usePortfolioOverview: () => overview.current,
+}));
+const { HeroIsland } = await import("@/routes/_authed/-home/hero");
 
 afterEach(cleanup);
 
@@ -85,6 +92,20 @@ describe("Hero trend area's three states", () => {
     expect(screen.getByText(/top today/i)).toBeTruthy();
     expect(emptyText()).toBeNull();
     expect(spanBadge()).toBeNull();
+  });
+});
+
+describe("Hero during the first sync", () => {
+  it("accounts but no snapshot yet -> says syncing, never shows $0 as the net worth", () => {
+    overview.current = { pending: true, totalUsd: 0, gain24h: null, holdings: [] };
+    const { container } = render(
+      <IntlProvider locale="en" messages={messages.en} timeZone="UTC" now={new Date(T0)}>
+        <HeroIsland />
+      </IntlProvider>,
+    );
+
+    expect(screen.getByText("Syncing…")).toBeTruthy();
+    expect(container.textContent).not.toMatch(/\$0/);
   });
 });
 

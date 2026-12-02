@@ -165,6 +165,16 @@ describe("accounts/create", () => {
       expect(await countRows("accounts", USER)).toBe(0);
     });
 
+    it("unknown connector id → refused as invalid input, nothing written", async () => {
+      const shown = await call(
+        USER,
+        handleCreateAccount({ connectorId: "nope", label: "x", values: { address: "a" } }),
+      ).catch((error: Error) => error.message);
+
+      expect(shown).toBe("connector: unknown: nope");
+      expect(await countRows("accounts", USER)).toBe(0);
+    });
+
     it("empty optional field → treated as unset, not sealed", async () => {
       // A stored empty string would count as "filled" in `credsComplete` and sync would use an empty key.
       const { registry, validated } = await fakeRegistry();
@@ -212,6 +222,11 @@ describe("accounts/create", () => {
       expect(
         CreateAccountInput.safeParse({ connectorId: "", label: "x", values: {} }).success,
       ).toBe(false);
+      // A pasted key with a stray newline would be sealed as-is and fail every sync.
+      expect(
+        CreateAccountInput.parse({ connectorId: "okx", label: "x", values: { apiKey: " k\n" } })
+          .values.apiKey,
+      ).toBe("k");
     });
   });
 });

@@ -6,6 +6,7 @@ import { createStaticFiles } from "@/lib/server/platform/static-files";
 
 // The static half of the server against a throwaway client directory shaped like `dist/client`.
 
+let root: string;
 let dir: string;
 let serve: ReturnType<typeof createStaticFiles>;
 
@@ -13,8 +14,11 @@ const get = (path: string, init: RequestInit = {}) =>
   serve(new Request(`http://folio.test${path}`, init));
 
 beforeAll(() => {
-  dir = mkdtempSync(join(tmpdir(), "folio-static-"));
-  mkdirSync(join(dir, "assets"));
+  root = mkdtempSync(join(tmpdir(), "folio-static-"));
+  // Beside the client directory, where a path that climbs out would land.
+  writeFileSync(join(root, "secret.txt"), "not for the browser");
+  dir = join(root, "client");
+  mkdirSync(join(dir, "assets"), { recursive: true });
   writeFileSync(join(dir, "index.html"), "<!doctype html><title>shell</title>");
   writeFileSync(join(dir, "offline.html"), "<!doctype html><title>offline</title>");
   writeFileSync(join(dir, "assets", "index-abc123.js"), "console.log(1)");
@@ -24,7 +28,7 @@ beforeAll(() => {
 });
 
 afterAll(() => {
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(root, { recursive: true, force: true });
 });
 
 describe("static files", () => {
@@ -74,9 +78,10 @@ describe("static files", () => {
   });
 
   it("a path cannot climb out of the client directory", async () => {
-    const res = await get("/assets/..%2f..%2f..%2fetc%2fpasswd");
-    expect(res?.status).not.toBe(200);
-    const dotted = await get("/../package.json");
-    expect(await dotted?.text()).not.toContain('"name"');
+    for (const path of ["/..%2fsecret.txt", "/assets/..%2f..%2fsecret.txt", "/%2e%2e/secret.txt"]) {
+      const res = await get(path);
+      expect(res?.status, path).not.toBe(200);
+      expect(await res?.text(), path).not.toContain("not for the browser");
+    }
   });
 });
