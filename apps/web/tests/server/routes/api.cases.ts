@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { IMPORT_MAX_BYTES, IMPORT_MAX_LINE_BYTES } from "@/lib/server/io/import-data";
+import { Route as AuthRoute } from "@/routes/api/auth/$";
 import { Route as ExportRoute } from "@/routes/api/export";
 import { Route as ImportRoute } from "@/routes/api/import";
 import { Route as SyncRoute } from "@/routes/api/sync";
+import { sql } from "../_kit/database";
 import { db } from "../_kit/db";
 import { clearJobs, queuedJobs } from "../_kit/ledger";
 import { appRequest, type SignedIn, signUp } from "../_kit/session";
@@ -245,6 +247,16 @@ describe("routes/api", () => {
 
       expect(res.status).toBe(413);
       expect(await res.text()).toBe("a line is longer than 1 MB: is this a Folio export?");
+
+      // The whole over-long line, its newline and the next line arrive in one chunk.
+      const oneChunk = await importPost({
+        request: appRequest(
+          "/api/import",
+          { method: "POST", body: chunkedBody(`${meta}\n${huge}\n{}`, 4 * 1024 * 1024) },
+          bob,
+        ),
+      });
+      expect(oneChunk.status).toBe(413);
       expect(await db(bob.userId).accounts.list()).toEqual([]);
     });
 
@@ -293,6 +305,49 @@ describe("routes/api", () => {
           roundId: view.roundId,
         },
       ]);
+    });
+  });
+
+  describe("/api/auth", () => {
+    it("sign-in session lasts 7 days; a revoked session survives in the cookie cache for at most 5 minutes", async () => {
+      const res = await handler(
+        AuthRoute,
+        "POST",
+      )({
+        request: appRequest("/api/auth/sign-in/email", {
+          method: "POST",
+          headers: { origin: "http://localhost:3000", "content-type": "application/json" },
+          body: JSON.stringify({
+            email: "api-routes-alice@example.test",
+            password: "test-password-123",
+          }),
+        }),
+      });
+      expect(res.status).toBe(200);
+      const { user } = (await res.json()) as { user: { id: string } };
+
+      const lifetimes = await sql<{ lifetime_s: number }>(
+        'SELECT EXTRACT(EPOCH FROM expires_at - created_at)::int AS lifetime_s FROM "session" WHERE user_id = ?',
+        user.id,
+      );
+      expect(lifetimes.map((r) => r.lifetime_s)).toEqual([604_800, 604_800]);
+      const cached = res.headers.getSetCookie().find((c) => c.includes("session_data="));
+      expect(cached).toMatch(/Max-Age=300(;|$)/);
+    });
+
+    it("passkey registration: binds the passkey to BETTER_AUTH_URL's host and asks for user verification", async () => {
+      const authGet = handler(AuthRoute, "GET");
+      const res = await authGet({
+        request: appRequest("/api/auth/passkey/generate-register-options", {}, alice),
+      });
+
+      expect(res.status).toBe(200);
+      const options = (await res.json()) as {
+        rp: { id: string; name: string };
+        authenticatorSelection: { userVerification: string };
+      };
+      expect(options.rp).toEqual({ id: "localhost", name: "Folio" });
+      expect(options.authenticatorSelection.userVerification).toBe("required");
     });
   });
 });

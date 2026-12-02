@@ -91,6 +91,28 @@ describe("AutoLockCard switch and enable prerequisites", () => {
     expect(gate?.className).toContain("pointer-events-none");
   });
 
+  it("device without biometrics: says so and the switch cannot be turned on", async () => {
+    vi.stubGlobal(
+      "PublicKeyCredential",
+      // biome-ignore lint/complexity/noStaticOnlyClass: fakes a platform constructor, see above
+      class {
+        static isUserVerifyingPlatformAuthenticatorAvailable() {
+          return Promise.resolve(false);
+        }
+      },
+    );
+    const utils = mount(<AutoLockCard />);
+    await utils.findByText(/no fingerprint or face unlock/i);
+    toggle(utils);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(utils.getByRole("switch", { name: /auto-lock/i }).getAttribute("aria-checked")).toBe(
+      "false",
+    );
+    expect(listUserPasskeys).not.toHaveBeenCalled();
+    expect(addPasskey).not.toHaveBeenCalled();
+    expect(signInPasskey).not.toHaveBeenCalled();
+  });
+
   //
   it("account has no passkey: registers directly, and must be restricted to the platform authenticator", async () => {
     addPasskey.mockResolvedValue({ data: row("cred_new", "这台") });
@@ -251,12 +273,17 @@ describe("PasskeysCard add entry", () => {
   const clickAdd = (utils: ReturnType<typeof mount>) =>
     fireEvent.click(utils.getByRole("button", { name: /add passkey/i }));
 
-  it("the plus button adds without restricting authenticator type (no authenticatorAttachment)", async () => {
+  it("the plus button adds without restricting authenticator type (no authenticatorAttachment), and the new passkey is listed", async () => {
     addPasskey.mockResolvedValue({ data: row("cred_key", "安全钥匙") });
+    listUserPasskeys
+      .mockResolvedValueOnce({ data: [] })
+      .mockResolvedValue({ data: [row("cred_key", "安全钥匙")] });
     const utils = mount(<PasskeysCard />);
+    await utils.findByText(/no passkeys yet/i);
     clickAdd(utils);
     await waitFor(() => expect(addPasskey).toHaveBeenCalled());
     expect(addPasskey.mock.calls[0]?.[0]).not.toHaveProperty("authenticatorAttachment");
+    await utils.findByText("安全钥匙");
   });
 
   it("the plus button neither writes the local marker nor enables the idle lock", async () => {
@@ -324,6 +351,19 @@ describe("PasskeysCard and idle lock interplay", () => {
     expect(getAllByText(/this device/i)).toHaveLength(1);
   });
 
+  it("renaming a passkey saves the name on that row and the list shows it", async () => {
+    listUserPasskeys
+      .mockResolvedValueOnce({ data: [row("cred_other", "别的")] })
+      .mockResolvedValue({ data: [row("cred_other", "Work laptop")] });
+    const utils = mount(<PasskeysCard />);
+    fireEvent.click(await utils.findByText("别的"));
+    const input = utils.container.querySelector("input") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "Work laptop" } });
+    fireEvent.click(utils.getByRole("button", { name: "Save" }));
+    await utils.findByText("Work laptop");
+    expect(updatePasskey).toHaveBeenCalledWith({ id: "dbrow_cred_other", name: "Work laptop" });
+  });
+
   it("deleting the local one: clears the marker, lock and duration untouched", async () => {
     localStorage.setItem(DEVICE_KEY, "cred_local");
     localStorage.setItem(ENABLED_KEY, "1");
@@ -339,15 +379,19 @@ describe("PasskeysCard and idle lock interplay", () => {
     expect(localStorage.getItem(TIMEOUT_KEY)).toBe("15");
   });
 
-  it("deleting another credential: marker and switch untouched", async () => {
+  it("deleting another credential: it leaves the list, marker and switch untouched", async () => {
     localStorage.setItem(DEVICE_KEY, "cred_local");
     localStorage.setItem(ENABLED_KEY, "1");
-    listUserPasskeys.mockResolvedValue({ data: [row("cred_other", "别的")] });
+    listUserPasskeys
+      .mockResolvedValueOnce({ data: [row("cred_other", "别的")] })
+      .mockResolvedValue({ data: [] });
     deletePasskey.mockResolvedValue({ data: {} });
     const utils = mount(<PasskeysCard />);
     await utils.findByText("别的");
     await removeFirstRow(utils);
     await waitFor(() => expect(deletePasskey).toHaveBeenCalledWith({ id: "dbrow_cred_other" }));
+    await utils.findByText(/no passkeys yet/i);
+    expect(utils.queryByText("别的")).toBeNull();
     expect(localStorage.getItem(DEVICE_KEY)).toBe("cred_local");
     expect(localStorage.getItem(ENABLED_KEY)).not.toBeNull();
   });

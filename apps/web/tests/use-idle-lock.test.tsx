@@ -20,6 +20,23 @@ describe("useIdleLock timer resets when timeoutMs changes tier", () => {
     expect(result.current.locked).toBe(true);
   });
 
+  it("activity in this tab postpones the lock, also for the on-return check", () => {
+    localStorage.setItem(LAST_ACTIVE_KEY, String(Date.now()));
+    const { result } = renderHook(() => useIdleLock(60_000));
+    act(() => vi.advanceTimersByTime(40_000));
+    act(() => {
+      window.dispatchEvent(new Event("mousemove"));
+    });
+    act(() => vi.advanceTimersByTime(40_000));
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(result.current.locked).toBe(false);
+
+    act(() => vi.advanceTimersByTime(20_000));
+    expect(result.current.locked).toBe(true);
+  });
+
   it('after switching from a concrete tier to "never": the old timer no longer locks', () => {
     const { result, rerender } = renderHook(({ t }: { t: number | null }) => useIdleLock(t), {
       initialProps: { t: (5 * 60_000) as number | null },

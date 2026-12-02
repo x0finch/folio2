@@ -29,8 +29,11 @@ describe("shouldLock", () => {
     ).toBe(false);
   });
 
-  it("clock moved backwards (now < lastActiveAt): conservatively no lock", () => {
+  it("clock moved backwards (now < lastActiveAt), even by more than the timeout: no lock", () => {
     expect(shouldLock({ lastActiveAt: active, now: active - 5000, timeoutMs: FIVE_MIN })).toBe(
+      false,
+    );
+    expect(shouldLock({ lastActiveAt: active, now: active - 600_000, timeoutMs: FIVE_MIN })).toBe(
       false,
     );
   });

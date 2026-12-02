@@ -1,10 +1,12 @@
 import { passkey } from "@better-auth/passkey";
 import { createAuthAdapter } from "@folio/db";
 import { type BetterAuthOptions, betterAuth } from "better-auth";
+import { APIError, createAuthMiddleware } from "better-auth/api";
 import { tanstackStartCookies } from "better-auth/tanstack-start";
 import { config } from "@/lib/server/platform/config";
 import { databaseConnection } from "@/lib/server/platform/database";
 import { derivePasskeyRp } from "./passkey-rp";
+import { assertionUserVerified } from "./passkey-uv";
 
 // Equals better-auth's default; see `cookieCache` below.
 const SESSION_COOKIE_CACHE_MAX_AGE_S = 5 * 60;
@@ -14,6 +16,18 @@ const list = (value: string | undefined): string[] =>
     .split(",")
     .map((item) => item.trim())
     .filter(Boolean);
+
+const PASSKEY_VERIFY_PATH = "/passkey/verify-authentication";
+
+// The plugin asks for user verification as "preferred" on sign-in and never checks that it happened,
+// so a key that only proves presence (a touch) would sign in and unlock the idle lock. Refused here.
+const requireUserVerification = createAuthMiddleware(async (ctx) => {
+  if (ctx.path !== PASSKEY_VERIFY_PATH) return;
+  const assertion = (ctx.body as { response?: { response?: { authenticatorData?: unknown } } })
+    ?.response?.response;
+  if (!assertionUserVerified(assertion?.authenticatorData))
+    throw new APIError("UNAUTHORIZED", { message: "This passkey did not verify who you are." });
+});
 
 export function authOptions() {
   // Extra origins that pass Origin/CSRF checks, for a deployment reached under more than one
@@ -50,14 +64,15 @@ export function authOptions() {
       // Re-check this if secondaryStorage is ever configured (upstream cookieCache bug).
       cookieCache: { enabled: true, maxAge: SESSION_COOKIE_CACHE_MAX_AGE_S },
     },
+    hooks: { before: requireUserVerification },
     plugins: [
       passkey({
         rpID: rp.rpID,
         rpName: rp.rpName,
         origin: rp.origin,
-        // userVerification "required": every ceremony needs biometrics/PIN as proof of presence; the plugin default
-        // "preferred" lets the platform skip it. residentKey stays "preferred": conditional UI needs discoverable
-        // credentials, but "required" would exclude some authenticators.
+        // Registration asks for biometrics/PIN (the plugin default "preferred" lets the platform skip it).
+        // residentKey stays "preferred": conditional UI needs discoverable credentials, but "required" would
+        // exclude some authenticators.
         authenticatorSelection: { residentKey: "preferred", userVerification: "required" },
       }),
       // Session renewal and cookie-cache refresh write Set-Cookie through it; must be last.

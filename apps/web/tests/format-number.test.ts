@@ -137,6 +137,7 @@ describe("formatMoney — crypto (₿/Ξ prefix + high precision)", () => {
   it("prefix + high-precision number", () => {
     expect(formatMoney(50000, { currency: BTC, rate: 100000 })).toBe("₿0.5");
     expect(formatMoney(1_250_000, { currency: BTC, rate: 100000 })).toBe("₿12.5");
+    expect(formatMoney(1234, { currency: BTC, rate: 100000 })).toBe("₿0.01234");
   });
 
   it("tiny value subscript", () => {
