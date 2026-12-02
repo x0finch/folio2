@@ -25,24 +25,6 @@ describe("home loader no longer waits on slow queries", () => {
     expect(src).not.toMatch(/await queryClient\.ensureQueryData\(portfolioTabPinsQuery/);
     expect(src).not.toMatch(/await queryClient\.ensureQueryData\(tagListQuery/);
   });
-
-  it("home reads 24h P&L from the overview (computed by endpoint subtraction with the raw data)", () => {
-    const hero = stripComments(readSrc("routes/_authed/-home/hero/index.tsx"));
-    expect(hero).toMatch(/overview\.gain24h/);
-    expect(hero).toMatch(/usePortfolioOverview\(/);
-    expect(hero).not.toContain("portfolioGain24hQuery");
-    expect(hero).not.toContain("portfolioOverviewQuery");
-    expect(hero).not.toContain("getPortfolioSnapshotData");
-  });
-
-  it("connector catalog and account list go into the loader (atomic resources); tags and tabPins fired, not awaited", () => {
-    const src = prefetchBody("prefetchOverview");
-    expect(src).toContain("connectorCatalogQuery");
-    expect(src).toContain("accountListQuery");
-    expect(src).toContain("tagListQuery");
-    expect(src).toContain("portfolioTabPinsQuery");
-    expect(src).not.toContain("portfolioOverviewQuery");
-  });
 });
 
 describe("merged route waits only for which portfolio", () => {
@@ -56,5 +38,93 @@ describe("merged route waits only for which portfolio", () => {
     expect(awaits).toHaveLength(2);
     expect(awaits[0]).toContain("portfolioListQuery()");
     expect(awaits[1]).toContain("prefetchSyncStatusAtoms(queryClient, selectedId)");
+  });
+});
+
+// The accounts loader must fire the holdings query without awaiting it: awaiting brings back the
+// blank screen on hard refresh, with no runtime error. The loader body lives in prefetchAccounts.
+describe("accounts loader no longer waits on slow queries", () => {
+  it("fires the atomic holdings resource without awaiting", () => {
+    const src = prefetchBody("prefetchAccounts");
+    expect(src).toContain("accountHoldingsSnapshotQueries(");
+    expect(src).toContain("tokenEnrichmentQuery(");
+    expect(src).not.toMatch(/await Promise\.all\([\s\S]*accountHoldingsSnapshotQueries/);
+    expect(src).not.toMatch(/await queryClient\.ensureQueryData\(accountHoldingsSnapshotQueries/);
+  });
+
+  it("fires tags without awaiting — tags don't block the list", () => {
+    const src = prefetchBody("prefetchAccounts");
+    expect(src).toContain("tagListQuery(");
+    expect(src).toContain("accountTagLinksQuery(");
+    expect(src).not.toMatch(/await queryClient\.ensureQueryData\(tagListQuery/);
+    expect(src).not.toMatch(/await queryClient\.ensureQueryData\(accountTagLinksQuery/);
+  });
+});
+
+describe("settings page loader no longer waits for slow queries", () => {
+  it("fires the three settings queries without awaiting them", () => {
+    const route = prefetchBody("prefetchSettings");
+    expect(route).toContain("providerKeyStatusQuery(");
+    expect(route).toContain("valuationSettingsQuery(");
+    expect(route).toContain("dataStatsQuery(");
+    expect(route).not.toMatch(/await Promise\.all/);
+    expect(route).not.toMatch(/await queryClient\.ensureQueryData/);
+  });
+});
+
+describe("settings slow cards load independently", () => {
+  it("page shell does not suspend on the three queries", () => {
+    const page = stripComments(readSrc("routes/_authed/-settings/index.tsx"));
+    expect(page).not.toContain("useSuspenseQuery");
+    expect(page).not.toContain("providerKeyStatusQuery");
+    expect(page).not.toContain("valuationSettingsQuery");
+    expect(page).not.toContain("dataStatsQuery");
+  });
+
+  it("provider key and valuation keep retrying on failure; no data shows a skeleton", () => {
+    const keys = stripComments(readSrc("routes/_authed/-settings/provider-keys-card.tsx"));
+    const val = stripComments(readSrc("routes/_authed/-settings/valuation-card.tsx"));
+    expect(keys).toContain("retry: true");
+    expect(val).toContain("retry: true");
+    expect(keys).toContain("status == null");
+    expect(val).toContain("mode == null");
+  });
+
+  it("data card skips the merge confirmation only when the library is confirmed empty", () => {
+    const data = stripComments(readSrc("routes/_authed/-settings/data-card.tsx"));
+    expect(data).toContain("statsQuery.data?.hasData === false");
+  });
+});
+
+describe("insights loader no longer waits for slow queries", () => {
+  it("fires the atomic snapshot and history without awaiting", () => {
+    const route = prefetchBody("prefetchInsights");
+    expect(route).toContain("accountHoldingsSnapshotQueries(");
+    expect(route).toContain("portfolioHistoryQuery(");
+    expect(route).not.toMatch(/await Promise\.all\([\s\S]*accountHoldingsSnapshotQueries/);
+    expect(route).not.toMatch(/await queryClient\.ensureQueryData\(portfolioHistoryQuery/);
+  });
+});
+
+describe("the two insights charts load independently", () => {
+  it("trend and distribution each have a boundary; no data (including failure) shows a skeleton", () => {
+    const page = stripComments(readSrc("routes/_authed/-insights/index.tsx"));
+    expect(page.match(/<QueryBoundary/g)).toHaveLength(2);
+    expect(page.match(/pending=\{<Skeleton className=\{CHART_FRAME\} \/>\}/g)).toHaveLength(2);
+    expect(page.match(/failed=\{<Skeleton className=\{CHART_FRAME\} \/>\}/g)).toHaveLength(2);
+    expect(page).toContain("retry: true");
+  });
+
+  it("dimension tabs sit outside the pie boundary, clickable even without data", () => {
+    const page = stripComments(readSrc("routes/_authed/-insights/index.tsx"));
+    expect(page).toMatch(/<Tabs[\s\S]*\{pie\}/);
+    expect(page).toMatch(/pie = \([\s\S]*<AllocationReady/);
+  });
+
+  it("both charts read holdings and the curve's last point from the atomic overview, merged", () => {
+    const page = stripComments(readSrc("routes/_authed/-insights/index.tsx"));
+    expect(page).toMatch(/usePortfolioOverview\(/);
+    expect(page).not.toContain("portfolioOverviewQuery");
+    expect(page).not.toContain("getPortfolioSnapshotData");
   });
 });

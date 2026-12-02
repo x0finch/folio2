@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { IntlProvider } from "use-intl";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TokenOption } from "@/lib/core/token-model";
 import { messages } from "@/lib/i18n/messages";
 
@@ -79,6 +79,18 @@ beforeEach(() => {
   s.listTokens.mockResolvedValue([]);
   s.refreshTokenPrices.mockResolvedValue([]);
 });
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+// Past the combobox's 250 ms search debounce, so anything the typed query would trigger has fired.
+const PAST_DEBOUNCE_MS = 400;
+const typeAndOutwaitDebounce = async (type: (q: string) => void, query: string) => {
+  vi.useFakeTimers();
+  type(query);
+  await act(() => vi.advanceTimersByTimeAsync(PAST_DEBOUNCE_MS));
+  vi.useRealTimers();
+};
 
 describe("TokenCombobox: collapsed state", () => {
   it("nothing selected: placeholder; selected: uppercase symbol + name", () => {
@@ -146,8 +158,7 @@ describe("TokenCombobox: browse and search", () => {
     const { open, type, rows } = mount({}, many);
     open();
     await waitFor(() => expect(rows().length).toBeGreaterThan(0));
-    type("wrapped");
-    await new Promise((r) => setTimeout(r, 400));
+    await typeAndOutwaitDebounce(type, "wrapped");
     expect(rows().length).toBeGreaterThanOrEqual(8);
     expect(s.listTokens).not.toHaveBeenCalled();
   });
@@ -156,8 +167,7 @@ describe("TokenCombobox: browse and search", () => {
     const { open, type, rows } = mount();
     open();
     await waitFor(() => expect(rows().length).toBeGreaterThan(0));
-    type("z");
-    await new Promise((r) => setTimeout(r, 400));
+    await typeAndOutwaitDebounce(type, "z");
     expect(s.listTokens).not.toHaveBeenCalled();
   });
 });
@@ -255,9 +265,8 @@ describe("TokenCombobox: price top-up on expand", () => {
     const { open, type, rows } = mount({}, [BTC, stale]);
     open();
     await waitFor(() => expect(s.refreshTokenPrices).toHaveBeenCalledTimes(1));
-    type("dog");
-    await waitFor(() => expect(rows()).toHaveLength(1));
-    await new Promise((r) => setTimeout(r, 400));
+    await typeAndOutwaitDebounce(type, "dog");
+    expect(rows()).toHaveLength(1);
     expect(s.refreshTokenPrices).toHaveBeenCalledTimes(1);
   });
 

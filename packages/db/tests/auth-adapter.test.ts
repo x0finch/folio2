@@ -1,6 +1,6 @@
 import { betterAuth } from "better-auth";
 import { eq } from "drizzle-orm";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createAuthAdapter } from "../src/connect";
 import { account, passkey, session, user } from "../src/schema/auth";
 import { connection, db } from "./harness";
@@ -15,8 +15,13 @@ const auth = betterAuth({
 });
 
 describe("better-auth on the Postgres identity tables", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("sign-up writes user, credential and session rows; sign-in reads them back", async () => {
-    const before = Date.now();
+    // Only `Date` is faked: the driver's own timers keep running.
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-03-04T05:06:07.890Z") });
     const signedUp = await auth.api.signUpEmail({
       body: { email: "Ada@Example.com", password: "correct horse battery", name: "Ada" },
     });
@@ -25,14 +30,13 @@ describe("better-auth on the Postgres identity tables", () => {
     const [stored] = await db.select().from(user).where(eq(user.email, "ada@example.com"));
     expect(stored).toMatchObject({ name: "Ada", emailVerified: false });
     // Stored as an instant: comes back as the same moment, to the millisecond, whatever the server's time zone.
-    expect(stored.createdAt).toBeInstanceOf(Date);
-    expect(stored.createdAt.getTime()).toBeGreaterThanOrEqual(before);
-    expect(stored.createdAt.getTime()).toBeLessThanOrEqual(Date.now());
+    expect(stored.createdAt).toEqual(new Date("2026-03-04T05:06:07.890Z"));
 
     const [credential] = await db.select().from(account).where(eq(account.userId, stored.id));
     expect(credential).toMatchObject({ providerId: "credential" });
     const [live] = await db.select().from(session).where(eq(session.userId, stored.id));
-    expect(live.expiresAt.getTime()).toBeGreaterThan(Date.now());
+    // better-auth's default session lifetime: seven days.
+    expect(live.expiresAt).toEqual(new Date("2026-03-11T05:06:07.890Z"));
 
     const signedIn = await auth.api.signInEmail({
       body: { email: "ada@example.com", password: "correct horse battery" },

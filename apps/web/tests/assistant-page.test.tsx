@@ -279,6 +279,7 @@ describe("a conversation", () => {
     items: [letter({ id: "l0", text: "Hi" }), reply({ id: "m0", text: "Hello." })],
     running: false,
     waiting: 0,
+    delivering: false,
     approvals: [],
     ...over,
   });

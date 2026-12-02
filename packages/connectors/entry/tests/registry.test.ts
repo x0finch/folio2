@@ -1,8 +1,16 @@
-import { type ConnectorId, type CredField, Defi, Spot } from "@folio/connectors-basic";
+import {
+  type ConnectorId,
+  type CredField,
+  Defi,
+  Spot,
+  validateCredentials,
+} from "@folio/connectors-basic";
 import { Effect } from "effect";
 import { describe, expect, expectTypeOf, it } from "vitest";
 import { z } from "zod";
 import { defineConnector } from "../src/connector";
+import { addressCreds } from "../src/connectors/address-creds";
+import { bitcoinAccountCreds } from "../src/connectors/bitcoin/creds";
 import { buildRegistry, connectors, getConnector, registry, selectProvider } from "../src/registry";
 
 // A sample connector built in place (spot + defi subset) to verify registry assembly (buildRegistry/getConnector/selectProvider).
@@ -90,5 +98,45 @@ describe("real registry: evm's data sources", () => {
     expect(selectProvider(evm!)?.id).toBe("rabby");
     expect(evm?.balance.providers.map((p) => p.id)).toEqual(["rabby", "zerion"]);
     expect(evm?.balance.providers.find((p) => p.id === "zerion")?.defaultEnabled).toBe(false);
+  });
+});
+
+describe("address creds", () => {
+  // Runs before any fetch; the format is left to the upstream, so only non-empty.
+  describe("address creds", () => {
+    it("accepts a non-empty address (after trim)", async () => {
+      await expect(validateCredentials(addressCreds, { address: " abc " })).resolves.toEqual({
+        address: "abc",
+      });
+    });
+
+    it("rejects an empty / missing address", async () => {
+      await expect(validateCredentials(addressCreds, { address: "  " })).rejects.toThrow(/address/);
+      await expect(validateCredentials(addressCreds, {})).rejects.toThrow(/address/);
+    });
+  });
+});
+
+describe("bitcoin creds", () => {
+  const ADDR = "1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa";
+  const ZPUB84 =
+    "zpub6rFR7y4Q2AijBEqTUquhVz398htDFrtymD9xYYfG1m4wAcvPhXNfE3EfH1r1ADqtfSdVCToUG868RvUUkgDKf31mGDtKsAYz2oz2AGutZYs";
+
+  describe("addressOrXpub validation (account.creds validator)", () => {
+    const accept = (id: string, extra: Record<string, string> = {}) =>
+      validateCredentials(bitcoinAccountCreds, { addressOrXpub: id, ...extra });
+    const reject = (id: string) => expect(accept(id)).rejects.toThrow(/addressOrXpub/);
+
+    it("accepts addresses + xpub/ypub/zpub; scriptType optional", async () => {
+      await expect(accept("1A1zP1eP5QGefi2DMPTfTL5SLmv7DivfNa")).resolves.toBeDefined();
+      await expect(accept("bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq")).resolves.toBeDefined();
+      await expect(accept(ZPUB84)).resolves.toBeDefined();
+      await expect(accept(ADDR, { scriptType: "taproot" })).resolves.toBeDefined();
+    });
+
+    it("rejects EVM 0x / junk", async () => {
+      await reject("0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045");
+      await reject("not-an-address");
+    });
   });
 });

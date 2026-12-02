@@ -1,6 +1,6 @@
 import { expect, type Page, test } from "@playwright/test";
-import { dismissPasskeyPrompt, signUpAndLogin } from "./fixtures/app";
-import { accountIdByLabel, addBinanceAccount } from "./fixtures/sync";
+import { addManualAccount, dismissPasskeyPrompt, signUpAndLogin } from "./fixtures/app";
+import { accountIdByLabel } from "./fixtures/sync";
 
 // Browser-only properties of the single-route `<Activity>` page switcher: per-page first-visit
 // skeleton, instant revisits, keep-alive state, a steady sync bar, strict lazy loading, one-shot
@@ -65,7 +65,9 @@ test.describe("page switcher: one route + Activity keep-alive", () => {
   // The Dock only renders at the phone breakpoint.
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
 
-  test("own skeleton, instant revisit, keep-alive, steady sync bar, lazy", async ({ page }) => {
+  test("own skeleton, instant revisit, keep-alive, steady sync bar, lazy, one-shot ?focus, 404", async ({
+    page,
+  }) => {
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(String(e)));
     const requested = await interceptChunks(page);
@@ -109,29 +111,22 @@ test.describe("page switcher: one route + Activity keep-alive", () => {
     await expect(page.locator('[data-page="overview"]')).toHaveCount(1);
     await expect(page.locator('[data-page="accounts"]')).toHaveCount(0);
 
-    expect(errors, `pageerror during switching: ${errors.join("; ")}`).toEqual([]);
-  });
+    // Chunk interception has served its purpose; it would only slow the loads below.
+    await page.unrouteAll();
 
-  test("an unknown path segment is a 404, not an empty shell", async ({ page }) => {
-    await signUpAndLogin(page);
-    await dismissPasskeyPrompt(page);
+    // The URL the sync panel links to. A command, not state: a reload must not focus again.
+    await page.goto("/accounts");
+    await addManualAccount(page, "E2E Focus");
+    const id = await accountIdByLabel(page, "E2E Focus");
+    await page.goto(`/accounts?focus=${id}`);
+    await expect(page.locator(`[id="account-row-${id}"]`)).toBeVisible();
+    await expect(page).toHaveURL(/\/accounts$/);
+
     // The optional param accepts anything, so `/anything` would otherwise render an empty shell.
     await page.goto("/anything");
     await expect(page.getByText("Not Found")).toBeVisible();
     await expect(page.locator("[data-page]")).toHaveCount(0);
-  });
 
-  test("?focus is one-shot: scrolls to the row, then is removed from the URL", async ({ page }) => {
-    await signUpAndLogin(page);
-    await dismissPasskeyPrompt(page);
-    await page.goto("/accounts");
-    await addBinanceAccount(page, "E2E Focus");
-    const id = await accountIdByLabel(page, "E2E Focus");
-
-    // The URL the sync panel links to.
-    await page.goto(`/accounts?focus=${id}`);
-    // A command, not state: a reload must not focus again.
-    await expect(page.locator(`[id="account-row-${id}"]`)).toBeVisible();
-    await expect(page).toHaveURL(/\/accounts$/);
+    expect(errors, `pageerror during switching: ${errors.join("; ")}`).toEqual([]);
   });
 });

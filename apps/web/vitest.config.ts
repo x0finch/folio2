@@ -27,13 +27,14 @@ export default defineConfig({
       },
       {
         // Server orchestration on a real database: each file gets its own in-process Postgres
-        // (PGlite, tests/server/_kit/database.ts) with the production migrations applied.
+        // (PGlite, tests/server/_kit/database.ts) loaded from an image migrated once per run.
         resolve,
         test: {
           globals: true,
           name: "server",
           environment: "node",
           include: ["tests/server/**/*.test.ts"],
+          globalSetup: ["@folio/db/testing/global-setup"],
           setupFiles: ["./tests/server/setup.ts"],
         },
       },

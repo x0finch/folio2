@@ -136,3 +136,35 @@ export async function lockNow(page: Page, timeoutMinutes = 15) {
   await page.reload();
   await expect(page.getByRole("button", { name: /unlock with passkey/i })).toBeVisible();
 }
+
+/**
+ * Adds a manual account holding 2 BTC at $50,000 through the UI, from the accounts page. Manual
+ * accounts stay offline and need no sync job, so holding rows appear at once.
+ */
+export async function addManualAccount(page: Page, label: string) {
+  // Retry until the modal opens: a click before hydration is silently dropped.
+  const scrim = page.getByRole("button", { name: "Close modal" });
+  await expect(async () => {
+    if ((await scrim.count()) === 0) {
+      await page.getByRole("button", { name: /add account/i }).click();
+    }
+    await expect(page.getByRole("button", { name: /Manual$/i })).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
+
+  await page.getByRole("button", { name: /Manual$/i }).click();
+
+  // The token picker searches upstream; use plain text entry to stay offline.
+  await page.getByRole("button", { name: /enter a symbol manually/i }).click();
+  await page.locator("#m-token").fill("BTC");
+  await page.locator("#m-amount").fill("2");
+  await page.locator("#m-price").fill("50000");
+  await page.locator("#add-label").fill(label);
+
+  // Submit with Enter: during the morph animation the full-screen scrim would catch a click.
+  await page.locator("#add-label").press("Enter");
+  await expect(scrim).toHaveCount(0, { timeout: 30_000 });
+
+  const row = page.getByRole("button").filter({ hasText: label });
+  await expect(row).toBeVisible({ timeout: 30_000 });
+  return row;
+}

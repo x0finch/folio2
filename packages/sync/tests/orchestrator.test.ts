@@ -18,6 +18,7 @@ import {
   type SyncLogger,
   type SyncServices,
 } from "../src";
+import { platformOf } from "../src/platform";
 import { type FakeOptions, fakeServices } from "./fakes";
 
 const syncWith = (layer: Layer.Layer<SyncServices>, userId: string) =>
@@ -525,5 +526,29 @@ describe("syncAccount: mint and revalue ordering", () => {
     const rows = writes[0].input.balances;
     expect(rows.find((r) => r.usdValue === 100)?.tokenId).toBe("tk_BTC");
     expect(rows.find((r) => r.usdValue === 5)?.tokenId).toBeUndefined();
+  });
+});
+
+describe("platformOf", () => {
+  it("on-chain holdings: the namer is the chain they live on", () => {
+    expect(platformOf("evm:1/contract:0xa0b8", "evm")).toBe("evm:1");
+    expect(platformOf("evm:42161/contract:0xaf88", "evm")).toBe("evm:42161"); // same account across chains: one cell each
+    expect(platformOf("bitcoin/native", "bitcoin")).toBe("bitcoin");
+    expect(platformOf("solana/contract:EPjFWdd5", "solana")).toBe("solana");
+  });
+
+  it("venues: the namer is the venue itself (coincides with connectorId)", () => {
+    expect(platformOf("binance/issued:USDC", "binance")).toBe("binance");
+    expect(platformOf("okx/issued:BTC", "okx")).toBe("okx");
+    expect(platformOf("hyperliquid/issued:ETH", "hyperliquid")).toBe("hyperliquid");
+  });
+
+  it("manual without a chosen token: the namer is itself (manual), regular path", () => {
+    expect(platformOf("manual/custom:FOO", "manual")).toBe("manual");
+  });
+
+  it("an unreadable string falls back to connectorId, never a half-built platform key", () => {
+    expect(platformOf("nonsense", "binance")).toBe("binance");
+    expect(platformOf("", "evm")).toBe("evm");
   });
 });

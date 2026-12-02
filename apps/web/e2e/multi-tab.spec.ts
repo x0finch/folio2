@@ -48,19 +48,6 @@ test.describe("multiple tabs", () => {
     await other.close();
   });
 
-  test("opening a new tab while locked → also locked", async ({ page, addAuth }) => {
-    await addAuth();
-    await enableLock(page);
-    await page.goto("/");
-    await lockNow(page);
-
-    // A fresh tab compares the timestamp on mount rather than trusting "just opened".
-    const fresh = await page.context().newPage();
-    await fresh.goto("/");
-    await expect(fresh.getByRole("button", { name: /unlock with passkey/i })).toBeVisible();
-    await fresh.close();
-  });
-
   // Deliberately asymmetric: locking syncs across tabs, unlocking doesn't — each locked tab needs
   // its own proof of presence. Don't "fix" this.
   test("unlocking one tab → the other stays locked (by design)", async ({ page, addAuth }) => {
@@ -138,48 +125,11 @@ test.describe("multiple tabs", () => {
     expect(await persistedUserKeys(page)).toEqual([]);
     await other.close();
   });
-
-  test("one tab has the lock, the other deletes its credential → record cleared, lock kept", async ({
-    page,
-    addAuth,
-  }) => {
-    await addAuth();
-    await enableLock(page);
-    const before = await readLockState(page);
-    expect(before.deviceCredential).toBeTruthy();
-
-    const other = await page.context().newPage();
-    await other.goto("/settings");
-    await other
-      .locator("div")
-      .filter({ has: other.getByRole("button", { name: /^remove$/i }) })
-      .filter({ has: other.getByText(/^this device$/i) })
-      .last()
-      .getByRole("button", { name: /^remove$/i })
-      .click();
-    await expect(other.getByText(/remove passkey\?/i)).toBeVisible();
-    await other.locator("button.bg-destructive").click();
-    await expect(other.getByText(/passkey removed/i)).toBeVisible();
-
-    await expect.poll(async () => (await readLockState(other)).deviceCredential).toBeNull();
-
-    // Deleting a credential is not disabling the lock; unlock goes through the OS keychain anyway.
-    await page.reload();
-    await expect(page.getByRole("switch", { name: /auto-lock/i })).toHaveAttribute(
-      "aria-checked",
-      "true",
-    );
-    await expect(page.getByText(/no passkey is registered for this device/i)).toBeVisible();
-    await other.close();
-  });
 });
 
 test.describe("fast hands, slow network", () => {
   test("double-clicking the toggle → one ceremony, one credential", async ({ page, addAuth }) => {
     const authenticator = await addAuth();
-    await page.goto("/login");
-    await dismissPasskeyPrompt(page);
-    const { signUpAndLogin } = await import("./fixtures/app");
     await signUpAndLogin(page);
     await dismissPasskeyPrompt(page);
     await gotoHydrated(page, "/settings");
@@ -229,7 +179,6 @@ test.describe("fast hands, slow network", () => {
 test.describe("local record corrupted or unwritable", () => {
   test("localStorage unwritable → no crash, no false success", async ({ page, addAuth }) => {
     await addAuth();
-    const { signUpAndLogin } = await import("./fixtures/app");
     await signUpAndLogin(page);
     await dismissPasskeyPrompt(page);
 

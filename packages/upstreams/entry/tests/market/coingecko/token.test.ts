@@ -1,17 +1,21 @@
-import { TokenUpstream } from "@folio/upstream-basic/ports";
-import { Effect } from "effect";
-import { describe, expect, it, vi } from "vitest";
+import { Namer } from "@folio/oracle-basic/ports";
+import { FxUpstream, PlatformUpstream, TokenUpstream } from "@folio/upstream-basic/ports";
+import { Effect, Layer } from "effect";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AssetPlatform, MarketCoin } from "../../../src/market/coingecko/api";
 import {
   IDS_PER_REQUEST,
   MARKETS_PER_PAGE,
   ID as UPSTREAM_ID,
 } from "../../../src/market/coingecko/constants";
+import { fetchRatesEffect } from "../../../src/market/coingecko/fx";
 import { coinGeckoUpstreamLayers } from "../../../src/market/coingecko/layers";
+import { fetchChainsEffect } from "../../../src/market/coingecko/platform";
 import { makeTokenEffects } from "../../../src/market/coingecko/token";
+import { coingecko } from "../../../src/market/coingecko/upstream";
 import { runClient } from "../../../src/runtime/testing";
 import assetPlatforms from "./fixtures/asset-platforms.json" with { type: "json" };
-import { type Call, routed, run, type Stub, stubbing } from "./harness";
+import { type Call, failing, routed, run, type Stub, stubbing } from "./harness";
 
 // Chains parse.ts / ref-index.ts into the real upstream: pagination and chain-id translation.
 // Stubs the `HttpClient` service so the endpoint and params the adapter asked for are pinned.
@@ -296,5 +300,153 @@ describe("search and global mapping", () => {
     expect(got.rows).toEqual([
       { chainRef: "evm:1/contract:0xa0b8", upstreamRef: `${UPSTREAM_ID}/issued:usd-coin` },
     ]);
+  });
+});
+
+describe("platform", () => {
+  const ASSET_PLATFORMS = [
+    {
+      id: "arbitrum-one",
+      chain_identifier: 42161,
+      name: "Arbitrum One",
+      image: { small: "https://cgk/arbitrum.jpg" },
+    },
+    {
+      id: "solana",
+      chain_identifier: null,
+      name: "Solana",
+      image: { small: "https://cgk/sol.jpg" },
+    },
+    { id: "no-image", chain_identifier: 999 }, // no name / image: degrades
+  ];
+
+  const chains = async () =>
+    new Map(
+      (
+        await run(
+          stubbing(() => ASSET_PLATFORMS),
+          fetchChainsEffect,
+        )
+      ).map((r) => [r.key, r]),
+    );
+
+  describe("fetchChains", () => {
+    it("one chain yields the short slug; with a numeric chainId also evm:<id>, same name and image", async () => {
+      const byKey = await chains();
+
+      expect(byKey.get("arbitrum-one")).toEqual({
+        key: "arbitrum-one",
+        name: "Arbitrum One",
+        logo: "https://cgk/arbitrum.jpg",
+      });
+      expect(byKey.get("evm:42161")).toMatchObject({ name: "Arbitrum One" });
+      expect(byKey.get("solana")).toMatchObject({ name: "Solana" });
+      expect(byKey.has("evm:")).toBe(false); // null chain_identifier yields no evm key
+    });
+
+    it("falls back to the id when upstream gives no name; omits logo when no image", async () => {
+      const byKey = await chains();
+
+      expect(byKey.get("no-image")?.name).toBe("no-image");
+      expect(byKey.get("no-image")?.logo).toBeUndefined();
+      expect(byKey.has("evm:999")).toBe(true); // both keys still produced
+    });
+  });
+});
+
+describe("fx", () => {
+  // Upstream is quoted against BTC: usdPerUnit(X) = usd.value / X.value.
+  const RATES = {
+    rates: {
+      btc: { value: 1, type: "crypto" },
+      usd: { value: 100000, type: "fiat" }, // 1 BTC = 100000 USD
+      eur: { value: 92000, type: "fiat" }, // 1 EUR = 100000/92000 USD
+      eth: { value: 40, type: "crypto" }, // 1 ETH = 2500 USD
+    },
+  };
+
+  describe("fetchRates", () => {
+    it("derives usdPerUnit: USD=1, EUR=usd/eur, ETH=usd/eth, BTC=usd/btc", async () => {
+      const rates = await run(
+        stubbing(() => RATES),
+        fetchRatesEffect,
+      );
+
+      expect(rates.get("USD")).toBe(1);
+      expect(rates.get("EUR")).toBeCloseTo(100000 / 92000, 6);
+      expect(rates.get("ETH")).toBe(2500);
+      expect(rates.get("BTC")).toBe(100000);
+    });
+
+    it("omits currencies upstream does not list (not an error)", async () => {
+      const rates = await run(
+        stubbing(() => RATES),
+        fetchRatesEffect,
+      );
+      expect(rates.has("KRW")).toBe(false); // absent from this response
+    });
+
+    it("returns only whitelisted currencies; extras from upstream are dropped", async () => {
+      const rates = await run(
+        stubbing(() => ({ rates: { ...RATES.rates, xag: { value: 3000, type: "commodity" } } })),
+        fetchRatesEffect,
+      );
+      expect(rates.has("XAG")).toBe(false);
+    });
+
+    it("fails when the base (usd) is missing: a broken response, not a missing currency", async () => {
+      // A parse error, so not retryable: refetching yields the same bad shape.
+      const err = await failing(
+        stubbing(() => ({ rates: { eur: { value: 1 } } })),
+        fetchRatesEffect,
+      );
+      expect(err._tag).toBe("UpstreamParseError");
+      expect(err.cause).toBe("missing/invalid usd rate");
+    });
+  });
+
+  // Base of the BTC-derived fiat history; history itself goes through PriceUpstream.fetchPriceSeries.
+  describe("btcRef", () => {
+    it("btcRef = coingecko/issued:bitcoin, same key as the token side's BTC history (reusable)", async () => {
+      const ref = await runClient(
+        stubbing(() => ({})).http,
+        Effect.map(FxUpstream, (u) => u.btcRef).pipe(
+          Effect.provide(coinGeckoUpstreamLayers({}).fx),
+        ),
+        "none",
+      );
+      expect(ref).toBe("coingecko/issued:bitcoin");
+    });
+  });
+});
+
+describe("layers", () => {
+  const countConnects = () => vi.spyOn(coingecko, "connect");
+
+  // Resolving all four proves the graph builds and each slot holds the right port.
+  const idsFrom = (layer: Layer.Layer<TokenUpstream | FxUpstream | PlatformUpstream | Namer>) =>
+    runClient(
+      routed({}).http,
+      Effect.all([TokenUpstream, FxUpstream, PlatformUpstream, Namer]).pipe(
+        Effect.map((ports) => ports.map((p) => p.id)),
+        Effect.provide(layer),
+      ),
+      "none",
+    );
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  describe("coinGeckoUpstreamLayers", () => {
+    it("three ports share one connection per construction", async () => {
+      const connects = countConnects();
+      const cg = coinGeckoUpstreamLayers({ COINGECKO_API_KEY: "k" });
+
+      const ids = await idsFrom(Layer.mergeAll(cg.token, cg.fx, cg.platform, cg.namer));
+
+      expect(ids).toEqual(["coingecko", "coingecko", "coingecko", "coingecko"]);
+      expect(connects).toHaveBeenCalledTimes(1);
+    });
   });
 });

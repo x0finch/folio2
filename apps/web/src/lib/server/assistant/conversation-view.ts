@@ -76,6 +76,19 @@ export interface PendingApproval {
   readonly proceedsAt: number | null;
 }
 
+/**
+ * A run ends before its reply is sent, so the page must say a message is about to arrive or the
+ * client stops looking. One held for later (quiet hours) is not due and doesn't count.
+ */
+export const replyOnItsWay = (
+  messages: ReadonlyArray<Pick<AssistantMessage, "status" | "dueAt">>,
+  now: number,
+): boolean =>
+  messages.some(
+    (message) =>
+      message.status === "sending" || (message.status === "pending" && message.dueAt <= now),
+  );
+
 /** Requests still waiting on the owner; their bodies are the approval capability's own JSON. */
 export const pendingApprovals = (docs: ReadonlyArray<AssistantDoc>): PendingApproval[] =>
   docs.flatMap((doc) => {

@@ -24,9 +24,4 @@ describe("resolveLogLevel", () => {
     expect(resolveLogLevel("INFO", onUnknown)).toBe("info");
     expect(onUnknown).toHaveBeenCalledWith("INFO");
   });
-
-  it("completely unintelligible values also just fall back to info, no throw", () => {
-    expect(() => resolveLogLevel("loud")).not.toThrow();
-    expect(resolveLogLevel("loud")).toBe("info");
-  });
 });

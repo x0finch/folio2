@@ -6,15 +6,15 @@ import {
   assembleAccountHoldingsData,
   assemblePortfolioSnapshotData,
   computeHomeTabStrip,
-  connectorMetaForOverview,
   floorToHour,
   GAIN_START_FLOOR_MS,
   GAIN_WINDOW_MS,
-  overviewChainIds,
-  overviewFromSnapshotData,
+  overviewConnectorInputs,
+  portfolioOverviewFromAtoms,
 } from "@/lib/core/portfolio";
 import { snapshotsFromWire } from "@/lib/core/snapshot-wire";
 import { handleListAccounts } from "@/lib/server/accounts/list";
+import { handleListConnectors } from "@/lib/server/connectors/read";
 import { ConnectorRegistry } from "@/lib/server/connectors/registry";
 import type { AppError } from "@/lib/server/errors";
 import { handleGetFiatRefs } from "@/lib/server/portfolio/fiat-refs";
@@ -27,7 +27,6 @@ import { handleGetPortfolioTabPins } from "@/lib/server/tab-pins/read";
 import { handleListAccountTags } from "@/lib/server/tags/account-tags";
 import { handleListTags } from "@/lib/server/tags/list";
 import { handleGetTokenEnrichment } from "@/lib/server/tokens/enrichment";
-import { realRegistry } from "./fakes";
 
 // Handlers run through the production `runForUser` (no test-only layer), so wiring matches prod.
 
@@ -64,14 +63,17 @@ export const callWithRegistryExit = <A, E extends AppError, R extends UserServic
 export const failureOf = <A, E>(exit: Exit.Exit<A, E>): E | undefined =>
   Exit.isFailure(exit) ? Option.getOrUndefined(Cause.findErrorOption(exit.cause)) : undefined;
 
-/** `getSnapshots` plus the client-side wire decode, so assertions see what the page sees. */
+/** `getSnapshots` through the JSON transport and the client-side wire decode, as the page receives it. */
 export const getSnapshotsDecoded = (data: Parameters<typeof handleGetSnapshots>[0]) =>
-  Effect.map(handleGetSnapshots(data), snapshotsFromWire);
+  Effect.map(handleGetSnapshots(data), (wire) =>
+    snapshotsFromWire(JSON.parse(JSON.stringify(wire))),
+  );
 
 // The pin narrows on the client (the home page applies it after fetching), so it is not server input.
 type OverviewScope = PortfolioScope & { pin?: TabPinScope };
 
-export const readSnapshotData = async (userId: string, data: OverviewScope = {}) => {
+// The atoms `usePortfolioOverview` fetches, narrowed and composed with the same core functions.
+const readOverviewAtoms = async (userId: string, data: OverviewScope = {}) => {
   const anchor = floorToHour(Date.now());
   const portfolioId = data.portfolioId;
   const tabPin = toTabPin(data.pin);
@@ -84,7 +86,7 @@ export const readSnapshotData = async (userId: string, data: OverviewScope = {})
     settings,
     enrichment,
     fiatRefsData,
-    registry,
+    catalog,
     tagLinks,
   ] = await Promise.all([
     call(userId, handleListAccounts({ portfolioId })),
@@ -100,7 +102,7 @@ export const readSnapshotData = async (userId: string, data: OverviewScope = {})
     call(userId, handleGetValuationSettings()),
     call(userId, handleGetTokenEnrichment()),
     call(userId, handleGetFiatRefs({ portfolioId })),
-    realRegistry(),
+    call(userId, handleListConnectors()),
     needsTagLinks
       ? call(userId, handleListAccountTags({ portfolioId }))
       : Promise.resolve([] as AccountTagLink[]),
@@ -110,42 +112,32 @@ export const readSnapshotData = async (userId: string, data: OverviewScope = {})
   const scopedAccounts = tabPin ? accountsMatchingPin(active, tabPin, tagLinks) : active;
   const scopedIds = new Set(scopedAccounts.map((a) => a.id));
   const scopedSnapshotsNow = snapshotsNow.filter((s) => scopedIds.has(s.accountId));
-  const scopedSnapshotsPrev = snapshotsPrev.filter((s) => scopedIds.has(s.accountId));
-
-  const connectorMeta = connectorMetaForOverview(
+  const { connectorMeta, chainIds } = overviewConnectorInputs(
     scopedAccounts,
     scopedSnapshotsNow,
-    registry.catalog,
+    catalog,
   );
-  const connectorLookup = (key: string) => {
-    const entry = registry.catalog[key];
-    return entry ? { name: entry.label, logo: entry.logo } : null;
-  };
-  const byAccount = new Map(
-    scopedSnapshotsNow.map((s) => [
-      s.accountId,
-      { snapshot: { takenAt: s.takenAt }, balances: s.balances },
-    ]),
-  );
-  const chainIds = overviewChainIds(scopedAccounts, byAccount, connectorLookup);
   const { platformMeta } = await call(userId, handleResolvePlatformMeta({ chainIds }));
 
-  return assemblePortfolioSnapshotData({
+  return {
     accounts: scopedAccounts,
     snapshotsNow: scopedSnapshotsNow,
-    snapshotsPrev: scopedSnapshotsPrev,
+    snapshotsPrev: snapshotsPrev.filter((s) => scopedIds.has(s.accountId)),
     enriched: new Map(enrichment.enriched),
     mode: settings.valuationMode,
     platformMeta,
     connectorMeta,
     fiatRefs: fiatRefsData.fiatRefs,
     now: anchor,
-  });
+  };
 };
 
-/** Overview as the home page computes it client-side (mirrors the frontend compose step). */
+export const readSnapshotData = async (userId: string, data: OverviewScope = {}) =>
+  assemblePortfolioSnapshotData(await readOverviewAtoms(userId, data));
+
+/** The overview the home page renders: `usePortfolioOverview`'s atoms through `portfolioOverviewFromAtoms`. */
 export const readOverview = async (userId: string, data: OverviewScope = {}) =>
-  overviewFromSnapshotData(await readSnapshotData(userId, data));
+  portfolioOverviewFromAtoms(await readOverviewAtoms(userId, data));
 
 const readAccountHoldingsRaw = async (userId: string, data: { portfolioId?: string } = {}) => {
   const anchor = floorToHour(Date.now());

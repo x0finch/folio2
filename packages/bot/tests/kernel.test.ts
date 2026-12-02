@@ -10,6 +10,10 @@ import {
   makeHost,
   WAKE,
 } from "../src";
+import { budget } from "../src/capabilities/budget";
+import { conversation, NOTIFY } from "../src/capabilities/conversation";
+import { quietHours } from "../src/capabilities/quiet-hours";
+import { schedule } from "../src/capabilities/schedule";
 import {
   callTool,
   memoryStoreLayer,
@@ -843,4 +847,186 @@ describe("many bots in one host", () => {
         expect(yield* host.bot("carol")).toBe(first);
       }),
     ));
+});
+
+describe("first run", () => {
+  describe("its first words reach its owner", () => {
+    it("sends the text of its first run to its owner as one unprompted message", () =>
+      run(
+        Effect.gen(function* () {
+          const rig = makeRig([conversation()]);
+          const bot = yield* rig.boot();
+          rig.brain.script(say("Hello, I am your portfolio bot. What do you want from me?"));
+          yield* bot.drain;
+          expect(rig.brain.inputs[0]?.trigger.instruction).toContain(
+            "Your final text is sent to your owner as the introduction.",
+          );
+          expect(rig.transport.delivered()).toMatchObject([
+            {
+              text: "Hello, I am your portfolio bot. What do you want from me?",
+              reply: false,
+              to: "conversation",
+              thread: "main",
+            },
+          ]);
+          expect(rig.transport.delivered()).toHaveLength(1);
+        }),
+      ));
+
+    it("sends nothing when its first run ends without text", () =>
+      run(
+        Effect.gen(function* () {
+          const rig = makeRig([conversation()]);
+          const bot = yield* rig.boot();
+          rig.brain.script(say(""));
+          yield* bot.drain;
+          expect(rig.brain.inputs).toHaveLength(1);
+          expect(yield* rig.store.messages(OWNER)).toEqual([]);
+        }),
+      ));
+  });
+
+  describe("its first run counts like any other", () => {
+    it("delivers what it said and wakes when it asked to", () =>
+      run(
+        Effect.gen(function* () {
+          const rig = makeRig([conversation(), schedule()]);
+          const bot = yield* rig.boot();
+          const told: Array<unknown> = [];
+          rig.brain.script((input) =>
+            Effect.gen(function* () {
+              told.push(
+                yield* callTool(input, NOTIFY, { text: "Hello, I am your portfolio bot." }),
+                yield* callTool(input, "wake_me", {
+                  in_minutes: 45,
+                  note: "look at the portfolio",
+                }),
+              );
+              return {
+                text: "",
+                usage: { inputTokens: 10, outputTokens: 5 },
+                summary: "Said hello.",
+              };
+            }),
+          );
+          yield* bot.drain;
+          expect(rig.brain.inputs.map((input) => input.trigger.kind)).toEqual([FIRST_RUN]);
+          expect(told).toMatchObject([{ to: "conversation" }, { moved_to_minimum: false }]);
+          expect(rig.transport.delivered()).toMatchObject([
+            { text: "Hello, I am your portfolio bot.", reply: false },
+          ]);
+          expect(yield* rig.store.messages(OWNER, { status: "sent" })).toHaveLength(1);
+          expect(yield* rig.store.events(OWNER, { status: "pending", kind: WAKE })).toMatchObject([
+            { dueAt: 45 * MINUTE, text: "look at the portfolio", provenance: "self" },
+          ]);
+
+          yield* TestClock.adjust(44 * MINUTE);
+          yield* bot.drain;
+          expect(rig.brain.inputs).toHaveLength(1);
+          yield* TestClock.adjust(MINUTE);
+          yield* bot.drain;
+          expect(rig.brain.inputs.at(-1)?.trigger).toMatchObject({
+            kind: WAKE,
+            provenance: "self",
+          });
+          expect(rig.brain.inputs.at(-1)?.trigger.instruction).toContain("look at the portfolio");
+          expect(rig.brain.inputs).toHaveLength(2);
+        }),
+      ));
+  });
+});
+
+describe("aftermath", () => {
+  const overloaded = (inputTokens: number) => () =>
+    Effect.fail(
+      new BrainError({
+        failure: "fatal",
+        detail: "bad output",
+        usage: { inputTokens, outputTokens: 0 },
+      }),
+    );
+
+  describe("a failed run still counts", () => {
+    it("charges the budget for what a failed run spent", () =>
+      run(
+        Effect.gen(function* () {
+          const rig = makeRig([budget({ dailyTokens: 1_000 })]);
+          const bot = yield* rig.boot();
+          rig.brain.script(overloaded(1_500));
+          yield* bot.drain;
+          yield* bot.receive({ id: "w1", kind: WAKE, provenance: "self", dueAt: HOUR });
+          yield* TestClock.adjust(HOUR);
+          yield* bot.drain;
+          expect(rig.brain.inputs).toHaveLength(1);
+          expect((yield* rig.store.runs(OWNER, 1))[0]?.usage.inputTokens).toBe(1_500);
+        }),
+      ));
+
+    it("never goes dark, even when its only run failed", () =>
+      run(
+        Effect.gen(function* () {
+          const rig = makeRig([schedule()]);
+          const bot = yield* rig.boot();
+          rig.brain.script(overloaded(0));
+          yield* bot.drain;
+          expect((yield* bot.pending).map((event) => event.kind)).toEqual([WAKE]);
+        }),
+      ));
+
+    it("keeps nothing a failed run wrote, only what the system added after it", () =>
+      run(
+        Effect.gen(function* () {
+          const rig = makeRig([schedule()]);
+          const bot = yield* rig.boot();
+          yield* bot.drain;
+          rig.brain.script((input) =>
+            Effect.andThen(
+              callTool(input, "wake_me", { in_minutes: 30, note: "set by a run that then failed" }),
+              Effect.fail(new BrainError({ failure: "fatal", detail: "bad output" })),
+            ),
+          );
+          yield* bot.receive({ id: "m1", provenance: "owner", text: "q" });
+          yield* bot.drain;
+          const notes = (yield* bot.pending).map((event) => event.text);
+          expect(notes).not.toContain("set by a run that then failed");
+        }),
+      ));
+  });
+
+  describe("what the system itself says is not chatter", () => {
+    it("tells its owner at night that the budget is spent, at once", () =>
+      run(
+        Effect.gen(function* () {
+          const rig = makeRig([budget({ dailyTokens: 100 }), quietHours()]);
+          yield* TestClock.adjust(12 * HOUR);
+          const bot = yield* rig.boot();
+          rig.brain.script(say("", "I introduced myself.", { inputTokens: 500, outputTokens: 0 }));
+          yield* bot.drain;
+          yield* TestClock.adjust(11 * HOUR);
+          yield* bot.receive({
+            id: "m1",
+            provenance: "owner",
+            text: "you there?",
+            source: "telegram",
+          });
+          yield* bot.drain;
+          expect(rig.transport.delivered()).toMatchObject([
+            { to: "telegram", reply: true, system: true },
+          ]);
+          expect(rig.brain.inputs).toHaveLength(1);
+        }),
+      ));
+
+    it("does not spend its daily allowance of unprompted messages on failure notices", () =>
+      run(
+        Effect.gen(function* () {
+          const rig = makeRig([quietHours({ maxProactivePerDay: 0 })]);
+          yield* TestClock.adjust(12 * HOUR);
+          const bot = yield* rig.boot();
+          rig.brain.script(overloaded(0));
+          yield* bot.drain;
+          expect(rig.transport.delivered()).toMatchObject([{ system: true, reply: false }]);
+        }),
+      ));
+  });
 });

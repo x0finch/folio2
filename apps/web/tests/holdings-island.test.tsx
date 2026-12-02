@@ -6,6 +6,7 @@ import type { HomeTabStripView } from "@/lib/core/portfolio";
 import { messages } from "@/lib/i18n/messages";
 import type { PinScopeKey } from "@/lib/queries/keys";
 import type { PortfolioOverview } from "@/lib/queries/portfolio";
+import { SectionList } from "@/routes/_authed/-home/holdings/section-list";
 
 // Home holdings island: what renders for the selected tab. Data hooks (portfolio selection, tab strip,
 // overview) are stubbed; this only checks the branching at this layer.
@@ -251,5 +252,16 @@ describe("derive", () => {
     );
     expect(parts.perpEquitySubtotal).toBe(500);
     expect(parts.perpItems.map((i) => i.id)).toEqual(["a", "b"]);
+  });
+});
+
+describe("SectionList", () => {
+  it("all empty: renders nothing", () => {
+    const { container } = render(
+      <SectionList
+        sections={[{ key: "tokens", title: "Tokens", subtotal: 0, count: 0, content: <div /> }]}
+      />,
+    );
+    expect(container.firstChild).toBeNull();
   });
 });

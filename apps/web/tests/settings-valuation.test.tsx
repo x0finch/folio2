@@ -5,8 +5,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { messages } from "@/lib/i18n/messages";
 import { settingsKeys } from "@/lib/queries/keys";
 
-//
-//
 const { updateValuationSettings, getValuationSettings } = vi.hoisted(() => ({
   updateValuationSettings: vi.fn(),
   getValuationSettings: vi.fn(),
@@ -14,7 +12,8 @@ const { updateValuationSettings, getValuationSettings } = vi.hoisted(() => ({
 
 vi.mock("@/lib/server/settings", () => ({
   getDataStats: vi.fn(),
-  getProviderKeyStatus: vi.fn(),
+  // Never settles, so ProviderKeysCard stays on its skeleton unless a case seeds the status.
+  getProviderKeyStatus: vi.fn(() => new Promise(() => {})),
   getValuationSettings,
   updateValuationSettings,
 }));
@@ -28,6 +27,7 @@ vi.mock("@/lib/core/auth-client", () => ({
 }));
 
 const { ValuationCard } = await import("@/routes/_authed/-settings/valuation-card");
+const { ProviderKeysCard } = await import("@/routes/_authed/-settings/provider-keys-card");
 
 function mount(mode: "self-first" | "source-first") {
   getValuationSettings.mockResolvedValue({ valuationMode: mode });
@@ -102,5 +102,34 @@ describe("valuation basis switch", () => {
 
     release?.();
     await waitFor(() => expect(isChecked(box())).toBe(false));
+  });
+});
+
+function mountKeys(status?: { key: string; label: string; configured: boolean }[]) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  if (status) client.setQueryData(settingsKeys.providerKeys(), status);
+  return render(
+    <QueryClientProvider client={client}>
+      <IntlProvider locale="en" messages={messages.en} timeZone="UTC" now={new Date(0)}>
+        <ProviderKeysCard />
+      </IntlProvider>
+    </QueryClientProvider>,
+  );
+}
+
+describe("ProviderKeysCard", () => {
+  it("renders one row per key the server lists, in its order, with its status", () => {
+    const { container } = mountKeys([
+      { key: "ZERION_API_KEY", label: "Zerion", configured: true },
+      { key: "COINSTATS_API_KEY", label: "CoinStats", configured: false },
+    ]);
+    const rows = [...container.querySelectorAll("li")].map((li) => li.textContent);
+    expect(rows).toEqual(["ZerionConfigured", "CoinStatsNot configured"]);
+  });
+
+  it("shows a skeleton and no rows until the status arrives", () => {
+    const { container } = mountKeys();
+    expect(container.querySelectorAll("li")).toHaveLength(1);
+    expect(container.querySelector("li")?.textContent).toBe("");
   });
 });

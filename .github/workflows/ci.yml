@@ -9,21 +9,13 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
-# Three jobs, because they need different machines: `checks` needs a Postgres server, `e2e` a
-# browser and a running app, `image` a Docker daemon. Actions bills each job rounded up to the
-# minute, so don't split further without measuring. Step order is cheapest-first.
+# Split for wall-clock time, not for billing: the wait for a PR is the slowest path through this
+# graph, so the test suites run as parallel slices and shards (more billed minutes, a shorter wait).
+# Re-balance the shard counts when a slice nears 3 minutes. Branch protection requires only `ci`,
+# which fails unless every other job succeeded.
 jobs:
-  checks:
+  static:
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: folio
-          POSTGRES_PASSWORD: folio
-        ports: ["5432:5432"]
-        options: >-
-          --health-cmd "pg_isready -U folio" --health-interval 5s --health-timeout 5s --health-retries 20
     steps:
       - uses: actions/checkout@v7
 
@@ -45,20 +37,108 @@ jobs:
       - run: pnpm check:catalog
       - run: pnpm build
 
-      # Everything else runs on in-process PGlite. It is single-connection, so the database package
-      # runs once more on a real server: that is where concurrent writers can actually collide.
+  # Everything else runs on in-process PGlite. It is single-connection, so the database package
+  # runs once more on a real server: that is where concurrent writers can actually collide.
+  db-postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: folio
+          POSTGRES_PASSWORD: folio
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U folio" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
       - name: Database tests on a real Postgres server
         env:
           FOLIO_TEST_POSTGRES_URL: postgres://folio:folio@localhost:5432/postgres
         run: pnpm --filter @folio/db test
 
-      # Every test pass with istanbul instrumentation, merged into one repo-wide line coverage; below 80% fails. Details in scripts/coverage.mjs.
-      - run: pnpm coverage --min 80
+  # Every test pass with istanbul instrumentation, one slice per job (scripts/coverage.mjs). Each
+  # slice uploads its raw data; `coverage` merges them into the one repo-wide number.
+  coverage-slice:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - slice: packages
+            args: --only packages
+          - slice: web-1of3
+            args: --only web --shard 1/3
+          - slice: web-2of3
+            args: --only web --shard 2/3
+          - slice: web-3of3
+            args: --only web --shard 3/3
+    steps:
+      - uses: actions/checkout@v7
 
-  # Its own job: it needs a browser and the real built server, and runs the WebAuthn ceremonies
-  # that mocks structurally cannot cover.
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - run: pnpm coverage ${{ matrix.args }}
+
+      # The whole runs/ directory, so the slice's folder name (which the merge checks) survives.
+      - uses: actions/upload-artifact@v5
+        with:
+          name: coverage-${{ matrix.slice }}
+          path: coverage/runs/
+          if-no-files-found: error
+          retention-days: 1
+
+  # Merges every slice and enforces the floor: below 80% repo-wide line coverage fails.
+  coverage:
+    needs: coverage-slice
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - uses: actions/download-artifact@v6
+        with:
+          pattern: coverage-*
+          path: coverage/runs/
+          merge-multiple: true
+
+      # Fails when a slice is missing, so a dropped shard can't pass with a smaller denominator.
+      - run: pnpm coverage --merge-only --min 80
+
+  # Needs a browser and the real built server, and runs the WebAuthn ceremonies that mocks
+  # structurally cannot cover. Each shard has its own Postgres, server and job worker, so specs
+  # stay serial (`workers: 1`) inside a shard.
   e2e:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     services:
       postgres:
         image: postgres:17
@@ -94,11 +174,11 @@ jobs:
 
       # playwright.config.ts starts the production build (`node server.mjs`) when CI is set, so the
       # build has to exist first: against `vite dev` on-demand compilation pushes ceremonies past
-      # their timeouts.
+      # their timeouts. Each shard builds its own: cheaper than passing dist/ between jobs.
       - run: pnpm --filter @folio/web build
 
       # The same Postgres the image uses in production, not the PGlite default; the app migrates it.
-      - run: pnpm --filter @folio/web test:e2e
+      - run: pnpm --filter @folio/web test:e2e --shard=${{ matrix.shard }}/${{ strategy.job-total }}
         env:
           E2E_DATABASE_URL: postgres://folio:folio@localhost:5432/folio_e2e
 
@@ -124,7 +204,7 @@ jobs:
       - uses: actions/upload-artifact@v5
         if: failure()
         with:
-          name: playwright-report
+          name: playwright-report-${{ matrix.shard }}
           path: |
             apps/web/playwright-report/
             apps/web/test-results/
@@ -174,3 +254,19 @@ jobs:
         if: always()
         # Only once compose has started; before that there is nothing to show.
         run: if [ -f .env ]; then docker compose logs --no-color; fi
+
+  # The one check branch protection requires. `always()` so it reports even when a job it needs
+  # failed or was cancelled; anything but success (skipped included) fails it.
+  ci:
+    if: always()
+    needs: [static, db-postgres, coverage-slice, coverage, e2e, image]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Every job succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          for result in $RESULTS; do
+            if [ "$result" != success ]; then exit 1; fi
+          done

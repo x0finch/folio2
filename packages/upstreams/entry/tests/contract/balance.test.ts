@@ -89,7 +89,7 @@ balanceContract("rabby", {
     ],
     { total_usd_value: 1 },
   ),
-  // The contract is about the wiring; the real signer has its own test (balance/rabby/sign.test.ts).
+  // The contract is about the wiring; the real signer has its own test (balance/rabby/upstream.test.ts, "sign").
   provide: (effect) => Effect.provideService(effect, RabbySigner, fakeSign),
 });
 

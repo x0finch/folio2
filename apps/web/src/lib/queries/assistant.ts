@@ -53,9 +53,9 @@ export const modelListQuery = () =>
 export const refreshModelList = async (queryClient: QueryClient) =>
   queryClient.setQueryData(assistantKeys.models(), await listModels({ data: { refresh: true } }));
 
-/** Whether the assistant still owes an answer: a letter it is on, or one it has yet to take. */
+/** Whether the assistant still owes an answer: a letter it is on, one it has yet to take, or a reply on its way. */
 export const conversationBusy = (page: ConversationPage | undefined): boolean =>
-  page !== undefined && (page.running || page.waiting > 0);
+  page !== undefined && (page.running || page.waiting > 0 || page.delivering);
 
 /**
  * Pages run newest first: the first holds the latest messages, each next one the messages before

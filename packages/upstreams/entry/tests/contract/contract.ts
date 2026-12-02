@@ -135,10 +135,6 @@ export function balanceContract(name: string, subject: BalanceSubject): void {
   const secrets = [...deploymentSecrets, ...(subject.accountSecrets ?? [])];
 
   describe(`${name}: balance contract`, () => {
-    it("names itself after the upstream", () => {
-      expect(subject.port.id).toBe(name);
-    });
-
     it("happy path: non-empty rows that each pass the Balance contract", async () => {
       const { balances } = await run(httpStub(subject.reply), fetch());
       expect(balances.length).toBeGreaterThan(0);

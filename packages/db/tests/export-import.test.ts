@@ -1,8 +1,10 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import { tokenRefs, tokens } from "../src/schema";
-import { user } from "../src/schema/auth";
-import { db, forDomain } from "./harness";
+import fixture from "./fixtures/export-v1.json";
+import { db, forDomain, resetUser, rows } from "./harness";
+import { rebuildDailyTotals } from "./seed";
+import { importDump, readDump, type TransferDump, type TransferHandles } from "./transfer-dump";
 
 const transferOf = forDomain((db) => db.transfer);
 
@@ -18,18 +20,6 @@ const USER_B = "u-b";
 const USDC_CGK = { namer: "coingecko", localName: "issued:usd-coin" };
 const USDC_ETH = { namer: "evm:1", localName: "contract:0xa0b8" };
 const BTC_CGK = { namer: "coingecko", localName: "issued:bitcoin" };
-
-async function resetUser(userId: string): Promise<void> {
-  await db.delete(user).where(eq(user.id, userId));
-  await db.insert(user).values({
-    id: userId,
-    name: userId,
-    email: `${userId}@example.com`,
-    emailVerified: false,
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  });
-}
 
 beforeEach(async () => {
   await resetUser(USER_A);
@@ -359,6 +349,65 @@ describe("settings: only a stored row is exported, and import never overrides on
     expect(await settingsOf(USER_B).get()).toEqual({
       valuationMode: "self-first",
       hideBalances: false,
+    });
+  });
+});
+
+describe("v1 fixture", () => {
+  // The path the oldest deployments' data takes: a user's export (`./fixtures/export-v1.json`, frozen) imported here. What comes back out of the export ops must be the file, value for value.
+
+  const USER = "import-v1-user";
+  const OTHER = "import-v1-other";
+  const dump = fixture as TransferDump;
+
+  const handles = (userId: string): TransferHandles => ({
+    transfer: forDomain((d) => d.transfer)(userId),
+    accounts: forDomain((d) => d.accounts)(userId),
+    snapshots: forDomain((d) => d.snapshots)(userId),
+    manual: forDomain((d) => d.manual)(userId),
+  });
+
+  beforeEach(async () => {
+    await resetUser(USER);
+    await resetUser(OTHER);
+  });
+
+  describe("importing a v1 export", () => {
+    it("into an empty user: everything is created and reads back identical to the file", async () => {
+      const h = handles(USER);
+      expect(await importDump(h, dump)).toEqual({
+        accounts: dump.accounts.length,
+        snapshots: dump.snapshots.length,
+        activities: dump.activities.length,
+      });
+      expect(await readDump(h)).toEqual(dump);
+    });
+
+    it("a second import of the same file creates nothing", async () => {
+      const h = handles(USER);
+      await importDump(h, dump);
+      expect(await importDump(h, dump)).toEqual({ accounts: 0, snapshots: 0, activities: 0 });
+      expect(await readDump(h)).toEqual(dump);
+    });
+
+    it("derived data is rebuilt on the way in: the daily rollup matches the imported snapshots", async () => {
+      await importDump(handles(USER), dump);
+      const rollup = () =>
+        rows(
+          sql`select t.* from account_daily_totals t join accounts a on a.id = t.account_id
+            where a.user_id = ${USER} order by t.account_id collate "C", t.day`,
+        );
+      const maintained = await rollup();
+      expect(maintained).toHaveLength(dump.snapshots.length - 1); // two of them share an account and a day
+      await rebuildDailyTotals();
+      expect(await rollup()).toEqual(maintained);
+    });
+
+    it("another user importing the same file gets their own copy", async () => {
+      await importDump(handles(USER), dump);
+      await importDump(handles(OTHER), dump);
+      expect(await readDump(handles(OTHER))).toEqual(dump);
+      expect(await readDump(handles(USER))).toEqual(dump);
     });
   });
 });

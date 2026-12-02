@@ -1,5 +1,4 @@
 import { setRateLimitScopeForTests } from "@folio/upstreams/testing";
-import "./_kit/database";
 
 // What a deployment supplies through its environment. Every value is fake; the key is a fixed 32
 // bytes so tests can assert secret fields are sealed and public ones are not.

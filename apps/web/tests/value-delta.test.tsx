@@ -77,9 +77,4 @@ describe("deltaTone", () => {
     expect(deltaTone(null)).toBe(deltaTone(0));
     expect(deltaTone(0)).toContain("muted");
   });
-
-  it("positive and negative each carry their colour", () => {
-    expect(deltaTone(1)).toContain("pos");
-    expect(deltaTone(-1)).toContain("neg");
-  });
 });

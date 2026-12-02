@@ -55,7 +55,8 @@ describe("toPerpView — legacy kind=perp (via meta.role)", () => {
     const view = toPerpView([legacyEquity, legacyLong, legacyShort]);
     expect(view.equity).toMatchObject({ accountValue: 13109.482328, withdrawable: 13104.5 });
     expect(view.positions).toHaveLength(2);
-    // Ordered by notional descending (BTC 640 > ETH 100), not input order.
+    // Ordered by notional descending (BTC 640 > ETH 100), not input order or signed size: notional
+    // is the number shown on the row, and sorting by a hidden number looks more broken than not sorting.
     expect(view.positions[0]).toMatchObject({
       coin: "BTC",
       size: -0.01,
@@ -63,13 +64,6 @@ describe("toPerpView — legacy kind=perp (via meta.role)", () => {
       liquidationPx: null,
     });
     expect(view.positions[1]).toMatchObject({ coin: "ETH", size: 0.0335, side: "long" });
-  });
-
-  // Sort key is notional because that is the number shown on the row; sorting by a hidden number
-  // looks more broken than not sorting.
-  it("positions sorted by notional descending (shorts by absolute value, not sunk by the sign)", () => {
-    const view = toPerpView([legacyLong, legacyShort]);
-    expect(view.positions.map((p) => p.coin)).toEqual(["BTC", "ETH"]);
   });
 
   it("account with equity only, no positions", () => {

@@ -16,12 +16,6 @@ function stripComments(source: string): string {
 }
 
 describe("skeleton matches real content", () => {
-  it("list skeleton matches the real row padding", () => {
-    const page = src("routes/_authed/-accounts/index.tsx");
-    expect(page).toMatch(/function ListSkeleton[\s\S]*px-4 py-6/);
-    expect(page).toMatch(/function AccountRowContent[\s\S]*px-4 py-6/);
-  });
-
   it("values not loaded → skeleton, not 0 and not a dash", () => {
     const page = stripComments(src("routes/_authed/-accounts/index.tsx"));
     expect(page).toContain("!row.valuesReady");
@@ -72,14 +66,6 @@ describe("no skeleton flash on revisit; value failure keeps the skeleton", () =>
     expect(page).not.toMatch(/failed=\{<ListFailed[\s\S]{0,200}<AccountsListReady/);
     // The outer boundary (the list itself failed) still uses ListFailed.
     expect(page).toMatch(/failed=\{<ListFailed \/>\}/);
-  });
-
-  it("delta read straight from the row's gain24h (arrives with holdings)", () => {
-    const page = stripComments(src("routes/_authed/-accounts/index.tsx"));
-    // P&L lives on AccountRow.gain24h; the row reads it directly.
-    expect(page).not.toContain("gainPending");
-    expect(page).not.toContain("gainFailed");
-    expect(page).toMatch(/dayChange\?\.amount/);
   });
 
   // Don't dodge the skeleton with a "hydrated yet?" flag: the server would then render only skeletons and

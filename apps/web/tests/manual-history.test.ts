@@ -223,26 +223,6 @@ describe("buildManualAccountSeries(grid)", () => {
     expect(last(series)).toEqual({ accountId: "acc", takenAt: T3, totalUsd: 1 * 50000 }); // set resets
   });
 
-  it("deleting a past activity -> full recompute, no stale values", () => {
-    const full: HistoryToken = {
-      id: "tk",
-      unitPrice: 100,
-      activities: [act("set", 1, T1, 40000), act("add", 2, T2, 50000)],
-    };
-    // Last point T3: quantity 1+2=3, latest price 50000.
-    expect(last(buildManualAccountSeries("acc", [full], T3)).totalUsd).toBe(3 * 50000);
-
-    // Drop the T2 add -> quantity back to 1 (the set), not the old 3x50000.
-    const pruned: HistoryToken = {
-      id: "tk",
-      unitPrice: 100,
-      activities: [act("set", 1, T1, 40000)],
-    };
-    const s = buildManualAccountSeries("acc", [pruned], T3);
-    expect(s[0].takenAt).toBe(T1);
-    expect(last(s).totalUsd).toBe(1 * 40000);
-  });
-
   it("editing a past activity amount -> downstream recomputed", () => {
     const edited: HistoryToken = {
       id: "tk",

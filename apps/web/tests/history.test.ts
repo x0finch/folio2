@@ -1,11 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
+  buildAccountValueHistory,
   buildPortfolioHistory,
   downsampleSeries,
   type HistoryPoint,
+  minMaxDownsampleHistory,
   toDailySeries,
   toPortfolioCurve,
 } from "@/lib/core/history";
+import { historyResolution } from "@/lib/core/history-range";
+import { tokenValueHistoryFromRaw } from "@/lib/core/portfolio";
 
 const HOUR = 3_600_000;
 const DAY = 86_400_000;
@@ -317,5 +321,196 @@ describe("toPortfolioCurve", () => {
     expect(
       toPortfolioCurve({ rows: [], archivedAt: [], liveAccountIds: ["a1"] }, totals(["a1", 1234])),
     ).toEqual([]);
+  });
+});
+
+// Single-account value history: snapshots (takenAt, totalUsd) → ascending points; the last point equals the
+// account's current totalUsd. Tests use day spacing so downsampleSeries' hourly buckets don't merge points.
+
+describe("buildAccountValueHistory", () => {
+  it("multiple snapshots → ascending, each total = the account total at that time", () => {
+    const s = buildAccountValueHistory([
+      { takenAt: 3 * DAY, totalUsd: 130 },
+      { takenAt: 1 * DAY, totalUsd: 100 },
+      { takenAt: 2 * DAY, totalUsd: 120 },
+    ]);
+    expect(s.map((p) => [p.t, p.total])).toEqual([
+      [1 * DAY, 100],
+      [2 * DAY, 120],
+      [3 * DAY, 130],
+    ]);
+  });
+
+  it("fewer than 2 points → returned as-is (caller skips the chart below 2)", () => {
+    expect(buildAccountValueHistory([{ takenAt: 1 * DAY, totalUsd: 100 }])).toEqual([
+      { t: 1 * DAY, total: 100 },
+    ]);
+    expect(buildAccountValueHistory([])).toEqual([]);
+  });
+});
+
+// Only unarchived manual accounts carry a "now" point, valued at current prices like the sheet header.
+describe("buildAccountValueHistory now-point", () => {
+  const rows = [
+    { takenAt: 1 * DAY, totalUsd: 100 },
+    { takenAt: 2 * DAY, totalUsd: 120 },
+  ];
+
+  it("now-point not after the last point → replaces its value, no extra point", () => {
+    const s = buildAccountValueHistory(rows, { t: 2 * DAY, total: 175 });
+    expect(s).toEqual([
+      { t: 1 * DAY, total: 100 },
+      { t: 2 * DAY, total: 175 },
+    ]);
+  });
+
+  it("later now-point → appended", () => {
+    const s = buildAccountValueHistory(rows, { t: 5 * DAY, total: 175 });
+    expect(s.at(-1)).toEqual({ t: 5 * DAY, total: 175 });
+    expect(s).toHaveLength(3);
+  });
+
+  it("empty account gets no invented point — same as the snapshot path", () => {
+    expect(buildAccountValueHistory([], { t: 5 * DAY, total: 175 })).toEqual([]);
+  });
+
+  it("no now-point (snapshot account / archived) → last point is the frozen value of the last sync", () => {
+    expect(buildAccountValueHistory(rows, null).at(-1)).toEqual({
+      t: 2 * DAY,
+      total: 120,
+    });
+  });
+});
+
+// ≤ 7 days reads raw snapshots, longer reads daily rollups, 1y / all are downsampled further.
+const NOW = 1_800_000_000_000;
+
+describe("historyResolution", () => {
+  it("explicit range: 7d raw, 30d daily, 1y / all downsampled", () => {
+    expect(historyResolution({ range: "7d" })).toBe("hourly");
+    expect(historyResolution({ range: "30d" })).toBe("daily");
+    expect(historyResolution({ range: "1y" })).toBe("sampled");
+    expect(historyResolution({ range: "all" })).toBe("sampled");
+  });
+
+  it("only since: judged by span; exactly 7 days isn't a long window", () => {
+    expect(historyResolution({ since: NOW - 7 * DAY, nowMs: NOW })).toBe("hourly");
+    expect(historyResolution({ since: NOW - 7 * DAY - 1, nowMs: NOW })).toBe("daily");
+    expect(historyResolution({ since: NOW - 364 * DAY, nowMs: NOW })).toBe("daily");
+    expect(historyResolution({ since: NOW - 365 * DAY, nowMs: NOW })).toBe("sampled");
+    expect(historyResolution({ nowMs: NOW })).toBe("sampled");
+  });
+});
+
+const H = 3_600_000;
+
+describe("tokenValueHistoryFromRaw", () => {
+  it("cross-account step rebuild: value at a moment = Σ of each account's latest row at or before it", () => {
+    const s = tokenValueHistoryFromRaw({
+      rows: [
+        { accountId: "A", takenAt: 100 * H, totalUsd: 10 },
+        { accountId: "A", takenAt: 200 * H, totalUsd: 12 },
+        { accountId: "B", takenAt: 200 * H, totalUsd: 5 },
+        { accountId: "B", takenAt: 300 * H, totalUsd: 6 },
+      ],
+      sampled: false,
+    });
+    expect(s).toEqual([
+      { t: 100 * H, total: 10 },
+      { t: 200 * H, total: 17 },
+      { t: 300 * H, total: 18 },
+    ]);
+  });
+
+  it("short window: rebuild + adaptive downsampling (same rule as the account / overview short window)", () => {
+    const rows = Array.from({ length: 48 }, (_, i) => ({
+      accountId: "A",
+      takenAt: i * H,
+      totalUsd: 100 + i,
+    }));
+    const s = tokenValueHistoryFromRaw({ rows, sampled: false });
+    // 47h span is too many hourly points, so 2h buckets keep each pair's closing (odd-hour) row.
+    expect(s).toHaveLength(24);
+    expect(s[0]).toEqual({ t: 1 * H, total: 101 });
+    expect(s[1]).toEqual({ t: 3 * H, total: 103 });
+    expect(s.at(-1)).toEqual({ t: 47 * H, total: 147 });
+  });
+
+  it("long window: rebuild then min-max downsampling, spikes and troughs both kept", () => {
+    const DAY = 86_400_000;
+    const rows = Array.from({ length: 200 }, (_, i) => ({
+      accountId: "A",
+      takenAt: i * DAY,
+      totalUsd: i === 77 ? 5000 : i === 133 ? 1 : 100,
+    }));
+    const s = tokenValueHistoryFromRaw({ rows, sampled: true });
+    expect(s.length).toBeLessThanOrEqual(80 + 2);
+    const totals = s.map((p) => p.total);
+    expect(Math.max(...totals)).toBe(5000);
+    expect(Math.min(...totals)).toBe(1);
+    expect(s[0]).toEqual({ t: 0, total: 100 });
+    expect(s.at(-1)).toEqual({ t: 199 * DAY, total: 100 });
+  });
+
+  it("no rows: empty curve", () => {
+    expect(tokenValueHistoryFromRaw({ rows: [], sampled: true })).toEqual([]);
+  });
+});
+
+describe("minMaxDownsampleHistory", () => {
+  it("each bucket keeps its min and max, first and last points forced, ascending", () => {
+    const pts = Array.from({ length: 1000 }, (_, i) => ({ t: i, total: Math.sin(i / 10) * 100 }));
+    const out = minMaxDownsampleHistory(pts, 20);
+    expect(out.length).toBeLessThanOrEqual(20 * 2 + 2);
+    expect(out[0]).toEqual(pts[0]);
+    expect(out.at(-1)).toEqual(pts.at(-1));
+    expect(Math.max(...out.map((p) => p.total))).toBe(Math.max(...pts.map((p) => p.total)));
+    expect(Math.min(...out.map((p) => p.total))).toBe(Math.min(...pts.map((p) => p.total)));
+    const ts = out.map((p) => p.t);
+    expect([...ts].sort((a, b) => a - b)).toEqual(ts);
+  });
+
+  it("random series: extremes and first/last points kept, no invented points, ascending, point count bounded", () => {
+    let seed = 7;
+    const rand = () => {
+      seed = (seed * 1103515245 + 12345) % 2 ** 31;
+      return seed / 2 ** 31;
+    };
+    for (let n = 0; n < 500; n++) {
+      const len = 2 + Math.floor(rand() * 300);
+      const buckets = 2 + Math.floor(rand() * 60);
+      let t = Math.floor(rand() * 1e12);
+      let v = rand() * 1e5;
+      const pts: { t: number; total: number }[] = [];
+      for (let i = 0; i < len; i++) {
+        t += 1 + Math.floor(rand() * (rand() < 0.1 ? 1e9 : 1e6));
+        const r = rand();
+        v = r < 0.2 ? v : r < 0.25 ? v * (rand() < 0.5 ? 0.3 : 3) : v + (rand() - 0.5) * 1e3;
+        pts.push({ t, total: Math.round(v * 100) / 100 });
+      }
+      const input = rand() < 0.3 ? [...pts].sort(() => rand() - 0.5) : pts;
+      const out = minMaxDownsampleHistory(input, buckets);
+      const totals = (xs: { total: number }[]) => xs.map((p) => p.total);
+
+      expect(out.length).toBeLessThanOrEqual(2 * buckets + 2);
+      expect(Math.max(...totals(out))).toBe(Math.max(...totals(pts)));
+      expect(Math.min(...totals(out))).toBe(Math.min(...totals(pts)));
+      expect(out[0]).toBe(pts[0]);
+      expect(out.at(-1)).toBe(pts.at(-1));
+      const inputs = new Set(pts);
+      expect(out.every((p) => inputs.has(p))).toBe(true);
+      for (let i = 1; i < out.length; i++) expect(out[i].t).toBeGreaterThan(out[i - 1].t);
+    }
+  });
+
+  it("≤ 1 point / all at the same instant: unchanged", () => {
+    expect(minMaxDownsampleHistory([])).toEqual([]);
+    expect(minMaxDownsampleHistory([{ t: 1, total: 2 }])).toEqual([{ t: 1, total: 2 }]);
+    expect(
+      minMaxDownsampleHistory([
+        { t: 1, total: 2 },
+        { t: 1, total: 3 },
+      ]),
+    ).toEqual([{ t: 1, total: 2 }]);
   });
 });

@@ -43,3 +43,20 @@ describe("LOCALE_INIT_SCRIPT", () => {
     expect(runScript("zh", "en-US", true)).toBe("en");
   });
 });
+
+describe("pickLocale", () => {
+  it("prefers a valid stored choice", () => {
+    expect(pickLocale("zh", "en-US,en")).toBe("zh");
+    expect(pickLocale("en", "zh-CN")).toBe("en");
+  });
+  it("falls back to the browser language when no/invalid choice", () => {
+    expect(pickLocale(undefined, "zh-CN,zh;q=0.9,en;q=0.8")).toBe("zh");
+    expect(pickLocale("bogus", "zh")).toBe("zh");
+    expect(pickLocale(undefined, "en-US")).toBe("en");
+    expect(pickLocale(null, "zh-TW")).toBe("zh");
+  });
+  it("defaults to en", () => {
+    expect(pickLocale(undefined, undefined)).toBe("en");
+    expect(pickLocale(null, "")).toBe("en");
+  });
+});

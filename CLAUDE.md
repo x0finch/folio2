@@ -74,10 +74,11 @@ TanStack Start + Vite, one Node process (`apps/web/server.mjs`) in Docker; Postg
 - `HttpClient` spans record full URLs/headers by default — record by allowlist and test what's absent.
 
 ### Tests
+- What earns a test, where it goes and how to check it can fail: `.claude/skills/testing/SKILL.md`. Read it before writing or deleting a test.
 - Don't unit-test vendored beUI. Scenario tests (`apps/web/tests/server/scenarios.test.ts`) assert what was stored, its values, and what the screen shows; break the covered line to confirm the test goes red.
 - `apps/web`: `*.test.ts` → node, `*.test.tsx` → jsdom.
 - Never assert wall-clock time; use fake timers / `TestClock`.
-- Database tests run on PGlite, a fresh migrated database per file (`packages/db/tests/harness.ts`, `apps/web/tests/server/_kit/database.ts`); `FOLIO_TEST_POSTGRES_URL` runs `@folio/db` against a real server, as CI does.
+- Database tests run on PGlite, a fresh migrated database per file (`packages/db/tests/harness.ts`, `apps/web/tests/server/_kit/database.ts`), loaded from an image the `globalSetup` migrates once per run (`packages/db/tests/pglite-image/`); `FOLIO_TEST_POSTGRES_URL` runs `@folio/db` against a real server, as CI does.
 - No `@effect/vitest`; use `TestClock` from `effect/testing`.
 
 ## Platform gotchas
@@ -93,7 +94,7 @@ TanStack Start + Vite, one Node process (`apps/web/server.mjs`) in Docker; Postg
 - The server build inlines every dependency (`ssr.noExternal`), so the image runs `dist/` without `node_modules`; only PGlite stays external (dev only).
 - Tailwind v4 needs `@source` on real workspace source paths.
 - Biome runs with `--error-on-warnings`; `linter.domains` sets `react`/`test` explicitly. `biome-ignore` must be a single line directly above the code.
-- Coverage: istanbul, CI fails under 80% (`pnpm coverage --min 80`). Don't add exclusions to inflate it.
+- Coverage: istanbul, CI fails under 80% (`pnpm coverage --min 80`; CI runs it as shards merged by `--merge-only`). Don't add exclusions to inflate it.
 - knip in CI: delete unused exports/files/deps; never silence real dead code.
 
 ## Security

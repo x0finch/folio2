@@ -70,10 +70,4 @@ describe("Effect log → LogTape", () => {
     expect(captured).toHaveLength(1);
     expect(captured[0]?.properties).toEqual({});
   });
-
-  it("no annotations doesn't throw (properties is an empty object)", async () => {
-    captured.length = 0;
-    await run(Effect.logWarning("bare"));
-    expect(captured[0]?.properties).toEqual({});
-  });
 });

@@ -1,18 +1,20 @@
 // Repo-wide line coverage: one command, one number.
 //
-//   pnpm coverage            # run both passes, merge, print the table (HTML in coverage/index.html)
-//   pnpm coverage --no-run   # only merge the coverage-final.json files left by the last run
-//   pnpm coverage --min 80   # exit non-zero when repo-wide line coverage is below 80% (CI)
+//   pnpm coverage                          # run every pass, merge, print the table (HTML in coverage/index.html)
+//   pnpm coverage --min 80                 # exit non-zero when repo-wide line coverage is below 80%
+//   pnpm coverage --only web --shard 1/3   # run one slice only (CI): its raw data lands in coverage/runs/web-1of3/
+//   pnpm coverage --merge-only --min 80    # only merge the slices under coverage/runs/ (CI's last coverage job)
 //
 // Two passes then a merge, since apps/web has its own config (`@/` alias, per-extension environments) that the root projects can't absorb:
 //   1) packages (root `test.projects`)
 //   2) apps/web (logic, server and dom projects)
-// Each pass emits raw istanbul data merged per file; hits for a file covered by two passes add up.
+// Each pass (or each shard of one, via Vitest's own `--shard`) emits raw istanbul data merged per file; hits for a file covered by two slices add up.
 //
 // istanbul, not v8: istanbul counts never-loaded files in the denominator (v8 drops them and inflates the number).
+// Every slice reports every included file, loaded or not, so the merged denominator doesn't depend on how the files were sharded.
 
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import libCoverage from "istanbul-lib-coverage";
@@ -21,6 +23,7 @@ import reports from "istanbul-reports";
 
 const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const OUT = join(ROOT, "coverage");
+const RUNS_DIR = join(OUT, "runs");
 const WEB = join(ROOT, "apps/web");
 
 // Excluded: code that isn't ours or isn't executable logic. Think before adding one; don't use this to pad the number.
@@ -37,40 +40,94 @@ const EXCLUDE = [
 ];
 
 const RUNS = [
-  { name: "packages", cwd: ROOT, args: [], include: "packages/**/src/**" },
-  { name: "web", cwd: WEB, args: [], include: "src/**" },
+  { name: "packages", cwd: ROOT, include: "packages/**/src/**" },
+  { name: "web", cwd: WEB, include: "src/**" },
 ];
 
-// apps/web paths resolve against its own root; root-style exclusions are harmless there and the wildcard ones hold for both.
-const flags = (run) => [
+const argOf = (flag) => {
+  const at = process.argv.indexOf(flag);
+  return at === -1 ? undefined : process.argv[at + 1];
+};
+const fail = (message) => {
+  console.error(`[coverage] ${message}`);
+  process.exit(1);
+};
+
+const only = argOf("--only");
+const shard = argOf("--shard");
+const mergeOnly = process.argv.includes("--merge-only");
+const minArg = argOf("--min");
+
+if (only !== undefined && !RUNS.some((run) => run.name === only)) {
+  fail(`--only takes one of: ${RUNS.map((run) => run.name).join(", ")}`);
+}
+if (shard !== undefined && (only === undefined || !/^[1-9]\d*\/[1-9]\d*$/.test(shard))) {
+  fail("--shard needs --only and an index/count, e.g. --only web --shard 1/3");
+}
+const [shardIndex, shardCount] = shard ? shard.split("/").map(Number) : [1, 1];
+if (shardIndex > shardCount) fail(`--shard ${shard}: index above count`);
+
+// A slice is named after its pass and shard (`web-2of3`), so the merge can tell whether any is missing.
+const sliceName = (run, index, count) => (count === 1 ? run : `${run}-${index}of${count}`);
+
+const flags = (run, slice) => [
   "--coverage.enabled",
   "--coverage.provider=istanbul",
   "--coverage.reporter=json",
-  `--coverage.reportsDirectory=${join(OUT, "runs", run.name)}`,
+  `--coverage.reportsDirectory=${join(RUNS_DIR, slice)}`,
   `--coverage.include=${run.include}`,
+  // apps/web paths resolve against its own root; root-style exclusions are harmless there and the wildcard ones hold for both.
   ...EXCLUDE.map((p) => `--coverage.exclude=${p}`),
 ];
 
-if (!process.argv.includes("--no-run")) {
+const runSlice = (run, index, count) => {
+  const slice = sliceName(run.name, index, count);
+  rmSync(join(RUNS_DIR, slice), { recursive: true, force: true });
+  console.log(`\n[coverage] ${slice}`);
+  const shardArgs = count === 1 ? [] : [`--shard=${index}/${count}`];
+  const r = spawnSync("pnpm", ["exec", "vitest", "run", ...shardArgs, ...flags(run, slice)], {
+    cwd: run.cwd,
+    stdio: "inherit",
+  });
+  // Stop on red tests: coverage measured from failing tests is meaningless.
+  if (r.status !== 0) process.exit(r.status ?? 1);
+};
+
+if (only !== undefined) {
+  runSlice(
+    RUNS.find((run) => run.name === only),
+    shardIndex,
+    shardCount,
+  );
+  // A slice's data is partial; the number comes from the merge.
+  process.exit(0);
+}
+
+if (!mergeOnly) {
   rmSync(OUT, { recursive: true, force: true });
-  for (const run of RUNS) {
-    console.log(`\n[coverage] ${run.name}`);
-    const r = spawnSync("pnpm", ["exec", "vitest", "run", ...run.args, ...flags(run)], {
-      cwd: run.cwd,
-      stdio: "inherit",
-    });
-    // Stop on red tests: coverage measured from failing tests is meaningless.
-    if (r.status !== 0) process.exit(r.status ?? 1);
+  for (const run of RUNS) runSlice(run, 1, 1);
+}
+
+// Every pass must be present, each either whole or as a complete set of shards of one count.
+const found = existsSync(RUNS_DIR) ? readdirSync(RUNS_DIR) : [];
+const slices = [];
+for (const run of RUNS) {
+  const mine = found.filter((s) => s === run.name || s.startsWith(`${run.name}-`));
+  const counts = new Set(mine.map((s) => Number(s.match(/of(\d+)$/)?.[1] ?? 1)));
+  if (counts.size !== 1)
+    fail(
+      `${run.name}: expected one whole run or one set of shards, found ${mine.join(", ") || "none"}`,
+    );
+  const [count] = counts;
+  for (let index = 1; index <= count; index++) {
+    const file = join(RUNS_DIR, sliceName(run.name, index, count), "coverage-final.json");
+    if (!existsSync(file)) fail(`missing ${relative(ROOT, file)}`);
+    slices.push(file);
   }
 }
 
 const map = libCoverage.createCoverageMap({});
-for (const run of RUNS) {
-  const file = join(OUT, "runs", run.name, "coverage-final.json");
-  if (!existsSync(file)) {
-    console.error(`[coverage] missing ${relative(ROOT, file)}; run once without --no-run first`);
-    process.exit(1);
-  }
+for (const file of slices) {
   map.merge(JSON.parse(readFileSync(file, "utf8")));
 }
 
@@ -110,17 +167,8 @@ console.log(`\nRepo-wide line coverage: ${total.pct}% (${total.covered} / ${tota
 console.log(`HTML report: ${relative(ROOT, join(OUT, "index.html"))}`);
 
 // The gate looks only at the repo-wide total, not per package: a thin small package shouldn't hold back the whole.
-const minAt = process.argv.indexOf("--min");
-if (minAt !== -1) {
-  const min = Number(process.argv[minAt + 1]);
-  if (!Number.isFinite(min)) {
-    console.error("[coverage] --min needs a percentage, e.g. --min 80");
-    process.exit(1);
-  }
-  if (total.pct < min) {
-    console.error(
-      `[coverage] repo-wide line coverage ${total.pct}% is below the threshold ${min}%`,
-    );
-    process.exit(1);
-  }
+if (minArg !== undefined) {
+  const min = Number(minArg);
+  if (!Number.isFinite(min)) fail("--min needs a percentage, e.g. --min 80");
+  if (total.pct < min) fail(`repo-wide line coverage ${total.pct}% is below the threshold ${min}%`);
 }

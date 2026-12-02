@@ -1,5 +1,12 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { RETRY, shouldRetry, withRetry } from "@/lib/queries/constants";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  POLL_INTERVAL,
+  pollWhilePending,
+  RETRY,
+  refetchUntil,
+  shouldRetry,
+  withRetry,
+} from "@/lib/queries/constants";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -82,5 +89,71 @@ describe("shouldRetry", () => {
     const call = vi.fn().mockRejectedValue(redirect);
     await expect(withRetry(call, (e) => e === redirect)).rejects.toBe(redirect);
     expect(call).toHaveBeenCalledTimes(1);
+  });
+});
+
+const runToEnd = async <T>(p: Promise<T>) => {
+  await vi.runAllTimersAsync();
+  return p;
+};
+
+describe("refetchUntil", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  it("satisfied on the first read: fetches once", async () => {
+    const refetch = vi.fn().mockResolvedValue("ok");
+    const out = await runToEnd(refetchUntil(refetch, (p) => p === "ok"));
+    expect(out).toBe("ok");
+    expect(refetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("backs off until the condition holds", async () => {
+    const refetch = vi.fn().mockResolvedValueOnce("a").mockResolvedValueOnce("b");
+    const out = await runToEnd(refetchUntil(refetch, (p: string) => p.includes("b")));
+    expect(out).toBe("b");
+    expect(refetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("returns the last result when the condition never holds", async () => {
+    const refetch = vi.fn().mockResolvedValue("nope");
+    const out = await runToEnd(refetchUntil(refetch, (p: string) => p.includes("b")));
+    expect(out).toBe("nope");
+    expect(refetch).toHaveBeenCalledTimes(5);
+  });
+});
+
+const query = (pending: boolean, dataUpdateCount = 1) => ({
+  state: { dataUpdateCount, data: pending ? { pending: true as const } : {} },
+});
+
+describe("pollWhilePending", () => {
+  it("does not poll when not pending", () => {
+    expect(pollWhilePending(query(false), false)).toBe(false);
+  });
+
+  it("exponential backoff while pending, gives up after eight tries", () => {
+    const q = { state: { dataUpdateCount: 1, data: { pending: true as const } } };
+    expect(pollWhilePending(q, true)).toBe(POLL_INTERVAL.pending);
+    q.state.dataUpdateCount = 2;
+    expect(pollWhilePending(q, true)).toBe(2 * POLL_INTERVAL.pending);
+    for (let n = 3; n <= 8; n++) {
+      q.state.dataUpdateCount = n;
+      expect(pollWhilePending(q, true)).not.toBe(false);
+    }
+    q.state.dataUpdateCount = 9;
+    expect(pollWhilePending(q, true)).toBe(false);
+  });
+
+  // Must be the same query object: counts live in a WeakMap keyed by the query instance.
+  it("counting restarts after pending clears", () => {
+    const q = query(true, 1);
+    expect(pollWhilePending(q, true)).toBe(POLL_INTERVAL.pending);
+    q.state.dataUpdateCount = 5;
+    expect(pollWhilePending(q, true)).not.toBe(POLL_INTERVAL.pending); // already backed off
+    q.state.dataUpdateCount = 6;
+    expect(pollWhilePending(q, false)).toBe(false);
+    q.state.dataUpdateCount = 7;
+    expect(pollWhilePending(q, true)).toBe(POLL_INTERVAL.pending);
   });
 });

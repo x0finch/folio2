@@ -1,6 +1,7 @@
 import { fireEvent, render } from "@testing-library/react";
 import { IntlProvider } from "use-intl";
 import { describe, expect, it, vi } from "vitest";
+import { TagBadges } from "@/components/tag-badges";
 import { TagInput } from "@/components/tag-input";
 import { messages } from "@/lib/i18n/messages";
 
@@ -76,5 +77,31 @@ describe("# prefix of TagInput", () => {
     onRename.mockClear();
     fireEvent.blur(rename, { target: { value: "#longterm" } });
     expect(onRename).not.toHaveBeenCalled();
+  });
+});
+
+const tags = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `t${i}`, name: `t${i}` }));
+
+const textOf = (n: number, max?: number) => {
+  const { container } = render(<TagBadges tags={tags(n)} max={max} />);
+  return container.textContent;
+};
+
+describe("TagBadges", () => {
+  it("fits: all laid out flat, exactly equal to max does not fold", () => {
+    expect(textOf(3, 3)).toBe("#t0#t1#t2");
+  });
+
+  it("over max: gives the last slot to the count tail", () => {
+    expect(textOf(4, 3)).toBe("#t0#t1+2");
+    expect(textOf(9, 3)).toBe("#t0#t1+7");
+  });
+
+  it("no max passed: no folding (drawer)", () => {
+    expect(textOf(5)).toBe("#t0#t1#t2#t3#t4");
+  });
+
+  it("empty list renders nothing", () => {
+    expect(textOf(0, 3)).toBe("");
   });
 });
