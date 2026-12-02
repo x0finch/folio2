@@ -20,9 +20,12 @@ vi.mock("postgres", () => ({
   },
 }));
 
-const { connectPostgres, IDLE_IN_TRANSACTION_TIMEOUT_MS, STATEMENT_TIMEOUT_MS } = await import(
-  "../src/connect"
-);
+const {
+  connectPostgres,
+  IDLE_IN_TRANSACTION_TIMEOUT_MS,
+  isStartupParameterRefusal,
+  STATEMENT_TIMEOUT_MS,
+} = await import("../src/connect");
 
 afterEach(() => {
   made.length = 0;
@@ -59,6 +62,19 @@ describe("connectPostgres", () => {
   it("sessionTimeouts false sends no session settings, for a pooler that refuses them", () => {
     connectPostgres("postgres://folio@pooler/folio", { sessionTimeouts: false });
     expect(made[0]?.options.connection).toEqual({});
+  });
+
+  it("PgBouncer's refusal of a start-up parameter is recognised; other connect failures are not", () => {
+    // PgBouncer's wording, as postgres.js surfaces it when `ignore_startup_parameters` lacks the key.
+    expect(
+      isStartupParameterRefusal(new Error("unsupported startup parameter: statement_timeout")),
+    ).toBe(true);
+    expect(
+      isStartupParameterRefusal(new Error('password authentication failed for user "folio"')),
+    ).toBe(false);
+    expect(isStartupParameterRefusal("unsupported startup parameter: statement_timeout")).toBe(
+      false,
+    );
   });
 
   it("close is bounded: queries still running are cut after a timeout instead of waited on forever", async () => {

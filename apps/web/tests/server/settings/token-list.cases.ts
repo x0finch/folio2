@@ -106,6 +106,18 @@ describe("tokens/list", () => {
       expect(outbound.calls[0]).toContain("a%26b");
     });
 
+    it("the same search again (any user) -> answered from the process cache: one upstream call, same rows", async () => {
+      // A keyword no other case uses, so the first call is a real miss.
+      const outbound = stubOutbound([["/search", () => json(SEARCH)]]);
+
+      const first = await call(USER, handleListTokens({ query: "cached-once keyword" }));
+      await freshUser(`${USER}-2`);
+      const again = await call(`${USER}-2`, handleListTokens({ query: "cached-once keyword" }));
+
+      expect(outbound.calls).toHaveLength(1);
+      expect(again).toEqual(first);
+    });
+
     it("upstream down and no cache (fresh keyword) -> explicit failure, not a silently partial result", async () => {
       // Use a keyword never searched, or it would hit the cache left by the previous case and miss the cold-start half.
       stubOutbound([["/search", () => json({ error: "boom" }, 500)]]);

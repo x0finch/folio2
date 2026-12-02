@@ -99,6 +99,27 @@ describe("sync/run", () => {
       expect(await tableKinds()).toEqual([]);
     });
 
+    it("archived account with full credentials -> skipped at once, no round, no job, no upstream call", async () => {
+      const outbound = blockOutbound();
+      const acc = await db(USER).accounts.create({
+        connectorId: "binance",
+        label: "Old Binance",
+        creds: JSON.stringify({ apiKey: "k", secret: "s" }),
+      });
+      await db(USER).accounts.setArchived(acc.id, true);
+      const def = await db(USER).portfolios.ensureDefault();
+
+      const out = await run(USER, handleSyncAccount({ accountId: acc.id }));
+
+      expect(out).toEqual({
+        queued: false,
+        result: { accountId: acc.id, ok: false, skipped: true },
+      });
+      expect(Option.isNone(await db(USER).syncRounds.get(def.id))).toBe(true);
+      expect(await takeRoundJobs()).toEqual([]);
+      expect(outbound.calls).toEqual([]);
+    });
+
     // -- queued into a round with its job, returns at once --
 
     const cex = (label: string) =>

@@ -247,6 +247,25 @@ describe("registerServiceWorker", () => {
     });
   });
 
+  it("a lazy chunk fails to load after a release: the page reloads onto the new build", async () => {
+    vi.stubEnv("PROD", true);
+    vi.useFakeTimers();
+    // No new worker is waiting yet, so the update reloads straight onto the network.
+    fakeServiceWorker({
+      waiting: null,
+      update: vi.fn(async () => ({}) as ServiceWorkerRegistration),
+    });
+    const sw = await load();
+    sw.registerServiceWorker();
+    await Promise.resolve();
+    deploy("v1.1.0-0-gdef456");
+
+    window.dispatchEvent(new Event("vite:preloadError"));
+    await vi.advanceTimersByTimeAsync(600);
+
+    expect(reload).toHaveBeenCalledTimes(1);
+  });
+
   it("probes every 30 minutes and on return to foreground; stops after cleanup", async () => {
     vi.stubEnv("PROD", true);
     vi.useFakeTimers();

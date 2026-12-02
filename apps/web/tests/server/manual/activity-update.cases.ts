@@ -137,6 +137,29 @@ describe("manual-activities/update", () => {
       expect(still?.amount).toBe(2);
     });
 
+    it("moving the reduce before the opening, or turning the opening into a reduce → rejected, ledger unchanged", async () => {
+      const { acc, opening, reduce } = await seedLedger(USER);
+
+      const moved = await call(
+        USER,
+        handleUpdateManualActivity({
+          activityId: reduce.id,
+          patch: { occurredAt: opening.occurredAt - HOUR },
+        }),
+      );
+      const retyped = await call(
+        USER,
+        handleUpdateManualActivity({ activityId: opening.id, patch: { kind: "reduce" } }),
+      );
+
+      expect(moved).toEqual({ ok: false, reason: "overdraw", symbol: "BTC" });
+      expect(retyped).toEqual({ ok: false, reason: "overdraw", symbol: "BTC" });
+      const after = (await detail(USER, acc.id)).activities;
+      expect(after.find((a) => a.id === reduce.id)?.occurredAt).toBe(reduce.occurredAt);
+      expect(after.find((a) => a.id === opening.id)?.kind).toBe("set");
+      expect(await amountOf(USER, acc.id, "BTC")).toBe(8);
+    });
+
     it("empty patch → nothing changes, fields not cleared", async () => {
       // Also pins no-throw: drizzle throws on an empty set, so the db layer short-circuits.
       const { acc, reduce } = await seedLedger(USER);
@@ -172,10 +195,24 @@ describe("manual-activities/update", () => {
       expect(exit._tag).toBe("Failure");
     });
 
-    it("negative amount / unknown kind / empty activityId → schema rejects", () => {
+    it("negative amount, price or fee / future date / unknown kind / empty activityId → schema rejects", () => {
       expect(
         UpdateActivityInput.safeParse({ activityId: "a", patch: { amount: -1 } }).success,
       ).toBe(false);
+      expect(UpdateActivityInput.safeParse({ activityId: "a", patch: { price: -1 } }).success).toBe(
+        false,
+      );
+      expect(UpdateActivityInput.safeParse({ activityId: "a", patch: { fee: -1 } }).success).toBe(
+        false,
+      );
+      const tomorrow = Date.now() + 24 * 3600_000;
+      expect(
+        UpdateActivityInput.safeParse({ activityId: "a", patch: { occurredAt: tomorrow } }).success,
+      ).toBe(false);
+      expect(
+        UpdateActivityInput.safeParse({ activityId: "a", patch: { occurredAt: 0, price: 2 } })
+          .success,
+      ).toBe(true);
       expect(
         UpdateActivityInput.safeParse({ activityId: "a", patch: { kind: "swap" } }).success,
       ).toBe(false);

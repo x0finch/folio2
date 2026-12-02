@@ -155,6 +155,19 @@ describe("buildCanonicalHoldings", () => {
     expect(hs[0]!.token.symbol).toBe("REAL");
   });
 
+  it("a negative total is a real holding: kept, and rows are ordered by value, largest first", () => {
+    const hs = buildCanonicalHoldings([
+      row({ symbol: "LOW", amount: 1, value: 10, account: binance, tokenId: "tk-low" }),
+      row({ symbol: "NEG", amount: -1, value: -40, account: binance, tokenId: "tk-neg" }),
+      row({ symbol: "TOP", amount: 1, value: 900, account: zerion, tokenId: "tk-top" }),
+    ]);
+    expect(hs.map((h) => [h.token.symbol, h.totalValue])).toEqual([
+      ["TOP", 900],
+      ["LOW", 10],
+      ["NEG", -40],
+    ]);
+  });
+
   it("token kept if its sources sum > 0 even when some source has value=0", () => {
     const hs = buildCanonicalHoldings([
       row({ symbol: "AAA", amount: 1, value: 0, account: binance, tokenId: "tk-a" }),

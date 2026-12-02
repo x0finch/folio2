@@ -81,13 +81,16 @@ describe("warm: write", () => {
     );
   });
 
-  it("expired: fetches again", async () => {
+  it("a rate is kept for six hours: no fetch just before, fetches again just after", async () => {
     const h = setup({ EUR: 1.09 });
     await h.run(
       Effect.gen(function* () {
         const fx = yield* FxService;
         yield* fx.warm(["EUR"]);
-        yield* TestClock.adjust(Duration.millis(FX_TTL_MS + 1));
+        yield* TestClock.adjust(Duration.minutes(6 * 60 - 1));
+        yield* fx.warm(["EUR"]);
+        expect(h.fxUpstream.fetches).toBe(1);
+        yield* TestClock.adjust(Duration.minutes(2));
         yield* fx.warm(["EUR"]);
         expect(h.fxUpstream.fetches).toBe(2);
       }),

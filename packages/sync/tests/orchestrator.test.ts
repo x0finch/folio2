@@ -145,14 +145,16 @@ describe("syncUser: fetch balances then write snapshot", () => {
     expect(writes[0].input.totalUsd).toBe(64000);
   });
 
-  it("revalue throwing keeps the original values and the account stays ok", async () => {
+  it("revalue throwing keeps the original values and the provider's own total; the account stays ok", async () => {
+    // The provider's total covers more than its rows, so a row sum would read 32000.
     const { layer, writes } = makeServices([account()], {
-      fetch: () => Effect.succeed(ok([bal("BTC", 32000)])),
+      fetch: () => Effect.succeed({ ...ok([bal("BTC", 32000)]), totalUsd: 32500 }),
       revalue: () => Effect.fail(depError("revalue", new Error("price down"))),
     });
     const { results } = await runSync(layer, "u1");
-    expect(results[0]).toMatchObject({ ok: true, totalUsd: 32000 });
-    expect(writes[0].input.totalUsd).toBe(32000);
+    expect(results[0]).toMatchObject({ ok: true, totalUsd: 32500 });
+    expect(writes[0].input.totalUsd).toBe(32500);
+    expect(writes[0].input.balances[0]?.usdValue).toBe(32000);
   });
 });
 

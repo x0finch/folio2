@@ -95,10 +95,10 @@ describe("fetchMarkets pagination", () => {
 
 // Pages come from different snapshots, so a coin can repeat across pages; pages must be deduped when stitched.
 describe("fetchMarkets duplicates across pages (pages from different snapshots)", () => {
-  // The last coin of page 1 reappears on page 2.
+  // The last coin of page 1 reappears inside page 2, ranked lower there (the market moved between the two reads).
   const overlapping = (pageNo: number): MarketCoin[] => {
     const rows = page(MARKETS_PER_PAGE, pageNo);
-    if (pageNo === 2) rows[0] = marketRow("coin-249", 250); // same coin as end of page 1
+    if (pageNo === 2) rows[5] = marketRow("coin-249", 256); // same coin as end of page 1
     return rows;
   };
 
@@ -112,8 +112,10 @@ describe("fetchMarkets duplicates across pages (pages from different snapshots)"
 
     const dup = rows.filter((r) => r.ref === `${UPSTREAM_ID}/issued:coin-249`);
     expect(dup).toHaveLength(1);
-    // Page 1 gives rank 250; page 2's entry is also 250 but sits on page 1, so the earlier one is kept.
+    // Page 1's copy (rank 250) is kept in its place; page 2's later copy is dropped.
     expect(rows.indexOf(dup[0])).toBe(MARKETS_PER_PAGE - 1);
+    expect(rows[MARKETS_PER_PAGE + 4]?.ref).toBe(`${UPSTREAM_ID}/issued:coin-254`);
+    expect(rows[MARKETS_PER_PAGE + 5]?.ref).toBe(`${UPSTREAM_ID}/issued:coin-256`);
   });
 
   // Dedupe leaves fewer than topN; topN means how deep to fetch, not a guaranteed count.

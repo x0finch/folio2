@@ -144,8 +144,26 @@ describe("manual-activities/create", () => {
       );
     });
 
-    it("empty drafts / negative amount / empty symbol → schema rejects", () => {
+    it("empty drafts / negative amount, price, fee or unit price / empty symbol → schema rejects", () => {
       expect(CreateActivitiesInput.safeParse({ accountId: "a", drafts: [] }).success).toBe(false);
+      const valid = {
+        token: { symbol: "BTC", unitPrice: 1 },
+        kind: "add",
+        amount: 1,
+        occurredAt: 0,
+      };
+      expect(CreateActivitiesInput.safeParse({ accountId: "a", drafts: [valid] }).success).toBe(
+        true,
+      );
+      for (const bad of [
+        { ...valid, price: -1 },
+        { ...valid, fee: -1 },
+        { ...valid, token: { symbol: "BTC", unitPrice: -1 } },
+      ]) {
+        expect(CreateActivitiesInput.safeParse({ accountId: "a", drafts: [bad] }).success).toBe(
+          false,
+        );
+      }
       expect(
         CreateActivitiesInput.safeParse({
           accountId: "a",

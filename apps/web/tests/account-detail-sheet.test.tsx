@@ -4,6 +4,7 @@ import { IntlProvider } from "use-intl";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { rangeSince } from "@/lib/core/history-range";
 import { messages } from "@/lib/i18n/messages";
+import { accountKeys, portfolioKeys } from "@/lib/queries/keys";
 import type { AccountRow } from "@/routes/_authed/-accounts/list-rows";
 
 // Account detail sheet: header, overflow menu and inline rename.
@@ -372,13 +373,19 @@ describe("delete", () => {
     expect(removeAccount).not.toHaveBeenCalled();
   });
 
-  it("confirm → deletes this account and closes the sheet on success", async () => {
+  it("confirm → deletes this account, closes the sheet, and the account list and totals reload", async () => {
     removeAccount.mockResolvedValue(undefined);
-    const { onOpenChange } = mount(row());
+    const { onOpenChange, client } = mount(row());
+    const list = accountKeys.list("p1");
+    const totals = portfolioKeys.snapshots("p1", NOW);
+    client.setQueryData(list, []);
+    client.setQueryData(totals, []);
     await confirmDelete();
 
     await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
     expect(removeAccount).toHaveBeenCalledWith({ data: { accountId: "acc_1" } });
+    await waitFor(() => expect(client.getQueryState(list)?.isInvalidated).toBe(true));
+    expect(client.getQueryState(totals)?.isInvalidated).toBe(true);
   });
 
   it("delete failure → error toast, sheet stays open", async () => {

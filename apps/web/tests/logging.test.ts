@@ -97,9 +97,14 @@ describe("afterResponse", () => {
     );
     expect(done).toBe(false);
 
-    const settled = afterResponseSettled();
+    let settledEarly = false;
+    const settled = afterResponseSettled().then(() => {
+      settledEarly = !done;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 0));
     finish();
     await settled;
+    expect(settledEarly).toBe(false);
     expect(done).toBe(true);
   });
 

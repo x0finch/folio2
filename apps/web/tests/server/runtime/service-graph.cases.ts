@@ -29,14 +29,18 @@ describe("runtime/service-graph", () => {
   };
 
   describe("process-level service graph", () => {
-    it("N calls, two users -> the same ticket (built once)", async () => {
+    it("N calls, two users, requests and background runs -> the same ticket (built once)", async () => {
       const tickets = await Promise.all(
         Array.from({ length: 10 }, (_, i) =>
           call(i % 2 ? USER_A : USER_B, Effect.zip(Database, Oracle)),
         ),
       );
+      // Jobs and schedules enter through `forUser`; they must share the same graph (rate budgets).
+      const background = await Promise.all(
+        [USER_A, USER_B].map((u) => Effect.runPromise(forUser(u, Effect.zip(Database, Oracle)))),
+      );
       const [first] = tickets;
-      for (const [database, oracle] of tickets) {
+      for (const [database, oracle] of [...tickets, ...background]) {
         expect(database).toBe(first?.[0]);
         expect(oracle).toBe(first?.[1]);
       }

@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { handleListTokens } from "@/lib/server/tokens/list";
+import { handleListFiatOptions } from "@/lib/server/tokens/list-fiat-options";
 import { handleGetTokenPrice } from "@/lib/server/tokens/price";
 import { handleRefreshTokenPrices } from "@/lib/server/tokens/refresh-prices";
 import { countRows } from "../_kit/db";
 import { json, stubOutbound } from "../_kit/outbound";
+import { consumeJob } from "../_kit/queue";
 import { call } from "../_kit/run";
 import { freshUser } from "../_kit/user";
 
@@ -35,6 +37,26 @@ describe("tokens/price", () => {
       expect(out?.unitPrice).toBe(50_000);
       expect(out?.change24h).toBeCloseTo(2.5, 6);
       expect(out?.asOf).toBeTruthy();
+    });
+
+    it("a fiat ticket -> priced from the FX rate, no 24h change", async () => {
+      // 1 BTC = 100000 USD = 80000 EUR, so 1 EUR = 1.25 USD.
+      const rates = {
+        rates: {
+          btc: { value: 1, type: "crypto" },
+          usd: { value: 100000, type: "fiat" },
+          eur: { value: 80000, type: "fiat" },
+        },
+      };
+      stubOutbound([["/exchange_rates", () => json(rates)]]);
+      await consumeJob({ kind: "fx", userId: USER });
+      const options = await call(USER, handleListFiatOptions({ locale: "en" }));
+      const eur = options.find((o) => o.symbol === "EUR");
+
+      const out = await call(USER, handleGetTokenPrice({ ticket: eur!.ticket }));
+
+      expect(out?.unitPrice).toBeCloseTo(1.25, 9);
+      expect(out?.change24h).toBeNull();
     });
 
     it("upstream has no price for the coin -> returns null, not 0", async () => {

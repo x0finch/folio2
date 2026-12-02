@@ -7,6 +7,7 @@ import {
   shouldRetry,
   withRetry,
 } from "@/lib/queries/constants";
+import { getRouter } from "@/router";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -69,6 +70,40 @@ describe("shouldRetry", () => {
 
   it("on the server never retries, so a server request is not dragged out for half a minute", () => {
     expect(shouldRetry(0, new Error("boom"), RETRY.forever)).toBe(false);
+  });
+
+  it("the app's query client uses it: a failed read retries in the browser, never on the server", async () => {
+    vi.useFakeTimers();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const queryClient = getRouter().options.context.queryClient;
+    const failsTwice = () => {
+      let calls = 0;
+      return vi.fn(async () => {
+        calls += 1;
+        if (calls < 3) throw new Error("down");
+        return "ok";
+      });
+    };
+
+    const onServer = failsTwice();
+    const server = queryClient
+      .fetchQuery({ queryKey: ["probe-server"], queryFn: onServer })
+      .catch(() => "failed");
+    await vi.runAllTimersAsync();
+    expect(await server).toBe("failed");
+    expect(onServer).toHaveBeenCalledTimes(1);
+
+    vi.stubGlobal("window", {});
+    try {
+      const browser = queryClient.fetchQuery({
+        queryKey: ["probe-browser"],
+        queryFn: failsTwice(),
+      });
+      await vi.runAllTimersAsync();
+      expect(await browser).toBe("ok");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("redirects (expired session must go to the login page) are not retried as failures", () => {

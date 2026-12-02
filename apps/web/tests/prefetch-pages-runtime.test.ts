@@ -106,4 +106,15 @@ describe("Prefetch keys match the keys pages read", () => {
     await fetchPortfolioSnapshotAtoms(qc, "p1");
     expect(calls()).toEqual(before);
   });
+
+  it("the hero's 30-day curve and the insights full-range curve are served from the prefetch", async () => {
+    const { portfolioHistoryQuery } = await import("@/lib/queries/portfolio");
+    prefetchOverview(qc, "p1");
+    prefetchInsights(qc, "p1");
+    await settle();
+    const before = server.getPortfolioHistory.mock.calls.length;
+    await qc.ensureQueryData(portfolioHistoryQuery("p1", "30d"));
+    await qc.ensureQueryData(portfolioHistoryQuery("p1", "all"));
+    expect(server.getPortfolioHistory.mock.calls.length).toBe(before);
+  });
 });
