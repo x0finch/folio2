@@ -1,6 +1,8 @@
+import { SUPPORTED_CURRENCIES } from "@folio/oracle-basic";
 import { cleanup, render } from "@testing-library/react";
 import { IntlProvider } from "use-intl";
 import { afterEach, describe, expect, it } from "vitest";
+import { CurrencyProvider } from "@/lib/hooks/use-prefer-currency";
 import { deltaTone, NO_VALUE, ValueDelta } from "@/routes/_authed/-home/holdings/value-delta";
 
 afterEach(cleanup);
@@ -76,5 +78,21 @@ describe("deltaTone", () => {
   it("not computable and unchanged both carry no direction: colouring 0 would imply a direction that does not exist", () => {
     expect(deltaTone(null)).toBe(deltaTone(0));
     expect(deltaTone(0)).toContain("muted");
+  });
+});
+
+describe("display currency of <ValueDelta>", () => {
+  it("shows the USD value divided by the display currency's USD rate", () => {
+    const eur = SUPPORTED_CURRENCIES.find((c) => c.code === "EUR");
+    if (!eur) throw new Error("EUR is not a supported currency");
+    const { container } = render(
+      <IntlProvider locale="en" messages={{}} timeZone="UTC" now={new Date(0)}>
+        <CurrencyProvider value={{ currency: eur, rate: 1.25 }}>
+          <ValueDelta value={1000} delta={50} />
+        </CurrencyProvider>
+      </IntlProvider>,
+    );
+    expect(container.firstElementChild?.children[0]?.textContent).toBe("€800.00");
+    expect(deltaLine(container)?.textContent).toContain("€40.00");
   });
 });

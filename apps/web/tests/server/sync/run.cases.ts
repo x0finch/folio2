@@ -1,3 +1,4 @@
+import { NotFound } from "@folio/db";
 import { Effect, Option } from "effect";
 import { beforeEach, describe, expect, it } from "vitest";
 import { runForUser } from "@/lib/server/runtime";
@@ -7,6 +8,7 @@ import { db } from "../_kit/db";
 import { clearJobs } from "../_kit/ledger";
 import { blockOutbound, json, stubOutbound } from "../_kit/outbound";
 import { captureQueue, consumeJob, tableKinds, takeRoundJobs } from "../_kit/queue";
+import { failureOf } from "../_kit/run";
 import { seedManualAccount } from "../_kit/seed";
 import { freshUser, otherUser } from "../_kit/user";
 
@@ -55,7 +57,7 @@ describe("sync/run", () => {
 
       const exit = await exitOf(USER, handleSyncAccount({ accountId: "no-such-account" }));
 
-      expect(exit._tag).toBe("Failure");
+      expect(failureOf(exit)).toBeInstanceOf(NotFound);
       expect(outbound.calls).toEqual([]);
     });
 
@@ -69,7 +71,7 @@ describe("sync/run", () => {
 
       const exit = await exitOf(USER, handleSyncAccount({ accountId: theirs.id }));
 
-      expect(exit._tag).toBe("Failure");
+      expect(failureOf(exit)).toBeInstanceOf(NotFound);
       expect(outbound.calls).toEqual([]);
     });
 

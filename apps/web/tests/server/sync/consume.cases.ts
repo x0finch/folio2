@@ -1,3 +1,4 @@
+import type { SyncRoundRecord } from "@folio/db";
 import { Oracle } from "@folio/oracle";
 import { SYNC_CONCURRENCY } from "@folio/sync";
 import { Effect, Option } from "effect";
@@ -6,6 +7,7 @@ import { JOB_DEFAULT_MAX_ATTEMPTS, SYNC_ROUND_TTL_MS } from "@/lib/server/jobs/c
 import { syncRoundJob } from "@/lib/server/sync/round-job";
 import { ROUND_RETENTION_MS, SYNC_ROUND_ACCOUNTS_PER_RUN } from "@/lib/server/sync/round-policy";
 import { fanOutAllUsers } from "@/lib/server/sync/round-start";
+import { syncRoundView } from "@/lib/server/sync/status";
 import { sql } from "../_kit/database";
 import { db } from "../_kit/db";
 import { clearJobs } from "../_kit/ledger";
@@ -111,6 +113,30 @@ describe("jobs/sync-round", () => {
     expect(outbound.calls.length).toBeGreaterThan(0);
     // Valuation reads only the price table (prices belong to the `prices` job).
     expect(outbound.calls.filter((u) => u.includes("coingecko"))).toEqual([]);
+  });
+
+  it("one account failing upstream: the other still syncs, the failed one keeps the upstream's message and no snapshot", async () => {
+    const good = await bitcoin("good", BTC_ADDRESS);
+    const bad = await bitcoin("bad", OTHER_BTC_ADDRESS);
+    const job = await oneJob();
+    stubOutbound([
+      [`/api/v2/address/${BTC_ADDRESS}`, () => blockbook(BTC_ADDRESS)],
+      [`/api/v2/address/${OTHER_BTC_ADDRESS}`, () => json({ error: "address not found" }, 400)],
+    ]);
+
+    expect(await consume(job)).toEqual("done");
+
+    const view = syncRoundView((await roundOf(job.portfolioId)) as SyncRoundRecord, Date.now());
+    expect(view.statuses).toEqual({ [good.id]: "synced", [bad.id]: "failed" });
+    expect(view.failed).toEqual([
+      {
+        accountId: bad.id,
+        label: "bad",
+        error: `blockbook refused at /api/v2/address/${OTHER_BTC_ADDRESS} (400)`,
+      },
+    ]);
+    const latest = await db(USER).snapshots.latest();
+    expect(latest.map((s) => s.snapshot.accountId)).toEqual([good.id]);
   });
 
   // Revaluation uses the price table's prices (even stale ones) and doesn't go back to source.

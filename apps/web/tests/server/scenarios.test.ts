@@ -2,6 +2,7 @@ import { Oracle } from "@folio/oracle";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NAMER } from "@/lib/server/oracle";
+import { handleUpdateValuationSettings } from "@/lib/server/settings/valuation";
 import { sql } from "./_kit/database";
 import { dbFor, globalDb } from "./_kit/db-effect";
 import { addManualActivities, createManualAccount } from "./_kit/manual-fns";
@@ -383,6 +384,21 @@ describe("scenario: an on-chain wallet syncs one USDC", () => {
     expect(results).toEqual([{ tokenId: row.id }]);
   });
 
+  it("2 data: with the market source price switched on, the next sync stores the market value and keeps the wallet's price", async () => {
+    await syncOnchain();
+    const [row] = await tokenRows();
+    await upstreamRefreshed(row.id);
+    await call(USER, handleUpdateValuationSettings({ mode: "source-first" }));
+
+    const snapshotId = await syncOnchain();
+    const [stored] = await sql<{ usdValue: number; selfPrice: number | null }>(
+      'SELECT usd_value AS "usdValue", self_price AS "selfPrice" FROM snapshot_balances WHERE snapshot_id = ?',
+      snapshotId,
+    );
+    expect(stored.usdValue).toBeCloseTo(4.999, 9); // 5 x 0.9998, not the wallet's 5
+    expect(stored.selfPrice).toBe(1);
+  });
+
   it("3 display: after a refresh, has the upstream's name and image", async () => {
     await syncOnchain();
     const [row] = await tokenRows();
@@ -410,6 +426,77 @@ describe("scenario: an on-chain wallet syncs one USDC", () => {
     expect(usdc).toHaveLength(1);
     expect(usdc[0].totalAmount).toBe(15); // 5 on-chain + 10 manual
     expect(usdc[0].sources).toHaveLength(2); // two sources, each visible
+  });
+});
+
+// -- scenario: a source with its own prices --
+describe("scenario: an EVM wallet syncs a spot coin and a DeFi position", () => {
+  // EVM values are authoritative (not mark-to-market): the provider's price is kept as the row's self price.
+  const spotEth = {
+    symbol: "ETH",
+    amount: 2,
+    price: 3000,
+    value: 6000,
+    kind: "spot" as const,
+    tokenRef: "evm:1/native",
+  };
+  const aaveUsdc = {
+    symbol: "USDC",
+    amount: 100,
+    value: 100,
+    kind: "defi" as const,
+    tokenRef: "evm:42161/contract:0xaf88d065e77c8cc2239327c5edb3a432268e5831",
+    meta: { protocol: "Aave V3" },
+  };
+
+  it("2 data: each row keeps amount, value, kind, chain, token and self price; the total is their sum", async () => {
+    const account = await dbFor(USER).accounts.create({
+      connectorId: "evm",
+      label: "w",
+      creds: null,
+    });
+    const res = await syncOne(USER, {
+      account: (await dbFor(USER).accounts.list()).find((a) => a.id === account.id) as never,
+      balances: [spotEth as never, aaveUsdc as never],
+    });
+    if (!res.ok || !res.snapshotId) throw new Error(`sync failed: ${res.error ?? "no snapshot"}`);
+
+    const idOf = new Map((await tokenRows()).map((t) => [t.symbol, t.id]));
+    const rows = await sql<{
+      amount: number;
+      usdValue: number;
+      kind: string;
+      platform: string;
+      tokenId: string;
+      selfPrice: number | null;
+    }>(
+      'SELECT amount, usd_value AS "usdValue", kind, platform, token_id AS "tokenId", self_price AS "selfPrice" FROM snapshot_balances WHERE snapshot_id = ? ORDER BY usd_value DESC',
+      res.snapshotId,
+    );
+    expect(rows).toEqual([
+      {
+        amount: 2,
+        usdValue: 6000,
+        kind: "spot",
+        platform: "evm:1",
+        tokenId: idOf.get("ETH"),
+        selfPrice: 3000,
+      },
+      {
+        amount: 100,
+        usdValue: 100,
+        kind: "defi",
+        platform: "evm:42161",
+        tokenId: idOf.get("USDC"),
+        selfPrice: 1,
+      },
+    ]);
+    expect(idOf.get("ETH")).not.toBe(idOf.get("USDC"));
+    const [snapshot] = await sql<{ totalUsd: number }>(
+      'SELECT total_usd AS "totalUsd" FROM snapshots WHERE id = ?',
+      res.snapshotId,
+    );
+    expect(snapshot.totalUsd).toBe(6100);
   });
 });
 

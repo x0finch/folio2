@@ -5,7 +5,7 @@ import { WORKER_SHUTDOWN_GRACE_MS } from "@/lib/server/jobs/constants";
 // The production entry, `start`: it listens as soon as the database is migrated and the worker runs,
 // and catches up on schedules (and the ref index check) in the background afterwards. Signals and
 // crashes run one ordered shutdown: listener, schedules (catch-up included), assistant, worker
-// (its grace cut so a claim is released before the deadline), database, then exit.
+// (its grace cut so a claim is released before the deadline), after-response work, database, then exit.
 
 const steps = vi.hoisted(() => [] as string[]);
 const control = vi.hoisted(() => ({
@@ -21,6 +21,12 @@ vi.mock("@/lib/server/platform/database", async (original) => ({
   },
   closeDatabase: async () => {
     steps.push("close database");
+  },
+}));
+vi.mock("@/lib/server/platform/after-response", async (original) => ({
+  ...(await original<typeof import("@/lib/server/platform/after-response")>()),
+  afterResponseSettled: async () => {
+    steps.push("settle after-response work");
   },
 }));
 vi.mock("@/lib/server/jobs/worker", () => ({
@@ -131,6 +137,12 @@ afterEach(() => {
 });
 
 describe("start", () => {
+  it("a bad configuration stops start-up before the database opens or anything listens", async () => {
+    vi.stubEnv("PORT", "70000");
+    await expect(startProcess()).rejects.toThrow(/PORT/);
+    expect(steps).toEqual([]);
+  });
+
   it("listens before the schedule catch-up finishes; the ref index check runs after it", async () => {
     await startProcess();
     expect(steps).toEqual([
@@ -156,6 +168,7 @@ describe("start", () => {
       "caught up",
       "stop assistant",
       "stop worker",
+      "settle after-response work",
       "close database",
     ]);
     expect(exit).toHaveBeenCalledWith(0);
@@ -175,6 +188,7 @@ describe("start", () => {
       "stop scheduler",
       "stop assistant",
       "stop worker",
+      "settle after-response work",
       "close database",
     ]);
     expect(exit).toHaveBeenCalledTimes(1);
