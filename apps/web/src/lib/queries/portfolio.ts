@@ -6,6 +6,7 @@ import {
   type HomeTabStripView,
   type OverviewView,
 } from "@/lib/core/portfolio";
+import { decidePortfolioSelection } from "@/lib/core/portfolio-selection";
 import { getPortfolioHistory } from "@/lib/server/portfolio";
 import { listPortfolios } from "@/lib/server/portfolios";
 import { getPortfolioTabPins } from "@/lib/server/tab-pins";
@@ -25,6 +26,29 @@ export const portfolioListQuery = () =>
     staleTime: STALE_TIME.live,
     retry: (failureCount, error) => shouldRetry(failureCount, error, RETRY.forever),
   });
+
+/**
+ * Feeds `decidePortfolioSelection`: the cached list first, and one fresh fetch when the cache can't
+ * tell whether the id exists, so a well-formed id is absent only when the server says so.
+ */
+export async function resolvePortfolioSelection(
+  queryClient: QueryClient,
+  requested: unknown,
+): Promise<{ selectedId: string; absent: boolean }> {
+  const cached = await queryClient.ensureQueryData(portfolioListQuery());
+  const first = decidePortfolioSelection(requested, cached, false);
+  const decision =
+    first.kind === "confirm"
+      ? decidePortfolioSelection(
+          requested,
+          await queryClient.fetchQuery({ ...portfolioListQuery(), staleTime: 0 }),
+          true,
+        )
+      : first;
+  return decision.kind === "show"
+    ? { selectedId: decision.id, absent: false }
+    : { selectedId: decision.defaultId, absent: true };
+}
 
 /** Pin rows for the home tab strip; accounts / snapshots come from atom queries, tags from tagListQuery. */
 export const portfolioTabPinsQuery = (portfolioId: string) =>

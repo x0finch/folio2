@@ -1,8 +1,7 @@
 import { createFileRoute, notFound } from "@tanstack/react-router";
 import { z } from "zod";
 import { PageSwitcher } from "@/components/page-switcher";
-import { pickSelectedPortfolio } from "@/lib/hooks/use-portfolio";
-import { portfolioListQuery } from "@/lib/queries/portfolio";
+import { resolvePortfolioSelection } from "@/lib/queries/portfolio";
 import { prefetchSyncStatusAtoms } from "@/lib/queries/sync";
 import { DEFAULT_PAGE, isPageSlug, type PageSlug } from "./-page-keys";
 import { PAGES, prefetchPage } from "./-pages";
@@ -25,8 +24,7 @@ export const Route = createFileRoute("/_authed/{-$page}")({
   // Only awaits the selected portfolio (prefetch keys must match) and the shell's two atoms; page
   // data is fired and left to each page's Suspense, so page switches are instant.
   loader: async ({ context: { queryClient }, deps, params }) => {
-    const { portfolios, defaultId } = await queryClient.ensureQueryData(portfolioListQuery());
-    const selectedId = pickSelectedPortfolio(deps.portfolio, portfolios, defaultId);
+    const { selectedId } = await resolvePortfolioSelection(queryClient, deps.portfolio);
     prefetchPage(params.page ?? DEFAULT_PAGE, queryClient, selectedId);
     // The header pill has no Suspense boundary: on an unseen portfolio the shell would suspend,
     // get hidden, and its text-swap animation would jam with both names overlapping. Awaiting keeps

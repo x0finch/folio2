@@ -64,7 +64,8 @@ export async function addBinanceAccount(page: Page, label: string) {
   await grid.click();
 
   await page.locator("#add-label").fill(label);
-  await page.locator("#add-apiKey").fill("e2e-fake-api-key");
+  // A key per label: one portfolio refuses the same key twice (the fake server accepts any key).
+  await page.locator("#add-apiKey").fill(`e2e-fake-api-key-${label}`);
   await page.locator("#add-secret").fill("e2e-fake-api-secret");
 
   const form = page.locator("form").filter({ has: page.locator("#add-label") });

@@ -15,7 +15,7 @@ import { LockScreen } from "@/components/lock-screen";
 import { PortfolioSelector } from "@/components/portfolio-selector";
 import { BalancePrivacyProvider } from "@/lib/hooks/use-balance-privacy";
 import { readLockFlag } from "@/lib/hooks/use-idle-lock";
-import { PortfolioProvider, pickSelectedPortfolio, usePortfolio } from "@/lib/hooks/use-portfolio";
+import { PortfolioProvider, usePortfolio } from "@/lib/hooks/use-portfolio";
 import {
   CurrencyProvider,
   readStoredCurrency,
@@ -26,7 +26,7 @@ import { RETRY, withRetry } from "@/lib/queries/constants";
 import { watchDataVersion } from "@/lib/queries/data-version";
 import { dataVersionKeys } from "@/lib/queries/keys";
 import { forgetQueryCache, queryPersistence } from "@/lib/queries/persist";
-import { portfolioListQuery } from "@/lib/queries/portfolio";
+import { portfolioListQuery, resolvePortfolioSelection } from "@/lib/queries/portfolio";
 import { currencyPreferenceQuery } from "@/lib/queries/preferences";
 import { dataVersionQuery, valuationSettingsQuery } from "@/lib/queries/settings";
 import { prefetchSyncStatusAtoms } from "@/lib/queries/sync";
@@ -70,28 +70,26 @@ export const Route = createFileRoute("/_authed")({
   },
   // No `loaderDeps` on purpose: it would make each portfolio switch a new match, re-running
   // beforeLoad (another getSession round trip). The header summary refetches on its own.
-  loader: async ({ context, location, cause }) => {
+  loader: async ({ context, location, cause, navigate }) => {
     // Fire-and-forget: the privacy provider fails closed until this resolves.
     context.queryClient.ensureQueryData(valuationSettingsQuery());
     // The sync summary needs the portfolio list to resolve the selected id.
-    const [, portfolios] = await Promise.all([
-      context.queryClient.ensureQueryData(currencyPreferenceQuery(readStoredCurrency())),
-      context.queryClient.ensureQueryData(portfolioListQuery()),
-    ]);
     // `location.search` is the raw, unvalidated parse here, hence `unknown`.
     const requested = (location.search as { portfolio?: unknown }).portfolio;
-    const selectedId = pickSelectedPortfolio(
-      requested,
-      portfolios.portfolios,
-      portfolios.defaultId,
-    );
+    const [, { selectedId, absent }] = await Promise.all([
+      context.queryClient.ensureQueryData(currencyPreferenceQuery(readStoredCurrency())),
+      resolvePortfolioSelection(context.queryClient, requested),
+    ]);
     // A deleted or foreign portfolio in the URL shows the default; drop it from the URL too, or
-    // every link would keep carrying it.
-    if (typeof requested === "string" && requested !== selectedId) {
-      const kept = new URLSearchParams(location.searchStr);
-      kept.delete("portfolio");
-      const query = kept.toString();
-      throw redirect({ href: `${location.pathname}${query ? `?${query}` : ""}`, replace: true });
+    // every link would keep carrying it. Not `throw redirect`: the router rebuilds a redirect's
+    // search from its href, losing the explicit `undefined`, so `retainSearchParams` puts the id
+    // back and it redirects forever.
+    if (absent) {
+      void navigate({
+        to: location.pathname,
+        search: (prev: Record<string, unknown>) => ({ ...prev, portfolio: undefined }),
+        replace: true,
+      });
     }
     const summaryAtoms = prefetchSyncStatusAtoms(context.queryClient, selectedId);
     // Await only on first entry: the header summary has no suspense boundary of its own. On "stay"

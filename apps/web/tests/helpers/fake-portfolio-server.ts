@@ -131,7 +131,10 @@ export const server = {
   getPortfolioHistory: vi.fn(async (_: Data<{ portfolioId: string; range: string }>) =>
     json({ points: [] }),
   ),
-  listPortfolios: vi.fn(async () => ({ portfolios: [], defaultId: null })),
+  listPortfolios: vi.fn(async () => ({
+    portfolios: [] as { id: string; name: string; isDefault: boolean }[],
+    defaultId: null as string | null,
+  })),
   getPortfolioTabPins: vi.fn(async (_: Data<{ portfolioId: string }>) => world.tabPins),
   getValuationSettings: vi.fn(async () => ({ valuationMode: world.valuationMode })),
   getProviderKeyStatus: vi.fn(async () => []),

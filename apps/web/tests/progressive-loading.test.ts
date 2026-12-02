@@ -19,10 +19,10 @@ describe("the merged route waits only for which portfolio", () => {
   // Awaiting a page's prefetch brings back the blank screen on hard refresh. The loader may await
   // only the portfolio and the shell's sync-summary inputs: the shell reads those with no boundary
   // of its own, so not waiting would collapse it into the skeleton on a switch to an unseen portfolio.
-  it("loader awaits only two things: portfolioListQuery and the shell's sync-summary inputs", () => {
+  it("loader awaits only two things: which portfolio, and the shell's sync-summary inputs", () => {
     const awaits = src("routes/_authed/{-$page}.tsx").match(/await [^\n]*/g) ?? [];
     expect(awaits).toHaveLength(2);
-    expect(awaits[0]).toContain("portfolioListQuery()");
+    expect(awaits[0]).toContain("resolvePortfolioSelection(queryClient, deps.portfolio)");
     expect(awaits[1]).toContain("prefetchSyncStatusAtoms(queryClient, selectedId)");
   });
 
