@@ -36,7 +36,7 @@ import { POLL_INTERVAL } from "@/lib/queries/constants";
 import { assistantKeys } from "@/lib/queries/keys";
 import { invalidateFor } from "@/lib/queries/refresh";
 import { answerApproval, sendMessage } from "@/lib/server/assistant";
-import { ApprovalCard } from "./approval-card";
+import { ApprovalCard, SettledApprovalCard } from "./approval-card";
 import { Composer } from "./composer";
 import { threadOf, undelivered, withoutAnnouncedApprovals } from "./conversation-view";
 import { useModelPick } from "./model-pick";
@@ -72,6 +72,11 @@ export function Conversation({ status }: { status: AssistantStatus }) {
     latest?.approvals.map((approval) => approval.id) ?? [],
   );
 
+  // Between tries nothing is thinking: the letter itself says why it waits and until when.
+  const backingOff =
+    latest?.running === false &&
+    items.some((item) => item.kind === "letter" && item.failure?.retryAt != null);
+
   const send = useMutation({
     mutationFn: async (vars: { text: string; model: string | undefined }) => {
       await syncAssistantSettings(queryClient, currency.code);
@@ -91,6 +96,7 @@ export function Conversation({ status }: { status: AssistantStatus }) {
           text,
           status: "pending",
           model: model ?? null,
+          failure: null,
         };
         return {
           ...data,
@@ -166,7 +172,7 @@ export function Conversation({ status }: { status: AssistantStatus }) {
               onAnswer={(decision) => answer.mutate({ id: approval.id, decision })}
             />
           ))}
-          {busy ? (
+          {busy && !backingOff ? (
             <Message from="assistant">
               <MessageContent>
                 <ThinkingShimmer className="text-muted-foreground text-sm">
@@ -192,6 +198,9 @@ export function Conversation({ status }: { status: AssistantStatus }) {
 export function ThreadItem({ item }: { item: ConversationItem }) {
   const t = useTranslations("Assistant");
   const when = useWhen(item.at);
+  const format = useFormatter();
+  if (item.kind === "message" && item.approval)
+    return <SettledApprovalCard approval={item.approval} />;
   if (item.kind === "message" && item.system)
     return (
       <MessageMarker
@@ -216,7 +225,19 @@ export function ThreadItem({ item }: { item: ConversationItem }) {
             {item.text}
           </MessageBubbleContent>
         </MessageBubble>
-        {undelivered(item) ? (
+        {item.kind === "letter" && item.failure ? (
+          <MessageFooter className="text-xs" data-failure={item.failure.cause}>
+            {item.failure.retryAt === null
+              ? t("notAnsweredBecause", { cause: t(`failureCause.${item.failure.cause}`) })
+              : t("retryingBecause", {
+                  cause: t(`failureCause.${item.failure.cause}`),
+                  time: format.dateTime(item.failure.retryAt, {
+                    hour: "numeric",
+                    minute: "2-digit",
+                  }),
+                })}
+          </MessageFooter>
+        ) : undelivered(item) ? (
           <MessageFooter className="text-xs">
             {own ? t("notAnswered") : t("notDelivered")}
           </MessageFooter>

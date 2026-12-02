@@ -126,7 +126,7 @@ describe("io/roundtrip", () => {
     ),
   });
 
-  describe("export -> import roundtrip (v4)", () => {
+  describe("export -> import roundtrip (v5)", () => {
     it("into a fresh user: every section stores the same values as the source", async () => {
       await seedSource();
       const out = await importText(DST, await exportText(SRC));
@@ -145,6 +145,20 @@ describe("io/roundtrip", () => {
           tabPins: 3,
           settings: 1,
         },
+        // Into an empty user, everything that landed is new.
+        added: {
+          tokens: 3,
+          portfolios: 2,
+          accounts: 4,
+          memberships: 4,
+          tags: 3,
+          accountTags: 2,
+          snapshots: 3,
+          activities: 2,
+          tabPins: 3,
+          settings: 1,
+        },
+        unknown: 0,
       });
       const src = await storedBackup(SRC);
       expect(src.portfolios.map((p) => p.name)).toEqual(["Trading", `${SRC}'s`]);
@@ -158,14 +172,43 @@ describe("io/roundtrip", () => {
       expect(text).not.toContain(BINANCE_KEY);
     });
 
-    it("idempotent: importing the same file three times stores what one import does", async () => {
+    it("idempotent: importing the same file three times stores what one import does, and says nothing was added", async () => {
       await seedSource();
       const file = await exportText(SRC);
       await importText(DST, file);
       const once = await storedBackup(DST);
       await importText(DST, file);
-      await importText(DST, file);
+      const third = await importText(DST, file);
       expect(await storedBackup(DST)).toEqual(once);
+      // Every record matched a row already here; memberships only land with accounts the import created.
+      expect(third).toEqual({
+        kind: "ok",
+        counts: {
+          tokens: 3,
+          portfolios: 2,
+          accounts: 4,
+          memberships: 0,
+          tags: 3,
+          accountTags: 2,
+          snapshots: 3,
+          activities: 2,
+          tabPins: 3,
+          settings: 1,
+        },
+        added: {
+          tokens: 0,
+          portfolios: 0,
+          accounts: 0,
+          memberships: 0,
+          tags: 0,
+          accountTags: 0,
+          snapshots: 0,
+          activities: 0,
+          tabPins: 0,
+          settings: 0,
+        },
+        unknown: 0,
+      });
     });
 
     it("into a user with data: matched rows keep their place, new ones land as in the file, settings stay", async () => {
@@ -183,8 +226,15 @@ describe("io/roundtrip", () => {
       await dst.tags.create({ portfolioId: home.id, name: "cold" });
       await dst.settings.update({ hideBalances: false });
 
-      await importText(DST, await exportText(SRC));
+      const out = await importText(DST, await exportText(SRC));
       const after = await storedBackup(DST);
+
+      // Wallet, my default portfolio and "cold" matched; the rest is new.
+      expect(out).toMatchObject({
+        kind: "ok",
+        counts: { accounts: 4, portfolios: 2, tags: 3 },
+        added: { accounts: 3, portfolios: 1, tags: 2, settings: 0 },
+      });
 
       // The file's default maps onto mine, which keeps its name; "Trading" is new.
       expect(after.portfolios.map((p) => [p.name, p.isDefault])).toEqual([
@@ -225,30 +275,108 @@ describe("io/roundtrip", () => {
         return { backup: await storedBackup(DST), version: await dst.dataVersion.get() };
       }
 
-      const withLineBefore = (file: string, type: string, line: unknown) => {
+      // Inserts a record before the first of `type` and counts it in the end record, so only the record differs.
+      const withLineBefore = (file: string, type: string, line: { type: string }) => {
         const lines = file.trimEnd().split("\n");
         const at = lines.findIndex((l) => (JSON.parse(l) as { type: string }).type === type);
         lines.splice(at, 0, JSON.stringify(line));
+        const end = JSON.parse(lines.at(-1) ?? "") as { counts: Record<string, number> };
+        end.counts[line.type] = (end.counts[line.type] ?? 0) + 1;
+        lines[lines.length - 1] = JSON.stringify(end);
         return lines.join("\n");
       };
 
-      it("a malformed last line: rejected with its line, and nothing from the file is stored", async () => {
-        await seedSource();
+      /** Imports `file` into the seeded destination and expects the refusal, with every row left as it was. */
+      async function expectRefused(file: string, message: string) {
         const before = await seedDestination();
-        const file = await exportText(SRC);
-        const lines = file.trimEnd().split("\n").length;
-
-        const out = await importText(
-          DST,
-          `${file}${JSON.stringify({ type: "settings", valuationMode: "nope", hideBalances: true })}`,
-        );
-
-        expect(out).toEqual({
-          kind: "rejected",
-          message: `line ${lines + 1} (settings): valuationMode: InvalidValue`,
-        });
+        expect(await importText(DST, file)).toEqual({ kind: "rejected", message });
         expect(await storedBackup(DST)).toEqual(before.backup);
         expect(await dbFor(DST).dataVersion.get()).toBe(before.version);
+      }
+
+      it("a malformed record at the end: rejected with its line, and nothing from the file is stored", async () => {
+        await seedSource();
+        const file = await exportText(SRC);
+        // The bad record lands just above the end record, as the file's last data line.
+        const bad = { type: "settings", valuationMode: "nope", hideBalances: true };
+        const line = file.trimEnd().split("\n").length;
+
+        await expectRefused(
+          withLineBefore(file, "end", bad),
+          `line ${line} (settings): valuationMode: InvalidValue`,
+        );
+      });
+
+      describe("a file cut short or damaged is refused, never imported in part", () => {
+        const INCOMPLETE = "This backup is incomplete (it ends early)";
+
+        it("cut at a record boundary: every line is valid, but the end record is missing", async () => {
+          await seedSource();
+          const lines = (await exportText(SRC)).split("\n");
+          // Up to and including the first snapshot: a valid prefix of the file.
+          const cut = lines.findIndex((l) => l.includes('"type":"snapshot"')) + 1;
+
+          await expectRefused(`${lines.slice(0, cut).join("\n")}\n`, INCOMPLETE);
+        });
+
+        it("cut in the middle of a line, as the tester's two-thirds file was", async () => {
+          await seedSource();
+          const file = await exportText(SRC);
+
+          await expectRefused(file.slice(0, Math.floor((file.length * 2) / 3)), INCOMPLETE);
+        });
+
+        it("an end record whose counts disagree with the records above it", async () => {
+          await seedSource();
+          const lines = (await exportText(SRC)).trimEnd().split("\n");
+          // One snapshot dropped from the middle, the end record left as written.
+          const snapshot = lines.findIndex((l) => l.includes('"type":"snapshot"'));
+          lines.splice(snapshot, 1);
+
+          await expectRefused(lines.join("\n"), INCOMPLETE);
+        });
+
+        it("one line in the middle that isn't JSON: refused with its line number", async () => {
+          await seedSource();
+          const lines = (await exportText(SRC)).trimEnd().split("\n");
+          const snapshot = lines.findIndex((l) => l.includes('"type":"snapshot"'));
+          lines[snapshot] = (lines[snapshot] ?? "").slice(0, 20);
+
+          await expectRefused(
+            lines.join("\n"),
+            `line ${snapshot + 1}: not a valid record (not JSON)`,
+          );
+        });
+
+        it("a record after the end record", async () => {
+          await seedSource();
+          const file = await exportText(SRC);
+          const lines = file.trimEnd().split("\n").length;
+          const extra = { type: "account", id: "x", connectorId: "manual", label: "Late" };
+
+          await expectRefused(
+            `${file}${JSON.stringify(extra)}\n`,
+            `line ${lines + 1}: a record after the end record`,
+          );
+        });
+
+        it("a v4 file has no end record: its last line cut mid-record is refused; cut at a boundary it can't be told apart", async () => {
+          await seedSource();
+          // As the v4 build wrote it: meta version 4, no end record.
+          const lines = (await exportText(SRC))
+            .replace('"version":5', '"version":4')
+            .trimEnd()
+            .split("\n")
+            .slice(0, -1);
+          const snapshot = lines.findIndex((l) => l.includes('"type":"snapshot"'));
+          const upToSnapshot = lines.slice(0, snapshot + 1);
+
+          await expectRefused(`${upToSnapshot.join("\n").slice(0, -10)}`, INCOMPLETE);
+          expect(await importText(DST, `${upToSnapshot.join("\n")}\n`)).toMatchObject({
+            kind: "ok",
+            counts: { snapshots: 1 },
+          });
+        });
       });
 
       it("a database failure part-way: the records before it are rolled back too", async () => {

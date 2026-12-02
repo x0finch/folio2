@@ -34,6 +34,43 @@ const LABELS: Partial<Record<AiError.AiErrorReason["_tag"], string>> = {
   InvalidOutputError: "unreadable model output",
 };
 
+/** What the owner is told about a failed run: the kind of trouble, never the provider's words. */
+export type BrainCause = "unavailable" | "key-rejected" | "rate-limited" | "refused" | "unreadable";
+
+const CAUSES: Partial<Record<AiError.AiErrorReason["_tag"], BrainCause>> = {
+  RateLimitError: "rate-limited",
+  QuotaExhaustedError: "key-rejected",
+  AuthenticationError: "key-rejected",
+  ContentPolicyError: "refused",
+  InvalidRequestError: "refused",
+  InternalProviderError: "unavailable",
+  NetworkError: "unavailable",
+  InvalidResponseError: "unreadable",
+  InvalidOutputError: "unreadable",
+};
+
+const CAUSE_OF_LABEL = new Map<string, BrainCause>([
+  ...Object.entries(CAUSES).flatMap(([tag, cause]): [string, BrainCause][] => {
+    const label = LABELS[tag as AiError.AiErrorReason["_tag"]];
+    return label === undefined ? [] : [[label, cause]];
+  }),
+  [OUT_OF_CREDIT.label, "key-rejected"],
+]);
+
+/**
+ * Reads back a failed run's error (`BrainError.message`, as the kernel stores it) into its cause;
+ * undefined for anything this package didn't write, such as a crash.
+ */
+export const brainCause = (message: string): BrainCause | undefined => {
+  const detail = message.replace(/^brain \w+: /, "");
+  // A model the key can't use was told with its own sentence; a timeout has no label of its own.
+  if (detail.startsWith("the model ")) return "refused";
+  if (detail.startsWith("UnknownError"))
+    return detail.includes("(HTTP 408)") ? "unavailable" : "refused";
+  for (const [label, cause] of CAUSE_OF_LABEL) if (detail.startsWith(label)) return cause;
+  return undefined;
+};
+
 const statusOf = (reason: AiError.AiErrorReason): number | undefined =>
   "http" in reason ? reason.http?.response?.status : undefined;
 

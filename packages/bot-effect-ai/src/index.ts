@@ -1,4 +1,5 @@
 export { type EffectAiBrainSettings, effectAiBrainLayer } from "./brain";
+export { type BrainCause, brainCause } from "./errors";
 export {
   encodeModelRef,
   isProvider,

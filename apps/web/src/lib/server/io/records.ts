@@ -2,11 +2,20 @@ import type { BalanceKind } from "@folio/connectors-basic";
 import { Schema, type SchemaIssue } from "effect";
 
 // The backup file's records: one schema per record type, shared by the export builders and the import decoder.
-// NDJSON, a meta line first, then sections in the order `sections.ts` declares (the importer is single-pass).
+// NDJSON, a meta line first, then sections in the order `sections.ts` declares (the importer is single-pass),
+// then (from v5) an end record counting the records above it.
 
-export const EXPORT_VERSION = 4;
-/** v4 only adds sections, so a v3 file is a v4 file without them. Older files have no token rows. */
+export const EXPORT_VERSION = 5;
+/** v4 only adds sections and v5 the end record, so a v3 file is a v5 file without them. Older files have no token rows. */
 export const OLDEST_IMPORTABLE_VERSION = 3;
+/** A file cut short is still a valid prefix, so from this version a file must close with its end record. */
+export const FIRST_VERSION_WITH_END = 5;
+
+/** Records per type, meta and end excluded: a file whose records don't add up to it is incomplete. */
+export const EndRecord = Schema.Struct({
+  type: Schema.Literal("end"),
+  counts: Schema.Record(Schema.String, Schema.Number),
+});
 
 export const MetaRecord = Schema.Struct({
   type: Schema.Literal("meta"),
@@ -134,6 +143,11 @@ export const metaRecord = (exportedAt: number): typeof MetaRecord.Type => ({
   exportedAt,
 });
 
+export const endRecord = (counts: Readonly<Record<string, number>>): typeof EndRecord.Type => ({
+  type: "end",
+  counts: { ...counts },
+});
+
 function parseJson(json: string | null): unknown {
   if (!json) return undefined;
   try {
@@ -239,15 +253,22 @@ export const manualActivityRecord = (a: {
 
 export const ndjsonLine = (record: unknown): string => `${JSON.stringify(record)}\n`;
 
-/** One NDJSON line -> object; blank or non-object lines are skipped, as they always were. */
-export function parseImportLine(line: string): Record<string, unknown> | null {
+export type ImportLine =
+  | { readonly kind: "blank" }
+  | { readonly kind: "record"; readonly record: Record<string, unknown> }
+  | { readonly kind: "unreadable" };
+
+/** One NDJSON line. No version writes anything but JSON objects, so any other line is damage, not a newer record. */
+export function parseImportLine(line: string): ImportLine {
   const s = line.trim();
-  if (!s) return null;
+  if (!s) return { kind: "blank" };
   try {
     const v: unknown = JSON.parse(s);
-    return v && typeof v === "object" ? (v as Record<string, unknown>) : null;
+    return v && typeof v === "object" && !Array.isArray(v)
+      ? { kind: "record", record: v as Record<string, unknown> }
+      : { kind: "unreadable" };
   } catch {
-    return null;
+    return { kind: "unreadable" };
   }
 }
 

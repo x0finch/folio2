@@ -18,12 +18,12 @@ const { DataCard } = await import("@/routes/_authed/-settings/data-card");
 
 const fetchMock = vi.fn();
 
-function mount(stats?: { hasData: boolean }) {
+function mount(stats?: { hasData: boolean }, locale: "en" | "zh" = "en") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   if (stats) client.setQueryData(settingsKeys.dataStats(), stats);
   const utils = render(
     <QueryClientProvider client={client}>
-      <IntlProvider locale="en" messages={messages.en} timeZone="UTC" now={new Date(0)}>
+      <IntlProvider locale={locale} messages={messages[locale]} timeZone="UTC" now={new Date(0)}>
         <DataCard />
       </IntlProvider>
     </QueryClientProvider>,
@@ -61,32 +61,92 @@ describe("export", () => {
 });
 
 describe("import", () => {
-  it("empty library: picking a file POSTs straight to /api/import and shows the imported count", async () => {
-    fetchMock.mockResolvedValue(okResponse({ imported: { accounts: 2, snapshots: 5 } }));
+  const ZERO = {
+    tokens: 0,
+    portfolios: 0,
+    accounts: 0,
+    memberships: 0,
+    tags: 0,
+    accountTags: 0,
+    snapshots: 0,
+    activities: 0,
+    tabPins: 0,
+    settings: 0,
+  };
+  const result = (
+    imported: Partial<typeof ZERO>,
+    added: Partial<typeof ZERO> = imported,
+    unknown = 0,
+  ) => ({ imported: { ...ZERO, ...imported }, added: { ...ZERO, ...added }, unknown });
+  const CHECKED = okResponse({ checked: true });
+  const refused = (text: string) => ({ ok: false, text: async () => text }) as Response;
+
+  it("empty library: picking a file POSTs straight to /api/import and says what was added", async () => {
+    fetchMock.mockResolvedValue(okResponse(result({ accounts: 2, snapshots: 5, memberships: 2 })));
     const { pick } = mount({ hasData: false });
 
     pick(FILE);
 
-    await screen.findByText("Imported 2 account(s), 5 snapshot(s).");
+    await screen.findByText("Added 2 accounts and 5 snapshots.");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledWith("/api/import", { method: "POST", body: FILE });
     expect(screen.queryByText("Import into existing data?")).toBeNull();
   });
 
-  it("library has data: asks first, imports only after confirming", async () => {
-    fetchMock.mockResolvedValue(okResponse({ imported: { accounts: 1, snapshots: 0 } }));
+  it("library has data: checks the file, asks, imports only after confirming", async () => {
+    fetchMock
+      .mockResolvedValueOnce(CHECKED)
+      .mockResolvedValueOnce(okResponse(result({ accounts: 6 }, { accounts: 2 })));
     const { pick } = mount({ hasData: true });
 
     pick(FILE);
     await screen.findByText("Import into existing data?");
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith("/api/import?check", { method: "POST", body: FILE });
 
     fireEvent.click(screen.getByRole("button", { name: "Import" }));
 
-    await screen.findByText("Imported 1 account(s), 0 snapshot(s).");
-    expect(fetchMock).toHaveBeenCalledWith("/api/import", { method: "POST", body: FILE });
+    await screen.findByText("Added 2 accounts; already here: 4 accounts.");
+    expect(fetchMock).toHaveBeenLastCalledWith("/api/import", { method: "POST", body: FILE });
   });
 
-  it("library has data: cancelling sends no request", async () => {
+  it("a file the check refuses: its reason, and no merge question", async () => {
+    fetchMock.mockResolvedValue(
+      refused("This backup is incomplete (it ends early). Nothing was imported."),
+    );
+    const { pick } = mount({ hasData: true });
+
+    pick(FILE);
+
+    await screen.findByText("This backup is incomplete (it ends early). Nothing was imported.");
+    expect(screen.queryByText("Import into existing data?")).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("re-importing what's already here says nothing new; unknown records are counted", async () => {
+    fetchMock.mockResolvedValue(
+      okResponse(result({ accounts: 4, snapshots: 12, tokens: 3 }, {}, 2)),
+    );
+    const { pick } = mount({ hasData: false });
+
+    pick(FILE);
+
+    await screen.findByText(
+      "Nothing new: everything in this file is already here. 2 records of a kind this version doesn't know were skipped.",
+    );
+  });
+
+  it("in Chinese too", async () => {
+    fetchMock.mockResolvedValue(okResponse(result({ accounts: 6 }, { accounts: 2 })));
+    const { pick } = mount({ hasData: false }, "zh");
+
+    pick(FILE);
+
+    await screen.findByText("已添加 2 个账户;已在库中:4 个账户。");
+  });
+
+  it("library has data: cancelling sends no import", async () => {
+    fetchMock.mockResolvedValue(CHECKED);
     const { pick } = mount({ hasData: true });
 
     pick(FILE);
@@ -94,23 +154,22 @@ describe("import", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
     await waitFor(() => expect(screen.queryByText("Import into existing data?")).toBeNull());
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledWith("/api/import?check", { method: "POST", body: FILE });
   });
 
   it("stats not loaded yet: asks as if possibly non-empty, does not write directly", async () => {
+    fetchMock.mockResolvedValue(CHECKED);
     const { pick } = mount();
 
     pick(FILE);
 
     await screen.findByText("Import into existing data?");
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalledWith("/api/import", expect.anything());
   });
 
   it("server rejects: shows its error text verbatim", async () => {
-    fetchMock.mockResolvedValue({
-      ok: false,
-      text: async () => "bad line 3: unknown kind",
-    } as Response);
+    fetchMock.mockResolvedValue(refused("bad line 3: unknown kind"));
     const { pick } = mount({ hasData: false });
 
     pick(FILE);

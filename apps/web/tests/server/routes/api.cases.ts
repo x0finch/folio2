@@ -139,6 +139,19 @@ describe("routes/api", () => {
           tabPins: 0,
           settings: 0,
         },
+        added: {
+          tokens: 0,
+          portfolios: 1,
+          accounts: 2,
+          memberships: 2,
+          tags: 0,
+          accountTags: 0,
+          snapshots: 0,
+          activities: 0,
+          tabPins: 0,
+          settings: 0,
+        },
+        unknown: 0,
       });
       const mine = await db(bob.userId).accounts.list();
       expect(mine.map((a) => a.label).sort()).toEqual(["Cash", "Wallet"]);
@@ -153,15 +166,43 @@ describe("routes/api", () => {
       ]);
     });
 
-    it("bad file header -> 400 with the reason, nothing written", async () => {
-      const body = ndjson([{ type: "account", id: "a1", connectorId: "manual", label: "X" }]);
-      const res = await importPost({
-        request: appRequest("/api/import", { method: "POST", body }, bob),
-      });
+    it("not a backup, or a backup cut short -> 400 with the reason, nothing written", async () => {
+      const cases = [
+        ["plain text\n", "This is not a Folio backup file. Nothing was imported."],
+        [
+          (await exportOf(alice)).split("\n")[0],
+          "This backup is incomplete (it ends early). Nothing was imported.",
+        ],
+      ];
+      for (const [body, message] of cases) {
+        const res = await importPost({
+          request: appRequest("/api/import", { method: "POST", body }, bob),
+        });
+        expect(res.status).toBe(400);
+        expect(await res.text()).toBe(message);
+      }
+      expect(await db(bob.userId).accounts.list()).toEqual([]);
+    });
 
-      expect(res.status).toBe(400);
-      expect(await res.text()).toBe(
-        "missing meta header (first line must be type:meta). Nothing was imported.",
+    it("?check reads the whole file and answers as an import would, writing nothing", async () => {
+      await db(alice.userId).accounts.create({ connectorId: "manual", label: "Cash", creds: null });
+      const file = await exportOf(alice);
+      const check = (body: string) =>
+        importPost({
+          request: appRequest(
+            "/api/import?check",
+            { method: "POST", body: chunkedBody(body) },
+            bob,
+          ),
+        });
+
+      const ok = await check(file);
+      expect(ok.status).toBe(200);
+      expect(await ok.json()).toEqual({ checked: true });
+      const cut = await check(file.slice(0, -20));
+      expect(cut.status).toBe(400);
+      expect(await cut.text()).toBe(
+        "This backup is incomplete (it ends early). Nothing was imported.",
       );
       expect(await db(bob.userId).accounts.list()).toEqual([]);
     });
@@ -179,6 +220,7 @@ describe("routes/api", () => {
           totalUsd: 1,
           balances: [],
         }),
+        JSON.stringify({ type: "end", counts: { account: 1, snapshot: 1 } }),
       ].join("\n");
 
       const res = await importPost({

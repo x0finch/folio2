@@ -13,27 +13,35 @@ describe("io/import-records", () => {
   const META = { type: "meta", version: 4, app: "folio", exportedAt: 1 };
 
   describe("version gate", () => {
-    it("no meta first: rejected, nothing written", async () => {
-      const out = await importText(
-        USER,
+    it("anything without a backup header is not a backup: empty, an image, plain text, other JSON, records without meta", async () => {
+      const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d]);
+      const inputs: (string | Uint8Array<ArrayBuffer>)[] = [
+        "",
+        "\n\n",
+        png,
+        "Dear diary,\ntoday I bought some bitcoin.\n",
+        JSON.stringify({ name: "my-app", version: "1.0.0" }, null, 2),
+        ndjson({ type: "meta", version: 5, app: "other-app" }),
         ndjson({ type: "account", id: "a", connectorId: "manual", label: "M" }),
-      );
-      expect(out).toEqual({
-        kind: "rejected",
-        message: "missing meta header (first line must be type:meta)",
-      });
+      ];
+      for (const input of inputs) {
+        expect(await importText(USER, input)).toEqual({
+          kind: "rejected",
+          message: "This is not a Folio backup file",
+        });
+      }
       expect(await dbFor(USER).accounts.list()).toEqual([]);
     });
 
-    it("v2 and older are too old; a future version is unsupported; v3 and v4 are read", async () => {
+    it("v2 and older are too old; a future version is unsupported; v3 to v5 are read", async () => {
       expect(await importText(USER, ndjson({ type: "meta", version: 2 }))).toEqual({
         kind: "rejected",
         message:
-          "export file too old (v2); this version reads v3 to v4; re-export with a newer version",
+          "export file too old (v2); this version reads v3 to v5; re-export with a newer version",
       });
-      expect(await importText(USER, ndjson({ type: "meta", version: 5 }))).toEqual({
+      expect(await importText(USER, ndjson({ type: "meta", version: 6 }))).toEqual({
         kind: "rejected",
-        message: "unsupported export version: 5 (expected v3 to v4)",
+        message: "unsupported export version: 6 (expected v3 to v5)",
       });
       expect(await importText(USER, ndjson({ type: "meta", version: "4" }))).toMatchObject({
         kind: "rejected",
@@ -43,6 +51,9 @@ describe("io/import-records", () => {
           kind: "ok",
         });
       }
+      expect(
+        await importText(USER, ndjson({ type: "meta", version: 5 }, { type: "end", counts: {} })),
+      ).toMatchObject({ kind: "ok" });
     });
   });
 
@@ -70,17 +81,31 @@ describe("io/import-records", () => {
       expect(await dbFor(USER).accounts.list()).toEqual([]);
     });
 
-    it("unknown record types and garbage lines are skipped", async () => {
+    it("a line that isn't a JSON object is refused with its line number, at any version, never echoed", async () => {
+      const account = { type: "account", id: "a", connectorId: "manual", label: "M" };
+      for (const bad of ['{"type":"account","id":"0xsecret', '"a string"', "[1,2]"]) {
+        const file = `${ndjson(META, account)}\n${bad}\n${ndjson(account)}\n`;
+        expect(await importText(USER, file)).toEqual({
+          kind: "rejected",
+          message: "line 3: not a valid record (not JSON)",
+        });
+      }
+      expect(await dbFor(USER).accounts.list()).toEqual([]);
+    });
+
+    it("records of an unknown type are skipped, counted, and the rest imports", async () => {
       const out = await importText(
         USER,
-        ndjson(META, { type: "group", id: "g" }, "not an object", {
-          type: "account",
-          id: "a",
-          connectorId: "manual",
-          label: "M",
-        }),
+        ndjson(
+          { type: "meta", version: 5 },
+          { type: "group", id: "g" },
+          { type: "account", id: "a", connectorId: "manual", label: "M" },
+          { type: "group", id: "h" },
+          { type: "end", counts: { group: 2, account: 1 } },
+        ),
       );
-      expect(out).toMatchObject({ kind: "ok", counts: { accounts: 1 } });
+      expect(out).toMatchObject({ kind: "ok", counts: { accounts: 1 }, unknown: 2 });
+      expect((await dbFor(USER).accounts.list()).map((a) => a.label)).toEqual(["M"]);
     });
   });
 

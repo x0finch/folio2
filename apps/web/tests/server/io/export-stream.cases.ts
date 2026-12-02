@@ -62,10 +62,10 @@ describe("io/export-stream", () => {
   });
 
   describe("export stream pagination boundaries", () => {
-    it("empty DB -- only the meta row, no throw or hang on an empty first page", async () => {
+    it("empty DB -- only the meta and end rows, no throw or hang on an empty first page", async () => {
       const lines = await exportLines();
-      expect(lines).toHaveLength(1);
-      expect(lines[0].type).toBe("meta");
+      expect(lines.map((l) => l.type)).toEqual(["meta", "end"]);
+      expect(lines[1]).toEqual({ type: "end", counts: {} });
     });
 
     it("exactly one page (needs one extra request to learn it ended)", async () => {
@@ -86,8 +86,14 @@ describe("io/export-stream", () => {
     it("two accounts: each is paged from its own start", async () => {
       await seedSnapshots(SNAPSHOT_PAGE + 3, "acc-a");
       await seedSnapshots(2, "acc-b");
-      const snaps = (await exportLines()).filter((l) => l.type === "snapshot");
+      const lines = await exportLines();
+      const snaps = lines.filter((l) => l.type === "snapshot");
       expect(new Set(snaps.map(snapshotKey)).size).toBe(SNAPSHOT_PAGE + 5);
+      // The last line counts every record above it, pages of both accounts included.
+      expect(lines.at(-1)).toEqual({
+        type: "end",
+        counts: { account: 2, snapshot: SNAPSHOT_PAGE + 5 },
+      });
     });
   });
 });

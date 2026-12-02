@@ -1,7 +1,7 @@
 import { type BrainError, type BrainFailure, StoreError, ToolError } from "@folio/bot";
 import { Effect, Fiber, Result } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PROVIDERS, type Provider } from "../src";
+import { brainCause, PROVIDERS, type Provider } from "../src";
 import { FINISH_TOOL } from "../src/constants";
 import { calls, type Fake, finishes, HANG, type Reply, type Seen, says, startFake } from "./fakes";
 import {
@@ -388,8 +388,30 @@ describe.each(PROVIDERS)("the brain on %s", (provider) => {
         expect(error.detail).toContain(`HTTP ${status}`);
         expect(error.detail).not.toContain(message);
         expect(error.detail).not.toContain(MODEL);
+        // Every provider failure reads back as a cause the owner can be told.
+        expect(brainCause(error.message)).toBeDefined();
       });
     }
+
+    it("reads a failure back as the cause the owner is told: down, key refused, or slowed", async () => {
+      const cases = [
+        [
+          spec.errors.find(([status, , , kind]) => status >= 500 && kind === "retryable"),
+          "unavailable",
+        ],
+        [spec.errors.find(([status]) => status === 401), "key-rejected"],
+        [
+          spec.errors.find(([status, , , kind]) => status === 429 && kind === "retryable"),
+          "rate-limited",
+        ],
+      ] as const;
+      for (const [errorCase, cause] of cases) {
+        if (!errorCase) throw new Error(`no case for ${cause}`);
+        fake.script(failing(errorCase));
+        expect(brainCause((await failure()).message)).toBe(cause);
+      }
+      expect(brainCause("the run crashed")).toBeUndefined();
+    });
 
     for (const errorCase of spec.unknownModel) {
       const [status, code, message] = errorCase;
