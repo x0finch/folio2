@@ -1,126 +1,75 @@
-import type { ConnectorId } from "@folio/connectors";
-import { Effect } from "effect";
 import { beforeEach, describe, expect, it } from "vitest";
-import { buildPortfolioHistory } from "@/lib/core/history";
-import {
-  accountRecord,
-  manualActivityRecord,
-  metaRecord,
-  ndjsonLine,
-  snapshotRecord,
-  tokenRecord,
-} from "@/lib/server/io/export";
-import { createImporter, type ImportDeps, parseImportLine } from "@/lib/server/io/import";
+import { exportRecords, exportText, importText, storedBackup } from "./_kit/backup";
 import { freshUser } from "./_kit/user";
 import { dbFor } from "./db-effect";
 
-// Core acceptance: an exported file imports alone into an empty DB with total assets and history curves matching the source.
-// Real wire path: export -> ndjsonLine text -> parseImportLine -> single-pass import into a fresh user. A real database;
-// storage not isolated per test, so beforeEach resets both users.
+// Core acceptance: a user's export, imported into another user, stores the same thing, value for value, through
+// the real wire path (export stream -> NDJSON text -> import reader). Ids differ; `storedBackup` compares by name.
 
 const SRC = "user-export-src";
 const DST = "user-import-dst";
 
-async function resetUser(userId: string): Promise<void> {
-  await freshUser(userId);
-}
-
 beforeEach(async () => {
-  await resetUser(SRC);
-  await resetUser(DST);
+  await freshUser(SRC);
+  await freshUser(DST);
 });
 
-// Re-implements the route's export stream: meta -> token -> account -> snapshot -> activity.
-async function exportRecords(userId: string): Promise<unknown[]> {
-  const recs: unknown[] = [metaRecord(1_700_000_000_000)];
-  for (const t of await dbFor(userId).transfer.listTokensForExport()) recs.push(tokenRecord(t));
-  for (const a of await dbFor(userId).accounts.list()) {
-    const raw = await dbFor(userId).accounts.getRawCreds(a.id);
-    recs.push(accountRecord(a, raw ? JSON.parse(raw) : {}));
-  }
-  const page = await dbFor(userId).snapshots.listPage(1000, 0);
-  const bals = await dbFor(userId).snapshots.balancesFor(page.map((s) => s.id));
-  const bySnap = new Map<string, typeof bals>();
-  for (const b of bals) {
-    const arr = bySnap.get(b.snapshotId);
-    if (arr) arr.push(b);
-    else bySnap.set(b.snapshotId, [b]);
-  }
-  for (const s of page) recs.push(snapshotRecord(s, bySnap.get(s.id) ?? []));
-  for (const a of await dbFor(userId).manual.listAllActivity()) recs.push(manualActivityRecord(a));
-  return recs;
-}
+const BINANCE_KEY = "ABCDEFGH12345678";
 
-// The route's import deps bound to the DST user; all go through import* (find-or-create by content natural key, idempotent and mergeable).
-const dstDeps: ImportDeps = {
-  categorize: (connectorId) =>
-    connectorId === "evm"
-      ? { publicKeys: ["address"], semiKeys: [], secretKeys: [] }
-      : { publicKeys: [], semiKeys: [], secretKeys: [] },
-  // deps take Effects while the fixture only has the facade's Promises; wrapping in `Effect.promise` is a test-edge adapter.
-  importToken: (t, refs) =>
-    Effect.promise(async () => ({ id: await dbFor(DST).transfer.importToken(t, refs) })),
-  importAccount: (input) =>
-    Effect.promise(() =>
-      dbFor(DST).transfer.importAccount({
-        ...input,
-        connectorId: input.connectorId as ConnectorId,
-      }),
-    ),
-  importSnapshot: (accountId, input) =>
-    Effect.promise(async () => {
-      await dbFor(DST).transfer.importSnapshot(accountId, input);
-    }),
-  importManualActivity: (accountId, tokenId, input) =>
-    Effect.promise(async () => {
-      await dbFor(DST).transfer.importManualActivity(accountId, tokenId, input);
-    }),
-};
-
-async function importInto(records: unknown[]): Promise<void> {
-  const text = records.map(ndjsonLine).join("");
-  const imp = createImporter(dstDeps);
-  for (const line of text.split("\n")) {
-    const rec = parseImportLine(line);
-    if (rec) await Effect.runPromise(imp.apply(rec));
-  }
-}
-
-// -- seed the source DB --
 async function seedSource() {
-  const accW = await dbFor(SRC).accounts.create({
+  const src = dbFor(SRC);
+  const home = await src.portfolios.ensureDefault();
+  const trading = await src.portfolios.create({ name: "Trading", sortOrder: 1 });
+  const wallet = await src.accounts.create({
     connectorId: "evm",
     platform: "evm:1",
     label: "Wallet",
     creds: JSON.stringify({ address: "0xabc" }),
   });
-  const accM = await dbFor(SRC).accounts.create({
+  const cash = await src.accounts.create({
     connectorId: "manual",
     platform: "manual",
-    label: "Manual",
+    label: "Cash",
     creds: JSON.stringify({}),
   });
-  // An archived account (no snapshots): archived state must survive export/import and not turn active again.
-  const accArch = await dbFor(SRC).accounts.create({
+  const binance = await src.accounts.create({
+    connectorId: "binance",
+    platform: "binance",
+    label: "Binance",
+    creds: JSON.stringify({ apiKey: BINANCE_KEY, secret: "v1:sealed" }),
+  });
+  const old = await src.accounts.create({
     connectorId: "evm",
     platform: "evm:1",
-    label: "Archived",
-    creds: JSON.stringify({ address: "0xarch" }),
+    label: "Old",
+    creds: JSON.stringify({ address: "0xold" }),
   });
-  await dbFor(SRC).accounts.setArchived(accArch.id, true);
-  const btc = await dbFor(SRC).transfer.importToken(
+  await src.accounts.setArchived(old.id, true);
+  await src.portfolios.assignAccount(binance.id, trading.id);
+
+  const cold = await src.tags.create({ portfolioId: home.id, name: "Cold", sortOrder: 1 });
+  const cex = await src.tags.create({ portfolioId: trading.id, name: "CEX" });
+  await src.tags.create({ portfolioId: trading.id, name: "Unused", sortOrder: 2 });
+  await src.tags.attach(wallet.id, cold.id);
+  await src.tags.attach(binance.id, cex.id);
+
+  await src.tabPins.create({ kind: "tag", tagId: cold.id });
+  await src.tabPins.create({ kind: "account", accountId: binance.id });
+  await src.tabPins.create({ kind: "connector", connectorId: "evm" });
+  await src.settings.update({ valuationMode: "source-first", hideBalances: true });
+
+  const btc = await src.transfer.importToken(
     { symbol: "BTC", name: "Bitcoin", logo: "b.png", providerLogo: null, marketCapRank: 1 },
     [{ namer: "coingecko", localName: "issued:bitcoin" }],
   );
-  const eth = await dbFor(SRC).transfer.importToken({ symbol: "ETH", name: "Ethereum" }, [
+  const eth = await src.transfer.importToken({ symbol: "ETH", name: "Ethereum" }, [
     { namer: "coingecko", localName: "issued:ethereum" },
     { namer: "evm:1", localName: "contract:0xeee" },
   ]);
-  const my = await dbFor(SRC).transfer.importToken({ symbol: "MYCOIN", name: "My Coin" }, [
-    { namer: "manual", localName: "custom:MYCOIN" },
+  const mine = await src.transfer.importToken({ symbol: "MINE", name: "My Coin" }, [
+    { namer: "manual", localName: "custom:MINE" },
   ]);
-  // evm account with two snapshots (two history points).
-  await dbFor(SRC).snapshots.write(accW.id, {
+  await src.snapshots.write(wallet.id, {
     takenAt: 1000,
     totalUsd: 100,
     balances: [
@@ -128,10 +77,9 @@ async function seedSource() {
       { tokenId: eth, amount: 0.02, usdValue: 40, kind: "spot", platform: "evm:1" },
     ],
   });
-  await dbFor(SRC).snapshots.write(accW.id, {
+  await src.snapshots.write(wallet.id, {
     takenAt: 2000,
     totalUsd: 150,
-    // account-level note (whole wallet)
     note: [{ title: "Wallet note", content: "hi" }],
     balances: [
       {
@@ -140,241 +88,165 @@ async function seedSource() {
         usdValue: 90,
         kind: "spot",
         platform: "evm:1",
-        selfPrice: 90000, // valuation input
-        meta: { foo: "bar" }, // typed meta (perp coin takes this path too)
-        note: { title: "Locked", content: "x" }, // balance-level note
+        selfPrice: 90000,
+        meta: { foo: "bar" },
+        note: { title: "Locked", content: "x" },
       },
-      { tokenId: eth, amount: 0.02, usdValue: 60, kind: "spot", platform: "evm:1" },
+      { tokenId: eth, amount: 0.02, usdValue: 60, kind: "defi", platform: "evm:1" },
     ],
   });
-  // manual accounts write no snapshots, only a ledger.
-  await dbFor(SRC).manual.recordActivity(accM.id, my, {
+  await src.snapshots.write(binance.id, {
+    takenAt: 1500,
+    totalUsd: 10,
+    balances: [{ tokenId: eth, amount: 0.004, usdValue: 10, kind: "spot", platform: "binance" }],
+  });
+  await src.manual.recordActivity(cash.id, mine, {
     kind: "add",
     amount: 10,
     price: 5,
     occurredAt: 500,
     createdAt: 100,
   });
-  return { btc, eth, my };
+  await src.manual.recordActivity(cash.id, mine, {
+    kind: "reduce",
+    amount: 2,
+    fee: 0.1,
+    memo: "sold",
+    occurredAt: 600,
+    createdAt: 200,
+  });
 }
 
-const normTokens = (
-  ts: { symbol: string; name: string; refs: { namer: string; localName: string }[] }[],
-) =>
-  ts
-    .map((t) => ({
-      symbol: t.symbol,
-      name: t.name,
-      refs: t.refs.map((r) => `${r.namer}/${r.localName}`).sort(),
-    }))
-    .sort((a, b) => a.symbol.localeCompare(b.symbol));
+// The one intended difference: secrets never leave, and the masked semi key comes back as a placeholder to re-enter.
+const withCredsAsImported = (backup: Awaited<ReturnType<typeof storedBackup>>) => ({
+  ...backup,
+  accounts: backup.accounts.map((a) =>
+    a.label === "Binance" ? { ...a, creds: JSON.stringify({ semi_apiKey: "ABCD…5678" }) } : a,
+  ),
+});
 
-// Normalizes an export to a comparable shape: drops exportedAt and replaces all ids (token/account) with content keys
-// (import-side ids are fresh), to verify the "import then export == original export" fixed point.
-type Rec = Record<string, unknown>;
-function normalizeExport(records: unknown[]): Rec[] {
-  const recs = records as Rec[];
-  const key = new Map<string, string>();
-  for (const r of recs) {
-    if (r.type === "token") key.set(`t:${r.id}`, `token:${String(r.symbol)}`);
-    else if (r.type === "account") key.set(`a:${r.id}`, `acct:${String(r.label)}`);
-  }
-  const t = (id: unknown) => key.get(`t:${String(id)}`);
-  const a = (id: unknown) => key.get(`a:${String(id)}`);
-  return recs
-    .map((r): Rec => {
-      if (r.type === "meta") {
-        const { exportedAt, ...rest } = r;
-        return rest;
-      }
-      if (r.type === "token") return { ...r, id: t(r.id) };
-      if (r.type === "account")
-        // archivedAt's exact timestamp isn't preserved (import re-archives with now); only the archived state is compared.
-        return { ...r, id: a(r.id), archivedAt: r.archivedAt === undefined ? undefined : true };
-      if (r.type === "snapshot")
-        return {
-          ...r,
-          accountId: a(r.accountId),
-          balances: (r.balances as Rec[]).map((b) => ({ ...b, tokenId: t(b.tokenId) })),
-        };
-      if (r.type === "manualActivity")
-        return { ...r, accountId: a(r.accountId), tokenId: t(r.tokenId) };
-      return r;
-    })
-    .sort((x, y) => JSON.stringify(x).localeCompare(JSON.stringify(y)));
-}
-
-describe("export -> import v3 roundtrip (rebuild into an empty DB)", () => {
-  // Compare ref sets per Token; multi-chain normalization (ETH's coingecko + evm:1 refs on one Token) is pinned here too.
-  it("Token (with refs) fully reproduced, ids are new and don't collide with the source", async () => {
+describe("export -> import roundtrip (v4)", () => {
+  it("into a fresh user: every section stores the same values as the source", async () => {
     await seedSource();
-    await importInto(await exportRecords(SRC));
+    const out = await importText(DST, await exportText(SRC));
 
-    const src = await dbFor(SRC).transfer.listTokensForExport();
-    const dst = await dbFor(DST).transfer.listTokensForExport();
-    expect(normTokens(dst)).toEqual(normTokens(src));
-    // id remap: the two sides' id sets are disjoint.
-    const srcIds = new Set(src.map((t) => t.id));
-    expect(dst.every((t) => !srcIds.has(t.id))).toBe(true);
+    expect(out).toEqual({
+      kind: "ok",
+      counts: {
+        tokens: 3,
+        portfolios: 2,
+        accounts: 4,
+        memberships: 4,
+        tags: 3,
+        accountTags: 2,
+        snapshots: 3,
+        activities: 2,
+        tabPins: 3,
+        settings: 1,
+      },
+    });
+    const src = await storedBackup(SRC);
+    expect(src.portfolios.map((p) => p.name)).toEqual(["Trading", `${SRC}'s`]);
+    expect(await storedBackup(DST)).toEqual(withCredsAsImported(src));
   });
 
-  it("accounts + creds (public) reproduced", async () => {
+  it("the file holds no secret: neither the sealed secret nor the full semi key", async () => {
     await seedSource();
-    await importInto(await exportRecords(SRC));
+    const text = await exportText(SRC);
+    expect(text).not.toContain("v1:sealed");
+    expect(text).not.toContain(BINANCE_KEY);
+  });
 
-    const dstAccts = await dbFor(DST).accounts.list();
-    expect(
-      dstAccts
-        .map((a) => ({ connectorId: a.connectorId, label: a.label, platform: a.platform }))
-        .sort((x, y) => x.label.localeCompare(y.label)),
-    ).toEqual([
-      { connectorId: "evm", label: "Archived", platform: "evm:1" },
-      { connectorId: "manual", label: "Manual", platform: "manual" },
-      { connectorId: "evm", label: "Wallet", platform: "evm:1" },
+  it("sections come in dependency order, meta first", async () => {
+    await seedSource();
+    const order = [...new Set((await exportRecords(SRC)).map((r) => r.type))];
+    expect(order).toEqual([
+      "meta",
+      "token",
+      "portfolio",
+      "account",
+      "portfolioMember",
+      "tag",
+      "accountTag",
+      "snapshot",
+      "manualActivity",
+      "tabPin",
+      "settings",
     ]);
-    const wallet = dstAccts.find((a) => a.label === "Wallet")!;
-    expect(JSON.parse((await dbFor(DST).accounts.getRawCreds(wallet.id))!)).toEqual({
-      address: "0xabc",
+  });
+
+  it("idempotent: importing the same file three times stores what one import does", async () => {
+    await seedSource();
+    const file = await exportText(SRC);
+    await importText(DST, file);
+    const once = await storedBackup(DST);
+    await importText(DST, file);
+    await importText(DST, file);
+    expect(await storedBackup(DST)).toEqual(once);
+  });
+
+  it("into a user with data: matched rows keep their place, new ones land as in the file, settings stay", async () => {
+    await seedSource();
+    const dst = dbFor(DST);
+    const home = await dst.portfolios.ensureDefault();
+    const wallet = await dst.accounts.create({
+      connectorId: "evm",
+      platform: "evm:1",
+      label: "Wallet",
+      creds: JSON.stringify({ address: "0xabc" }),
     });
-    // Archived state preserved: archived accounts stay archived after import, active ones stay active.
-    expect(dstAccts.find((a) => a.label === "Archived")!.archivedAt).toBeGreaterThan(0);
-    expect(wallet.archivedAt).toBeNull();
-  });
+    const travel = await dst.portfolios.create({ name: "Travel" });
+    await dst.portfolios.assignAccount(wallet.id, travel.id);
+    await dst.tags.create({ portfolioId: home.id, name: "cold" });
+    await dst.settings.update({ hideBalances: false });
 
-  it("valuation inputs / meta / balance note / account-level note preserved end to end", async () => {
-    await seedSource();
-    await importInto(await exportRecords(SRC));
+    await importText(DST, await exportText(SRC));
+    const after = await storedBackup(DST);
 
-    const dstTokens = await dbFor(DST).transfer.listTokensForExport();
-    const btcId = dstTokens.find((t) => t.symbol === "BTC")!.id;
-    const latest = (await dbFor(DST).snapshots.latest())[0]!;
-    expect(latest.note).toEqual([{ title: "Wallet note", content: "hi" }]); // account-level note
-    const btcBal = latest.balances.find((b) => b.tokenId === btcId)!;
-    expect(btcBal.selfPrice).toBe(90000);
-    expect(JSON.parse(btcBal.metaJson ?? "{}")).toEqual({ foo: "bar" });
-    expect(btcBal.note).toEqual({ title: "Locked", content: "x" });
-  });
-
-  it("history curve matches point by point (same total-assets source)", async () => {
-    await seedSource();
-    await importInto(await exportRecords(SRC));
-
-    const srcHist = buildPortfolioHistory(await dbFor(SRC).snapshots.listTotals());
-    const dstHist = buildPortfolioHistory(await dbFor(DST).snapshots.listTotals());
-    expect(dstHist).toEqual(srcHist);
-    // Frozen total assets (sum of each account's latest snapshot) match.
-    const total = (snaps: { snapshot: { totalUsd: number } }[]) =>
-      snaps.reduce((s, x) => s + x.snapshot.totalUsd, 0);
-    expect(total(await dbFor(DST).snapshots.latest())).toBe(
-      total(await dbFor(SRC).snapshots.latest()),
-    );
-  });
-
-  it("snapshot balances' token_id remapped to DST's Token, amount/value unchanged", async () => {
-    await seedSource();
-    await importInto(await exportRecords(SRC));
-
-    const dstTokens = await dbFor(DST).transfer.listTokensForExport();
-    const symById = new Map(dstTokens.map((t) => [t.id, t.symbol]));
-    const latest = await dbFor(DST).snapshots.latest();
-    expect(latest).toHaveLength(1); // only the evm account has snapshots
-    const bals = latest[0]!.balances;
-    expect(bals).toHaveLength(2);
-    // Each balance's token_id points at DST's Token (not the source id).
-    const bySym = new Map(bals.map((b) => [symById.get(b.tokenId ?? ""), b]));
-    expect(bySym.get("BTC")?.usdValue).toBe(90);
-    expect(bySym.get("ETH")?.usdValue).toBe(60);
-    expect(bySym.get("BTC")?.amount).toBe(0.001);
-  });
-
-  it("manual ledger reproduced (kind/amount/price/occurredAt/createdAt kept), attached to DST's MYCOIN", async () => {
-    await seedSource();
-    await importInto(await exportRecords(SRC));
-
-    const dstAct = await dbFor(DST).manual.listAllActivity();
-    expect(dstAct).toHaveLength(1);
-    expect(dstAct[0]).toMatchObject({
-      kind: "add",
-      amount: 10,
-      price: 5,
-      occurredAt: 500,
-      createdAt: 100,
-    });
-    // tokenId points at DST's MYCOIN.
-    const dstTokens = await dbFor(DST).transfer.listTokensForExport();
-    const mycoin = dstTokens.find((t) => t.symbol === "MYCOIN")!;
-    expect(dstAct[0]!.tokenId).toBe(mycoin.id);
-  });
-
-  it("import then export == original export (format is a fixed point: equal entry by entry after normalizing id/timestamps)", async () => {
-    await seedSource();
-    const srcExport = await exportRecords(SRC);
-    await importInto(srcExport);
-    const dstExport = await exportRecords(DST);
-    expect(normalizeExport(dstExport)).toEqual(normalizeExport(srcExport));
-  });
-
-  it("idempotent: importing the same file 3 times doesn't double the data; re-export == original export", async () => {
-    await seedSource();
-    const file = await exportRecords(SRC);
-    const srcNorm = normalizeExport(file);
-
-    for (let i = 0; i < 3; i++) await importInto(file); // repeatedly import the same file
-
-    // Entity counts don't grow with import count (deduped by content natural key).
-    expect(await dbFor(DST).accounts.list()).toHaveLength(3);
-    expect(await dbFor(DST).transfer.listTokensForExport()).toHaveLength(3);
-    expect(await dbFor(DST).manual.listAllActivity()).toHaveLength(1);
-    const snapCount = (await dbFor(DST).snapshots.listPage(1000, 0)).length;
-    expect(snapCount).toBe(2); // evm account, two snapshots, no duplicates
-    // Manual doesn't fold-double: quantity is still 10 (not 30).
-    expect((await dbFor(DST).manual.listAllActivity())[0]!.amount).toBe(10);
-
-    // After repeated imports, re-export normalizes to exactly the original export.
-    expect(normalizeExport(await exportRecords(DST))).toEqual(srcNorm);
-  });
-
-  it("merge: files from two different sources merge into one DB, each one's data kept", async () => {
-    await seedSource();
-    const fileA = await exportRecords(SRC);
-
-    // Build a second source: a new account + new coin + a ledger entry, exported as fileB.
-    const OTHER = "user-export-other";
-    await resetUser(OTHER);
-    const accB = await dbFor(OTHER).accounts.create({
-      connectorId: "manual",
-      platform: "manual",
-      label: "OtherManual",
-      creds: JSON.stringify({}),
-    });
-    const solId = await dbFor(OTHER).transfer.importToken({ symbol: "SOL", name: "Solana" }, [
-      { namer: "coingecko", localName: "issued:solana" },
+    // The file's default maps onto mine, which keeps its name; "Trading" is new.
+    expect(after.portfolios.map((p) => [p.name, p.isDefault])).toEqual([
+      ["Trading", false],
+      ["Travel", false],
+      [`${DST}'s`, true],
     ]);
-    await dbFor(OTHER).manual.recordActivity(accB.id, solId, {
-      kind: "add",
-      amount: 7,
-      occurredAt: 900,
-      createdAt: 200,
-    });
-    const fileB = await (async () => {
-      const recs: unknown[] = [metaRecord(1_700_000_000_000)];
-      for (const t of await dbFor(OTHER).transfer.listTokensForExport()) recs.push(tokenRecord(t));
-      for (const a of await dbFor(OTHER).accounts.list()) {
-        const raw = await dbFor(OTHER).accounts.getRawCreds(a.id);
-        recs.push(accountRecord(a, raw ? JSON.parse(raw) : {}));
-      }
-      for (const a of await dbFor(OTHER).manual.listAllActivity())
-        recs.push(manualActivityRecord(a));
-      return recs;
-    })();
+    // My Wallet matched the file's and stays in Travel; its "Cold" link is skipped (different portfolio).
+    // Accounts the import created land in the file's portfolios with the file's tags.
+    expect(after.accounts.map((a) => [a.label, a.portfolio, a.tags])).toEqual([
+      ["Binance", "Trading", ["CEX"]],
+      ["Cash", `${DST}'s`, []],
+      ["Old", `${DST}'s`, []],
+      ["Wallet", "Travel", []],
+    ]);
+    // "Cold" matched my "cold" by name instead of becoming a twin.
+    expect(after.tags.map((t) => `${t.portfolio}/${t.name}`)).toEqual([
+      "Trading/CEX",
+      "Trading/Unused",
+      `${DST}'s/cold`,
+    ]);
+    expect(after.settings).toEqual({ valuationMode: "self-first", hideBalances: false });
+    expect(after.snapshots).toEqual((await storedBackup(SRC)).snapshots);
+  });
 
-    await importInto(fileA);
-    await importInto(fileB);
+  it("a pin over the per-portfolio cap is skipped; one already pinned matches", async () => {
+    await seedSource();
+    const dst = dbFor(DST);
+    const home = await dst.portfolios.ensureDefault();
+    await dst.accounts.create({ connectorId: "evm", label: "Mine", creds: null });
+    await dst.tabPins.create({ kind: "connector", connectorId: "evm" });
+    for (const name of ["a", "b"]) {
+      const t = await dst.tags.create({ portfolioId: home.id, name });
+      await dst.tabPins.create({ kind: "tag", tagId: t.id });
+    }
 
-    // A (3 accounts) + B (1 account) = 4; coins 3 + 1 = 4; ledger 1 + 1 = 2.
-    expect(await dbFor(DST).accounts.list()).toHaveLength(4);
-    const dstTokens = await dbFor(DST).transfer.listTokensForExport();
-    expect(dstTokens.map((t) => t.symbol).sort()).toEqual(["BTC", "ETH", "MYCOIN", "SOL"]);
-    expect(await dbFor(DST).manual.listAllActivity()).toHaveLength(2);
+    const out = await importText(DST, await exportText(SRC));
+
+    // Cold's pin would be a fourth in my default: skipped. evm matched; Binance's pin lands in Trading.
+    expect(out).toMatchObject({ kind: "ok", counts: { tabPins: 2 } });
+    expect((await storedBackup(DST)).tabPins.map((p) => p.target)).toEqual([
+      "evm",
+      "a",
+      "b",
+      "Binance",
+    ]);
   });
 });

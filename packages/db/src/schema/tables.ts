@@ -38,7 +38,8 @@ const via = (parent: string, fk: string, events = ALL_EVENTS): TableClass => ({
   fk,
 });
 const exempt = (reason: string): TableClass => ({ kind: "exempt", reason });
-const unowned = (reason: string): TableClass => ({ kind: "unowned", reason });
+// Narrow, so `BackupTable` can tell unowned tables apart by type.
+const unowned = (reason: string) => ({ kind: "unowned", reason }) as const;
 
 const WRITTEN_WITH_SNAPSHOT = "written with its snapshot, whose trigger already bumps";
 const ASSISTANT = "the assistant writes on every run, and none of it is portfolio data";
@@ -82,3 +83,45 @@ export const TABLES = {
   jobs: unowned("work for the process; the body names the user it acts for"),
   schedule_ticks: unowned("process schedules"),
 } satisfies Record<string, TableClass>;
+
+/** What a backup does with a user's table: its rows travel in the export file's `section` records, or stay behind for `excluded`. */
+export type BackupClass = { readonly section: string } | { readonly excluded: string };
+
+type BackupTable = {
+  [K in keyof typeof TABLES]: (typeof TABLES)[K] extends { kind: "unowned" } ? never : K;
+}[keyof typeof TABLES];
+
+const section = (type: string): BackupClass => ({ section: type });
+const excluded = (reason: string): BackupClass => ({ excluded: reason });
+
+const NOT_PORTFOLIO_DATA = "assistant conversations, runs and settings are not portfolio data";
+
+// Every owned table decides here, so a new one fails typecheck until it does; the web app's export test checks each section exists.
+export const TABLE_BACKUP = {
+  tokens: section("token"),
+  token_refs: section("token"),
+  portfolios: section("portfolio"),
+  accounts: section("account"),
+  portfolio_accounts: section("portfolioMember"),
+  tags: section("tag"),
+  account_tags: section("accountTag"),
+  snapshots: section("snapshot"),
+  snapshot_balances: section("snapshot"),
+  manual_activity: section("manualActivity"),
+  tab_pins: section("tabPin"),
+  user_settings: section("settings"),
+
+  account_daily_totals: excluded("derived from snapshots, rebuilt as they are imported"),
+  user_cache: excluded("derived cache, recomputed after the next change"),
+  user_data_version: excluded("a change counter that means something only in this database"),
+  assistant_events: excluded(NOT_PORTFOLIO_DATA),
+  assistant_messages: excluded(NOT_PORTFOLIO_DATA),
+  assistant_runs: excluded(NOT_PORTFOLIO_DATA),
+  assistant_docs: excluded(NOT_PORTFOLIO_DATA),
+  assistant_doc_versions: excluded(NOT_PORTFOLIO_DATA),
+  assistant_settings: excluded(NOT_PORTFOLIO_DATA),
+  model_keys: excluded("sealed with this instance's SECRETS_KEY; keys never leave the server"),
+  session: excluded(AUTH),
+  account: excluded(AUTH),
+  passkey: excluded(AUTH),
+} satisfies Record<BackupTable, BackupClass>;

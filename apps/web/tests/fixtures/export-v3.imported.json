@@ -1,0 +1,183 @@
+{
+  "tokens": [
+    {
+      "symbol": "BTC",
+      "name": "Bitcoin",
+      "logo": "https://l/btc.png",
+      "providerLogo": null,
+      "marketCapRank": 1,
+      "refs": [
+        {
+          "namer": "coingecko",
+          "localName": "issued:bitcoin"
+        }
+      ]
+    },
+    {
+      "symbol": "ETH",
+      "name": "Ethereum",
+      "logo": null,
+      "providerLogo": null,
+      "marketCapRank": null,
+      "refs": [
+        {
+          "namer": "coingecko",
+          "localName": "issued:ethereum"
+        },
+        {
+          "namer": "evm:1",
+          "localName": "native"
+        }
+      ]
+    },
+    {
+      "symbol": "MINE",
+      "name": "My Coin",
+      "logo": null,
+      "providerLogo": null,
+      "marketCapRank": null,
+      "refs": [
+        {
+          "namer": "manual",
+          "localName": "custom:MINE"
+        }
+      ]
+    }
+  ],
+  "accounts": [
+    {
+      "label": "Binance",
+      "connectorId": "binance",
+      "platform": "binance",
+      "archived": false,
+      "creds": "{\"semi_apiKey\":\"ABCD…5678\"}"
+    },
+    {
+      "label": "Cash",
+      "connectorId": "manual",
+      "platform": "manual",
+      "archived": false,
+      "creds": "{}"
+    },
+    {
+      "label": "Old",
+      "connectorId": "evm",
+      "platform": "evm:1",
+      "archived": true,
+      "creds": "{\"address\":\"0xold\"}"
+    },
+    {
+      "label": "Wallet",
+      "connectorId": "evm",
+      "platform": "evm:1",
+      "archived": false,
+      "creds": "{\"address\":\"0xabc\"}"
+    }
+  ],
+  "portfolios": [
+    {
+      "name": "imp-v3's",
+      "isDefault": true
+    }
+  ],
+  "snapshots": [
+    {
+      "account": "Binance",
+      "takenAt": 1700000000000,
+      "totalUsd": 10,
+      "note": null,
+      "balances": [
+        {
+          "token": "ETH",
+          "amount": 0.004,
+          "usdValue": 10,
+          "kind": "spot",
+          "selfPrice": null,
+          "platform": "binance",
+          "metaJson": null,
+          "note": null
+        }
+      ]
+    },
+    {
+      "account": "Wallet",
+      "takenAt": 1700000000000,
+      "totalUsd": 100,
+      "note": null,
+      "balances": [
+        {
+          "token": "BTC",
+          "amount": 0.001,
+          "usdValue": 60,
+          "kind": "spot",
+          "selfPrice": null,
+          "platform": "evm:1",
+          "metaJson": null,
+          "note": null
+        },
+        {
+          "token": "ETH",
+          "amount": 0.02,
+          "usdValue": 40,
+          "kind": "spot",
+          "selfPrice": null,
+          "platform": "evm:1",
+          "metaJson": null,
+          "note": null
+        }
+      ]
+    },
+    {
+      "account": "Wallet",
+      "takenAt": 1700003600000,
+      "totalUsd": 150,
+      "note": "[{\"title\":\"Wallet note\",\"content\":\"hi\"}]",
+      "balances": [
+        {
+          "token": "BTC",
+          "amount": 0.001,
+          "usdValue": 90,
+          "kind": "spot",
+          "selfPrice": 90000,
+          "platform": "evm:1",
+          "metaJson": "{\"foo\":\"bar\"}",
+          "note": "{\"title\":\"Locked\",\"content\":\"x\"}"
+        },
+        {
+          "token": "ETH",
+          "amount": 0.02,
+          "usdValue": 60,
+          "kind": "defi",
+          "selfPrice": null,
+          "platform": "evm:1",
+          "metaJson": null,
+          "note": null
+        }
+      ]
+    }
+  ],
+  "activities": [
+    {
+      "account": "Cash",
+      "token": "MINE",
+      "kind": "add",
+      "amount": 10,
+      "price": 5,
+      "fee": null,
+      "occurredAt": 1690000000000,
+      "memo": null,
+      "createdAt": 1690000000100
+    },
+    {
+      "account": "Cash",
+      "token": "MINE",
+      "kind": "reduce",
+      "amount": 2,
+      "price": null,
+      "fee": 0.1,
+      "occurredAt": 1690000100000,
+      "memo": "sold",
+      "createdAt": 1690000100100
+    }
+  ]
+}

@@ -1,0 +1,378 @@
+import type { ConnectorId } from "@folio/connectors";
+import type { Note } from "@folio/connectors-basic";
+import { Database, type DbRequest, type SnapshotBalance } from "@folio/db";
+import { Effect, Option, Schema, Stream } from "effect";
+import { ConnectorRegistry } from "@/lib/server/connectors/registry";
+import { categorizeFields, readStoredCreds, SEMI_PREFIX, safeView } from "@/lib/server/creds";
+import { assertPinCap } from "@/lib/server/tab-pins/create";
+import {
+  AccountRecord,
+  AccountTagRecord,
+  accountRecord,
+  ManualActivityRecord,
+  manualActivityRecord,
+  PortfolioMemberRecord,
+  PortfolioRecord,
+  SettingsRecord,
+  SnapshotRecord,
+  snapshotRecord,
+  TabPinRecord,
+  TagRecord,
+  TokenRecord,
+  tokenRecord,
+} from "./records";
+
+// One entry per record type, in file order: a record only references ids of sections above it, because
+// the import is single-pass. Ids are the exporting database's; import maps each to the row it created or
+// matched here. Every import is find-or-create on a natural key, so a re-import adds nothing and a second
+// file merges. Adding a section = one entry here plus its table's `TABLE_BACKUP` line in @folio/db.
+
+type Services = Database | DbRequest | ConnectorRegistry;
+
+export interface ImportState {
+  readonly tokens: Map<string, string>;
+  readonly portfolios: Map<string, string>;
+  readonly accounts: Map<string, { readonly id: string; readonly created: boolean }>;
+  readonly tags: Map<string, string>;
+  /** How many pins the user had before this import's first one. */
+  pinsBefore?: number;
+}
+
+interface Section<Count extends string> {
+  readonly type: string;
+  /** Key in the import's counts. */
+  readonly count: Count;
+  readonly schema: Schema.Top;
+  readonly export: Stream.Stream<unknown, never, Services>;
+  /** Decodes and applies one record; false = skipped (its references didn't land, or it would break a rule here). */
+  readonly import: (
+    record: unknown,
+    state: ImportState,
+  ) => Effect.Effect<boolean, Schema.SchemaError, Services>;
+}
+
+const ALL_ISSUES = { errors: "all" } as const;
+
+const section = <
+  const Count extends string,
+  S extends Schema.Codec<{ readonly type: string }>,
+>(def: {
+  readonly type: S["Type"]["type"];
+  readonly count: Count;
+  readonly schema: S;
+  readonly export: Stream.Stream<S["Type"], never, Services>;
+  readonly import: (
+    record: S["Type"],
+    state: ImportState,
+  ) => Effect.Effect<boolean, never, Services>;
+}): Section<Count> => ({
+  ...def,
+  import: (record, state) =>
+    Effect.flatMap(Schema.decodeUnknownEffect(def.schema, ALL_ISSUES)(record), (decoded) =>
+      def.import(decoded, state),
+    ),
+});
+
+const fromDb = <A>(
+  read: (db: Database["Service"]) => Effect.Effect<Iterable<A>, never, DbRequest>,
+): Stream.Stream<A, never, Database | DbRequest> =>
+  Stream.fromIterableEffect(Effect.flatMap(Database, read));
+
+// Bounded by the balance rows one page buffers, not by bind parameters.
+export const SNAPSHOT_PAGE = 200;
+
+const snapshotPages = (
+  db: Database["Service"],
+  accountId: string,
+): Stream.Stream<typeof SnapshotRecord.Type, never, DbRequest> =>
+  Stream.paginate(undefined as { takenAt: number; id: string } | undefined, (after) =>
+    Effect.gen(function* () {
+      const page = yield* db.snapshots.listPage(accountId, SNAPSHOT_PAGE, after);
+      const bySnapshot = new Map<string, SnapshotBalance[]>();
+      for (const b of yield* db.snapshots.balancesFor(page.map((s) => s.id))) {
+        const group = bySnapshot.get(b.snapshotId);
+        if (group) group.push(b);
+        else bySnapshot.set(b.snapshotId, [b]);
+      }
+      const last = page.at(-1);
+      const next = page.length < SNAPSHOT_PAGE || !last ? Option.none() : Option.some(last);
+      return [page.map((s) => snapshotRecord(s, bySnapshot.get(s.id) ?? [])), next] as const;
+    }),
+  );
+
+export const SECTIONS = [
+  section({
+    type: "token",
+    count: "tokens",
+    schema: TokenRecord,
+    export: fromDb((db) => db.transfer.listTokensForExport()).pipe(Stream.map(tokenRecord)),
+    import: (r, state) =>
+      Effect.gen(function* () {
+        const id = yield* (yield* Database).transfer.importToken(
+          {
+            symbol: r.symbol,
+            name: r.name ?? r.symbol,
+            logo: r.logo ?? null,
+            providerLogo: r.providerLogo ?? null,
+            marketCapRank: r.marketCapRank ?? null,
+          },
+          r.refs,
+        );
+        state.tokens.set(r.id, id);
+        return true;
+      }),
+  }),
+
+  // Before accounts, so a fresh user's default portfolio is the file's rather than one minted for the first account.
+  section({
+    type: "portfolio",
+    count: "portfolios",
+    schema: PortfolioRecord,
+    export: fromDb((db) => db.portfolios.list()).pipe(
+      Stream.map((p) => ({
+        type: "portfolio" as const,
+        id: p.id,
+        name: p.name,
+        isDefault: p.isDefault,
+        sortOrder: p.sortOrder,
+        createdAt: p.createdAt,
+      })),
+    ),
+    import: ({ id, type: _, ...input }, state) =>
+      Effect.gen(function* () {
+        const landed = yield* (yield* Database).transfer.importPortfolio(input);
+        state.portfolios.set(id, landed.id);
+        return true;
+      }),
+  }),
+
+  section({
+    type: "account",
+    count: "accounts",
+    schema: AccountRecord,
+    export: Stream.unwrap(
+      Effect.gen(function* () {
+        const db = yield* Database;
+        const specs = (yield* ConnectorRegistry).specs;
+        const [accounts, raw] = yield* Effect.all([db.accounts.list(), db.accounts.listRawCreds()]);
+        const credsOf = new Map(raw.map((c) => [c.id, c.creds]));
+        // Undecryptable or unreadable creds export as none, so one bad row can't block the only way out.
+        return Stream.fromIterable(accounts).pipe(
+          Stream.map((a) =>
+            accountRecord(
+              a,
+              safeView(specs[a.connectorId] ?? [], readStoredCreds(credsOf.get(a.id)) ?? {}),
+            ),
+          ),
+        );
+      }),
+    ),
+    import: (r, state) =>
+      Effect.gen(function* () {
+        const fields = categorizeFields(
+          (yield* ConnectorRegistry).specs[r.connectorId as ConnectorId] ?? [],
+        );
+        // Masked semi values come back as `semi_<key>` placeholders awaiting re-entry; secrets were never in the file.
+        const stored: Record<string, string> = {};
+        for (const [k, v] of Object.entries(r.creds ?? {})) {
+          if (fields.public.includes(k)) stored[k] = v;
+          else if (fields.semi.includes(k)) stored[SEMI_PREFIX + k] = v;
+        }
+        const landed = yield* (yield* Database).transfer.importAccount({
+          connectorId: r.connectorId as ConnectorId,
+          platform: r.platform,
+          label: r.label,
+          creds: JSON.stringify(stored),
+          archivedAt: r.archivedAt,
+        });
+        state.accounts.set(r.id, landed);
+        return true;
+      }),
+  }),
+
+  // Only accounts this import created move: an account that already existed stays where its owner put it.
+  section({
+    type: "portfolioMember",
+    count: "memberships",
+    schema: PortfolioMemberRecord,
+    export: fromDb((db) => db.portfolios.listMemberships()).pipe(
+      Stream.map((m) => ({ type: "portfolioMember" as const, ...m })),
+    ),
+    import: (r, state) =>
+      Effect.gen(function* () {
+        const account = state.accounts.get(r.accountId);
+        const portfolioId = state.portfolios.get(r.portfolioId);
+        if (!account?.created || !portfolioId) return false;
+        yield* (yield* Database).portfolios
+          .assignAccount(account.id, portfolioId)
+          .pipe(Effect.orDie);
+        return true;
+      }),
+  }),
+
+  section({
+    type: "tag",
+    count: "tags",
+    schema: TagRecord,
+    export: fromDb((db) => db.tags.list()).pipe(
+      Stream.map((t) => ({
+        type: "tag" as const,
+        id: t.id,
+        portfolioId: t.portfolioId,
+        name: t.name,
+        sortOrder: t.sortOrder,
+        createdAt: t.createdAt,
+      })),
+    ),
+    import: ({ id, type: _, ...input }, state) =>
+      Effect.gen(function* () {
+        const portfolioId = state.portfolios.get(input.portfolioId);
+        if (!portfolioId) return false;
+        const landed = yield* (yield* Database).transfer
+          .importTag({ ...input, portfolioId })
+          .pipe(Effect.orDie);
+        state.tags.set(id, landed.id);
+        return true;
+      }),
+  }),
+
+  // A tag only goes on an account of its own portfolio; a link that would cross portfolios is skipped.
+  section({
+    type: "accountTag",
+    count: "accountTags",
+    schema: AccountTagRecord,
+    export: fromDb((db) => db.tags.listAccountLinks()).pipe(
+      Stream.map((l) => ({ type: "accountTag" as const, ...l })),
+    ),
+    import: (r, state) =>
+      Effect.gen(function* () {
+        const accountId = state.accounts.get(r.accountId)?.id;
+        const tagId = state.tags.get(r.tagId);
+        if (!accountId || !tagId) return false;
+        return yield* (yield* Database).tags.attach(accountId, tagId).pipe(
+          Effect.as(true),
+          Effect.catchTag("db/InvalidInput", () => Effect.succeed(false)),
+          Effect.orDie,
+        );
+      }),
+  }),
+
+  section({
+    type: "snapshot",
+    count: "snapshots",
+    schema: SnapshotRecord,
+    export: Stream.unwrap(
+      Effect.map(Database, (db) =>
+        Stream.fromIterableEffect(db.accounts.list()).pipe(
+          Stream.flatMap((a) => snapshotPages(db, a.id)),
+        ),
+      ),
+    ),
+    import: (r, state) =>
+      Effect.gen(function* () {
+        const accountId = state.accounts.get(r.accountId)?.id;
+        if (!accountId) return false;
+        // token_id is required in the database: a balance whose token isn't in the file is dropped.
+        const balances = r.balances.flatMap(({ tokenId, note, ...b }) => {
+          const mapped = tokenId ? state.tokens.get(tokenId) : undefined;
+          return mapped ? [{ ...b, tokenId: mapped, note: note as Note | undefined }] : [];
+        });
+        yield* (yield* Database).transfer
+          .importSnapshot(accountId, {
+            takenAt: r.takenAt,
+            totalUsd: r.totalUsd,
+            note: r.note as Note[] | undefined,
+            balances,
+          })
+          .pipe(Effect.orDie);
+        return true;
+      }),
+  }),
+
+  section({
+    type: "manualActivity",
+    count: "activities",
+    schema: ManualActivityRecord,
+    export: fromDb((db) => db.manual.listAllActivity()).pipe(Stream.map(manualActivityRecord)),
+    import: ({ accountId, tokenId, type: _, ...activity }, state) =>
+      Effect.gen(function* () {
+        const account = state.accounts.get(accountId)?.id;
+        const token = tokenId ? state.tokens.get(tokenId) : undefined;
+        if (!account || !token) return false;
+        yield* (yield* Database).transfer
+          .importManualActivity(account, token, {
+            ...activity,
+            price: activity.price ?? null,
+            fee: activity.fee ?? null,
+            memo: activity.memo ?? null,
+          })
+          .pipe(Effect.orDie);
+        return true;
+      }),
+  }),
+
+  // A pin whose target is already pinned matches it; one over the per-portfolio cap is skipped. New pins follow
+  // the user's own, in the file's order.
+  section({
+    type: "tabPin",
+    count: "tabPins",
+    schema: TabPinRecord,
+    export: fromDb((db) => db.tabPins.list()).pipe(
+      Stream.map((p) => ({
+        type: "tabPin" as const,
+        kind: p.kind,
+        tagId: p.tagId ?? undefined,
+        accountId: p.accountId ?? undefined,
+        connectorId: p.connectorId ?? undefined,
+        sortOrder: p.sortOrder,
+      })),
+    ),
+    import: (r, state) =>
+      Effect.gen(function* () {
+        const target = {
+          kind: r.kind,
+          tagId: r.kind === "tag" && r.tagId ? state.tags.get(r.tagId) : undefined,
+          accountId:
+            r.kind === "account" && r.accountId ? state.accounts.get(r.accountId)?.id : undefined,
+          connectorId: r.kind === "connector" ? (r.connectorId as ConnectorId) : undefined,
+        };
+        if (!(target.tagId ?? target.accountId ?? target.connectorId)) return false;
+        const db = yield* Database;
+        const pins = yield* db.tabPins.list();
+        state.pinsBefore ??= pins.length;
+        const pinned = pins.some(
+          (p) =>
+            p.kind === target.kind &&
+            (p.tagId ?? undefined) === target.tagId &&
+            (p.accountId ?? undefined) === target.accountId &&
+            (p.connectorId ?? undefined) === target.connectorId,
+        );
+        if (pinned) return true;
+        return yield* assertPinCap(target).pipe(
+          Effect.andThen(
+            db.tabPins.create({ ...target, sortOrder: state.pinsBefore + r.sortOrder }),
+          ),
+          Effect.as(true),
+          Effect.catchTag("db/InvalidInput", () => Effect.succeed(false)),
+          Effect.orDie,
+        );
+      }),
+  }),
+
+  section({
+    type: "settings",
+    count: "settings",
+    schema: SettingsRecord,
+    export: fromDb((db) =>
+      Effect.map(db.transfer.storedSettings(), (s) =>
+        s ? [{ type: "settings" as const, ...s }] : [],
+      ),
+    ),
+    import: ({ type: _, ...settings }) =>
+      Effect.gen(function* () {
+        return (yield* (yield* Database).transfer.importSettings(settings)).created;
+      }),
+  }),
+] as const;
+
+export type ImportCounts = Record<(typeof SECTIONS)[number]["count"], number>;

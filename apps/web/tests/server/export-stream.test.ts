@@ -1,45 +1,39 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { exportStream } from "@/lib/server/io/export-stream";
-import { runForUser } from "@/lib/server/runtime";
+import { SNAPSHOT_PAGE } from "@/lib/server/io/sections";
+import { exportRecords } from "./_kit/backup";
 import { sql } from "./_kit/database";
 import { freshUser } from "./_kit/user";
 
-// Pagination boundaries of the export stream. The roundtrip test re-implements the export logic by hand, so
-// `Stream.paginateEffect` (where a page could be fetched twice, skipped or duplicated) was never exercised.
-// Three sizes pin it: 0, exactly one page (50), one page plus one (51). Uses the production assembly via `runForUser`.
+// Pagination boundaries of the export stream's snapshot section, where a page could be fetched twice, skipped or
+// duplicated: 0, exactly one page, one page plus one, and two accounts paged one after the other.
 
 const USER = "user-export-stream";
-const SNAPSHOT_PAGE = 50; // same as routes/api/export.ts (not exported there)
 
 const resetUser = () => freshUser(USER);
 
-// Insert rows directly, bypassing writeSnapshot: only "N snapshot rows" matters here.
-async function seedSnapshots(count: number): Promise<void> {
+// Insert rows directly, bypassing writeSnapshot: only "N snapshot rows" matters here. Every other snapshot shares
+// its takenAt with the previous one, so the cursor's id tie-break is exercised at page edges too.
+async function seedSnapshots(count: number, account = "acc-export"): Promise<void> {
   if (count === 0) return;
   await sql(
     "INSERT INTO accounts (id, user_id, connector_id, label, created_at) VALUES (?, ?, ?, ?, ?)",
-    "acc-export",
+    account,
     USER,
     "evm",
-    "W",
+    account,
     Date.now(),
   );
   await sql(
-    "INSERT INTO snapshots (id, account_id, taken_at, total_usd) SELECT 'snap-' || i, ?, ?::bigint + i, i FROM generate_series(0, ?::int - 1) AS i",
-    "acc-export",
+    "INSERT INTO snapshots (id, account_id, taken_at, total_usd) SELECT ? || '-snap-' || i, ?, ?::bigint + i / 2, i FROM generate_series(0, ?::int - 1) AS i",
+    account,
+    account,
     1_700_000_000_000,
     count,
   );
 }
 
-async function exportLines(): Promise<Record<string, unknown>[]> {
-  const body = await runForUser(USER, exportStream());
-  const text = await new Response(body).text();
-  return text
-    .split("\n")
-    .filter((l) => l.length > 0)
-    .map((l) => JSON.parse(l) as Record<string, unknown>);
-}
+const exportLines = () => exportRecords(USER);
+const snapshotKey = (s: Record<string, unknown>) => `${s.accountId}/${s.takenAt}/${s.totalUsd}`;
 
 beforeEach(resetUser);
 
@@ -50,19 +44,26 @@ describe("export stream pagination boundaries", () => {
     expect(lines[0].type).toBe("meta");
   });
 
-  it("exactly one page -- 50 rows (needs one extra upstream request to learn it ended)", async () => {
+  it("exactly one page (needs one extra request to learn it ended)", async () => {
     await seedSnapshots(SNAPSHOT_PAGE);
     const snaps = (await exportLines()).filter((l) => l.type === "snapshot");
     expect(snaps).toHaveLength(SNAPSHOT_PAGE);
-    // No duplicates: each snapshot appears once (a boundary row twice is the typical paging bug). Identify by `takenAt`; export rows carry no id.
-    expect(new Set(snaps.map((s) => s.takenAt)).size).toBe(SNAPSHOT_PAGE);
+    // No duplicates: a boundary row twice is the typical paging bug. Export rows carry no id.
+    expect(new Set(snaps.map(snapshotKey)).size).toBe(SNAPSHOT_PAGE);
   });
 
-  it("one page plus one -- all 51 present, short last page loses nothing", async () => {
+  it("one page plus one: all present, the short last page loses nothing", async () => {
     await seedSnapshots(SNAPSHOT_PAGE + 1);
     const snaps = (await exportLines()).filter((l) => l.type === "snapshot");
     expect(snaps).toHaveLength(SNAPSHOT_PAGE + 1);
-    expect(new Set(snaps.map((s) => s.takenAt)).size).toBe(SNAPSHOT_PAGE + 1);
+    expect(new Set(snaps.map(snapshotKey)).size).toBe(SNAPSHOT_PAGE + 1);
+  });
+
+  it("two accounts: each is paged from its own start", async () => {
+    await seedSnapshots(SNAPSHOT_PAGE + 3, "acc-a");
+    await seedSnapshots(2, "acc-b");
+    const snaps = (await exportLines()).filter((l) => l.type === "snapshot");
+    expect(new Set(snaps.map(snapshotKey)).size).toBe(SNAPSHOT_PAGE + 5);
   });
 
   // Order is a format contract: import is single-pass, so token rows must precede the snapshot / activity rows that reference them.

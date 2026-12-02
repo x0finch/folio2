@@ -55,7 +55,7 @@ beforeEach(async () => {
 describe("not logged in", () => {
   it("all three endpoints return 401 and touch nobody's data", async () => {
     await db(alice.userId).accounts.create({ connectorId: "manual", label: "A", creds: null });
-    const body = ndjson([{ type: "meta", version: 3 }]);
+    const body = ndjson([{ type: "meta", version: 4 }]);
 
     const res = await Promise.all([
       exportGet({ request: appRequest("/api/export") }),
@@ -120,7 +120,18 @@ describe("POST /api/import", () => {
 
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
-      imported: { tokens: 0, accounts: 2, snapshots: 0, activities: 0 },
+      imported: {
+        tokens: 0,
+        portfolios: 1,
+        accounts: 2,
+        memberships: 2,
+        tags: 0,
+        accountTags: 0,
+        snapshots: 0,
+        activities: 0,
+        tabPins: 0,
+        settings: 0,
+      },
     });
     const mine = await db(bob.userId).accounts.list();
     expect(mine.map((a) => a.label).sort()).toEqual(["Cash", "Wallet"]);
@@ -158,9 +169,8 @@ describe("POST /api/import", () => {
     expect(await res.text()).toContain("unsupported export version");
   });
 
-  it("the DB write step blows up (bad snapshot) -> 500, internal error not returned to the client", async () => {
-    const file = await exportOf(alice);
-    const meta = file.split("\n")[0];
+  it("a record that doesn't decode -> 400 naming the line, field and issue", async () => {
+    const meta = (await exportOf(alice)).split("\n")[0];
     const body = [
       meta,
       JSON.stringify({ type: "account", id: "a1", connectorId: "manual", label: "M" }),
@@ -168,6 +178,29 @@ describe("POST /api/import", () => {
         type: "snapshot",
         accountId: "a1",
         takenAt: "not-a-time",
+        totalUsd: 1,
+        balances: [],
+      }),
+    ].join("\n");
+
+    const res = await importPost({
+      request: appRequest("/api/import", { method: "POST", body }, bob),
+    });
+
+    expect(res.status).toBe(400);
+    expect(await res.text()).toBe("line 3 (snapshot): takenAt: InvalidType");
+  });
+
+  it("the DB write step blows up -> 500, internal error not returned to the client", async () => {
+    const meta = (await exportOf(alice)).split("\n")[0];
+    // Decodes, but the bigint column refuses a fractional millisecond.
+    const body = [
+      meta,
+      JSON.stringify({ type: "account", id: "a1", connectorId: "manual", label: "M" }),
+      JSON.stringify({
+        type: "snapshot",
+        accountId: "a1",
+        takenAt: 1.5,
         totalUsd: 1,
         balances: [],
       }),
