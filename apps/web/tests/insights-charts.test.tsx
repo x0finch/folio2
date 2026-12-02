@@ -3,7 +3,7 @@ import { SUPPORTED_CURRENCIES } from "@folio/oracle-basic";
 import { cleanup, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { IntlProvider } from "use-intl";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HistoryPoint } from "@/lib/core/history";
 import { BalancePrivacyProvider } from "@/lib/hooks/use-balance-privacy";
 import { CurrencyProvider } from "@/lib/hooks/use-prefer-currency";
@@ -35,6 +35,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   globalThis.ResizeObserver = originalRO;
+  vi.restoreAllMocks();
   cleanup();
 });
 
@@ -88,6 +89,79 @@ describe("PortfolioChart: currency and privacy", () => {
     const text = container.textContent ?? "";
     expect(text).not.toContain("13,100");
     expect(container.querySelector("table")?.textContent).toContain("•••");
+  });
+});
+
+const tableRows = (container: HTMLElement) =>
+  [...container.querySelectorAll("tbody tr")].map((tr) => [
+    tr.querySelector("th")?.textContent ?? "",
+    tr.querySelector("td")?.textContent ?? "",
+  ]);
+
+describe("PortfolioChart: time axis", () => {
+  it("two points in the same minute: the chart ends at the later (live) value, not the earlier one", () => {
+    // One account synced at :10, the second at :40: the earlier point holds one account's value.
+    const { container } = wrap(
+      <PortfolioChart
+        series={series([
+          [T0 + 10_000, 102_200],
+          [T0 + 40_000, 204_400],
+        ])}
+      />,
+    );
+    expect(tableRows(container).at(-1)?.[1]).toBe("$204,400.00");
+  });
+
+  it("points within one second are one moment: no data yet, not a lone dot", () => {
+    const { container } = wrap(
+      <PortfolioChart
+        series={series([
+          [T0 + 55, 90_000],
+          [T0 + 81, 270_000],
+        ])}
+      />,
+    );
+    expect(screen.getByText("No data yet.")).toBeTruthy();
+    expect(container.querySelector("table")).toBeNull();
+  });
+
+  it("uneven dates are spaced by time: nine days at one value outweigh one day at the next", () => {
+    const { container } = wrap(
+      <PortfolioChart
+        series={series([
+          [T0 - 10 * DAY, 100],
+          [T0 - DAY, 200],
+          [T0, 300],
+        ])}
+      />,
+    );
+    const values = tableRows(container).map(([, v]) => v);
+    const at100 = values.filter((v) => v === "$100.00").length;
+    const at200 = values.filter((v) => v === "$200.00").length;
+    expect(at200).toBeGreaterThan(0);
+    expect(at100).toBeGreaterThan(5 * at200);
+    expect(values.at(-1)).toBe("$300.00");
+  });
+
+  it("axis ticks are round in the display currency", () => {
+    // The plot draws its axis only once it has a measured width.
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
+    // $4M at 1.25 USD per EUR is €3.2M: round euro ticks (€1M, €2M, €3M), not converted dollar
+    // ticks ($1M → €800K, $2M → €1.6M).
+    const { container } = wrap(
+      <PortfolioChart
+        series={series([
+          [T0 - 5 * DAY, 2_000_000],
+          [T0, 4_000_000],
+        ])}
+      />,
+      { currency: { currency: EUR, rate: 1.25 } },
+    );
+    const millions = [...container.querySelectorAll("span[aria-hidden=true]")]
+      .map((s) => s.textContent ?? "")
+      .filter((tick) => /^€[\d.]+M$/.test(tick))
+      .map((tick) => Number(tick.slice(1, -1)));
+    expect(millions).toEqual([1, 2, 3, 4]);
   });
 });
 

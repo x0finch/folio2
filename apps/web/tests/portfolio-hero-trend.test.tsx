@@ -52,8 +52,8 @@ describe("Hero trend area's three states", () => {
     expect(emptyText()).toBeNull();
   });
 
-  it("(3) nothing yet (no holdings + total 0) -> keeps the decorative curve, no 'not enough data'", () => {
-    // Nothing here can contradict the decorative curve, and the add-account prompt says enough.
+  it("(3) nothing yet (no holdings + total 0) -> flat baseline, no 'not enough data'", () => {
+    // Nothing here can contradict a flat zero line, and the add-account prompt says enough.
     renderHero([], 0, []);
 
     expect(emptyText()).toBeNull();
@@ -67,7 +67,7 @@ describe("Hero trend area's three states", () => {
     expect(emptyText()).toBeTruthy();
   });
 
-  it("negative net value -> explains, never draws the rising decorative curve", () => {
+  it("negative net value -> explains, never draws the zero baseline", () => {
     // Why the check is `nothingYet`, not `totalUsd > 0`: a blown-up perp makes net value negative.
     renderHero([{ t: T0, total: -500 }], -500);
 

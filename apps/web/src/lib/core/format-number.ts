@@ -139,6 +139,9 @@ const formatTinyCurrency = (
   return `${negative ? "-" : ""}${shell}`;
 };
 
+/** USD to the display currency, where `rate` is the USD price of one unit (see `PreferCurrency`). */
+export const toDisplayAmount = (usd: number, rate: number): number => usd / rate;
+
 /**
  * Converts by `rate`, then fiat uses Intl currency style and crypto a `₿`/`Ξ` prefix with high
  * precision (never compact).
@@ -152,7 +155,7 @@ export const formatMoney = (
     compact,
   }: { rate?: number; locale?: string; currency: Currency; compact?: boolean },
 ): string => {
-  const converted = value / rate;
+  const converted = toDisplayAmount(value, rate);
 
   if (currency.kind === "crypto") {
     const sym = currency.symbol ?? currency.code;

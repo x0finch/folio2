@@ -62,6 +62,23 @@ describe("buildAllocation", () => {
     expect(a.reduce((s, x) => s + x.value, 0)).toBe(many.reduce((s, h) => s + h.totalValue, 0));
   });
 
+  it("a tail of one keeps its own slice; Others appears only when it groups two or more", () => {
+    const many = (n: number): Holding[] =>
+      Array.from({ length: n }, (_, i) =>
+        holding(`t${i}`, `T${i}`, [src("evm:1", "Ethereum", "a", 10 - i)]),
+      );
+    expect(buildAllocation(many(5), "token").map((s) => s.label)).toEqual([
+      "T0",
+      "T1",
+      "T2",
+      "T3",
+      "T4",
+    ]);
+    const six = buildAllocation(many(6), "token");
+    expect(six.map((s) => s.label)).toEqual(["T0", "T1", "T2", "T3", OTHERS_KEY]);
+    expect(six[4].value).toBe(11); // T4 (6) + T5 (5)
+  });
+
   // A net-debt position or a negative holding would draw a negative arc and skew every share.
   it("non-positive slices are dropped", () => {
     const withDebt: Holding[] = [

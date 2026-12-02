@@ -106,13 +106,12 @@ function ValueTrend({
   );
 }
 
-// Decorative upward trend for "nothing yet": pure background pattern, values only shape it. Only
-// shown with no holdings and a zero total (the caller's `decorate`); next to a real number it
-// would contradict it and pass as market data, so TrendEmpty explains instead.
-const DEMO_TREND = [
-  0.12, 0.16, 0.13, 0.2, 0.17, 0.24, 0.28, 0.23, 0.31, 0.27, 0.35, 0.41, 0.37, 0.45, 0.52, 0.48,
-  0.55, 0.51, 0.6, 0.67, 0.63, 0.72, 0.82, 0.92,
-];
+// "Nothing yet": a flat line at the zero the hero shows, as the chart's resting baseline. Any shape
+// would be a trend the user never had. Only with no holdings and a zero total (the caller's
+// `decorate`); next to a real number TrendEmpty explains instead.
+const NOTHING_YET = [0, 0];
+// Sparkline centres a flat series vertically; a band this low puts it on the bottom edge.
+const BASELINE_HEIGHT = 8;
 
 // Value trend shared by the hero and both drawers as the backdrop of a relative parent, with every
 // state decided here so each surface applies the same thresholds.
@@ -125,8 +124,8 @@ export function TrendPanel({
   series: readonly HistoryPoint[];
   /** Still loading: render nothing, else the empty copy would flash before the chart covers it. */
   loading?: boolean;
-  /** "Nothing yet": draw the decorative pattern instead of explaining. Only allowed when no real
-   * number on screen could contradict it (hero: no holdings and zero total); the caller decides. */
+  /** "Nothing yet": draw a flat baseline instead of explaining. Only allowed when no real number
+   * on screen could contradict it (hero: no holdings and zero total); the caller decides. */
   decorate?: boolean;
   /** Scrub/hover readout: reports the current point so the caller can replace the big number. */
   onActive?: (point: HistoryPoint | null) => void;
@@ -141,9 +140,9 @@ export function TrendPanel({
         className="pointer-events-none absolute inset-x-0 bottom-0 text-muted-foreground"
         aria-hidden
         label={t("portfolioValue")}
-        data={DEMO_TREND}
-        variant="area"
-        height={TREND_HEIGHT}
+        data={NOTHING_YET}
+        variant="line"
+        height={BASELINE_HEIGHT}
       />
     );
   }

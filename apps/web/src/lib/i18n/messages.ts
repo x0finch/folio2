@@ -28,6 +28,8 @@ const en = {
     others: "Others",
     noData: "No data yet.",
     trend: "Portfolio value",
+    allocationTotal: "Token holdings",
+    allocationExcludes: "Excludes DeFi and perp positions:",
   },
   Nav: {
     overview: "Overview",
@@ -501,6 +503,8 @@ const zh: Messages = {
     others: "其他",
     noData: "暂无数据。",
     trend: "组合净值",
+    allocationTotal: "代币持仓",
+    allocationExcludes: "不含 DeFi 和合约仓位:",
   },
   Nav: {
     overview: "总览",

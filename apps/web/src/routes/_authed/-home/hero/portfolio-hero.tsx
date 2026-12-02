@@ -89,8 +89,8 @@ export function PortfolioHero({
     series.filter((p) => p.t >= lastT - HERO_WINDOW_DAYS * DAY_MS),
   );
   const hasHistory = chartSeries.length >= 2;
-  // "Nothing yet" is the only case that keeps the decorative line. Keyed on holdings, not on
-  // `totalUsd > 0`: a negative net worth (perp blown through) would otherwise show a rising green line.
+  // "Nothing yet" is the only case that draws the zero baseline. Keyed on holdings, not on
+  // `totalUsd > 0`: a negative net worth (perp blown through) would otherwise sit on a $0 line.
   const nothingYet = holdings.length === 0 && totalUsd === 0;
 
   // best/worst pick by PnL amount, hence these metrics.

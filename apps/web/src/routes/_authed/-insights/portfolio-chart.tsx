@@ -1,60 +1,74 @@
 import { LineChart, LineChartPlot, LineChartTooltip } from "@folio/ui";
 import { useFormatter, useLocale, useTranslations } from "use-intl";
 import { Sensitive } from "@/components/sensitive";
-import { formatMoney } from "@/lib/core/format-number";
-import type { HistoryPoint } from "@/lib/core/history";
+import { formatMoney, toDisplayAmount } from "@/lib/core/format-number";
+import { type HistoryPoint, onTimeGrid } from "@/lib/core/history";
 import { useBalancePrivacy } from "@/lib/hooks/use-balance-privacy";
 import { usePreferCurrency } from "@/lib/hooks/use-prefer-currency";
 
+// Under this span, minutes alone would merge most of the curve into a couple of points.
+const SECONDS_SPAN_MS = 10 * 60_000;
 const DAY_MS = 86_400_000;
 const YEAR_MS = 365 * DAY_MS;
 const HIDDEN_VALUE = "•••";
 
 export function PortfolioChart({ series }: { series: HistoryPoint[] }) {
   const t = useTranslations("Overview");
+  const ti = useTranslations("Insights");
   const format = useFormatter();
   const { currency, rate } = usePreferCurrency();
   const locale = useLocale();
   const { hidden } = useBalancePrivacy();
 
-  const axisUsd = (n: number) => formatMoney(n, { rate, locale, currency, compact: true });
-  const fullUsd = (n: number) => formatMoney(n, { rate, locale, currency });
+  // Values are converted before they reach the chart, so its "nice" ticks are round in the
+  // display currency rather than round dollars printed in another currency.
+  const axisMoney = (n: number) => formatMoney(n, { locale, currency, compact: true });
+  const fullMoney = (n: number) => formatMoney(n, { locale, currency });
 
-  // The chart keys points by their label and drops a repeated one, so labels must be unique: add
-  // the time under two days and the year past one.
-  const spanMs = series.length > 1 ? series[series.length - 1].t - series[0].t : 0;
-  const labelOf = (ms: number, withTime: boolean) =>
-    format.dateTime(new Date(ms), {
-      month: "short",
-      day: "numeric",
-      ...(withTime ? { hour: "2-digit", minute: "2-digit" } : {}),
-      ...(spanMs > YEAR_MS ? { year: "2-digit" } : {}),
-    });
-  // Two points can still share a local day (a sampled min/max pair, or the live point just after
-  // a UTC-day close), and the later one would vanish from the chart. The last point of a day keeps
-  // the plain label, so the axis ticks stay short; the earlier ones get their time.
-  const dayLabels = series.map((p) => labelOf(p.t, spanMs < 2 * DAY_MS));
-  const lastOfDay = new Map(dayLabels.map((label, i) => [label, i]));
-  const categories = series.map((p, i) =>
-    lastOfDay.get(dayLabels[i]) === i ? dayLabels[i] : labelOf(p.t, true),
-  );
+  const grid = onTimeGrid(series);
+  const spanMs = grid.length > 1 ? grid[grid.length - 1].t - grid[0].t : 0;
+  // Labels double as axis ticks, which overlap past about 64px: a day or longer reads by date
+  // (one point per day), a shorter span by clock time, which is unique within it.
+  const labelOf = (ms: number) =>
+    format.dateTime(
+      new Date(ms),
+      spanMs >= DAY_MS
+        ? { month: "short", day: "numeric", ...(spanMs > YEAR_MS ? { year: "2-digit" } : {}) }
+        : {
+            hour: "numeric",
+            minute: "2-digit",
+            ...(spanMs < SECONDS_SPAN_MS ? { second: "2-digit" } : {}),
+          },
+    );
+  // The chart keys samples by label and keeps the first of a repeated one; slots sharing a label
+  // keep the later sample instead (a day's close), so the live point is never the one dropped.
+  const points: { label: string; total: number }[] = [];
+  for (const p of grid) {
+    const label = labelOf(p.t);
+    const point = { label, total: toDisplayAmount(p.total, rate) };
+    if (points.at(-1)?.label === label) points[points.length - 1] = point;
+    else points.push(point);
+  }
+  // Points within one second (accounts synced together) are one moment, not a trend.
+  if (points.length < 2) return <p className="text-muted-foreground text-sm">{ti("noData")}</p>;
 
   return (
     <LineChart
       label={t("portfolioValue")}
       variant="area"
-      categories={categories}
+      curve="linear"
+      categories={points.map((p) => p.label)}
       series={[
         {
           id: "total",
           name: t("portfolioValue"),
           color: "var(--chart-1)",
-          values: series.map((p) => p.total),
+          values: points.map((p) => p.total),
         },
       ]}
       // Axis ticks are scale, not amounts, so only the readout is hidden.
-      formatValue={hidden ? () => HIDDEN_VALUE : fullUsd}
-      formatTick={axisUsd}
+      formatValue={hidden ? () => HIDDEN_VALUE : fullMoney}
+      formatTick={axisMoney}
     >
       <LineChartPlot />
       {/* `formatValue` covers what a screen reader hears; on screen the amount goes through
@@ -67,7 +81,7 @@ export function PortfolioChart({ series }: { series: HistoryPoint[] }) {
                 {rows.map((row) => (
                   <span key={row.id} className="flex items-center justify-between gap-4 text-xs">
                     <span className="text-muted-foreground">{row.name}</span>
-                    {row.value !== null && <Sensitive>{fullUsd(row.value)}</Sensitive>}
+                    {row.value !== null && <Sensitive>{fullMoney(row.value)}</Sensitive>}
                   </span>
                 ))}
               </span>

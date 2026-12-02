@@ -57,10 +57,12 @@ describe("four states", () => {
     expect(c.firstChild).toBeNull();
   });
 
-  it("decorate: draws the decorative pattern, no copy", () => {
+  it("decorate: draws a flat line, never a made-up trend, no copy", () => {
     const c = renderPanel({ decorate: true });
     expect(note()).toBeNull();
-    expect(decoration(c)).toBeTruthy();
+    const summary = decoration(c)?.querySelector("svg")?.getAttribute("aria-label") ?? "";
+    expect(summary).toContain("from 0 to 0");
+    expect(summary).not.toMatch(/\b(up|down)\b/);
   });
 
   it("**decorate yields to real data**: with both on, the real chart is drawn", () => {
