@@ -1,5 +1,5 @@
 import type { PGlite } from "@electric-sql/pglite";
-import type { SQL } from "drizzle-orm";
+import { eq, type SQL } from "drizzle-orm";
 import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 import { afterAll } from "vitest";
@@ -9,6 +9,7 @@ import { provideCurrentUser } from "../src/current-user";
 import { Database, DatabaseForOracle, type DbRequest, GlobalDatabase } from "../src/database";
 import { migratePostgres } from "../src/migrate";
 import { connectPglite } from "../src/pglite";
+import { user } from "../src/schema/auth";
 import { openMigratedPglite } from "./pglite-image/open";
 
 // Shared harness for these stores' tests, running the production path: ticket layer, then Tag, with connection and user read at op time over a real Postgres; only the clock is fake.
@@ -121,6 +122,19 @@ export const rowsRead = (plan: readonly PlanNode[], table: string): number =>
 
 /** The drizzle handle, for seeding and for looking at what the ops stored. */
 export const db = handleOf(connection);
+
+/** Recreates the user, so every row it owned is gone (cascade) and the next case starts empty. */
+export const resetUser = async (userId: string, name = userId): Promise<void> => {
+  await db.delete(user).where(eq(user.id, userId));
+  await db.insert(user).values({
+    id: userId,
+    name,
+    email: `${userId}@example.com`,
+    emailVerified: false,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  });
+};
 
 export const rows = <T>(query: SQL): Promise<T[]> => rowsOf<T>(db, query);
 

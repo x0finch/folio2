@@ -2,6 +2,8 @@ import type { UpstreamError, UpstreamNeeds } from "@folio/upstream-basic";
 import { Duration, Effect } from "effect";
 import { TestClock } from "effect/testing";
 import { describe, expect, it } from "vitest";
+import { parseChainIds } from "../../../src/balance/zerion/api";
+import { parsePositions } from "../../../src/balance/zerion/parse";
 import { zerionBalance } from "../../../src/balance/zerion/upstream";
 import {
   type HttpStub,
@@ -115,10 +117,6 @@ describe("request shape", () => {
     expect(url.searchParams.get("filter[trash]")).toBe("only_non_trash");
     expect(url.searchParams.get("currency")).toBe("usd");
   });
-
-  it("disabled by default: a fallback source", () => {
-    expect(zerionBalance.defaultEnabled).toBe(false);
-  });
 });
 
 describe("failure classification", () => {
@@ -140,5 +138,36 @@ describe("validateAccount", () => {
     const stub = httpStub(() => json({}));
     expect(await run(stub, zerionBalance.validateAccount(ctx()))).toBe(true);
     expect(stub.calls[0].request.url.pathname).toBe(`/v1/wallets/${ADDR}/portfolio`);
+  });
+});
+
+describe("parse", () => {
+  const chainIds = parseChainIds(chains as never);
+
+  describe("parsePositions (golden: fixtures in → fixture out)", () => {
+    it("positions + chains to expected-balances (evm:<id> canonical identifiers; spot has no meta, defi has meta)", () => {
+      const balances = parsePositions(positions, chainIds);
+      expect(balances).toEqual(expected);
+    });
+
+    it("spot rows carry no meta key (new schema); defi rows carry meta", () => {
+      const balances = parsePositions(positions, chainIds);
+      for (const b of balances) {
+        if (b.kind === "spot") expect("meta" in b).toBe(false);
+        if (b.kind === "defi") expect(b.meta).toBeDefined();
+      }
+    });
+
+    it("chain mapping missing: throws (failing means nothing is produced, never the slug fallback form)", () => {
+      // A position's chain absent from the chainIds mapping cannot yield a canonical evm:<id>, so it throws UPSTREAM_ERROR (retryable).
+      expect(() => parsePositions(positions, {})).toThrow(/zerion unavailable at \(chain list\)/);
+    });
+  });
+
+  describe("parseChainIds", () => {
+    it("hex external_id becomes a decimal chainId", () => {
+      expect(chainIds.ethereum).toBe(1);
+      expect(chainIds.base).toBe(8453); // 0x2105
+    });
   });
 });

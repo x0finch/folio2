@@ -1,9 +1,9 @@
-import type { UpstreamToken } from "@folio/oracle-basic";
-import { PRICE_TTL_MS, WARM_TTL_MS } from "@folio/oracle-basic";
-import { Duration, Effect } from "effect";
+import { DEFAULT_TOP_N, PRICE_TTL_MS, type UpstreamToken, WARM_TTL_MS } from "@folio/oracle-basic";
+import { UpstreamRateLimitError } from "@folio/upstream-basic";
+import { Duration, Effect, Option } from "effect";
 import { TestClock } from "effect/testing";
-import { describe, expect, it } from "vitest";
-import { candidatesBySymbol, warmCatalogue } from "../src/tokens/candidates";
+import { describe, expect, it, vi } from "vitest";
+import { CandidateSource, candidatesBySymbol, warmCatalogue } from "../src/tokens/candidates";
 import {
   makeCatalogue,
   refreshWarmCatalogue,
@@ -11,6 +11,7 @@ import {
   warmMarkets,
 } from "../src/tokens/catalogue";
 import { pickByConfidence } from "../src/tokens/mint";
+import { swr } from "../src/tokens/swr";
 import { WARM_KEY } from "../src/tokens/warm";
 import { harness, now0, upstreamDown } from "./fakes";
 
@@ -87,7 +88,7 @@ describe("warm goes through SWR, one whole write", () => {
 
 // The other reader of the same blob sits on the write path (mint's symbol tier), so its criterion differs: use what exists however
 // old, so near-static data like "which token is POL" does not block the user on 4 catalogue requests. "Never refetches however old /
-// fetches once cold / empty when cold fetch fails" is tested via `CandidateSource` in candidates.test; only the shared blob is here.
+// fetches once cold / empty when cold fetch fails" is tested via `CandidateSource` under "candidates" below; only the shared blob is here.
 describe("catalogue reader: uses what exists, fetches once only when there is nothing", () => {
   it("after the showcase refreshes, the catalogue reader sees the new blob (same key, not two caches)", async () => {
     const h = setup([coin("bitcoin", "BTC", 1)]);
@@ -299,5 +300,150 @@ describe("clearing the whole table", () => {
         expect(h.upstream.calls).toHaveLength(2);
       }),
     );
+  });
+});
+
+// SWR orchestration is the only place that knows "read local, judge stale, fetch, write back"; its semantics are tested once here.
+describe("swr", () => {
+  const hit = (value: string, stale: boolean) => Effect.succeed(Option.some({ value, stale }));
+  const miss = Effect.succeed(Option.none<{ value: string; stale: boolean }>());
+  const run = <A>(e: Effect.Effect<A>) => Effect.runPromise(e);
+
+  it("fresh: returns directly, no upstream, no write-back", async () => {
+    const fetch = vi.fn(() => Effect.succeed(Option.some("new")));
+    const write = vi.fn(() => Effect.void);
+    const got = await run(hit("fresh", false).pipe(swr("t", Effect.suspend(fetch), write)));
+    expect(got).toEqual(Option.some("fresh"));
+    expect(fetch).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it("stale: fetches, writes back, returns the new value", async () => {
+    const write = vi.fn(() => Effect.void);
+    const got = await run(
+      hit("old", true).pipe(swr("t", Effect.succeed(Option.some("new")), write)),
+    );
+    expect(got).toEqual(Option.some("new"));
+    expect(write).toHaveBeenCalledWith("new");
+  });
+
+  it("miss: fetches, writes back", async () => {
+    const write = vi.fn(() => Effect.void);
+    const got = await run(miss.pipe(swr("t", Effect.succeed(Option.some("new")), write)));
+    expect(got).toEqual(Option.some("new"));
+    expect(write).toHaveBeenCalledOnce();
+  });
+
+  it("upstream has none: serves the old value as is, no write-back (expired is not deleted)", async () => {
+    const write = vi.fn(() => Effect.void);
+    const got = await run(hit("old", true).pipe(swr("t", Effect.succeed(Option.none()), write)));
+    expect(got).toEqual(Option.some("old"));
+    expect(write).not.toHaveBeenCalled();
+  });
+
+  it('upstream failure counts as "none": degrades to local, does not throw', async () => {
+    const boom = Effect.fail(
+      new UpstreamRateLimitError({ upstream: "src", where: "/x", status: 429 }),
+    );
+    expect(await run(hit("old", true).pipe(swr("t", boom, () => Effect.void)))).toEqual(
+      Option.some("old"),
+    );
+    // Not even an old value: none, the caller degrades
+    expect(await run(miss.pipe(swr("t", boom, () => Effect.void)))).toEqual(Option.none());
+  });
+
+  // Only `UpstreamError` (the four typed kinds) is caught; a defect (our own bug) must not be swallowed as an upstream failure.
+  it('our own bug is not swallowed: a defect bubbles up, not treated as "upstream has none"', async () => {
+    const bug = Effect.sync<Option.Option<string>>(() => {
+      throw new TypeError("undefined is not a function");
+    });
+    await expect(run(hit("old", true).pipe(swr("t", bug, () => Effect.void)))).rejects.toThrow(
+      /not a function/,
+    );
+  });
+});
+
+describe("candidates", () => {
+  // The candidate source on mint's symbol tier sits on the write path (sync, manual entry form), so it tolerates staleness
+  // unlike the showcase: use what exists however old. These cases pin that it never goes to the network for freshness.
+
+  const coin = (id: string, symbol: string, rank?: number): UpstreamToken => ({
+    ref: `src/issued:${id}`,
+    symbol,
+    name: symbol,
+    price: { unitPrice: 1, marketCapRank: rank, asOf: 0 },
+  });
+
+  function setup(markets: UpstreamToken[] = []) {
+    const h = harness();
+    h.upstream.markets = markets;
+    return h;
+  }
+
+  const bySymbol = (symbol: string) => Effect.flatMap(CandidateSource, (c) => c.bySymbol(symbol));
+
+  describe("candidates by symbol", () => {
+    it("returns all same-named tokens with ranks (the judge decides whom to trust)", async () => {
+      const h = setup([coin("usd-coin", "USDC", 6), coin("fake-usdc", "usdc", 4200)]);
+      expect(await h.run(bySymbol("usdc"))).toEqual([
+        { ref: "src/issued:usd-coin", marketCapRank: 6 },
+        { ref: "src/issued:fake-usdc", marketCapRank: 4200 },
+      ]);
+    });
+
+    it("normalised the same way: case and whitespace do not affect the hit", async () => {
+      const h = setup([coin("bitcoin", "btc", 1)]);
+      expect(await h.run(bySymbol("  BTC "))).toEqual([
+        { ref: "src/issued:bitcoin", marketCapRank: 1 },
+      ]);
+    });
+
+    it("no same-named token: empty, no error", async () => {
+      const h = setup([coin("bitcoin", "BTC", 1)]);
+      expect(await h.run(bySymbol("NOPE"))).toEqual([]);
+    });
+  });
+
+  describe("no egress for freshness: the one difference from the showcase", () => {
+    it("an old catalogue is never refetched: after the first call, a year later is still zero requests", async () => {
+      const h = setup([coin("bitcoin", "BTC", 1)]);
+      await h.run(
+        Effect.gen(function* () {
+          yield* bySymbol("BTC"); // cold: fetch once
+
+          for (const skip of [PRICE_TTL_MS + 1, 24 * 60 * 60 * 1000, 365 * 24 * 60 * 60 * 1000]) {
+            yield* TestClock.adjust(Duration.millis(skip));
+            expect(yield* bySymbol("BTC")).toHaveLength(1);
+          }
+        }),
+      );
+      expect(h.upstream.calls).toEqual([`fetchMarkets:${DEFAULT_TOP_N}`]); // always just that one
+    });
+
+    it("many symbol lookups in one mint round: still only the cold-start request", async () => {
+      const h = setup([coin("bitcoin", "BTC", 1), coin("tether", "USDT", 3)]);
+      await h.run(
+        Effect.forEach(["BTC", "USDT", "NOPE", "BTC", "USDT"], bySymbol, { discard: true }),
+      );
+      expect(h.upstream.calls).toHaveLength(1);
+    });
+  });
+
+  describe("cold start", () => {
+    it("rate-limited on cold start: empty candidates, no throw (unrecognised beats crashing the sync)", async () => {
+      const h = setup();
+      h.upstream.fail = upstreamDown();
+      expect(await h.run(bySymbol("BTC"))).toEqual([]);
+    });
+
+    it("upstream recovers later: next call fills in (an empty blob is not cached)", async () => {
+      const h = setup();
+      h.upstream.fail = upstreamDown();
+      await h.run(bySymbol("BTC"));
+
+      h.upstream.fail = undefined;
+      h.upstream.markets = [coin("bitcoin", "BTC", 1)];
+      expect(await h.run(bySymbol("BTC"))).toHaveLength(1);
+    });
   });
 });

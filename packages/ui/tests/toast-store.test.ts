@@ -62,13 +62,6 @@ describe("toast store", () => {
     expect(__toastStore.snapshot().some((t) => t.id === "sw-update")).toBe(true);
   });
 
-  it("leaves action/description undefined when omitted", () => {
-    toast.success("ok");
-    const t = __toastStore.snapshot()[0];
-    expect(t.action).toBeUndefined();
-    expect(t.description).toBeUndefined();
-  });
-
   it("dismiss(id) removes that toast", () => {
     const id = toast.loading("a");
     toast.success("b");

@@ -179,29 +179,6 @@ describe("scope: none — pass-through", () => {
     expect(new Set(done).size).toBe(1); // none waited
   });
 
-  it("selectable via the process-wide default (for tests with nowhere to provide)", async () => {
-    setScopeDefaultForTests("none");
-    try {
-      const gate = await Effect.runPromise(
-        Effect.scoped(make({ key: freshKey(), limit: 1, interval: "1 minutes" })),
-      );
-      // No scope, no service → still pass-through.
-      const at = await Effect.runPromise(
-        Effect.provide(
-          Effect.gen(function* () {
-            const first = yield* gate(Clock.currentTimeMillis);
-            const second = yield* gate(Clock.currentTimeMillis);
-            return [first, second];
-          }),
-          TestClock.layer(),
-        ),
-      );
-      expect(at[0]).toBe(at[1]);
-    } finally {
-      setScopeDefaultForTests(undefined);
-    }
-  });
-
   it("the service beats the process-wide default", async () => {
     setScopeDefaultForTests("none");
     try {

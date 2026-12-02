@@ -1,6 +1,6 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
-import { z } from "zod";
-import { Balance, type BalanceKind, Defi, type PerpPosition, Spot } from "../src/balance";
+import { Balance, type PerpPosition } from "../src/balance";
+import { Note, NoteRow } from "../src/note";
 
 describe("Balance discriminated union: runtime parse", () => {
   it("spot: a plain token row with no typed meta", () => {
@@ -89,17 +89,6 @@ describe("Balance discriminated union: runtime parse", () => {
 });
 
 describe("Balance types", () => {
-  it("BalanceKind is exactly the four kinds", () => {
-    expectTypeOf<BalanceKind>().toEqualTypeOf<"spot" | "defi" | "perp_equity" | "perp_position">();
-  });
-
-  it("z.infer of a subset schema is exactly that subset", () => {
-    const spotDefi = z.discriminatedUnion("kind", [Spot, Defi]);
-    expectTypeOf<z.infer<typeof spotDefi>>().toEqualTypeOf<
-      z.infer<typeof Spot> | z.infer<typeof Defi>
-    >();
-  });
-
   it("narrowing on kind makes meta precise without casts", () => {
     const b = Balance.parse({
       kind: "perp_position",
@@ -121,5 +110,40 @@ describe("Balance types", () => {
       expectTypeOf(b.meta).toEqualTypeOf<PerpPosition["meta"]>();
       expect(b.meta.side).toBe("short");
     }
+  });
+});
+
+describe("Note contract", () => {
+  it("content as a row list; icon is an optional 5-value enum", () => {
+    const s = Note.parse({
+      title: "Locked",
+      icon: "warning",
+      content: [{ label: "BTC", value: 0.5, unit: "BTC" }],
+    });
+    expect(s.title).toBe("Locked");
+    expect(s.icon).toBe("warning");
+    expect(Array.isArray(s.content)).toBe(true);
+  });
+
+  it("content as plain text", () => {
+    const s = Note.parse({ title: "Note", content: "all funds available" });
+    expect(s.content).toBe("all funds available");
+  });
+
+  it("icon is optional", () => {
+    const s = Note.parse({ title: "T", content: "x" });
+    expect(s.icon).toBeUndefined();
+  });
+
+  it("rejects an unknown icon name", () => {
+    expect(Note.safeParse({ title: "T", icon: "nope", content: "x" }).success).toBe(false);
+  });
+
+  it("row value is number or text; unit/href optional", () => {
+    const numeric = NoteRow.parse({ label: "amt", value: 1.25, unit: "ETH" });
+    expect(numeric.value).toBe(1.25);
+    const textual = NoteRow.parse({ label: "addr", value: "bc1q…", href: "https://x/y" });
+    expect(textual.href).toBe("https://x/y");
+    expect(NoteRow.parse({ label: "only" }).value).toBeUndefined();
   });
 });

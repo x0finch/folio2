@@ -1,8 +1,18 @@
 import { asc, eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
+import { HISTORY_SAMPLED_BUCKETS } from "../src/domains/history-minmax";
 import { accountDailyTotals, accounts, snapshots } from "../src/schema";
-import { user } from "../src/schema/auth";
-import { canReadPlans, db, forDomain, planOf, rows, rowsRead, statementsOf } from "./harness";
+import {
+  canReadPlans,
+  db,
+  forDomain,
+  planOf,
+  resetUser,
+  rows,
+  rowsRead,
+  type Statement,
+  statementsOf,
+} from "./harness";
 import { rebuildDailyTotals, seedSnapshots } from "./seed";
 
 // Daily rollup: maintained in the same transaction as snapshots and read by long windows instead of scanning snapshots. Needs a real database: statement ordering inside the transaction (the recompute sees the rows just written), upsert `excluded`, and the tie-break on write order.
@@ -27,18 +37,6 @@ interface DailyRow {
   max_at: number;
   close_usd: number;
   close_at: number;
-}
-
-async function resetUser(userId: string): Promise<void> {
-  await db.delete(user).where(eq(user.id, userId));
-  await db.insert(user).values({
-    id: userId,
-    name: userId,
-    email: `${userId}@example.com`,
-    emailVerified: false,
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  });
 }
 
 beforeEach(async () => {
@@ -363,4 +361,512 @@ describe("golden: daily rollup vs hourly snapshots", () => {
     expect(sampledA[sampledA.length - 1]).toEqual(allA[allA.length - 1]);
     expect(sampledA.length).toBeLessThanOrEqual(400);
   }, 300_000);
+});
+
+describe("history min / max", () => {
+  const snapshotsOf = forDomain((db) => db.snapshots);
+  const accounts = forDomain((db) => db.accounts);
+
+  const USER = "user-minmax";
+  const HOUR = 3_600_000;
+  const DAY = 86_400_000;
+
+  function buildPortfolioTimeline(
+    rows: { accountId: string; takenAt: number; totalUsd: number }[],
+  ): { t: number; total: number }[] {
+    const sorted = [...rows].sort((a, b) => a.takenAt - b.takenAt);
+    const latestByAccount = new Map<string, number>();
+    const points: { t: number; total: number }[] = [];
+    for (let i = 0; i < sorted.length; i++) {
+      const row = sorted[i];
+      latestByAccount.set(row.accountId, row.totalUsd);
+      const isLastAtThisTime = i + 1 === sorted.length || sorted[i + 1].takenAt !== row.takenAt;
+      if (!isLastAtThisTime) continue;
+      let total = 0;
+      for (const v of latestByAccount.values()) total += v;
+      points.push({ t: row.takenAt, total });
+    }
+    return points;
+  }
+
+  // True portfolio value at t = sum of each account's latest row <= t (from all raw rows; the reference for closure assertions).
+  function trueValueAt(
+    allRows: { accountId: string; takenAt: number; totalUsd: number }[],
+    t: number,
+  ): number {
+    const latest = new Map<string, number>();
+    for (const r of [...allRows].sort((a, b) => a.takenAt - b.takenAt)) {
+      if (r.takenAt <= t) latest.set(r.accountId, r.totalUsd);
+    }
+    let sum = 0;
+    for (const v of latest.values()) sum += v;
+    return sum;
+  }
+
+  async function seedManySnapshots(
+    accountId: string,
+    count: number,
+    startAt: number,
+    stepMs: number,
+    valueAt: (i: number) => number,
+  ) {
+    for (let i = 0; i < count; i++) {
+      await snapshotsOf(USER).write(accountId, {
+        takenAt: startAt + i * stepMs,
+        totalUsd: valueAt(i),
+        balances: [],
+      });
+    }
+  }
+
+  // One snapshot per day seeded directly (hundreds of rows; `write` is too slow), then the daily rollup is rebuilt from them.
+  async function seedDaily(accountId: string, startAt: number, values: number[]) {
+    await db.insert(snapshots).values(
+      values.map((v, i) => ({
+        id: `${accountId}-${i}`,
+        accountId,
+        takenAt: startAt + i * DAY,
+        totalUsd: v,
+      })),
+    );
+    await rebuildDailyTotals();
+  }
+
+  beforeEach(async () => {
+    await resetUser(USER);
+  });
+
+  // Long-window input: the server caps per bucket in SQL and downsampling happens in the browser. These pin the row-count upper bound and that real observations are included.
+  describe("history sampled", () => {
+    it("listSampledTotalsByAccount: at most 4 points per bucket, row count independent of history length, global extremes and first/last kept", async () => {
+      const acc = await accounts(USER).create({ connectorId: "binance", label: "B", creds: "x" });
+      const start = 1_000_000;
+      await seedManySnapshots(acc.id, 120, start, DAY, (i) => 100 + Math.sin(i / 3) * 50);
+
+      const raw = await snapshotsOf(USER).listTotalsByAccount(acc.id);
+      const sampled = await snapshotsOf(USER).listSampledTotalsByAccount(acc.id, undefined, 10);
+
+      expect(raw).toHaveLength(120);
+      expect(sampled.length).toBeLessThanOrEqual(10 * 4);
+      expect(sampled.length).toBeGreaterThan(10);
+
+      const values = (rows: { totalUsd: number }[]) => rows.map((r) => r.totalUsd);
+      expect(Math.min(...values(sampled))).toBe(Math.min(...values(raw)));
+      expect(Math.max(...values(sampled))).toBe(Math.max(...values(raw)));
+      expect(sampled[0]).toEqual(raw[0]);
+      expect(sampled.at(-1)).toEqual(raw.at(-1));
+      // Every point is a real observation, ascending.
+      const rawSet = new Set(raw.map((r) => `${r.takenAt}:${r.totalUsd}`));
+      expect(sampled.every((r) => rawSet.has(`${r.takenAt}:${r.totalUsd}`))).toBe(true);
+      const ts = sampled.map((r) => r.takenAt);
+      expect([...ts].sort((a, b) => a - b)).toEqual(ts);
+    }, 20_000);
+
+    it("doubling the snapshots does not grow the sampled row count", async () => {
+      const acc = await accounts(USER).create({ connectorId: "binance", label: "B", creds: "x" });
+      const start = 2_000_000;
+      await seedManySnapshots(acc.id, 80, start, DAY, (i) => i);
+      const first = await snapshotsOf(USER).listSampledTotalsByAccount(acc.id, undefined, 10);
+      await seedManySnapshots(acc.id, 80, start + 80 * DAY, DAY, (i) => 80 + i);
+      const second = await snapshotsOf(USER).listSampledTotalsByAccount(acc.id, undefined, 10);
+
+      expect(first.length).toBeLessThanOrEqual(10 * 4);
+      // Raw rows double (80 to 160) but emitted rows don't grow: compare before and after, not just each under the cap.
+      expect(second.length).toBeLessThanOrEqual(first.length);
+    }, 30_000);
+
+    it("listSampledTotals: only requested accounts, bounded rows per account, portfolio extremes and last point are real", async () => {
+      const a1 = await accounts(USER).create({ connectorId: "binance", label: "A1", creds: "x" });
+      const a2 = await accounts(USER).create({ connectorId: "binance", label: "A2", creds: "x" });
+      const other = await accounts(USER).create({ connectorId: "binance", label: "X", creds: "x" });
+      const start = 3_000_000;
+      // a1 hovers around 10; a2 is absent for 50 days then +90, so the portfolio peak is a1's peak 14 + 90 after a2 enters.
+      await seedDaily(
+        a1.id,
+        start,
+        Array.from({ length: 100 }, (_, i) => 10 + (i % 5)),
+      );
+      await seedDaily(
+        a2.id,
+        start + 50 * DAY,
+        Array.from({ length: 50 }, () => 90),
+      );
+      await seedDaily(
+        other.id,
+        start,
+        Array.from({ length: 100 }, () => 999),
+      );
+
+      const raw = (await snapshotsOf(USER).listTotals()).filter((r) => r.accountId !== other.id);
+      const rows = await snapshotsOf(USER).listSampledTotals([a1.id, a2.id], undefined, 10);
+      expect(rows.every((r) => r.accountId === a1.id || r.accountId === a2.id)).toBe(true);
+      for (const id of [a1.id, a2.id]) {
+        expect(rows.filter((r) => r.accountId === id).length).toBeLessThanOrEqual(3 * 10 + 1);
+      }
+
+      const series = buildPortfolioTimeline(rows);
+      const last = series.at(-1);
+      expect(last?.total).toBe(trueValueAt(raw, last?.t ?? 0));
+      expect(Math.max(...series.map((p) => p.total))).toBe(104);
+      expect(Math.min(...series.map((p) => p.total))).toBe(10);
+    }, 40_000);
+
+    it("listSampledTotals: after rebuild every point equals the real portfolio value (interleaved timestamps produce no false notches or spikes)", async () => {
+      const a1 = await accounts(USER).create({ connectorId: "binance", label: "A1", creds: "x" });
+      const a2 = await accounts(USER).create({ connectorId: "binance", label: "A2", creds: "x" });
+      const start = 5_000_000;
+      // Both accounts change with takenAt interleaved by half a day: a row emitted at its own time would make the other account stale. Emitting only at candidate times with every account's value gives true values.
+      await seedDaily(
+        a1.id,
+        start,
+        Array.from({ length: 60 }, (_, i) => 100 + Math.round(Math.sin(i / 2) * 40)),
+      );
+      await seedDaily(
+        a2.id,
+        start + DAY / 2,
+        Array.from({ length: 60 }, (_, i) => 200 + Math.round(Math.cos(i / 3) * 80)),
+      );
+
+      const raw = await snapshotsOf(USER).listTotals();
+      const series = buildPortfolioTimeline(
+        await snapshotsOf(USER).listSampledTotals([a1.id, a2.id], undefined, 5),
+      );
+      const truth = buildPortfolioTimeline(raw);
+
+      expect(series.length).toBeGreaterThan(4);
+      for (const p of series) expect(p.total).toBe(trueValueAt(raw, p.t));
+      expect(Math.min(...series.map((p) => p.total))).toBe(Math.min(...truth.map((p) => p.total)));
+      expect(Math.max(...series.map((p) => p.total))).toBe(Math.max(...truth.map((p) => p.total)));
+    }, 40_000);
+
+    // A one-day crash in the middle of a multi-day bucket must not be dropped by keeping only each bucket's last close.
+    it("a single-day 40% crash mid-bucket survives in the 1-year and all windows", async () => {
+      const a1 = await accounts(USER).create({ connectorId: "binance", label: "A1", creds: "x" });
+      const a2 = await accounts(USER).create({ connectorId: "binance", label: "A2", creds: "x" });
+      const start = 7 * DAY;
+      const DAYS = 420;
+      const CRASH = 203;
+      const wiggle = (i: number) => (i * 37) % 11;
+      await seedDaily(
+        a1.id,
+        start,
+        Array.from({ length: DAYS }, (_, i) => (i === CRASH ? 600 : 1000 + wiggle(i))),
+      );
+      await seedDaily(
+        a2.id,
+        start + HOUR,
+        Array.from({ length: DAYS }, (_, i) => (i === CRASH ? 300 : 500 + wiggle(i + 3))),
+      );
+      const raw = await snapshotsOf(USER).listTotals();
+      const crashTotal = 600 + 300;
+
+      const now = start + DAYS * DAY;
+      for (const since of [undefined, now - 365 * DAY]) {
+        for (const buckets of [10, undefined]) {
+          const rows = await snapshotsOf(USER).listSampledTotals([a1.id, a2.id], since, buckets);
+          const cap = 3 * (buckets ?? HISTORY_SAMPLED_BUCKETS) + 1;
+          for (const id of [a1.id, a2.id]) {
+            expect(rows.filter((r) => r.accountId === id).length).toBeLessThanOrEqual(cap);
+          }
+          const series = buildPortfolioTimeline(rows);
+          expect(Math.min(...series.map((p) => p.total))).toBe(crashTotal);
+          for (const p of series) expect(p.total).toBe(trueValueAt(raw, p.t));
+        }
+      }
+    }, 60_000);
+
+    // Manual accounts aren't in the table: the caller passes their step observations (`extra`), which must join the same portfolio timeline, or a synced account's crash would be carried across days.
+    it("listSampledTotals + extra (manual): every point is real, the crash survives, manual is capped too", async () => {
+      const synced = await accounts(USER).create({
+        connectorId: "binance",
+        label: "S",
+        creds: "x",
+      });
+      const MANUAL = "manual-acc";
+      const start = 9 * DAY;
+      const DAYS = 420;
+      const CRASH = 203;
+      await seedDaily(
+        synced.id,
+        start,
+        Array.from({ length: DAYS }, (_, i) => (i === CRASH ? 400 : 1000 + ((i * 37) % 11))),
+      );
+      // Manual account: one row at day end, changing value (offset half a day, between the synced candidates).
+      const manual = Array.from({ length: DAYS }, (_, i) => ({
+        accountId: MANUAL,
+        takenAt: start + DAY / 2 + i * DAY,
+        totalUsd: 300 + ((i * 13) % 17),
+      }));
+      const raw = [...(await snapshotsOf(USER).listTotals()), ...manual];
+      const truth = buildPortfolioTimeline(raw);
+
+      const now = start + DAYS * DAY;
+      for (const since of [undefined, now - 365 * DAY]) {
+        for (const buckets of [10, undefined]) {
+          const inWindow =
+            since == null
+              ? manual
+              : [
+                  { ...manual.filter((r) => r.takenAt < since).at(-1), takenAt: since },
+                  ...manual.filter((r) => r.takenAt >= since),
+                ].map((r) => ({
+                  accountId: MANUAL,
+                  takenAt: r.takenAt,
+                  totalUsd: r.totalUsd ?? 0,
+                }));
+          const rows = await snapshotsOf(USER).listSampledTotals(
+            [synced.id],
+            since,
+            buckets,
+            inWindow,
+          );
+          const cap = 3 * (buckets ?? HISTORY_SAMPLED_BUCKETS) + 1;
+          for (const id of [synced.id, MANUAL]) {
+            const mine = rows.filter((r) => r.accountId === id);
+            expect(mine.length).toBeGreaterThan(0);
+            expect(mine.length).toBeLessThanOrEqual(cap);
+          }
+          const series = buildPortfolioTimeline(rows);
+          for (const p of series) expect(p.total).toBe(trueValueAt(raw, p.t));
+          const crashTotal = Math.min(
+            ...truth.filter((p) => since == null || p.t >= since).map((p) => p.total),
+          );
+          expect(Math.min(...series.map((p) => p.total))).toBe(crashTotal);
+        }
+      }
+    }, 60_000);
+
+    // Invariant (seeded random portfolios, real database): account count, span, offsets, crashes, window and bucket count all vary. Per round: rows per account <= 3 x buckets + 1; every rebuilt point is a real portfolio value; ascending; first/last and global min/max in the window are present. Integer values so summation order can't look like a bug.
+    it("random portfolios: every point real, first/last and extremes present, bounded rows", async () => {
+      let seed = 2024;
+      const rand = () => {
+        seed = (seed * 1103515245 + 12345) % 2 ** 31;
+        return seed / 2 ** 31;
+      };
+      const int = (lo: number, hi: number) => lo + Math.floor(rand() * (hi - lo + 1));
+      let checked = 0;
+      let windowed = 0;
+      for (let round = 0; round < 10; round++) {
+        await resetUser(USER);
+        const start = int(1, 1000) * DAY;
+        const ids: string[] = [];
+        for (let k = int(1, 3); k > 0; k--) {
+          const acc = await accounts(USER).create({
+            connectorId: "binance",
+            label: "A",
+            creds: "x",
+          });
+          ids.push(acc.id);
+          let v = int(100, 10_000);
+          const values = Array.from({ length: int(5, 90) }, () => {
+            const r = rand();
+            v = r < 0.3 ? v : Math.max(0, v + int(-500, 500));
+            return r > 0.95 ? int(0, 50) : v; // occasional single-day crash
+          });
+          await seedDaily(acc.id, start + int(0, 40) * DAY + int(0, 23) * HOUR, values);
+        }
+        const buckets = int(2, 15);
+        const raw = await snapshotsOf(USER).listTotals();
+        const lastT = Math.max(...raw.map((r) => r.takenAt));
+        const since = rand() < 0.5 ? undefined : start + int(0, 60) * DAY + int(0, 23) * HOUR;
+        if (since != null && since > lastT) continue;
+
+        checked++;
+        if (since != null) windowed++;
+        const rows = await snapshotsOf(USER).listSampledTotals(ids, since, buckets);
+        for (const id of ids) {
+          expect(rows.filter((r) => r.accountId === id).length).toBeLessThanOrEqual(
+            3 * buckets + 1,
+          );
+        }
+        const series = buildPortfolioTimeline(rows);
+        // Real portfolio timeline in the window: each event time in it, plus the window start when some account has an earlier observation.
+        const truth = buildPortfolioTimeline(raw).filter((p) => since == null || p.t >= since);
+        if (since != null && raw.some((r) => r.takenAt < since) && truth[0]?.t !== since) {
+          truth.unshift({ t: since, total: trueValueAt(raw, since) });
+        }
+
+        for (const p of series) expect(p.total).toBe(trueValueAt(raw, p.t));
+        for (let i = 1; i < series.length; i++)
+          expect(series[i].t).toBeGreaterThan(series[i - 1].t);
+        expect(series[0].t).toBe(truth[0].t);
+        expect(series.at(-1)?.t).toBe(truth.at(-1)?.t);
+        const totals = (xs: { total: number }[]) => xs.map((p) => p.total);
+        expect(Math.min(...totals(series))).toBe(Math.min(...totals(truth)));
+        expect(Math.max(...totals(series))).toBe(Math.max(...totals(truth)));
+      }
+      // Make sure `continue` can't silently skip every round: both the full and trimmed windows ran.
+      expect(checked).toBeGreaterThanOrEqual(8);
+      expect(windowed).toBeGreaterThanOrEqual(3);
+    }, 60_000);
+
+    it("listSampledTotals: extra only (pure manual portfolio) still picks candidates and returns them", async () => {
+      const rows = await snapshotsOf(USER).listSampledTotals([], undefined, 5, [
+        { accountId: "m1", takenAt: 1_000, totalUsd: 10 },
+        { accountId: "m1", takenAt: 2_000, totalUsd: 10 },
+        { accountId: "m1", takenAt: 3_000, totalUsd: 30 },
+        { accountId: "m2", takenAt: 1_500, totalUsd: 5 },
+      ]);
+      // Adjacent rows with equal values are dropped; every other point is real.
+      expect(buildPortfolioTimeline(rows)).toEqual([
+        { t: 1_000, total: 10 },
+        { t: 1_500, total: 15 },
+        { t: 3_000, total: 35 },
+      ]);
+    });
+
+    it("listTotals: trimming the window adds a carry-in (stale accounts don't vanish from the curve)", async () => {
+      const a = await accounts(USER).create({ connectorId: "binance", label: "A", creds: "x" });
+      const cold = await accounts(USER).create({ connectorId: "binance", label: "C", creds: "x" });
+      await snapshotsOf(USER).write(a.id, { takenAt: 100, totalUsd: 500, balances: [] });
+      await snapshotsOf(USER).write(a.id, { takenAt: 1000, totalUsd: 500, balances: [] });
+      // cold's latest row is before the window start: without carry-in it would vanish.
+      await snapshotsOf(USER).write(cold.id, { takenAt: 50, totalUsd: 200, balances: [] });
+
+      const rows = await snapshotsOf(USER).listTotals(500);
+      // cold's start value is carried in, stamped at since=500.
+      expect(rows).toContainEqual({ accountId: cold.id, takenAt: 500, totalUsd: 200 });
+      // a: the pre-window 100 becomes 500; the in-window 1000 stays.
+      expect(
+        rows
+          .filter((r) => r.accountId === a.id)
+          .map((r) => r.takenAt)
+          .sort((x, y) => x - y),
+      ).toEqual([500, 1000]);
+    });
+
+    it("listSampledTotals: trimming the window adds a carry-in (stale accounts don't vanish from the curve)", async () => {
+      const a = await accounts(USER).create({ connectorId: "binance", label: "A", creds: "x" });
+      const cold = await accounts(USER).create({ connectorId: "binance", label: "C", creds: "x" });
+      await snapshotsOf(USER).write(a.id, { takenAt: 100, totalUsd: 500, balances: [] });
+      await snapshotsOf(USER).write(a.id, { takenAt: 1000, totalUsd: 500, balances: [] });
+      await snapshotsOf(USER).write(cold.id, { takenAt: 50, totalUsd: 200, balances: [] });
+
+      const rows = await snapshotsOf(USER).listSampledTotals([a.id, cold.id], 500);
+      expect(rows.some((r) => r.accountId === cold.id)).toBe(true);
+      // The portfolio value includes cold's 200 throughout (no longer low).
+      const series = buildPortfolioTimeline(rows);
+      expect(series.every((p) => p.total === 700)).toBe(true);
+    });
+  });
+});
+
+describe("latest snapshot rows read", () => {
+  // Cost regression for `latest()` / `asOf()`: these reads run on every page load and cron round, and a GROUP BY + max() formulation reads every snapshot. The property is that snapshot rows read depend on account count, not snapshot count, so the assertion compares two scales and pins the absolute number at one row per account.
+  //
+  // The statements are recorded from the ops and their executed plans read back: it measures the production statement, not an equivalent copy.
+
+  const USER = "user-rows-read";
+  const ACCOUNTS = 10;
+  const HOUR_MS = 3_600_000;
+
+  const accountsOf = forDomain((db) => db.accounts);
+  const snapshotsOf = forDomain((db) => db.snapshots);
+
+  let accountIds: string[] = [];
+
+  // Tops each account up to `perAccount` hourly snapshots ([from, perAccount)); the planner then gets fresh statistics, as autovacuum gives it in production.
+  async function seedHourly(from: number, perAccount: number): Promise<void> {
+    await seedSnapshots({
+      accountIds,
+      from,
+      to: perAccount,
+      start: 0,
+      stepMs: HOUR_MS,
+      totalUsd: "n.i",
+    });
+    await rows(sql`analyze`);
+  }
+
+  const snapshotCount = async (): Promise<number> =>
+    (
+      await rows<{ n: number }>(
+        sql`select count(*)::int as n from snapshots s join accounts a on a.id = s.account_id where a.user_id = ${USER}`,
+      )
+    )[0].n;
+
+  // The first statement an op emits is the snapshot one; the second fetches the balances.
+  const firstStatement = (statements: Statement[]): Statement => {
+    const first = statements[0];
+    if (!first) throw new Error("no statement recorded");
+    return first;
+  };
+
+  beforeEach(async () => {
+    await resetUser(USER);
+    accountIds = [];
+    for (let i = 0; i < ACCOUNTS; i++) {
+      const created = await accountsOf(USER).create({
+        connectorId: "manual",
+        label: `A${i}`,
+        creds: "x",
+      });
+      accountIds.push(created.id);
+    }
+  });
+
+  describe.skipIf(!canReadPlans)("snapshot rows read do not grow with total snapshots", () => {
+    it("latest(): 2000 and 6000 snapshots read one snapshot row per account, off the index", async () => {
+      await seedHourly(0, 200);
+      expect(await snapshotCount()).toBe(2000);
+      const small = await planOf(
+        firstStatement((await statementsOf(() => snapshotsOf(USER).latest())).statements),
+      );
+
+      await seedHourly(200, 600);
+      expect(await snapshotCount()).toBe(6000);
+      const { result, statements } = await statementsOf(() => snapshotsOf(USER).latest());
+      const large = await planOf(firstStatement(statements));
+
+      expect(rowsRead(large, "snapshots")).toBe(rowsRead(small, "snapshots"));
+      expect(rowsRead(large, "snapshots")).toBe(ACCOUNTS);
+
+      // Plan: the snapshot side walks (account_id, taken_at, seq) backwards and stops at the first row; nothing sorts, nothing scans the table.
+      const onSnapshots = large.filter((n) => n["Relation Name"] === "snapshots");
+      expect(onSnapshots.map((n) => [n["Node Type"], n["Index Name"]])).toEqual([
+        ["Index Scan", "snapshots_account_id_taken_at_idx"],
+      ]);
+      expect(large.map((n) => n["Node Type"])).not.toContain("Sort");
+
+      // Behaviour unchanged: one per account, the latest one (index 599).
+      expect(result).toHaveLength(ACCOUNTS);
+      expect(result.every((r) => r.snapshot.takenAt === 599 * HOUR_MS)).toBe(true);
+    });
+
+    // Production shape: t = latest - 24h, floor = t - 7d. A scan of the window would read 168 rows per account; this is one point lookup each.
+    it("asOf(): production-shaped [t-7d, t] window, reads independent of total", async () => {
+      const measureAt = async (top: number) => {
+        const t = (top - 24) * HOUR_MS;
+        const { result, statements } = await statementsOf(() =>
+          snapshotsOf(USER).asOf(t, t - 7 * 24 * HOUR_MS),
+        );
+        return { result, plan: await planOf(firstStatement(statements)), t };
+      };
+
+      await seedHourly(0, 200);
+      const small = await measureAt(199);
+      await seedHourly(200, 600);
+      const large = await measureAt(599);
+
+      expect(rowsRead(large.plan, "snapshots")).toBe(rowsRead(small.plan, "snapshots"));
+      expect(rowsRead(large.plan, "snapshots")).toBe(ACCOUNTS);
+      expect(
+        large.plan.filter((n) => n["Relation Name"] === "snapshots").map((n) => n["Index Name"]),
+      ).toEqual(["snapshots_account_id_taken_at_idx"]);
+      expect(large.result.every((r) => r.snapshot.takenAt === large.t)).toBe(true);
+    });
+
+    it("the raw variants send the same snapshot lookup", async () => {
+      await seedHourly(0, 200);
+      const { result, statements } = await statementsOf(() => snapshotsOf(USER).latestRaw());
+      expect(result.snapshots).toHaveLength(ACCOUNTS);
+      for (const statement of statements) {
+        const plan = await planOf(statement);
+        // The balance statement may not reach the snapshots at all when no balance row exists.
+        expect(rowsRead(plan, "snapshots")).toBeLessThanOrEqual(ACCOUNTS);
+        expect(plan.map((n) => n["Node Type"])).not.toContain("Seq Scan");
+      }
+      expect(rowsRead(await planOf(firstStatement(statements)), "snapshots")).toBe(ACCOUNTS);
+    });
+  });
 });

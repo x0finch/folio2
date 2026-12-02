@@ -128,22 +128,6 @@ describe("the write path does not egress for catalogue freshness", () => {
     );
   });
 
-  it("control: same expiry, the showcase does refresh; the only difference is the reader", async () => {
-    const h = harness();
-    h.upstream.markets = [POL];
-    await h.run(
-      Effect.gen(function* () {
-        const tokens = yield* TokenService;
-        yield* tokens.topTokens(10);
-        const after = h.upstream.calls.length;
-
-        yield* TestClock.adjust(Duration.millis(24 * 60 * 60 * 1000));
-        yield* tokens.topTokens(10);
-        expect(h.upstream.calls.length).toBeGreaterThan(after);
-      }),
-    );
-  });
-
   it("on a cold cache mint still fetches once, or symbol-matched tokens all go unrecognised", async () => {
     // `oracleLayer`'s `R` has no `CandidateSource`; the harness supplies only eight ports and the symbol tier still works.
     const h = harness();

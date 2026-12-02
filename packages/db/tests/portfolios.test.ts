@@ -1,29 +1,22 @@
-import { eq, sql } from "drizzle-orm";
+import { sql } from "drizzle-orm";
+import { Cause, Effect, Exit, Option } from "effect";
 import { beforeEach, describe, expect, it } from "vitest";
-import { user } from "../src/schema/auth";
-import { db, forDomain, rejection, rows } from "./harness";
+import { provideDbClient } from "../src/client";
+import { provideCurrentUser } from "../src/current-user";
+import { Database } from "../src/database";
+import { InvalidInput } from "../src/errors";
+import { tags as tagsTable } from "../src/schema";
+import { connection, db, forDomain, rejection, resetUser, rows } from "./harness";
 
 const transferOf = forDomain((db) => db.transfer);
 
 const accounts = forDomain((db) => db.accounts);
 const portfolios = forDomain((db) => db.portfolios);
 
-// Runs on a real database: unique constraints, partial indexes, cascades and transactions all take effect. Storage isn't isolated per test, so beforeEach resets users (cascade clears portfolios/portfolio_accounts).
+// Runs on a real database: unique constraints, partial indexes, cascades and transactions all take effect. Storage isn't isolated per test, so beforeEach resets the two users every group here uses (cascade clears portfolios, tags, pins).
 
 const USER_A = "user-a";
 const USER_B = "user-b";
-
-async function resetUser(userId: string, name = userId): Promise<void> {
-  await db.delete(user).where(eq(user.id, userId));
-  await db.insert(user).values({
-    id: userId,
-    name,
-    email: `${userId}@example.com`,
-    emailVerified: false,
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  });
-}
 
 beforeEach(async () => {
   await resetUser(USER_A);
@@ -305,5 +298,353 @@ describe("names unique per user", () => {
     const def = await portfolios(USER_A).ensureDefault();
     expect(def.isDefault).toBe(true);
     expect(def.name).toBe(`${USER_A}'s (2)`);
+  });
+});
+
+describe("tags", () => {
+  const tagsOf = forDomain((db) => db.tags);
+
+  const accounts = forDomain((db) => db.accounts);
+  const portfolios = forDomain((db) => db.portfolios);
+
+  // Runs on a real database: the expression unique index, cascades, and clearing tags in the same transaction all take effect.
+
+  async function makeAccount(userId: string, label = "A") {
+    return accounts(userId).create({ connectorId: "manual", label, creds: "x" });
+  }
+
+  describe("createTag / list", () => {
+    it("creates a Tag under the given Portfolio, name trimmed on save", async () => {
+      const pf = await portfolios(USER_A).ensureDefault();
+      const tag = await tagsOf(USER_A).create({ portfolioId: pf.id, name: "  Long  " });
+      expect(tag.name).toBe("Long");
+      expect(tag.portfolioId).toBe(pf.id);
+      expect(await tagsOf(USER_A).listByPortfolio(pf.id)).toHaveLength(1);
+      expect(await tagsOf(USER_A).list()).toHaveLength(1);
+    });
+
+    it("an empty (or whitespace-only) name is rejected", async () => {
+      const pf = await portfolios(USER_A).ensureDefault();
+      await expect(tagsOf(USER_A).create({ portfolioId: pf.id, name: "   " })).rejects.toThrow();
+    });
+
+    it("creating a Tag in another user's Portfolio is rejected (assertPortfolioOwned)", async () => {
+      const pfB = await portfolios(USER_B).create({ name: "B's" });
+      await expect(tagsOf(USER_A).create({ portfolioId: pfB.id, name: "x" })).rejects.toThrow();
+    });
+  });
+
+  // Name collisions and attaching to another Portfolio's tag are typed failures, not defects, so these assert the readable message, not just "threw something".
+  describe("names unique within a Portfolio (ignoring case/spaces)", () => {
+    it("a duplicate name (after trim) is rejected", async () => {
+      const pf = await portfolios(USER_A).ensureDefault();
+      await tagsOf(USER_A).create({ portfolioId: pf.id, name: "Long" });
+      await expect(tagsOf(USER_A).create({ portfolioId: pf.id, name: " Long " })).rejects.toThrow(
+        /name already used/,
+      );
+    });
+
+    it("a case-only difference also counts as a duplicate", async () => {
+      const pf = await portfolios(USER_A).ensureDefault();
+      await tagsOf(USER_A).create({ portfolioId: pf.id, name: "Defi" });
+      await expect(tagsOf(USER_A).create({ portfolioId: pf.id, name: "DEFI" })).rejects.toThrow(
+        /name already used/,
+      );
+    });
+
+    it("the same name across Portfolios is allowed", async () => {
+      const def = await portfolios(USER_A).ensureDefault();
+      const watch = await portfolios(USER_A).create({ name: "Watch" });
+      await tagsOf(USER_A).create({ portfolioId: def.id, name: "Long" });
+      await tagsOf(USER_A).create({ portfolioId: watch.id, name: "Long" });
+      expect(await tagsOf(USER_A).list()).toHaveLength(2);
+    });
+
+    it("the expression unique index is the backstop: inserting a case variant directly hits tags_user_portfolio_name_uidx", async () => {
+      const pf = await portfolios(USER_A).ensureDefault();
+      await tagsOf(USER_A).create({ portfolioId: pf.id, name: "abc" });
+      expect(
+        await rejection(
+          db.insert(tagsTable).values({
+            id: "dup-tag",
+            userId: USER_A,
+            portfolioId: pf.id,
+            name: "ABC",
+            sortOrder: 0,
+            createdAt: 0,
+          }),
+        ),
+      ).toContain("tags_user_portfolio_name_uidx");
+    });
+  });
+
+  describe("renameTag", () => {
+    it("rename succeeds; renaming to an existing alias in the same Portfolio is rejected", async () => {
+      const pf = await portfolios(USER_A).ensureDefault();
+      const a = await tagsOf(USER_A).create({ portfolioId: pf.id, name: "Long" });
+      await tagsOf(USER_A).create({ portfolioId: pf.id, name: "Short" });
+      await tagsOf(USER_A).rename(a.id, "Mid");
+      expect((await tagsOf(USER_A).list()).map((t) => t.name).sort()).toEqual(["Mid", "Short"]);
+      await expect(tagsOf(USER_A).rename(a.id, "Short")).rejects.toThrow(/name already used/);
+    });
+
+    it("renaming to one's own current name (case change only) is allowed (self excluded)", async () => {
+      const pf = await portfolios(USER_A).ensureDefault();
+      const a = await tagsOf(USER_A).create({ portfolioId: pf.id, name: "defi" });
+      await tagsOf(USER_A).rename(a.id, "DeFi");
+      expect((await tagsOf(USER_A).list())[0]!.name).toBe("DeFi");
+    });
+  });
+
+  describe("attach / detach", () => {
+    it("attach / detach; attach is idempotent", async () => {
+      const pf = await portfolios(USER_A).ensureDefault();
+      const acc = await makeAccount(USER_A);
+      const tag = await tagsOf(USER_A).create({ portfolioId: pf.id, name: "Long" });
+      await tagsOf(USER_A).attach(acc.id, tag.id);
+      await tagsOf(USER_A).attach(acc.id, tag.id); // idempotent
+      expect(await tagsOf(USER_A).listAccountLinks()).toEqual([
+        { accountId: acc.id, tagId: tag.id },
+      ]);
+      await tagsOf(USER_A).detach(acc.id, tag.id);
+      expect(await tagsOf(USER_A).listAccountLinks()).toHaveLength(0);
+    });
+
+    it("attaching a Tag from a different Portfolio than the account's is rejected", async () => {
+      await portfolios(USER_A).ensureDefault();
+      const acc = await makeAccount(USER_A); // lands in the default Portfolio
+      const watch = await portfolios(USER_A).create({ name: "Watch" });
+      const tag = await tagsOf(USER_A).create({ portfolioId: watch.id, name: "Long" });
+      await expect(tagsOf(USER_A).attach(acc.id, tag.id)).rejects.toThrow(/different portfolios/);
+    });
+
+    it("foreign ownership: touching another user's account / Tag is rejected", async () => {
+      const pfA = await portfolios(USER_A).ensureDefault();
+      const accA = await makeAccount(USER_A);
+      const tagA = await tagsOf(USER_A).create({ portfolioId: pfA.id, name: "Long" });
+      await expect(tagsOf(USER_B).attach(accA.id, tagA.id)).rejects.toThrow();
+    });
+  });
+
+  describe("cascade / move clearing", () => {
+    it("deleting a Tag clears its account_tags rows via cascade", async () => {
+      const pf = await portfolios(USER_A).ensureDefault();
+      const acc = await makeAccount(USER_A);
+      const tag = await tagsOf(USER_A).create({ portfolioId: pf.id, name: "Long" });
+      await tagsOf(USER_A).attach(acc.id, tag.id);
+      expect(await tagsOf(USER_A).listAccountLinks()).toHaveLength(1);
+      await tagsOf(USER_A).remove(tag.id);
+      expect(await tagsOf(USER_A).listAccountLinks()).toHaveLength(0);
+      expect(await tagsOf(USER_A).list()).toHaveLength(0);
+    });
+
+    it("deleting an account clears its account_tags rows via cascade", async () => {
+      const pf = await portfolios(USER_A).ensureDefault();
+      const acc = await makeAccount(USER_A);
+      const tag = await tagsOf(USER_A).create({ portfolioId: pf.id, name: "Long" });
+      await tagsOf(USER_A).attach(acc.id, tag.id);
+      await accounts(USER_A).remove(acc.id);
+      expect(await tagsOf(USER_A).listAccountLinks()).toHaveLength(0);
+      expect(await tagsOf(USER_A).list()).toHaveLength(1); // the Tag itself remains
+    });
+
+    it("moving an account to another Portfolio clears its Tags", async () => {
+      const def = await portfolios(USER_A).ensureDefault();
+      const acc = await makeAccount(USER_A);
+      const tag = await tagsOf(USER_A).create({ portfolioId: def.id, name: "Long" });
+      await tagsOf(USER_A).attach(acc.id, tag.id);
+      const watch = await portfolios(USER_A).create({ name: "Watch" });
+      await portfolios(USER_A).assignAccount(acc.id, watch.id);
+      expect(await tagsOf(USER_A).listAccountLinks()).toHaveLength(0); // cleared by the move
+      expect(await tagsOf(USER_A).list()).toHaveLength(1); // the Tag stays in its original Portfolio
+    });
+
+    it("re-pointing at the **current** Portfolio (no real move) keeps Tags, no false clear", async () => {
+      const def = await portfolios(USER_A).ensureDefault();
+      const acc = await makeAccount(USER_A);
+      const tag = await tagsOf(USER_A).create({ portfolioId: def.id, name: "Long" });
+      await tagsOf(USER_A).attach(acc.id, tag.id);
+      // Target == current: no-op, must not trigger "move clears Tags".
+      await portfolios(USER_A).assignAccount(acc.id, def.id);
+      expect(await tagsOf(USER_A).listAccountLinks()).toHaveLength(1);
+    });
+  });
+
+  describe("cross-user isolation", () => {
+    it("listTagsByUser / listAccountTagsByUser return only the caller's", async () => {
+      const pfA = await portfolios(USER_A).ensureDefault();
+      const pfB = await portfolios(USER_B).ensureDefault();
+      const accA = await makeAccount(USER_A);
+      const tagA = await tagsOf(USER_A).create({ portfolioId: pfA.id, name: "Long" });
+      await tagsOf(USER_A).attach(accA.id, tagA.id);
+      await tagsOf(USER_B).create({ portfolioId: pfB.id, name: "Long" });
+      expect(await tagsOf(USER_A).list()).toHaveLength(1);
+      expect(await tagsOf(USER_B).list()).toHaveLength(1);
+      expect(await tagsOf(USER_B).listAccountLinks()).toHaveLength(0);
+    });
+  });
+});
+
+describe("tab pins", () => {
+  const tabPinsOf = forDomain((db) => db.tabPins);
+  const tagsOf = forDomain((db) => db.tags);
+
+  const accounts = forDomain((db) => db.accounts);
+  const portfolios = forDomain((db) => db.portfolios);
+
+  // Runs on a real database: tag pin FK cascade, FK-less connector pins surviving, and owner assertions all take effect.
+
+  // Runs `create` without flattening failure into a reject: the `forDomain` handle returns a Promise, where die and fail look identical, so inspect the `Exit`.
+  const createExit = (userId: string, input: Parameters<TabPinCreate>[0]) =>
+    Effect.runPromiseExit(
+      Effect.flatMap(Database, (db) => db.tabPins.create(input)).pipe(
+        Effect.provide(Database.layer),
+        provideCurrentUser(userId),
+        provideDbClient(connection),
+      ),
+    );
+
+  type TabPinCreate = Database["Service"]["tabPins"]["create"];
+
+  describe("createTabPin", () => {
+    it("creates a connector pin / tag pin, the two columns mutually exclusive", async () => {
+      const pf = await portfolios(USER_A).ensureDefault();
+      const tag = await tagsOf(USER_A).create({ portfolioId: pf.id, name: "Long" });
+      const cp = await tabPinsOf(USER_A).create({ kind: "connector", connectorId: "binance" });
+      expect(cp.connectorId).toBe("binance");
+      expect(cp.tagId).toBeNull();
+      const tp = await tabPinsOf(USER_A).create({ kind: "tag", tagId: tag.id });
+      expect(tp.tagId).toBe(tag.id);
+      expect(tp.connectorId).toBeNull();
+      expect(await tabPinsOf(USER_A).list()).toHaveLength(2);
+    });
+
+    it("creates an account pin with only account_id set", async () => {
+      await portfolios(USER_A).ensureDefault();
+      const acc = await accounts(USER_A).create({
+        connectorId: "binance",
+        label: "B",
+        creds: "x",
+      });
+      const ap = await tabPinsOf(USER_A).create({ kind: "account", accountId: acc.id });
+      expect(ap.accountId).toBe(acc.id);
+      expect(ap.tagId).toBeNull();
+      expect(ap.connectorId).toBeNull();
+    });
+
+    it("a tag pin without tagId / connector pin without connectorId / account pin without accountId is rejected", async () => {
+      await portfolios(USER_A).ensureDefault();
+      await expect(tabPinsOf(USER_A).create({ kind: "tag" })).rejects.toThrow(
+        "tag pin: requires tagId",
+      );
+      await expect(tabPinsOf(USER_A).create({ kind: "connector" })).rejects.toThrow(
+        "connector pin: requires connectorId",
+      );
+      await expect(tabPinsOf(USER_A).create({ kind: "account" })).rejects.toThrow(
+        "account pin: requires accountId",
+      );
+    });
+
+    // Two kinds of rejection: `Effect.die` is a code bug (endpoint can only 500); `Effect.fail(InvalidInput)` is an invalid combination that can carry a readable message. `rejects.toThrow()` passes for both, so inspect the Cause.
+    it("a missing field is a typed failure, not a defect", async () => {
+      const exit = await createExit(USER_A, { kind: "tag" });
+      expect(Exit.isFailure(exit)).toBe(true);
+      if (Exit.isFailure(exit)) {
+        expect(Cause.hasDies(exit.cause)).toBe(false);
+        expect(Cause.findErrorOption(exit.cause).pipe(Option.getOrUndefined)).toBeInstanceOf(
+          InvalidInput,
+        );
+      }
+    });
+
+    it("an account pin pointing at another user's account is rejected", async () => {
+      await portfolios(USER_B).ensureDefault();
+      const accB = await accounts(USER_B).create({ connectorId: "okx", label: "x", creds: "y" });
+      await expect(
+        tabPinsOf(USER_A).create({ kind: "account", accountId: accB.id }),
+      ).rejects.toThrow();
+    });
+
+    it("a tag pin pointing at another user's Tag is rejected", async () => {
+      const pfB = await portfolios(USER_B).create({ name: "B's" });
+      const tagB = await tagsOf(USER_B).create({ portfolioId: pfB.id, name: "x" });
+      await expect(tabPinsOf(USER_A).create({ kind: "tag", tagId: tagB.id })).rejects.toThrow();
+    });
+  });
+
+  describe("cascade / survival", () => {
+    it("deleting a Tag deletes its tag pin via FK cascade", async () => {
+      const pf = await portfolios(USER_A).ensureDefault();
+      const tag = await tagsOf(USER_A).create({ portfolioId: pf.id, name: "Long" });
+      await tabPinsOf(USER_A).create({ kind: "tag", tagId: tag.id });
+      await tabPinsOf(USER_A).create({ kind: "connector", connectorId: "binance" });
+      expect(await tabPinsOf(USER_A).list()).toHaveLength(2);
+      await tagsOf(USER_A).remove(tag.id);
+      const left = await tabPinsOf(USER_A).list();
+      expect(left).toHaveLength(1);
+      expect(left[0]!.kind).toBe("connector"); // only the connector pin is left
+    });
+
+    it("deleting an account deletes its account pin via FK cascade; connector pins are unaffected", async () => {
+      await portfolios(USER_A).ensureDefault();
+      const acc = await accounts(USER_A).create({
+        connectorId: "binance",
+        label: "B",
+        creds: "x",
+      });
+      await tabPinsOf(USER_A).create({ kind: "account", accountId: acc.id });
+      await tabPinsOf(USER_A).create({ kind: "connector", connectorId: "binance" });
+      expect(await tabPinsOf(USER_A).list()).toHaveLength(2);
+      await accounts(USER_A).remove(acc.id);
+      const left = await tabPinsOf(USER_A).list();
+      expect(left).toHaveLength(1);
+      expect(left[0]!.kind).toBe("connector");
+    });
+
+    it("a connector pin survives when all accounts under it are deleted (no FK, shown empty)", async () => {
+      await portfolios(USER_A).ensureDefault();
+      const acc = await accounts(USER_A).create({
+        connectorId: "binance",
+        label: "B",
+        creds: "x",
+      });
+      await tabPinsOf(USER_A).create({ kind: "connector", connectorId: "binance" });
+      await accounts(USER_A).remove(acc.id);
+      expect(await tabPinsOf(USER_A).list()).toHaveLength(1); // the pin survives
+    });
+  });
+
+  describe("update / reorder / delete + foreign ownership", () => {
+    it("updateTabPinTarget changes the target (connector to tag)", async () => {
+      const pf = await portfolios(USER_A).ensureDefault();
+      const tag = await tagsOf(USER_A).create({ portfolioId: pf.id, name: "Long" });
+      const pin = await tabPinsOf(USER_A).create({ kind: "connector", connectorId: "binance" });
+      await tabPinsOf(USER_A).updateTarget(pin.id, { kind: "tag", tagId: tag.id });
+      const [after] = await tabPinsOf(USER_A).list();
+      expect(after!.kind).toBe("tag");
+      expect(after!.tagId).toBe(tag.id);
+      expect(after!.connectorId).toBeNull();
+    });
+
+    it("reorderTabPins writes sortOrder in the given order", async () => {
+      const a = await tabPinsOf(USER_A).create({ kind: "connector", connectorId: "binance" });
+      const b = await tabPinsOf(USER_A).create({ kind: "connector", connectorId: "okx" });
+      await tabPinsOf(USER_A).reorder([b.id, a.id]);
+      expect((await tabPinsOf(USER_A).list()).map((p) => p.id)).toEqual([b.id, a.id]);
+    });
+
+    it("deleteTabPin unpins; modifying/deleting another user's pin has no effect", async () => {
+      const pin = await tabPinsOf(USER_A).create({ kind: "connector", connectorId: "binance" });
+      // B editing A's pin throws.
+      await expect(
+        tabPinsOf(USER_B).updateTarget(pin.id, { kind: "connector", connectorId: "okx" }),
+      ).rejects.toThrow();
+      // B deleting A's pin is scoped away: 0 rows affected (no throw), A's pin remains.
+      await tabPinsOf(USER_B).remove(pin.id);
+      expect(await tabPinsOf(USER_A).list()).toHaveLength(1);
+      // A deleting their own: gone.
+      await tabPinsOf(USER_A).remove(pin.id);
+      expect(await tabPinsOf(USER_A).list()).toHaveLength(0);
+    });
   });
 });

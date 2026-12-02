@@ -1,4 +1,4 @@
-// Generates the data-version triggers from the table registry (`src/schema/tables.ts`); tests/data-version-triggers.test.ts diffs the output against the migration and the catalog.
+// Generates the data-version triggers from the table registry (`src/schema/tables.ts`); tests/data-version.test.ts diffs the output against the migration and the catalog.
 //
 // drizzle-kit doesn't know triggers: when a migration adds a triggered table, append the create block to it by hand (functions are `CREATE OR REPLACE`, triggers are dropped first, so the block is re-runnable).
 //

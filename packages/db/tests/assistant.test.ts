@@ -2,7 +2,7 @@ import { eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { AssistantDoc, AssistantEvent, AssistantMessage, AssistantRun } from "../src";
 import { user } from "../src/schema/auth";
-import { db, forDomain, forGlobal, rows } from "./harness";
+import { db, forDomain, forGlobal, resetUser, rows } from "./harness";
 
 // The assistant's store keeps the kernel's semantics (insert-or-skip, upserts that keep the first
 // write's place, every document version), stays per user, and is cut whole when a change is refused.
@@ -12,18 +12,6 @@ const global = forGlobal((db) => db.assistant);
 
 const USER = "assistant-user";
 const OTHER = "assistant-other";
-
-const resetUser = async (userId: string) => {
-  await db.delete(user).where(eq(user.id, userId));
-  await db.insert(user).values({
-    id: userId,
-    name: userId,
-    email: `${userId}@example.com`,
-    emailVerified: false,
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  });
-};
 
 beforeEach(async () => {
   await resetUser(USER);

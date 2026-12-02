@@ -1,8 +1,5 @@
-import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
-// In-package tests may use the package-private handle: the userId to user FK is enforced, so business rows need a user row first.
-import { user } from "../src/schema/auth";
-import { db, forDomain, forGlobal } from "./harness"; // white-box in-package tests: the public surface exports only the aggregate tickets (see encapsulation.test)
+import { forDomain, forGlobal, resetUser } from "./harness";
 
 const snapshotsOf = forDomain((db) => db.snapshots);
 
@@ -14,18 +11,6 @@ const USER_A = "user-a";
 const USER_B = "user-b";
 
 // Tests in a file share one database: before each test, delete the user row (cascades accounts/portfolios/snapshots/...) and insert a clean one (satisfies the userId FK).
-async function resetUser(userId: string): Promise<void> {
-  await db.delete(user).where(eq(user.id, userId));
-  await db.insert(user).values({
-    id: userId,
-    name: userId,
-    email: `${userId}@example.com`,
-    emailVerified: false,
-    createdAt: new Date(),
-    updatedAt: new Date(),
-  });
-}
-
 beforeEach(async () => {
   await resetUser(USER_A);
   await resetUser(USER_B);
@@ -567,5 +552,58 @@ describe("cross-user isolation", () => {
     await expect(
       snapshotsOf(USER_B).write(a.id, { takenAt: 2, totalUsd: 2, balances: [] }),
     ).rejects.toThrow();
+  });
+});
+
+describe("settings", () => {
+  // Reads have defaults, upsert overwrites only the given fields, and users are isolated; persistence only, so Promise-shaped.
+
+  const settings = forDomain((db) => db.settings);
+
+  const USER = "settings-user";
+  const OTHER = "settings-other";
+
+  beforeEach(async () => {
+    await resetUser(USER);
+    await resetUser(OTHER);
+  });
+
+  describe("settings get defaults", () => {
+    it("a user with no row gets self-first and not hidden", async () => {
+      expect(await settings(USER).get()).toEqual({
+        valuationMode: "self-first",
+        hideBalances: false,
+      });
+    });
+  });
+
+  describe("settings update", () => {
+    it("turning privacy on reads back true; the valuation mode keeps its default", async () => {
+      await settings(USER).update({ hideBalances: true });
+
+      expect(await settings(USER).get()).toEqual({
+        valuationMode: "self-first",
+        hideBalances: true,
+      });
+    });
+
+    it("overwrites only the given fields: set valuation, then turn privacy off, valuation untouched", async () => {
+      await settings(USER).update({ valuationMode: "source-first", hideBalances: true });
+      await settings(USER).update({ hideBalances: false });
+
+      expect(await settings(USER).get()).toEqual({
+        valuationMode: "source-first",
+        hideBalances: false,
+      });
+    });
+
+    it("isolated per user: one user's privacy or valuation change doesn't affect another", async () => {
+      await settings(USER).update({ valuationMode: "source-first", hideBalances: true });
+
+      expect(await settings(OTHER).get()).toEqual({
+        valuationMode: "self-first",
+        hideBalances: false,
+      });
+    });
   });
 });
