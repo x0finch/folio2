@@ -26,6 +26,7 @@ import type { Holding } from "@/lib/core/portfolio";
 import { tokenValueHistoryFromRaw } from "@/lib/core/portfolio";
 import { useChartScrub } from "@/lib/hooks/use-chart-scrub";
 import { useDisplayValue } from "@/lib/hooks/use-display-value";
+import { usePortfolio } from "@/lib/hooks/use-portfolio";
 import { holdingHistoryQuery } from "@/lib/queries/accounts";
 import { TrendPanel } from "@/routes/_authed/-home/hero/trend-panel";
 import { deltaTone, NO_VALUE } from "@/routes/_authed/-home/holdings/value-delta";
@@ -181,6 +182,7 @@ function SourceView({
 function TokenSheetContent({ holding }: { holding: Holding }) {
   const t = useTranslations("Overview");
   const usd = useDisplayValue();
+  const { selectedId } = usePortfolio();
   // Chart scrub reading.
   const scrub = useChartScrub();
   const { token, totalValue, totalAmount, sources } = holding;
@@ -194,7 +196,7 @@ function TokenSheetContent({ holding }: { holding: Holding }) {
   const [range, setRange] = useState<Range>("30d");
   const since = rangeSince(range, Date.now());
   const historyQuery = useQuery({
-    ...holdingHistoryQuery({ holdingKey: holding.key, range, since }),
+    ...holdingHistoryQuery({ portfolioId: selectedId, holdingKey: holding.key, range, since }),
     placeholderData: keepPreviousData,
   });
   // The curve is drawn in the browser from the raw balance rows in the window.

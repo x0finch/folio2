@@ -107,13 +107,17 @@ describe("accountHistoryQuery / holdingHistoryQuery", () => {
     expect(out).toEqual({ points: [] });
   });
 
-  it("single-holding history: requested by holdingKey, keyed by window only", async () => {
-    await qc.fetchQuery(holdingHistoryQuery({ holdingKey: "tok:eth", range: "1y", since: 5 }));
-    await qc.fetchQuery(holdingHistoryQuery({ holdingKey: "tok:eth", range: "1y", since: 9 }));
+  it("single-holding history: requested by holdingKey and portfolio, keyed by portfolio and window", async () => {
+    const eth = { holdingKey: "tok:eth", range: "1y" as const };
+    await qc.fetchQuery(holdingHistoryQuery({ ...eth, portfolioId: "p1", since: 5 }));
+    await qc.fetchQuery(holdingHistoryQuery({ ...eth, portfolioId: "p1", since: 9 }));
     expect(server.getTokenValueHistory).toHaveBeenCalledTimes(1);
     expect(server.getTokenValueHistory).toHaveBeenCalledWith({
-      data: { key: "tok:eth", since: 5, range: "1y" },
+      data: { key: "tok:eth", portfolioId: "p1", since: 5, range: "1y" },
     });
+    // Another portfolio is different data: it must not be served from p1's cache entry.
+    await qc.fetchQuery(holdingHistoryQuery({ ...eth, portfolioId: "p2", since: 5 }));
+    expect(server.getTokenValueHistory).toHaveBeenCalledTimes(2);
   });
 });
 

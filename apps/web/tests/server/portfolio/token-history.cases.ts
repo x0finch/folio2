@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { tokenValueHistoryFromRaw } from "@/lib/core/portfolio";
 import { handleGetTokenValueHistory } from "@/lib/server/holdings/history";
+import { db } from "../_kit/db";
 import { blockOutbound } from "../_kit/outbound";
 import { call } from "../_kit/run";
 import { DAY, seedAccount, seedSnapshot } from "../_kit/seed";
@@ -18,7 +19,7 @@ describe("portfolio/token-history", () => {
     await freshUser(otherUser(USER));
   });
 
-  const curve = async (input: { key: string; since?: number }) => {
+  const curve = async (input: { key: string; since?: number; portfolioId?: string }) => {
     const raw = await call(USER, handleGetTokenValueHistory(input));
     return tokenValueHistoryFromRaw(raw);
   };
@@ -63,6 +64,65 @@ describe("portfolio/token-history", () => {
       const series = await curve({ key: BTC });
 
       expect(series.at(-1)?.total).toBe(100);
+    });
+
+    // The drawer's holding value counts only the selected portfolio's active accounts; the chart behind it must too.
+    describe("portfolio scope", () => {
+      const twoPortfolios = async () => {
+        const def = await db(USER).portfolios.ensureDefault();
+        const watch = await db(USER).portfolios.create({ name: "Watch" });
+        const a1 = await seedAccount(USER, "A1", "binance");
+        const a2 = await seedAccount(USER, "A2", "binance");
+        const b1 = await seedAccount(USER, "B1", "binance");
+        await db(USER).portfolios.assignAccount(a1.id, def.id);
+        await db(USER).portfolios.assignAccount(a2.id, def.id);
+        await db(USER).portfolios.assignAccount(b1.id, watch.id);
+        await seedSnapshot(USER, a1.id, NOW - DAY, [{ tokenId: BTC, amount: 1, usdValue: 100 }]);
+        await seedSnapshot(USER, a2.id, NOW - DAY, [{ tokenId: BTC, amount: 1, usdValue: 20 }]);
+        await seedSnapshot(USER, b1.id, NOW - DAY, [{ tokenId: BTC, amount: 1, usdValue: 5000 }]);
+        return { defaultId: def.id, watchId: watch.id, a2 };
+      };
+
+      it("each portfolio's curve sums only its own accounts; no id means the default", async () => {
+        const { defaultId, watchId } = await twoPortfolios();
+
+        expect((await curve({ key: BTC, portfolioId: defaultId })).map((p) => p.total)).toEqual([
+          120,
+        ]);
+        expect((await curve({ key: BTC, portfolioId: watchId })).map((p) => p.total)).toEqual([
+          5000,
+        ]);
+        expect((await curve({ key: BTC })).map((p) => p.total)).toEqual([120]);
+      });
+
+      it("archived accounts stay out, as they do from the holding value", async () => {
+        const { defaultId, a2 } = await twoPortfolios();
+        await db(USER).accounts.setArchived(a2.id, true);
+
+        expect((await curve({ key: BTC, portfolioId: defaultId })).map((p) => p.total)).toEqual([
+          100,
+        ]);
+      });
+
+      it("someone else's portfolio id falls back to my default", async () => {
+        await twoPortfolios();
+        const theirs = await db(otherUser(USER)).portfolios.create({ name: "Theirs" });
+
+        expect((await curve({ key: BTC, portfolioId: theirs.id })).map((p) => p.total)).toEqual([
+          120,
+        ]);
+      });
+
+      it("long window samples only the portfolio's rows", async () => {
+        const { watchId } = await twoPortfolios();
+
+        const raw = await call(
+          USER,
+          handleGetTokenValueHistory({ key: BTC, range: "all", portfolioId: watchId }),
+        );
+
+        expect(raw.rows.map((r) => r.totalUsd)).toEqual([5000]);
+      });
     });
 
     it("short window: sends only the token's spot totals (one row per account per day), no balance rows", async () => {

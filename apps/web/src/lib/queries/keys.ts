@@ -52,9 +52,9 @@ export const accountKeys = {
    */
   history: (accountId: string, range: string) =>
     [...accountKeys.all, "history", accountId, range] as const,
-  /** Range tier in the key, as above. */
-  holdingHistory: (holdingKey: string, range: string) =>
-    [...accountKeys.all, "token-value-history", holdingKey, range] as const,
+  /** Range tier in the key, as above; scoped server-side, so the portfolio is in it too. */
+  holdingHistory: (portfolioId: string, holdingKey: string, range: string) =>
+    [...accountKeys.all, "token-value-history", portfolioId, holdingKey, range] as const,
   manualDetail: (accountId: string) => [...accountKeys.all, "manual-detail", accountId] as const,
 };
 

@@ -233,23 +233,53 @@ describe("snapshots", () => {
     });
 
     const store = snapshotsOf(USER_A);
-    expect(await store.listTokenValueTotals("tk-btc", undefined, "snapshot")).toEqual([
+    expect(await store.listTokenValueTotals("tk-btc", [acc.id], undefined, "snapshot")).toEqual([
       { accountId: acc.id, takenAt: 100, totalUsd: 15 },
       { accountId: acc.id, takenAt: 300, totalUsd: 30 },
       { accountId: acc.id, takenAt: DAY + 5, totalUsd: 40 },
     ]);
-    expect(await store.listTokenValueTotals("tk-btc", 200, "snapshot")).toEqual([
+    expect(await store.listTokenValueTotals("tk-btc", [acc.id], 200, "snapshot")).toEqual([
       { accountId: acc.id, takenAt: 300, totalUsd: 30 },
       { accountId: acc.id, takenAt: DAY + 5, totalUsd: 40 },
     ]);
     // Per day: keep each account's last row per UTC day.
-    expect(await store.listTokenValueTotals("tk-btc", undefined, "day")).toEqual([
+    expect(await store.listTokenValueTotals("tk-btc", [acc.id], undefined, "day")).toEqual([
       { accountId: acc.id, takenAt: 300, totalUsd: 30 },
       { accountId: acc.id, takenAt: DAY + 5, totalUsd: 40 },
     ]);
-    const sampled = await store.listTokenValueTotals("tk-btc", undefined, "sampled");
+    const sampled = await store.listTokenValueTotals("tk-btc", [acc.id], undefined, "sampled");
     expect(sampled.at(-1)).toEqual({ accountId: acc.id, takenAt: DAY + 5, totalUsd: 40 });
-    expect(await store.listTokenValueTotals("tk-doge", undefined, "snapshot")).toEqual([]);
+    expect(await store.listTokenValueTotals("tk-doge", [acc.id], undefined, "snapshot")).toEqual(
+      [],
+    );
+  });
+
+  it("listTokenValueTotals: only the given accounts count, in every bucket; an empty list reads nothing", async () => {
+    const a = await accounts(USER_A).create({ connectorId: "binance", label: "A", creds: "x" });
+    const b = await accounts(USER_A).create({ connectorId: "binance", label: "B", creds: "x" });
+    const theirs = await accounts(USER_B).create({
+      connectorId: "binance",
+      label: "X",
+      creds: "x",
+    });
+    const btc = (usdValue: number) => [
+      { tokenId: "tk-btc", amount: 1, usdValue, kind: "spot" as const, platform: "binance" },
+    ];
+    await snapshotsOf(USER_A).write(a.id, { takenAt: 100, totalUsd: 10, balances: btc(10) });
+    await snapshotsOf(USER_A).write(b.id, { takenAt: 100, totalUsd: 500, balances: btc(500) });
+    await snapshotsOf(USER_A).write(b.id, { takenAt: 200, totalUsd: 900, balances: btc(900) });
+    await snapshotsOf(USER_B).write(theirs.id, { takenAt: 100, totalUsd: 7, balances: btc(7) });
+
+    const store = snapshotsOf(USER_A);
+    for (const bucket of ["snapshot", "day", "sampled"] as const) {
+      const rows = await store.listTokenValueTotals("tk-btc", [a.id], undefined, bucket);
+      expect(rows.map((r) => [r.accountId, r.totalUsd])).toEqual([[a.id, 10]]);
+      expect(await store.listTokenValueTotals("tk-btc", [], undefined, bucket)).toEqual([]);
+    }
+    // Another user's account id in the list still reads nothing of theirs.
+    expect(await store.listTokenValueTotals("tk-btc", [theirs.id], undefined, "snapshot")).toEqual(
+      [],
+    );
   });
 
   it("latestRaw / asOfRaw: the same snapshots as latest / asOf, raw tuples, notes unparsed", async () => {

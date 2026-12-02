@@ -13,6 +13,7 @@ const { getTokenValueHistory } = vi.hoisted(() => ({
 vi.mock("@/lib/server/holdings", () => ({ getTokenValueHistory }));
 vi.mock("@/lib/server/accounts", () => ({ listAccounts: vi.fn(), getAccountHistory: vi.fn() }));
 vi.mock("@/lib/server/manual-tokens", () => ({ getManualAccount: vi.fn() }));
+vi.mock("@/lib/hooks/use-portfolio", () => ({ usePortfolio: () => ({ selectedId: "p1" }) }));
 
 const { TokenHoldings } = await import("@/routes/_authed/-home/holdings/tokens");
 const { HomeViewStateProvider } = await import("@/routes/_authed/-home/view-state");
@@ -142,7 +143,7 @@ describe("token detail drawer", () => {
     expect(sheetHeading().textContent).toBe("Bitcoin");
     await waitFor(() => expect(getTokenValueHistory).toHaveBeenCalledTimes(1));
     expect(getTokenValueHistory).toHaveBeenCalledWith({
-      data: { key: "btc", range: "30d", since: expect.any(Number) },
+      data: { key: "btc", portfolioId: "p1", range: "30d", since: expect.any(Number) },
     });
   });
 
@@ -153,7 +154,7 @@ describe("token detail drawer", () => {
     fireEvent.click(screen.getByRole("tab", { name: "7D" }));
     await waitFor(() =>
       expect(getTokenValueHistory).toHaveBeenLastCalledWith({
-        data: { key: "btc", range: "7d", since: expect.any(Number) },
+        data: { key: "btc", portfolioId: "p1", range: "7d", since: expect.any(Number) },
       }),
     );
   });

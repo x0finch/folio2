@@ -433,19 +433,26 @@ export const makeSnapshotStore = (client: DbClient["Service"], userId: string) =
      *
      * `bucket`: "snapshot" = one row per snapshot (windows <= 7 days); "day" = last row per UTC day;
      * "sampled" = `querySampledSteps` on the cross-account timeline (1y / all).
+     * Only `accountIds` count (the caller's portfolio view); an empty list reads nothing.
      */
     listTokenValueTotals: (
       tokenId: string,
+      accountIds: readonly string[],
       since: number | undefined,
       bucket: "snapshot" | "day" | "sampled",
     ): Effect.Effect<SnapshotTotal[]> =>
       client.query(async (db) => {
+        if (accountIds.length === 0) return [];
         const perSnapshot = sql`
           SELECT s.account_id, s.taken_at, SUM(b.usd_value) AS total
           FROM ${snapshotBalances} b
           JOIN ${snapshots} s ON s.id = b.snapshot_id
           JOIN ${accounts} a ON a.id = s.account_id
           WHERE a.user_id = ${userId}
+            AND a.id IN (${sql.join(
+              accountIds.map((id) => sql`${id}`),
+              sql`, `,
+            )})
             AND b.token_id = ${tokenId}
             AND b.kind NOT IN (${sql.join(
               NON_SPOT_KINDS.map((k) => sql`${k}`),
