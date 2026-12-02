@@ -87,6 +87,25 @@ describe("accounts/create", () => {
       );
       expect(detail.tokens).toHaveLength(1);
       expect(detail.activities).toHaveLength(1);
+      expect(detail.activities[0]).toMatchObject({ kind: "set", amount: 2, price: 100 });
+
+      // No price given: nothing is stored, so the form shows an empty price rather than $0.
+      const unpriced = await callWithRegistry(
+        USER,
+        registry,
+        handleCreateAccount({
+          connectorId: "manual",
+          label: "手记2",
+          values: { tokens: JSON.stringify([{ symbol: "GOLD", unitPrice: 0, amount: 2 }]) },
+        }),
+      );
+      const unpricedDetail = await callWithRegistry(
+        USER,
+        registry,
+        handleGetManualAccount({ accountId: unpriced.id }),
+      );
+      expect(unpricedDetail.activities[0]?.price).toBeNull();
+      expect(unpricedDetail.tokens[0]?.unitPrice).toBeNull();
     });
 
     it("with portfolioId → filed under that portfolio, not the default", async () => {

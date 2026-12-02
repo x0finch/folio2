@@ -185,6 +185,13 @@ describe("buildManualAccountSeries(grid)", () => {
     expect(series.length).toBeGreaterThan(2); // intermediate day points reflect price moves
     const totals = series.map((p) => p.totalUsd);
     expect(totals).toEqual([...totals].sort((a, b) => a - b)); // quantity 1 -> monotone
+    // Day-end points sit 1 ms before midnight, so each is priced at its own day, not the next.
+    expect(series.map((p) => [p.takenAt, p.totalUsd])).toEqual([
+      [T1, 1000],
+      [T2 - 1, 1000],
+      [T3 - 1, 2000],
+      [T3, 3000],
+    ]);
   });
 
   it("holding outside the window: first activity long before now, curve runs to now with folded holdings", () => {

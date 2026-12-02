@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { floorToHour } from "@/lib/core/portfolio";
+import { handleCreateManualActivities } from "@/lib/server/manual-activities/create";
 import { blockOutbound } from "../_kit/outbound";
-import { readOverview } from "../_kit/run";
-import { DAY, seedAccount, seedSnapshot } from "../_kit/seed";
+import { call, readOverview } from "../_kit/run";
+import { DAY, HOUR, seedAccount, seedManualAccount, seedSnapshot } from "../_kit/seed";
 import { freshUser } from "../_kit/user";
 
 // 24h P&L is now minus baseline, computed client-side in `overviewFromSnapshotData`. Rules:
@@ -99,5 +100,43 @@ describe("portfolio/endpoint-gain", () => {
     const view = await readOverview(USER);
     // Baseline falls back to the 3-day-old 90; now 120 → +30.
     expect(view.gain24h?.amount).toBeCloseTo(30, 6);
+  });
+
+  it("manual account: baseline is its ledger 24h ago at that day's price; one opened today has none", async () => {
+    const gold = await seedManualAccount(USER, "金条", {
+      symbol: "GOLD",
+      unitPrice: 130,
+      amount: 3,
+    });
+    await call(
+      USER,
+      handleCreateManualActivities({
+        accountId: gold.id,
+        drafts: [
+          {
+            token: { symbol: "GOLD", unitPrice: 100 },
+            kind: "set",
+            amount: 2,
+            occurredAt: ANCHOR - 2 * DAY,
+            price: 100,
+          },
+          {
+            token: { symbol: "GOLD", unitPrice: 120 },
+            kind: "add",
+            amount: 1,
+            occurredAt: ANCHOR - 12 * HOUR,
+            price: 120,
+          },
+        ],
+      }),
+    );
+    // Opened today: no ledger entry at or before 24h ago.
+    await seedManualAccount(USER, "新手记", { symbol: "SILVER", unitPrice: 10, amount: 5 });
+
+    const view = await readOverview(USER);
+    // 24h ago: 2 × 100 = 200 (the later 120 is not yet known then); now: 3 × 130 = 390; the new account's 50 counts on neither side.
+    expect(view.gain24h?.amount).toBeCloseTo(190, 6);
+    expect(view.gain24h?.pct).toBeCloseTo(95, 6);
+    expect(view.totalUsd).toBeCloseTo(390 + 50, 6);
   });
 });

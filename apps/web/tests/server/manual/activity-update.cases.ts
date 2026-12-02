@@ -6,7 +6,7 @@ import {
 } from "@/lib/server/manual-activities/update";
 import { handleGetManualAccount } from "@/lib/server/manual-tokens/get-account";
 import { blockOutbound } from "../_kit/outbound";
-import { call, callExit } from "../_kit/run";
+import { call, callExit, readOverview } from "../_kit/run";
 import { HOUR, seedManualAccount } from "../_kit/seed";
 import { freshUser, otherUser } from "../_kit/user";
 
@@ -70,6 +70,18 @@ describe("manual-activities/update", () => {
 
       expect(out).toEqual({ ok: true });
       expect(await amountOf(USER, acc.id, "BTC")).toBe(18);
+    });
+
+    it("changing the price → the account is valued at the new price", async () => {
+      const { opening } = await seedLedger(USER);
+      expect((await readOverview(USER)).totalUsd).toBe(800); // 8 × 100
+
+      await call(
+        USER,
+        handleUpdateManualActivity({ activityId: opening.id, patch: { price: 150 } }),
+      );
+
+      expect((await readOverview(USER)).totalUsd).toBe(1200); // 8 × 150
     });
 
     it("memo-only edit → amount and time unchanged", async () => {
