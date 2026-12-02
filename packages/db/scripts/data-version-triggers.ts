@@ -1,30 +1,14 @@
-// Single source of the data-version triggers; tests/data-version-triggers.test.ts diffs it against the migration and the catalog.
+// Generates the data-version triggers from the table registry (`src/schema/tables.ts`); tests/data-version-triggers.test.ts diffs the output against the migration and the catalog.
 //
-// drizzle-kit doesn't know triggers: when a migration adds an owner table, append the create block to it by hand (functions are `CREATE OR REPLACE`, triggers are dropped first, so the block is re-runnable).
+// drizzle-kit doesn't know triggers: when a migration adds a triggered table, append the create block to it by hand (functions are `CREATE OR REPLACE`, triggers are dropped first, so the block is re-runnable).
 //
 // Usage (in packages/db): pnpm db:triggers
 
-type Event = "insert" | "update" | "delete";
+import { type DataVersionEvent as Event, TABLES } from "#tables";
 
-// Table has its own user_id.
-const OWN: ReadonlyArray<readonly [table: string, events: readonly Event[]]> = [
-  ["accounts", ["insert", "update", "delete"]],
-  ["portfolios", ["insert", "update", "delete"]],
-  ["tags", ["insert", "update", "delete"]],
-  ["tab_pins", ["insert", "update", "delete"]],
-  ["user_settings", ["insert", "update", "delete"]],
-];
-
-// Table hangs off a user_id parent via FK: the trigger looks up ownership in the parent.
-const VIA: ReadonlyArray<
-  readonly [table: string, events: readonly Event[], parent: string, fk: string]
-> = [
-  // The only snapshot UPDATE is pruneNotes on old snapshots, which are off-screen.
-  ["snapshots", ["insert", "delete"], "accounts", "account_id"],
-  ["account_tags", ["insert", "update", "delete"], "accounts", "account_id"],
-  ["manual_activity", ["insert", "update", "delete"], "accounts", "account_id"],
-  ["portfolio_accounts", ["insert", "update", "delete"], "portfolios", "portfolio_id"],
-];
+const triggered = Object.entries(TABLES).flatMap(([table, c]) =>
+  c.kind === "own" || c.kind === "via" ? [{ table, ...c }] : [],
+);
 
 const OWN_FUNCTION = "data_version_bump_own";
 const viaFunction = (parent: string) => `data_version_bump_via_${parent}`;
@@ -55,10 +39,9 @@ const viaFunctionSql = (parent: string, fk: string): string =>
 const trigger = (table: string, e: Event, fn: string): string =>
   `CREATE TRIGGER "${nameOf(table, e)}" AFTER ${e.toUpperCase()} ON "${table}" FOR EACH ROW EXECUTE FUNCTION "${fn}"();`;
 
-// Bump only when one of the three user-editable columns really changed (price / info refreshes don't).
-const TOKENS_TRIGGER =
-  'CREATE TRIGGER "tokens_data_version_update" AFTER UPDATE OF "symbol", "name", "self_price" ON "tokens" FOR EACH ROW\n' +
-  '\tWHEN (OLD."symbol" IS DISTINCT FROM NEW."symbol" OR OLD."name" IS DISTINCT FROM NEW."name" OR OLD."self_price" IS DISTINCT FROM NEW."self_price")\n' +
+const updateWhenChanged = (table: string, columns: readonly string[]): string =>
+  `CREATE TRIGGER "${nameOf(table, "update")}" AFTER UPDATE OF ${columns.map((c) => `"${c}"`).join(", ")} ON "${table}" FOR EACH ROW\n` +
+  `\tWHEN (${columns.map((c) => `OLD."${c}" IS DISTINCT FROM NEW."${c}"`).join(" OR ")})\n` +
   `\tEXECUTE FUNCTION "${OWN_FUNCTION}"();`;
 
 export interface DataVersionTrigger {
@@ -68,26 +51,23 @@ export interface DataVersionTrigger {
 }
 
 export function dataVersionFunctions(): string[] {
-  const parents = new Map(VIA.map(([, , parent, fk]) => [parent, fk]));
+  const parents = new Map(triggered.flatMap((t) => (t.kind === "via" ? [[t.parent, t.fk]] : [])));
   return [ownFunction(), ...[...parents].map(([parent, fk]) => viaFunctionSql(parent, fk))];
 }
 
 export function dataVersionTriggers(): DataVersionTrigger[] {
-  const own = OWN.flatMap(([table, events]) =>
-    events.map((e) => ({ name: nameOf(table, e), table, sql: trigger(table, e, OWN_FUNCTION) })),
-  );
-  const via = VIA.flatMap(([table, events, parent]) =>
-    events.map((e) => ({
-      name: nameOf(table, e),
-      table,
-      sql: trigger(table, e, viaFunction(parent)),
+  return triggered.flatMap((t) =>
+    t.events.map((e) => ({
+      name: nameOf(t.table, e),
+      table: t.table,
+      sql:
+        t.kind === "via"
+          ? trigger(t.table, e, viaFunction(t.parent))
+          : t.whenChanged
+            ? updateWhenChanged(t.table, t.whenChanged)
+            : trigger(t.table, e, OWN_FUNCTION),
     })),
   );
-  return [
-    ...own,
-    ...via,
-    { name: "tokens_data_version_update", table: "tokens", sql: TOKENS_TRIGGER },
-  ];
 }
 
 /** Functions first, then each trigger dropped and recreated: the whole block can be pasted into any later migration. */

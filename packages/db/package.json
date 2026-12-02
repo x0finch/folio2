@@ -9,6 +9,9 @@
     "./migrate": "./src/migrate.ts",
     "./pglite": "./src/pglite.ts"
   },
+  "imports": {
+    "#tables": "./src/schema/tables.ts"
+  },
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
