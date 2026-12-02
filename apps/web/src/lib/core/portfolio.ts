@@ -97,6 +97,33 @@ export function liveValue(
   return v?.value ?? b.usdValue;
 }
 
+export type PricedBalance = RevaluableBalance & {
+  kind: string;
+  tokenId?: string | null;
+  metaJson?: string | null;
+};
+
+/**
+ * One token's value ÷ amount across `balances`, each valued as the overview values it (`liveValue`),
+ * so a display currency named after that token reads its holdings at exactly their amount.
+ * `marketPrice` when none is held.
+ */
+export function heldUnitPrice(
+  balances: readonly PricedBalance[],
+  tokenId: string,
+  marketPrice: number | undefined,
+  mode: ValuationMode,
+): number | undefined {
+  let value = 0;
+  let amount = 0;
+  for (const b of balances) {
+    if (b.tokenId !== tokenId || !isFungible(viewKind(b))) continue;
+    value += liveValue(b, marketPrice, mode);
+    amount += b.amount;
+  }
+  return amount > 0 && value > 0 ? value / amount : marketPrice;
+}
+
 // Inlined copy of `fungibleTokenId`'s rule so this pure core doesn't depend on the server layer.
 const fungibleId = (b: OverviewBalance): string | null =>
   isFungible(viewKind(b)) ? (b.tokenId ?? null) : null;
@@ -122,8 +149,10 @@ export const deriveLiveAccountTotals = (
   return totals;
 };
 
-// 24h gain = value now − value 24h ago (pct base: the start value). Deposits and withdrawals show up
-// in the day's gain by design, so it agrees with the net-worth curve. No start snapshot in
+// 24h gain = value now − baseline (pct base: the baseline). A synced account's baseline is its
+// snapshot 24h ago: its deposits and withdrawals aren't known, so they show up in the day's gain. A
+// manual account's baseline also carries the ledger's flows since then at the price they moved at
+// (`injectManualPrevSnapshots`), so only price movement remains. No start snapshot in
 // [now-7d, now-24h] → no baseline.
 
 // Rolling 24h, not a calendar day: crypto never closes and "midnight" has no time zone.
@@ -317,7 +346,9 @@ export function buildCanonicalHoldings(rows: readonly AggInput[]): Holding[] {
         symbol: token.symbol,
         name: token.name,
         logo: token.logo,
-        unitPrice: a.unitPriceHint,
+        // The price the value was actually computed at (a synced row may carry its venue's own
+        // price), so unit price × amount always equals the value shown beside it.
+        unitPrice: a.totalAmount > 0 ? a.totalValue / a.totalAmount : a.unitPriceHint,
         marketCapRank: a.marketCapRankHint,
         isFiat: a.first.isFiat,
       },

@@ -2,7 +2,7 @@ import { Database } from "@folio/db";
 import { Effect } from "effect";
 import { z } from "zod";
 import { editManualActivity } from "@/lib/server/manual/store";
-import { refillDailyPrices } from "@/lib/server/prices/daily";
+import { refillManualPrices } from "@/lib/server/prices/daily";
 import { serverFn } from "@/lib/server/server-fn";
 import { ActivityKind } from "./create";
 import { OccurredAt } from "./occurred-at";
@@ -34,7 +34,7 @@ export const handleUpdateManualActivityAndRefill = serverFn("updateManualActivit
   const result = yield* handleUpdateManualActivity(data);
   if (result.ok) {
     const { accountId } = yield* (yield* Database).manual.activityOwner(data.activityId);
-    yield* refillDailyPrices(accountId);
+    yield* refillManualPrices(accountId);
   }
   return result;
 });

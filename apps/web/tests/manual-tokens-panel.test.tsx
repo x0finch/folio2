@@ -1,3 +1,4 @@
+import { type Currency, SUPPORTED_CURRENCIES } from "@folio/oracle-basic";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -12,6 +13,7 @@ import type {
 } from "@/components/manual-activity-modal";
 import type { OverviewBalance } from "@/lib/core/account-view";
 import { BalancePrivacyProvider } from "@/lib/hooks/use-balance-privacy";
+import { CurrencyProvider } from "@/lib/hooks/use-prefer-currency";
 import { messages } from "@/lib/i18n/messages";
 import { readableNumbers } from "./helpers/readable-text";
 import { tabLabel, tabPanel } from "./helpers/tabs";
@@ -118,15 +120,29 @@ const BALANCES = [
   } as OverviewBalance,
 ];
 
-function mount(detail: unknown = DETAIL, opts: { hide?: boolean } = {}) {
+const EUR = SUPPORTED_CURRENCIES.find((c) => c.code === "EUR") as Currency;
+
+function mount(
+  detail: unknown = DETAIL,
+  opts: { balances?: OverviewBalance[]; eurRate?: number; hide?: boolean } = {},
+) {
   if (detail instanceof Promise) s.getManualAccount.mockReturnValue(detail);
   else s.getManualAccount.mockResolvedValue(detail);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const ui = <ManualTokensPanel accountId="acc1" balances={BALANCES} />;
+  const subject = <ManualTokensPanel accountId="acc1" balances={opts.balances ?? BALANCES} />;
+  const priced = opts.eurRate ? (
+    <CurrencyProvider value={{ currency: EUR, rate: opts.eurRate }}>{subject}</CurrencyProvider>
+  ) : (
+    subject
+  );
   const utils = render(
     <QueryClientProvider client={client}>
       <IntlProvider locale="en" messages={messages.en} timeZone="UTC">
-        {opts.hide ? <BalancePrivacyProvider hideBalances>{ui}</BalancePrivacyProvider> : ui}
+        {opts.hide ? (
+          <BalancePrivacyProvider hideBalances>{priced}</BalancePrivacyProvider>
+        ) : (
+          priced
+        )}
       </IntlProvider>
     </QueryClientProvider>,
   );
@@ -226,6 +242,36 @@ describe("ManualTokensPanel — list", () => {
     expect(txt).toContain("$81,000.00");
     expect(txt).toContain("dca buy");
     expect(txt).not.toContain(t.oversoldNotice);
+  });
+
+  it("Tokens: a holding valued at the user's own price (no market price) says so; a market-priced one doesn't", async () => {
+    const market = mount();
+    await market.ready();
+    expect(market.panel("tokens").textContent).not.toContain(ta.ownPrice);
+    market.unmount();
+
+    const own = mount(DETAIL, {
+      balances: [{ ...BALANCES[0], selfPrice: 60_000 } as OverviewBalance],
+    });
+    await own.ready();
+    expect(own.panel("tokens").textContent).toContain(ta.ownPrice);
+  });
+
+  it("EUR selected: activity values and details are shown in EUR, like every other amount", async () => {
+    const m = mount(DETAIL, { eurRate: 1.25 });
+    await m.ready();
+    fireEvent.click(m.tab(t.title));
+    const acts = m.panel("activity").textContent ?? "";
+    // 0.5 BTC at $50,000 = $25,000 = €20,000.
+    expect(acts).toContain("€20,000.00");
+    expect(acts).not.toContain("$25,000.00");
+    fireEvent.mouseEnter(hoverTrigger("0.5 BTC"));
+    const detail = [...document.body.querySelectorAll("div")].find(
+      (d) => d.style.position === "fixed",
+    ) as HTMLElement;
+    // Unit price $50,000 = €40,000; account then $81,000 = €64,800.
+    expect(detail.textContent).toContain("€40,000.00");
+    expect(detail.textContent).toContain("€64,800.00");
   });
 
   it("oversold activity -> details say so", async () => {

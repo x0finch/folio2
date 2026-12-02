@@ -154,7 +154,7 @@ describe("buildOverview", () => {
     expect(view.sections).toHaveLength(0); // no defi/perp
   });
 
-  it("valuation mode: self-first keeps the holding's own price, source-first takes the market's, in rows and total alike", async () => {
+  it("valuation mode: self-first keeps the holding's own price, source-first takes the market's, in rows, unit price and total alike", async () => {
     const accounts = [account("a1", "Cold", "manual")];
     // 2 tokens bought at 60000 each; the market says 65000.
     const byAccount = new Map([
@@ -176,11 +176,11 @@ describe("buildOverview", () => {
         { ...stub, tokens: priced },
         overviewEffect(accounts, byAccount, { mode }),
       );
-      return [view.holdings[0].totalValue, view.totalUsd];
+      return [view.holdings[0].totalValue, view.holdings[0].token.unitPrice, view.totalUsd];
     };
 
-    expect(await valued("self-first")).toEqual([120_000, 120_000]);
-    expect(await valued("source-first")).toEqual([130_000, 130_000]);
+    expect(await valued("self-first")).toEqual([120_000, 60_000, 120_000]);
+    expect(await valued("source-first")).toEqual([130_000, 65_000, 130_000]);
   });
 
   it("venue key (= connectorId) is decorated via connectorMeta, not platforms.resolve", async () => {

@@ -51,8 +51,13 @@ import { accountHistoryQuery } from "@/lib/queries/accounts";
 import { invalidateFor } from "@/lib/queries/refresh";
 import { archiveAccount, removeAccount, renameAccount } from "@/lib/server/accounts";
 import { TrendPanel } from "@/routes/_authed/-home/hero/trend-panel";
-import { deltaTone, GainSkeleton, NO_VALUE } from "@/routes/_authed/-home/holdings/value-delta";
-import { type AccountRow, accountShare, shareLabel } from "./list-rows";
+import {
+  DayWindowNote,
+  deltaTone,
+  GainSkeleton,
+  NO_VALUE,
+} from "@/routes/_authed/-home/holdings/value-delta";
+import { type AccountRow, accountShare, manualStatusKey, shareLabel } from "./list-rows";
 import { useSyncIssueText } from "./use-sync-issue-text";
 
 // Account detail drawer: desktop Drawer / mobile BottomSheet around one <DetailBody>. The header
@@ -200,7 +205,7 @@ function DetailBody({
     sealedAt != null
       ? t("sealedAt", { when: format.dateTime(new Date(sealedAt), SEALED_DATE) })
       : isManual(account.connectorId)
-        ? t("liveValue")
+        ? t(manualStatusKey(account.balances))
         : account.takenAt
           ? t("lastSyncedAt", { when: syncedAt(account.takenAt) })
           : t("neverSynced");
@@ -607,13 +612,19 @@ function SheetHeaderGain({
     );
   }
   if (dayChange == null) {
-    return <div className={cn("mt-1 text-sm tabular-nums", deltaTone(null))}>{NO_VALUE}</div>;
+    return (
+      <div className={cn("mt-1 text-sm tabular-nums", deltaTone(null))}>
+        {NO_VALUE}
+        <DayWindowNote known={false} />
+      </div>
+    );
   }
   return (
     <div className={cn("mt-1 text-sm tabular-nums", deltaTone(dayChange.amount))}>
       {/* Masks the PnL amount, not the percentage. */}
       <Sensitive>{signedUsd(usd, dayChange.amount)}</Sensitive>
       {dayChange.pct != null ? ` ${Math.abs(dayChange.pct).toFixed(2)}%` : ""}
+      <DayWindowNote known />
     </div>
   );
 }

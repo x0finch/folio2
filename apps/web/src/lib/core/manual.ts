@@ -157,6 +157,28 @@ export function tokenQuantityAt(token: HistoryToken, t: number): number {
   return deriveAmount(token.activities.filter((a) => a.occurredAt <= t));
 }
 
+/**
+ * USD moved in (+) or out (−) by activities after `start`, each step at its own price, or the price
+ * at that moment when it has none. The 24h change adds it to the baseline, so money put in or taken
+ * out during the window is not reported as gain or loss.
+ */
+export function flowValueSince(
+  token: HistoryToken,
+  start: number,
+  priceAt?: HistoricalPriceAt,
+): number {
+  let held = 0;
+  let flow = 0;
+  for (const a of inFoldOrder(token.activities)) {
+    const next = foldStep(held, a).held;
+    if (a.occurredAt > start) {
+      flow += (next - held) * (a.price ?? tokenPriceAt(token, a.occurredAt, priceAt));
+    }
+    held = next;
+  }
+  return flow;
+}
+
 export function accountTotalAt(
   tokens: HistoryToken[],
   t: number,

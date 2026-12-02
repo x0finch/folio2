@@ -123,6 +123,10 @@ export class FxService extends Context.Service<FxService>()("oracle/FxService", 
       resolve: (currency: string): Effect.Effect<Option.Option<number>, never, DbRequest> =>
         norm(currency) === "USD" ? Effect.succeed(Option.some(1)) : readFx(cache, currency),
 
+      // The coin a crypto display currency stands for, as a tokenRef; `none` for fiat.
+      coinRef: (currency: string): Option.Option<TokenRef> =>
+        Option.fromNullishOr(upstream.coinRefs[norm(currency)]),
+
       // Warm after sync / first currency switch; defaults to all supported currencies.
       warm: (currencies: readonly string[] = ALL_CODES): Effect.Effect<void, never, DbRequest> =>
         Effect.gen(function* () {

@@ -136,6 +136,7 @@ describe("Hero with balance privacy on", () => {
     const outside = container.cloneNode(true) as HTMLElement;
     for (const el of outside.querySelectorAll('[role="button"]')) el.remove();
     expect(outside.textContent).not.toMatch(/\$\d/);
-    expect(readableNumbers(container)).toEqual([]);
+    // "24h" names the change window, not an amount.
+    expect(readableNumbers(container, ["24h"])).toEqual([]);
   });
 });

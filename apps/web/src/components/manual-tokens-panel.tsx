@@ -17,7 +17,7 @@ import {
 import { AlertTriangle, Pencil, Plus, Trash2 } from "@folio/ui/icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useMemo, useState } from "react";
-import { useFormatter, useTranslations } from "use-intl";
+import { useTranslations } from "use-intl";
 import type { OverviewBalance } from "@/lib/core/account-view";
 import { formatNumber } from "@/lib/core/format-number";
 import {
@@ -27,6 +27,7 @@ import {
   isReduceOversold,
 } from "@/lib/core/manual";
 import type { TokenOption } from "@/lib/core/token-model";
+import { useDisplayValue } from "@/lib/hooks/use-display-value";
 import { useLocalDateFormat } from "@/lib/hooks/use-local-date-format";
 import { manualAccountQuery } from "@/lib/queries/accounts";
 import { invalidateFor } from "@/lib/queries/refresh";
@@ -86,7 +87,7 @@ export function ManualTokensPanel({
   const t = useTranslations("Activity");
   const ta = useTranslations("Accounts");
   const tc = useTranslations("Common");
-  const format = useFormatter();
+  const usd = useDisplayValue();
   const queryClient = useQueryClient();
 
   const dateFmt = useLocalDateFormat(LIST_DATE_FMT);
@@ -317,6 +318,13 @@ export function ManualTokensPanel({
             // Required: without it TokenRowContent silently omits the 24h change.
             gain24h: bal?.gain24h,
           }}
+          aside={
+            // Market price is the default; a holding the market can't price says it's valued at
+            // the price the user entered.
+            bal?.selfPrice != null ? (
+              <span className="shrink-0 text-muted-foreground text-xs">{ta("ownPrice")}</span>
+            ) : null
+          }
           gainPending={gainPending}
         />
       ),
@@ -361,7 +369,6 @@ export function ManualTokensPanel({
                     totalThen={accountTotalAt(historyTokens, a.occurredAt)}
                     oversold={oversold}
                     t={t}
-                    format={format}
                     dateTimeFmt={dateTimeFmt}
                   />
                 }
@@ -380,13 +387,7 @@ export function ManualTokensPanel({
           <div className="shrink-0 text-right">
             {a.price != null ? (
               <div className="font-medium text-sm tabular-nums">
-                <Sensitive>
-                  {format.number(a.amount * a.price, {
-                    style: "currency",
-                    currency: "USD",
-                    maximumFractionDigits: 2,
-                  })}
-                </Sensitive>
+                <Sensitive>{usd(a.amount * a.price)}</Sensitive>
               </div>
             ) : null}
             <div className="text-muted-foreground text-xs tabular-nums">
@@ -544,18 +545,16 @@ function ActivityDetail({
   totalThen,
   oversold,
   t,
-  format,
   dateTimeFmt,
 }: {
   row: ActivityRow;
   totalThen: number;
   oversold: boolean;
   t: (key: string) => string;
-  format: ReturnType<typeof useFormatter>;
   dateTimeFmt: Intl.DateTimeFormat;
 }) {
-  const usd = (v: number) =>
-    format.number(v, { style: "currency", currency: "USD", maximumFractionDigits: 2 });
+  // Entered in USD and stored so; shown in the display currency like every other amount.
+  const usd = useDisplayValue();
   return (
     <div className="flex flex-col gap-2 text-sm">
       <DetailRow label={t("typeLabel")}>

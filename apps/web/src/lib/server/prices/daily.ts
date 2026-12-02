@@ -7,6 +7,7 @@ import { defineJob } from "@/lib/server/jobs/define";
 import { enqueue, jobOf } from "@/lib/server/jobs/queue";
 import { manualAccountTokenIds, manualDailyPriceTargets } from "@/lib/server/manual/store";
 import { enqueueForUser, forUser, type UserServices } from "@/lib/server/runtime";
+import { chunkTokenIds, pricesJob } from "./job";
 
 // Where manual-account daily prices get backfilled: manual accounts write no snapshots, their curve is the
 // ledger times daily prices, and reads only read the table. Fed by the hourly sweep (one id-less job per user)
@@ -67,16 +68,24 @@ export const dailyPricesJob = defineJob({
   run: backfillDailyPrices,
 });
 
-/** Best effort: a failed enqueue is logged and doesn't fail the already-stored write (the next hourly sweep backfills). */
-export const refillDailyPrices = (accountId: string): Effect.Effect<void, never, UserServices> =>
+/**
+ * After a manual write: the account's daily history and its current prices. Without the latter a newly
+ * added coin shows at the typed price until the next sync round's `prices` job, then jumps to the
+ * market's. Best effort: a failed enqueue is logged and doesn't fail the already-stored write (the next
+ * hourly sweep catches up).
+ */
+export const refillManualPrices = (accountId: string): Effect.Effect<void, never, UserServices> =>
   Effect.gen(function* () {
     const ids = yield* manualAccountTokenIds(accountId);
     if (ids.length === 0) return;
-    yield* enqueueForUser((userId) => [jobOf(dailyPricesJob, { userId, tokenIds: ids })]);
+    yield* enqueueForUser((userId) => [
+      jobOf(dailyPricesJob, { userId, tokenIds: ids }),
+      ...chunkTokenIds(ids).map((tokenIds) => jobOf(pricesJob, { userId, tokenIds })),
+    ]);
   }).pipe(
     Effect.catchCause((cause) =>
       Effect.sync(() =>
-        log.warn("daily prices refill not queued", { accountId, error: Cause.pretty(cause) }),
+        log.warn("manual prices refill not queued", { accountId, error: Cause.pretty(cause) }),
       ),
     ),
   );

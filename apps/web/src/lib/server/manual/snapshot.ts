@@ -42,7 +42,8 @@ export function buildManualSnapshot(
   takenAt: number,
 ): SnapshotWithBalances {
   const balances = tokens.map((t, i) => {
-    const price = prices[i] ?? t.fallbackPrice ?? 0;
+    const market = prices[i];
+    const price = market ?? t.fallbackPrice ?? 0;
     return {
       id: `manual:${accountId}:${i}`,
       snapshotId: `manual:${accountId}`,
@@ -50,7 +51,9 @@ export function buildManualSnapshot(
       usdValue: t.amount * price,
       kind: "spot" as const,
       platform: MANUAL_CONNECTOR_ID,
-      selfPrice: null,
+      // Marked to market whenever the market has a price; the user's own price stands in only
+      // without one, and is flagged as such so the screen can say which price it shows.
+      selfPrice: market == null ? t.fallbackPrice : null,
       // Required: enrichment, warming and price refresh all key on `tokenId`; without it the token
       // gets no name, logo or price.
       tokenId: t.id,

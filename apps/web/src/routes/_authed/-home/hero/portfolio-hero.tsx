@@ -8,7 +8,7 @@ import { downsampleSeries, type HistoryPoint } from "@/lib/core/history";
 import type { Gain } from "@/lib/core/portfolio";
 import { useChartScrub } from "@/lib/hooks/use-chart-scrub";
 import { useDisplayValue } from "@/lib/hooks/use-display-value";
-import { NO_VALUE } from "@/routes/_authed/-home/holdings/value-delta";
+import { DayWindowNote, NO_VALUE } from "@/routes/_authed/-home/holdings/value-delta";
 import { deriveHeroMetrics, type HoldingLike } from "./hero-stats";
 import { Stat } from "./stat";
 import { TrendPanel } from "./trend-panel";
@@ -45,14 +45,24 @@ function useIsNarrow() {
 }
 
 // 24h PnL pill at the top right of the number; it arrives with the overview, so only two states: a value or `—`.
+// The pill is narrow on a phone, so a missing change explains itself on hover only.
 function GainBadge({ gain, compact = false }: { gain: Gain | null; compact?: boolean }) {
+  const t = useTranslations("Overview");
   const usd = useDisplayValue();
-  if (gain == null) return <span className={cn(GAIN_BADGE, GAIN_TONE.flat)}>{NO_VALUE}</span>;
+  if (gain == null) {
+    return (
+      <span className={cn(GAIN_BADGE, GAIN_TONE.flat)} title={t("no24hBaseline")}>
+        {NO_VALUE}
+        <DayWindowNote known />
+      </span>
+    );
+  }
   return (
     <span className={cn(GAIN_BADGE, gainTone(gain.amount))}>
       {/* Masks the PnL amount, keeps the percentage. */}
       <Sensitive>{signedUsd((n) => usd(n, { compact }), gain.amount)}</Sensitive>
       {gain.pct != null && ` ${Math.abs(gain.pct).toFixed(2)}%`}
+      <DayWindowNote known />
     </span>
   );
 }

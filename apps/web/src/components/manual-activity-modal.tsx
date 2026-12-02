@@ -427,7 +427,7 @@ function ActivityForm({
         </div>
         <div className="flex flex-col gap-2">
           <Label htmlFor="ma-price" className="px-1">
-            {t("priceLabel")}
+            {t("priceUsdLabel")}
           </Label>
           <Input
             id="ma-price"
@@ -484,7 +484,7 @@ function ActivityForm({
             </Tooltip>
           </div>
 
-          <p className="text-muted-foreground text-sm">{t("valuePreview")}</p>
+          <p className="text-muted-foreground text-sm">{t("valueUsdPreview")}</p>
           <div className="font-bold text-2xl">
             {hasPrice ? (
               <NumberTicker

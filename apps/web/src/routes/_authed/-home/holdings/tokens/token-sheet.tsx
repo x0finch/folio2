@@ -24,12 +24,13 @@ import { collapseToSlots } from "@/components/tag-badges";
 import { formatNumber, signedUsd } from "@/lib/core/format-number";
 import type { Holding } from "@/lib/core/portfolio";
 import { tokenValueHistoryFromRaw } from "@/lib/core/portfolio";
+import { roundShares } from "@/lib/core/shares";
 import { useChartScrub } from "@/lib/hooks/use-chart-scrub";
 import { useDisplayValue } from "@/lib/hooks/use-display-value";
 import { usePortfolio } from "@/lib/hooks/use-portfolio";
 import { holdingHistoryQuery } from "@/lib/queries/accounts";
 import { TrendPanel } from "@/routes/_authed/-home/hero/trend-panel";
-import { deltaTone, NO_VALUE } from "@/routes/_authed/-home/holdings/value-delta";
+import { DayWindowNote, deltaTone, NO_VALUE } from "@/routes/_authed/-home/holdings/value-delta";
 import { ACCOUNT_SLOTS, groupByAccount, groupByPlatform, type SourceGroup } from "./source-groups";
 
 // Token drill-down drawer: token header + source breakdown, in a right Drawer on desktop and a
@@ -93,17 +94,16 @@ function GroupRow({
   group,
   secondary,
   symbol,
-  totalValue,
+  share,
   accountSlot,
 }: {
   group: SourceGroup;
   secondary: ReactNode; // null = omit the sub-row (duplicates the main name)
   symbol: string;
-  totalValue: number;
+  /** Percent of the holding, already rounded with the rest of the list. */
+  share: number;
   accountSlot: "primary" | "secondary";
 }) {
-  const pct = totalValue > 0 ? (group.value / totalValue) * 100 : 0;
-  const share = pct >= 10 ? pct.toFixed(0) : pct.toFixed(1);
   return (
     <div className="flex items-center gap-3 rounded-xl px-3 py-3">
       <GroupAvatar group={group} />
@@ -130,14 +130,17 @@ function SourceView({
   groups,
   countKey,
   symbol,
-  totalValue,
 }: {
   groups: SourceGroup[];
   countKey: "nAccounts" | "nSources"; // i18n key for the sub-row cardinality
   symbol: string;
-  totalValue: number;
 }) {
   const t = useTranslations("Overview");
+  // One decimal, rounded as a set so the list adds up to 100%.
+  const shares = roundShares(
+    groups.map((g) => g.value),
+    1,
+  );
   const platformView = countKey === "nAccounts"; // sub-dimension is accounts: name them; the account view still reports a count
   // Sub-name equal to the main name (case-sensitive) omits the sub-row; "binance" vs "Binance"
   // differ and are told apart by `@`.
@@ -163,13 +166,13 @@ function SourceView({
   };
   return (
     <SharedLayoutBg inset={0} pillClassName="rounded-xl">
-      {groups.map((g) => (
+      {groups.map((g, i) => (
         <div key={g.key}>
           <GroupRow
             group={g}
             secondary={secondaryFor(g)}
             symbol={symbol}
-            totalValue={totalValue}
+            share={shares[i] ?? 0}
             // Platform view (nAccounts) puts accounts in the sub-row; account view (nSources) in the main row.
             accountSlot={platformView ? "secondary" : "primary"}
           />
@@ -259,12 +262,16 @@ function TokenSheetContent({ holding }: { holding: Holding }) {
             ) : null}
             {/* 24h PnL + %: one shared prefix and color, like token rows / hero. Not computable -> `—`. */}
             {scrub.point ? null : holding.gain24h == null ? (
-              <div className={cn("mt-1 text-sm tabular-nums", deltaTone(null))}>{NO_VALUE}</div>
+              <div className={cn("mt-1 text-sm tabular-nums", deltaTone(null))}>
+                {NO_VALUE}
+                <DayWindowNote known={false} />
+              </div>
             ) : (
               <div className={cn("mt-1 text-sm tabular-nums", deltaTone(dayValue))}>
                 {/* Masks the PnL amount, keeps the percentage. */}
                 <Sensitive>{signedUsd(usd, dayValue ?? 0)}</Sensitive>
                 {dayPct != null ? ` ${Math.abs(dayPct).toFixed(2)}%` : ""}
+                <DayWindowNote known />
               </div>
             )}
           </div>
@@ -278,20 +285,10 @@ function TokenSheetContent({ holding }: { holding: Holding }) {
           <TabsTrigger value="accounts">{t("accountsTab")}</TabsTrigger>
         </TabsList>
         <TabsContent value="platforms">
-          <SourceView
-            groups={platformGroups}
-            countKey="nAccounts"
-            symbol={token.symbol}
-            totalValue={totalValue}
-          />
+          <SourceView groups={platformGroups} countKey="nAccounts" symbol={token.symbol} />
         </TabsContent>
         <TabsContent value="accounts">
-          <SourceView
-            groups={accountGroups}
-            countKey="nSources"
-            symbol={token.symbol}
-            totalValue={totalValue}
-          />
+          <SourceView groups={accountGroups} countKey="nSources" symbol={token.symbol} />
         </TabsContent>
       </Tabs>
     </div>

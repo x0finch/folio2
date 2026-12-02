@@ -270,6 +270,32 @@ describe("row status line", () => {
     expect(within(rowButton("Fresh wallet")).getByText("Never synced")).toBeTruthy();
   });
 
+  it("manual account whose holdings all stand at the user's own price (no market price) → not 'live'", async () => {
+    const balance = (id: string, selfPrice: number | null) => ({
+      id,
+      amount: 1,
+      usdValue: 100,
+      kind: "spot",
+      selfPrice,
+      metaJson: null,
+    });
+    holdingsView.current = () => ({
+      rows: [
+        { ...holdingRow("c", 100, null), balances: [balance("c1", 100)] },
+        { ...holdingRow("m", 200, null), balances: [balance("m1", 100), balance("m2", null)] },
+      ],
+    });
+    mount([
+      acct({ id: "c", label: "Custom coin", connectorId: "manual" }),
+      acct({ id: "m", label: "Mixed", connectorId: "manual" }),
+    ]);
+
+    await screen.findByText("Custom coin");
+    expect(within(rowButton("Custom coin")).getByText("At your prices")).toBeTruthy();
+    expect(within(rowButton("Custom coin")).queryByText("Live")).toBeNull();
+    expect(within(rowButton("Mixed")).getByText("Live")).toBeTruthy();
+  });
+
   it("missing creds → clicking 'add credentials' hands the account to the creds modal, sheet stays closed", async () => {
     mount([
       acct({

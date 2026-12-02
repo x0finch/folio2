@@ -31,6 +31,7 @@ export const LAST_UPDATED_AT = "last_updated_at";
 
 // Base of both legs of fiat history (derived from BTC), and the key of the BTC/USD leg in `token_daily_prices`.
 export const BTC_COIN_ID = "bitcoin";
+export const ETH_COIN_ID = "ethereum";
 export const SEARCH_LIMIT = 20;
 export const MARKETS_PER_PAGE = 250; // CoinGecko per-page cap
 

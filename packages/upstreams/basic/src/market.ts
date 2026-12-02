@@ -63,6 +63,10 @@ export interface FxUpstream extends UpstreamIdentity {
   // `usd_per_unit(code)@day = BTC/USD@day / BTC/code@day`, both legs via `PriceUpstream.fetchPriceSeries(btcRef, …, vsCurrency)`).
   // It is also the key of the BTC/USD history leg in `token_daily_prices`, sharing rows with `tokens.priceSeries`.
   readonly btcRef: TokenRef;
+
+  // Crypto display currency code (BTC, ETH) to that coin's tokenRef in this source, so a crypto
+  // display currency converts at the price that values the coin, not at a second quote.
+  readonly coinRefs: Readonly<Record<string, TokenRef>>;
 }
 
 // Platform face (chain names and logos), an independent port. Only the whole chain table, no per-key lookup (one endpoint returns all).

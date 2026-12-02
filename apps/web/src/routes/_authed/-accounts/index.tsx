@@ -33,6 +33,7 @@ import {
   accountShare,
   activeAccountsTotal,
   buildAccountRows,
+  manualStatusKey,
   shareLabel,
   sortActiveAccounts,
 } from "./list-rows";
@@ -281,6 +282,7 @@ function AccountStatusLine({
   connectorId,
   archivedAt,
   syncIssue,
+  balances,
   onComplete,
 }: {
   status: AccountSyncStatus;
@@ -288,6 +290,7 @@ function AccountStatusLine({
   connectorId: ConnectorId;
   archivedAt: number | null;
   syncIssue: AccountRow["syncIssue"];
+  balances: AccountRow["balances"];
   onComplete?: () => void;
 }) {
   const t = useTranslations("Accounts");
@@ -340,7 +343,7 @@ function AccountStatusLine({
       ) : needsCreds ? (
         credsText
       ) : isManual(connectorId) ? (
-        t("liveValue")
+        t(manualStatusKey(balances))
       ) : (
         withIssue
       )}
@@ -396,6 +399,7 @@ function AccountRowContent({
             connectorId={row.connectorId}
             archivedAt={row.archivedAt}
             syncIssue={row.syncIssue}
+            balances={row.balances}
             onComplete={onComplete}
           />
         ) : (

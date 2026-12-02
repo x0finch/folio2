@@ -10,7 +10,7 @@ import { sealCreds } from "@/lib/server/creds";
 import type { AppError } from "@/lib/server/errors";
 import { createManualAccount } from "@/lib/server/manual/store";
 import { config } from "@/lib/server/platform/config";
-import { refillDailyPrices } from "@/lib/server/prices/daily";
+import { refillManualPrices } from "@/lib/server/prices/daily";
 import { serverFn } from "@/lib/server/server-fn";
 
 const log = getLogger(["folio", "web", "accounts"]);
@@ -76,6 +76,6 @@ export const handleCreateAccountAndRefill = serverFn("createAccount")(function* 
   data: z.infer<typeof CreateAccountInput>,
 ) {
   const account = yield* handleCreateAccount(data);
-  if (isManual(account.connectorId)) yield* refillDailyPrices(account.id);
+  if (isManual(account.connectorId)) yield* refillManualPrices(account.id);
   return account;
 });

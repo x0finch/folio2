@@ -8,6 +8,7 @@ import {
 import { useLocale, useTranslations } from "use-intl";
 import { Sensitive } from "@/components/sensitive";
 import { formatMoney } from "@/lib/core/format-number";
+import { roundShares } from "@/lib/core/shares";
 import { useBalancePrivacy } from "@/lib/hooks/use-balance-privacy";
 import { usePreferCurrency } from "@/lib/hooks/use-prefer-currency";
 import { type AllocSlice, OTHERS_KEY } from "./allocation";
@@ -42,6 +43,9 @@ export function AllocationPie({
     return <p className="text-muted-foreground text-sm">{t("noData")}</p>;
   }
 
+  // The legend shows the set together, so its percents must add to 100.
+  const pcts = roundShares(slices.map((s) => s.value));
+  const shareOf = new Map(slices.map((s, i) => [s.key, pcts[i]]));
   const segments: DonutSegment[] = slices.map((s, i) => ({
     id: s.key,
     name: s.key === OTHERS_KEY ? t("others") : s.label,
@@ -69,7 +73,7 @@ export function AllocationPie({
                     </p>
                     <p className="mt-1 truncate text-muted-foreground text-xs">
                       {segment
-                        ? `${segment.name} · ${Math.round(segment.share * 100)}%`
+                        ? `${segment.name} · ${shareOf.get(segment.id)}%`
                         : t("allocationTotal")}
                     </p>
                   </>
@@ -81,9 +85,7 @@ export function AllocationPie({
           className="min-w-0"
           renderValue={(segment) => (
             <span className="flex items-baseline gap-4">
-              <span className="text-muted-foreground text-xs">
-                {Math.round(segment.share * 100)}%
-              </span>
+              <span className="text-muted-foreground text-xs">{shareOf.get(segment.id)}%</span>
               <span className="w-24 text-right font-medium text-sm">
                 <Sensitive>{usd(segment.value)}</Sensitive>
               </span>

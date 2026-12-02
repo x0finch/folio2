@@ -169,8 +169,8 @@ describe("header", () => {
   it("hide balances on: neither the value nor the 24h change is readable; share and percent stay", () => {
     mount(row({ totalUsd: 1_234.5 }), { hide: true });
     expect(screen.getByText(/1\.50%/)).toBeTruthy();
-    // The range tabs are labels, not amounts.
-    expect(readableNumbers(document.body, ["7D", "30D", "1Y", "1 hour ago"])).toEqual([]);
+    // The range tabs and the "24h" window label are labels, not amounts.
+    expect(readableNumbers(document.body, ["7D", "30D", "1Y", "1 hour ago", "24h"])).toEqual([]);
   });
 
   it("the account's note reaches its holdings", () => {

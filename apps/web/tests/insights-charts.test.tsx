@@ -195,6 +195,22 @@ describe("AllocationPie: legend", () => {
     expect(legendRows(container)).toEqual(["BTC67%$666.00", "ETH23%$234.00", "Others10%$100.00"]);
   });
 
+  it("the legend's percents add to 100 (largest remainder), where rounding each alone gives 101", () => {
+    const { container } = wrap(
+      <AllocationPie
+        slices={[
+          { key: "a", label: "Bitcoin", value: 8_071 },
+          { key: "b", label: "Ethereum", value: 1_593 },
+          { key: "c", label: "Base", value: 187 },
+          { key: "d", label: "Manual", value: 67 },
+          { key: OTHERS_KEY, label: OTHERS_KEY, value: 82 },
+        ]}
+      />,
+    );
+    const pcts = legendRows(container).map((row) => Number(/(\d+)%/.exec(row)?.[1]));
+    expect(pcts).toEqual([81, 16, 2, 0, 1]);
+  });
+
   it("total 0: the no-data hint, no NaN", () => {
     const { container } = wrap(<AllocationPie slices={[{ key: "x", label: "X", value: 0 }]} />);
     expect(screen.getByText("No data yet.")).toBeTruthy();

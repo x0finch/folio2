@@ -8,7 +8,8 @@ import { freshUser } from "../_kit/user";
 
 // 24h P&L is now minus baseline, computed client-side in `overviewFromSnapshotData`. Rules:
 //   · baseline = latest snapshot in [anchor-7d, anchor-24h]; anchor = now floored to the hour;
-//   · no baseline (account < 24h old, or offline > 7 days) → that account contributes no P&L;
+//   · no baseline (synced account < 24h old, or offline > 7 days) → that account contributes no P&L;
+//   · a manual account's baseline adds the ledger's flows since 24h ago, so flows are not P&L;
 //   · new accounts/tokens still count fully toward the total (treated as deposits).
 describe("portfolio/endpoint-gain", () => {
   const USER = "h-pf-endpoint-gain";
@@ -85,7 +86,7 @@ describe("portfolio/endpoint-gain", () => {
     expect(view.gain24h?.amount).toBeCloseTo(30, 6);
   });
 
-  it("manual account: baseline is its ledger 24h ago at that day's price; one opened today has none", async () => {
+  it("manual account: baseline is its ledger 24h ago plus the flows since at their own price; one opened today counts its deposit", async () => {
     const gold = await seedManualAccount(USER, "金条", {
       symbol: "GOLD",
       unitPrice: 130,
@@ -113,13 +114,51 @@ describe("portfolio/endpoint-gain", () => {
         ],
       }),
     );
-    // Opened today: no ledger entry at or before 24h ago.
+    // Opened today: its whole balance arrived inside the window.
     await seedManualAccount(USER, "新手记", { symbol: "SILVER", unitPrice: 10, amount: 5 });
 
     const view = await readOverview(USER);
-    // 24h ago: 2 × 100 = 200 (the later 120 is not yet known then); now: 3 × 130 = 390; the new account's 50 counts on neither side.
-    expect(view.gain24h?.amount).toBeCloseTo(190, 6);
-    expect(view.gain24h?.pct).toBeCloseTo(95, 6);
+    // GOLD baseline: 2 held 24h ago × 100 = 200, plus 1 bought at 120 → 320; now 3 × 130 = 390 → +70
+    // (2 × +30 on what was held, 1 × +10 on what was bought). The opening "set 3" changes nothing.
+    // SILVER baseline: 5 deposited at 10 = 50; now 50 → 0. Total +70 over a 370 base.
+    expect(view.gain24h?.amount).toBeCloseTo(70, 6);
+    expect(view.gain24h?.pct).toBeCloseTo(18.918919, 5);
     expect(view.totalUsd).toBeCloseTo(390 + 50, 6);
+  });
+
+  it("manual account: a sale inside the window at its own price is neither gain nor loss", async () => {
+    const gold = await seedManualAccount(USER, "金条", {
+      symbol: "GOLD",
+      unitPrice: 110,
+      amount: 1,
+    });
+    await call(
+      USER,
+      handleCreateManualActivities({
+        accountId: gold.id,
+        drafts: [
+          {
+            token: { symbol: "GOLD", unitPrice: 100 },
+            kind: "set",
+            amount: 4,
+            occurredAt: ANCHOR - 2 * DAY,
+            price: 100,
+          },
+          {
+            token: { symbol: "GOLD", unitPrice: 110 },
+            kind: "reduce",
+            amount: 3,
+            occurredAt: ANCHOR - 6 * HOUR,
+            price: 110,
+          },
+        ],
+      }),
+    );
+
+    const view = await readOverview(USER);
+    // Held 4 at 100 a day ago, sold 3 at 110 six hours ago; the seed's "set 1" now changes nothing.
+    // Baseline 4 × 100 − 3 × 110 = 70; now 1 × 110 = 110 → +40, i.e. all 4 rose 10 while held. The
+    // sale's 330 is not a loss.
+    expect(view.gain24h?.amount).toBeCloseTo(40, 6);
   });
 });

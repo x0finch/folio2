@@ -102,3 +102,14 @@ export function accountShare(value: number, total: number): number {
 export function shareLabel(pct: number): string {
   return pct > 0 && pct < 1 ? "<1.0" : pct.toFixed(1);
 }
+
+/**
+ * A manual account reads "Live" only when something in it follows a market price; one valued
+ * entirely at the user's own prices (custom coins, or before the first market price) says so.
+ */
+export function manualStatusKey(
+  balances: readonly { amount: number; selfPrice?: number | null }[],
+): "liveValue" | "ownPrices" {
+  const held = balances.filter((b) => b.amount !== 0);
+  return held.length > 0 && held.every((b) => b.selfPrice != null) ? "ownPrices" : "liveValue";
+}
