@@ -24,7 +24,7 @@ TanStack Start + Vite, one Node process (`apps/web/server.mjs`) in Docker; Postg
 - Manual accounts write no snapshots (computed from the ledger). Multi-wallet CEX sync is best-effort (failed wallet → account Note).
 - Assistant (`@folio/bot` kernel, `@folio/bot-effect-ai` brain): wired in `lib/server/assistant/`. One host per process (`platform/assistant.ts`), ticked from `platform/process.ts`; handlers reach their user's bot only via `currentAssistant` from `runtime.ts`, and only once the user has a key and a default (asking the host creates a bot, and created bots get ticked). Its tools call the pages' handlers as the bot's owner (`forUser`). Model keys are sealed with `SECRETS_KEY`, opened only inside `ModelSource.resolve` / listing / checking, and shown as last 4. Provider HTTP runs untraced (`withProviderHttp`). Assistant tables stay out of the data-version triggers.
 - Scope on the server (`portfolioId`), never filter on the client.
-- Keep requests fast: authed pages `ssr: false`; precompute at sync into `user_cache`; recompute after mutations in `afterResponse`.
+- Keep requests fast: authed pages `ssr: false`; sync precomputes into `user_cache`. Freshness: triggers bump `user_data_version` on every owner-table write and the client refetches by `REFRESH_MAP` (`lib/queries/refresh.ts`); work that may outlive the response goes through `afterResponse`.
 - Background jobs: the `jobs` table and one in-process worker, one job at a time, idempotent; each kind is a `defineJob` next to its handler, listed once in `lib/server/jobs/registry.ts`, with its own attempts and timeout. A db op that starts or ends work takes the jobs it implies as a parameter and inserts them in its own transaction (outbox); wake the worker after commit. A sync round is one `sync-round` job that runs its pending accounts at `SYNC_CONCURRENCY` and settles each in the round as it finishes. Schedules (`lib/server/schedules/list.ts`) are an in-process timer that records each finished tick, so a missed one runs once at start.
 - Only `apps/web/src/lib/server/platform/` touches the process: environment, database connection, job queue, timers, caches, outbound guard. Nothing imports `cloudflare:*` (`tests/platform-seam.test.ts`).
 
@@ -70,7 +70,7 @@ TanStack Start + Vite, one Node process (`apps/web/server.mjs`) in Docker; Postg
 - Derive service types from the implementation: `class X extends Context.Service<X>()("pkg/X", { make })` with `static readonly layer = Layer.effect(this, this.make)`; the shape type is `X["Service"]`; annotate method return types. Name with role suffix (`Store`, `Upstream`, `Source`, `Client`); never `Resolver`.
 - Errors split by what the consumer must distinguish; match `_tag`; unhandled → defect. `NotFound` covers "not yours".
 - Degrade with typed `catch` / `catchTag` + `logWarning`, never blanket try/catch. Retry whole business operations in `@folio/sync`.
-- Process-level layers build only closures; anything holding I/O (connections, `RateLimiter`, `Cache`) is per-request.
+- The app runtime is built once per process. What every request and job must share (the connection pool, upstream rate budgets, reference caches) is process-level; only the user (`CurrentUser`) is per-request.
 - `HttpClient` spans record full URLs/headers by default — record by allowlist and test what's absent.
 
 ### Tests

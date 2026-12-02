@@ -13,8 +13,8 @@ const hasVaryCookie = (vary: string | null): boolean =>
 
 // Adds the default non-cacheable declaration unless `cache-control` is already set.
 export function withDefaultNoStore(res: Response): Response {
-  // A WebSocket upgrade (101) can't be reconstructed; pass it through.
-  if (res.status === 101 || (res as { webSocket?: unknown }).webSocket) return res;
+  // A protocol upgrade (101) can't be reconstructed; pass it through.
+  if (res.status === 101) return res;
   if (res.headers.has("cache-control")) return res;
 
   const headers = new Headers(res.headers);
