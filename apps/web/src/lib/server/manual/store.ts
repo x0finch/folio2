@@ -174,7 +174,7 @@ export const sealManualAccount = (
     yield* injectManualSnapshots([account], byAccount, takenAt);
     const built = byAccount.get(account.id);
     // No holdings: an empty snapshot would look like "never synced" yet add a row of history.
-    if (!built) return false;
+    if (!built || built.balances.length === 0) return false;
     yield* Effect.flatMap(Database, (db) =>
       db.snapshots.write(account.id, {
         takenAt,

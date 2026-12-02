@@ -4,6 +4,8 @@ import { handleArchiveAccount } from "@/lib/server/accounts/archive";
 import { handleGetAccountHistory } from "@/lib/server/accounts/history";
 import { handleListAccounts } from "@/lib/server/accounts/list";
 import { handleRenameAccount } from "@/lib/server/accounts/rename";
+import { handleGetManualAccount } from "@/lib/server/manual-tokens/get-account";
+import { handleRemoveManualToken } from "@/lib/server/manual-tokens/remove";
 import { db } from "../_kit/db";
 import { fakeRegistry } from "../_kit/fakes";
 import { blockOutbound } from "../_kit/outbound";
@@ -40,6 +42,22 @@ describe("accounts/archive", () => {
       await call(USER, handleArchiveAccount({ accountId: acc.id, archived: true }));
 
       expect(await snapshotCount(acc.id)).toBe(1);
+    });
+
+    it("archiving a manual account with no tokens left → no sealing snapshot", async () => {
+      // An empty snapshot would read as "never synced" yet add a row of history.
+      const acc = await seedManualAccount(USER, "手记", {
+        symbol: "BTC",
+        unitPrice: 100,
+        amount: 2,
+      });
+      const { tokens } = await call(USER, handleGetManualAccount({ accountId: acc.id }));
+      await call(USER, handleRemoveManualToken({ accountId: acc.id, tokenId: tokens[0].id }));
+
+      await call(USER, handleArchiveAccount({ accountId: acc.id, archived: true }));
+
+      expect(await snapshotCount(acc.id)).toBe(0);
+      expect((await db(USER).accounts.getById(acc.id))?.archivedAt).not.toBeNull();
     });
 
     it("unarchive → active again, archivedAt cleared", async () => {
