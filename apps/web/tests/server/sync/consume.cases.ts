@@ -1,57 +1,30 @@
 import { Oracle } from "@folio/oracle";
 import { Effect, Option } from "effect";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { JOB_MAX_RETRIES } from "@/lib/server/jobs/constants";
-import { consumeMessage, type JobMessage } from "@/lib/server/jobs/consume";
-import type { SyncAccountJob } from "@/lib/server/jobs/message";
-import { type Enqueued, JobQueue } from "@/lib/server/jobs/queue";
+import { JOB_DEFAULT_MAX_ATTEMPTS } from "@/lib/server/jobs/constants";
 import { fanOutAllUsers, ROUND_HEARTBEAT_MS } from "@/lib/server/sync/round";
 import { db } from "../_kit/db";
 import { blockOutbound, json, stubOutbound } from "../_kit/outbound";
+import { captureQueue, consumeJob } from "../_kit/queue";
 import { call } from "../_kit/run";
 import { freshUser } from "../_kit/user";
 
-// Queue consumer: one `sync-account` = sync exactly that account, record it, the last one closes the round out. Messages come
-// from the real fan-out (not hand-built), so what cron enqueues and what the consumer accepts share one shape.
+// The `sync-account` job through the runner: sync exactly that account, record it, the last one closes the round out. Jobs come
+// from the real fan-out (not hand-built), so what the sweep enqueues and what the handler accepts share one shape.
 
 // A well-formed BTC address (passes the connector's validation gate); balances are stubbed, so whose address it is doesn't matter.
 const BTC_ADDRESS = "bc1qar0srrr7xfkvy5l643lydnw9re59gtzzwf5mdq";
 
-describe("jobs/consume", () => {
+describe("jobs/sync-account", () => {
   const USER = "h-jobs-consume";
 
-  const fakeMessage = (body: unknown, attempts = 1) => {
-    const state = { acked: false, retried: false };
-    const message: JobMessage = {
-      id: `m-${Math.random()}`,
-      body,
-      attempts,
-      ack: () => {
-        state.acked = true;
-      },
-      retry: () => {
-        state.retried = true;
-      },
-    };
-    return { message, state };
-  };
+  const consume = async (body: unknown, attempts = 1) =>
+    (await consumeJob(body, { attempts })).outcome;
 
-  const consume = (body: unknown, attempts = 1) => {
-    const { message, state } = fakeMessage(body, attempts);
-    return Effect.runPromise(consumeMessage(message)).then(() => state);
-  };
-
-  const fanOut = async (): Promise<SyncAccountJob[]> => {
-    const sent: Enqueued[] = [];
-    await Effect.runPromise(
-      fanOutAllUsers([USER]).pipe(
-        Effect.provideService(JobQueue, {
-          poke: Effect.void,
-          send: (batch) => Effect.sync(() => void sent.push(...batch)),
-        }),
-      ),
-    );
-    return sent.flatMap((m) => (m.job.kind === "sync-account" ? [m.job] : []));
+  const fanOut = async () => {
+    const queue = captureQueue();
+    await Effect.runPromise(queue.provide(fanOutAllUsers([USER])));
+    return queue.syncJobs();
   };
 
   const cex = (label: string) =>
@@ -75,16 +48,16 @@ describe("jobs/consume", () => {
     await cex("b");
     const jobs = await fanOut();
     expect(jobs).toHaveLength(2);
-    const [first, second] = jobs as [SyncAccountJob, SyncAccountJob];
+    const [first, second] = jobs as [(typeof jobs)[0], (typeof jobs)[0]];
 
-    expect(await consume(first)).toEqual({ acked: true, retried: false });
+    expect(await consume(first)).toEqual("done");
     const mid = await roundOf(first.portfolioId);
     // Outbound cut off -> this account fails, but as a recorded failure, not a queue retry.
     expect(mid?.accounts[first.accountId]?.status).toBe("failed");
     expect(mid?.accounts[second.accountId]?.status).toBe("pending");
     expect(mid?.finishedAt).toBeNull();
 
-    expect(await consume(second)).toEqual({ acked: true, retried: false });
+    expect(await consume(second)).toEqual("done");
     const done = await roundOf(first.portfolioId);
     expect(done?.accounts[second.accountId]?.status).toBe("failed");
     expect(done?.finishedAt).not.toBeNull();
@@ -106,7 +79,7 @@ describe("jobs/consume", () => {
       ],
     ]);
 
-    expect(await consume(job)).toEqual({ acked: true, retried: false });
+    expect(await consume(job)).toEqual("done");
 
     const round = await roundOf(job.portfolioId);
     expect(round?.accounts[acc.id]?.status).toBe("synced");
@@ -156,7 +129,7 @@ describe("jobs/consume", () => {
         () => json({ address: BTC_ADDRESS, balance: "150000000", unconfirmedBalance: "0" }),
       ],
     ]);
-    expect(await consume(job)).toEqual({ acked: true, retried: false });
+    expect(await consume(job)).toEqual("done");
 
     expect(outbound.calls.filter((u) => u.includes("coingecko"))).toEqual([]);
     const [latest] = await db(USER).snapshots.latest();
@@ -170,11 +143,8 @@ describe("jobs/consume", () => {
     if (!job) throw new Error("no job enqueued");
     await consume(job);
     const outbound = blockOutbound();
-    expect(await consume(job)).toEqual({ acked: true, retried: false });
-    expect(await consume({ ...job, roundId: "some-older-round" })).toEqual({
-      acked: true,
-      retried: false,
-    });
+    expect(await consume(job)).toEqual("done");
+    expect(await consume({ ...job, roundId: "some-older-round" })).toEqual("done");
     expect(outbound.calls).toEqual([]);
   });
 
@@ -189,58 +159,66 @@ describe("jobs/consume", () => {
     expect(round?.finishedAt).not.toBeNull();
   });
 
-  it("undecodable message -> acked and dropped, no retry", async () => {
-    expect(await consume({ kind: "nope" })).toEqual({ acked: true, retried: false });
-    expect(await consume("not even an object")).toEqual({ acked: true, retried: false });
-    expect(await consume({ kind: "sync-account", userId: USER })).toEqual({
-      acked: true,
-      retried: false,
-    });
+  it("undecodable body -> dropped, no retry", async () => {
+    expect(await consume({ kind: "nope" })).toBe("dropped");
+    expect(await consume("not even an object")).toBe("dropped");
+    expect(await consume({ kind: "sync-account", userId: USER })).toBe("dropped");
   });
 
   describe("failed jobs", () => {
-    const boom = () => Effect.fail(new Error("database hiccup"));
+    const boom = Effect.fail(new Error("database hiccup"));
+    const fail = async (body: unknown, attempts: number) =>
+      (await consumeJob(body, { attempts, run: boom })).outcome;
 
     it("retries remain -> retry, the account stays pending in the round", async () => {
       await cex("a");
       const [job] = await fanOut();
       if (!job) throw new Error("no job enqueued");
-      const { message, state } = fakeMessage(job, 1);
-      await Effect.runPromise(consumeMessage(message, boom));
-      expect(state).toEqual({ acked: false, retried: true });
+      expect(await fail(job, 1)).toBe("retry");
       expect((await roundOf(job.portfolioId))?.accounts[job.accountId]?.status).toBe("pending");
     });
 
-    // Without wrap-up the account would stay pending forever and the panel would wait for the heartbeat to expire before saying "interrupted". After wrap-up it still calls retry()
-    // (attempts exhausted; the runner buries it accordingly, see tests/job-runner.test.ts): a failed job must be visible.
-    it("last delivery still fails -> recorded failed, round closes out, then retry() hands it to the runner to bury (no ack)", async () => {
+    // Without the give-up the account would stay pending forever and the panel would wait for the heartbeat to expire before
+    // saying "interrupted". The job is still buried, not deleted: a failed job must be visible.
+    it("last attempt still fails -> give-up records it failed, round closes out, the job is buried", async () => {
       await cex("a");
       const [job] = await fanOut();
       if (!job) throw new Error("no job enqueued");
-      const { message, state } = fakeMessage(job, JOB_MAX_RETRIES + 1);
-      await Effect.runPromise(consumeMessage(message, boom));
-      expect(state).toEqual({ acked: false, retried: true });
+      expect(await fail(job, JOB_DEFAULT_MAX_ATTEMPTS)).toBe("buried");
       const round = await roundOf(job.portfolioId);
       expect(round?.accounts[job.accountId]?.status).toBe("failed");
       expect(round?.accounts[job.accountId]?.error).toContain("database hiccup");
       expect(round?.finishedAt).not.toBeNull();
     });
 
-    // Jobs like price refresh have no wrap-up, but a final failure must still be buried and visible, not acked into a mere log line.
-    it("a job without wrap-up fails the last time -> also retry() (handed to the runner to bury)", async () => {
-      const { message, state } = fakeMessage({ kind: "prices", userId: USER }, JOB_MAX_RETRIES + 1);
-      await Effect.runPromise(consumeMessage(message, boom));
-      expect(state).toEqual({ acked: false, retried: true });
+    // The final attempt never finished (the process died): it is not run again, but the round is still closed out.
+    it("final attempt never finished -> not run again, give-up records it failed", async () => {
+      await cex("a");
+      const [job] = await fanOut();
+      if (!job) throw new Error("no job enqueued");
+      const outbound = blockOutbound();
+      expect((await consumeJob(job, { attempts: JOB_DEFAULT_MAX_ATTEMPTS + 1 })).outcome).toBe(
+        "buried",
+      );
+      expect(outbound.calls).toEqual([]);
+      const round = await roundOf(job.portfolioId);
+      expect(round?.accounts[job.accountId]?.error).toContain("never finished");
+      expect(round?.finishedAt).not.toBeNull();
     });
 
-    // If the buried one is dug up and rerun: wrap-up already recorded the account failed, the "still pending?" check stops it, no outbound.
+    // Jobs like price refresh have no give-up, but a final failure must still be buried and visible, not a mere log line.
+    it("a job without give-up fails the last time -> also buried", async () => {
+      expect(await fail({ kind: "prices", userId: USER }, JOB_DEFAULT_MAX_ATTEMPTS)).toBe("buried");
+    });
+
+    // If the buried one is dug up and rerun: the give-up already recorded the account failed, the "still pending?" check stops it, no outbound.
     it("a buried sync-account delivered again -> no-op, no outbound, no rewrite", async () => {
       await cex("a");
       const [job] = await fanOut();
       if (!job) throw new Error("no job enqueued");
-      await Effect.runPromise(consumeMessage(fakeMessage(job, JOB_MAX_RETRIES + 1).message, boom));
+      await fail(job, JOB_DEFAULT_MAX_ATTEMPTS);
       const outbound = blockOutbound();
-      expect(await consume(job)).toEqual({ acked: true, retried: false });
+      expect(await consume(job)).toEqual("done");
       expect(outbound.calls).toEqual([]);
       expect((await roundOf(job.portfolioId))?.accounts[job.accountId]?.error).toContain(
         "database hiccup",
@@ -291,8 +269,8 @@ describe("jobs/consume", () => {
     const [a, b] = await Promise.all([consume(job), consume(job)]);
 
     expect(gate.reached.max).toBe(2); // both passed the "still pending?" check
-    expect(a).toEqual({ acked: true, retried: false });
-    expect(b).toEqual({ acked: true, retried: false });
+    expect(a).toEqual("done");
+    expect(b).toEqual("done");
     const round = await roundOf(job.portfolioId);
     expect(round?.accounts[job.accountId]?.status).toBe("synced");
     expect(round?.finishedAt).not.toBeNull();

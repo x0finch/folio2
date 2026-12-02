@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import type { Enqueued } from "@/lib/server/jobs/queue";
 import { fanOutAllUsers } from "@/lib/server/sync/round";
 
-// Cron fan-out: per-user round then enqueue, serially and each user isolated. What each user enqueues
-// is covered in sync/cron.cases.ts; `fanOutOne` is injected, so no database here.
+// Sweep fan-out: per-user round then enqueue, serially and each user isolated. What each user enqueues
+// is covered in sync/sweep.cases.ts; `fanOutOne` is injected, so no database here.
 
 const job = (userId: string, accountId: string): Enqueued => ({
   job: { kind: "sync-account", userId, portfolioId: "pf", roundId: "r", accountId },

@@ -54,6 +54,10 @@ export const makeJobStore = (client: DbClient["Service"]) => {
         (rows) => rows[0] ?? null,
       ),
 
+    /** Moves a claimed job's lease: a kind allowed longer than the claim's lease must not be claimed again mid-run. */
+    extendLease: (id: number, runAt: number): Effect.Effect<void> =>
+      Effect.asVoid(client.query((db) => db.update(jobs).set({ runAt }).where(eq(jobs.id, id)))),
+
     done: (id: number): Effect.Effect<void> =>
       Effect.asVoid(client.query((db) => db.delete(jobs).where(eq(jobs.id, id)))),
 

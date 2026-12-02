@@ -32,11 +32,11 @@ describe("jobs/ref-index", () => {
     await sql("DELETE FROM global_token_ref_index");
   });
 
-  it("first run fills the table: one row per coin per chain; acked", async () => {
+  it("first run fills the table: one row per coin per chain; done", async () => {
     upstream(coins(3));
-    const state = await consumeJob({ kind: "ref-index" });
+    const { outcome } = await consumeJob({ kind: "ref-index" });
 
-    expect(state).toEqual({ acked: true, retried: false });
+    expect(outcome).toBe("done");
     const rows = await stored();
     expect(rows).toHaveLength(6);
     expect(rows).toContainEqual({ chainRef: `evm:1/contract:${hex(1)}`, name: "issued:coin-0" });
@@ -50,7 +50,7 @@ describe("jobs/ref-index", () => {
     const next = coins(2);
     next[0] = { ...next[0], id: "coin-0-renamed" } as (typeof next)[number];
     upstream(next);
-    expect(await consumeJob({ kind: "ref-index" })).toEqual({ acked: true, retried: false });
+    expect((await consumeJob({ kind: "ref-index" })).outcome).toBe("done");
 
     const rows = await stored();
     expect(rows).toHaveLength(4);
@@ -64,9 +64,9 @@ describe("jobs/ref-index", () => {
     const before = await stored();
 
     upstream(null, 503);
-    const state = await consumeJob({ kind: "ref-index" });
+    const { outcome } = await consumeJob({ kind: "ref-index" });
 
-    expect(state).toEqual({ acked: false, retried: true });
+    expect(outcome).toBe("retry");
     expect(await stored()).toEqual(before);
   });
 });

@@ -1,18 +1,19 @@
 import { Effect, Option } from "effect";
 import { beforeEach, describe, expect, it } from "vitest";
 import { type Enqueued, JobQueue } from "@/lib/server/jobs/queue";
-import { fanOutAllUsers, openSyncRound } from "@/lib/server/sync/round";
+import { fanOutAllUsers, openSyncRound, syncAccountJob } from "@/lib/server/sync/round";
 import { sql } from "../_kit/database";
 import { db } from "../_kit/db";
 import { blockOutbound, type Outbound } from "../_kit/outbound";
+import { bodiesOf } from "../_kit/queue";
 import { call } from "../_kit/run";
 import { freshUser } from "../_kit/user";
 
-// cron opens rounds per portfolio and only opens + enqueues, never runs (the real sync is one account per queued job).
+// The hourly sweep opens rounds per portfolio and only opens + enqueues, never runs (the real sync is one account per queued job).
 // This pins the shape of opening a round and that this step makes no upstream calls.
 
-describe("sync/cron(fan-out)", () => {
-  const USER = "h-sync-cron";
+describe("sync/sweep (fan-out)", () => {
+  const USER = "h-sync-sweep";
   let outbound: Outbound;
   let sent: Enqueued[];
 
@@ -32,13 +33,12 @@ describe("sync/cron(fan-out)", () => {
     Effect.runPromise(
       fanOutAllUsers([USER]).pipe(
         Effect.provideService(JobQueue, {
-          poke: Effect.void,
           send: (batch) => Effect.sync(() => void sent.push(...batch)),
         }),
       ),
     );
 
-  const syncJobs = () => sent.flatMap((m) => (m.job.kind === "sync-account" ? [m.job] : []));
+  const syncJobs = () => bodiesOf(syncAccountJob, sent);
 
   beforeEach(async () => {
     outbound = blockOutbound();
@@ -96,7 +96,7 @@ describe("sync/cron(fan-out)", () => {
     // The hourly set: one message each; the two that read snapshots are delayed; the two daily ones (note pruning / catalogue) aren't here.
     const perUser = sent
       .filter((m) => m.job.kind !== "sync-account")
-      .map((m) => [m.job.kind, m.delaySeconds !== undefined] as const);
+      .map((m) => [m.job.kind, m.delayMs !== undefined] as const);
     expect(perUser).toEqual([
       ["prices", false],
       ["daily-prices", false],
@@ -119,7 +119,7 @@ describe("sync/cron(fan-out)", () => {
     expect(mine?.finishedAt).toBeNull();
   });
 
-  // The whole point: a cron tick never touches the upstream.
+  // The whole point: a sweep never touches the upstream.
   it("fan-out makes no upstream calls", async () => {
     await db(USER).portfolios.ensureDefault();
     await cex("a");
@@ -129,9 +129,9 @@ describe("sync/cron(fan-out)", () => {
     expect(outbound.calls).toEqual([]);
   });
 
-  // The user is manually syncing: opening a round is idempotent and returns that round as is, so cron must yield, or two waves of workers
+  // The user is manually syncing: opening a round is idempotent and returns that round as is, so the sweep must yield, or two waves of workers
   // would hit the upstream for the same accounts.
-  it("live round still there -> cron doesn't barge in, doesn't enqueue that round's messages", async () => {
+  it("live round still there -> the sweep doesn't barge in, doesn't enqueue that round's jobs", async () => {
     const def = await db(USER).portfolios.ensureDefault();
     await cex("Binance spot");
     const manualRound = await call(USER, openSyncRound({ trigger: "manual" }));
@@ -145,7 +145,7 @@ describe("sync/cron(fan-out)", () => {
     expect(syncJobs()).toEqual([]);
   });
 
-  // A live round holds only one account (opened by adding an account / syncing from the detail sidebar): cron can't skip the whole portfolio,
+  // A live round holds only one account (opened by adding an account / syncing from the detail sidebar): the sweep can't skip the whole portfolio,
   // or the rest would miss this hour's snapshot. Pull the missing ones from the list into that round and enqueue only them; the one already there isn't re-enqueued.
   it("a live round holds only one account -> pull the rest into that round and enqueue only them", async () => {
     const def = await db(USER).portfolios.ensureDefault();
@@ -190,7 +190,6 @@ describe("sync/cron(fan-out)", () => {
     const result = await Effect.runPromise(
       fanOutAllUsers([USER]).pipe(
         Effect.provideService(JobQueue, {
-          poke: Effect.void,
           send: () => Effect.die(new Error("queue down")),
         }),
       ),

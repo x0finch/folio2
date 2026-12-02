@@ -1,4 +1,4 @@
-import type { Job } from "@/lib/server/jobs/message";
+import type { Job } from "@/lib/server/jobs/registry";
 import { sql } from "./database";
 
 // The `jobs` table as tests look at it. Nothing claims jobs here (no worker runs), so what was

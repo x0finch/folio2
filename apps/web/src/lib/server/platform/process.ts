@@ -3,14 +3,14 @@ import { getLogger } from "@logtape/logtape";
 import { Effect } from "effect";
 import { serve } from "srvx";
 import { ASSISTANT_TICK_MS, makeAssistantHost } from "@/lib/server/assistant/host";
-import { refreshStaleRefIndex, runCron } from "@/lib/server/entry/cron";
 import { configureLogging } from "@/lib/server/entry/log";
-import { SCHEDULES } from "@/lib/server/entry/schedules";
 import { WORKER_SHUTDOWN_GRACE_MS } from "@/lib/server/jobs/constants";
-import { abandonMessage, consumeMessage } from "@/lib/server/jobs/consume";
+import { resolveJob } from "@/lib/server/jobs/registry";
 import { databaseJobStore } from "@/lib/server/jobs/store";
 import { createJobWorker } from "@/lib/server/jobs/worker";
-import { runAtEdge, withGlobalDb } from "@/lib/server/runtime";
+import { runBackground, withGlobalDb } from "@/lib/server/runtime";
+import { SCHEDULES } from "@/lib/server/schedules/list";
+import { refreshStaleRefIndex } from "@/lib/server/sync/ref-index";
 import { afterResponseSettled } from "./after-response";
 import { startAssistant, stopAssistant } from "./assistant";
 import { config, validateConfig } from "./config";
@@ -56,15 +56,15 @@ const startBackground = async (migrationsDir?: string): Promise<Background> => {
   await openDatabase(migrationsDir);
 
   const worker = createJobWorker(databaseJobStore(), {
-    consume: (message, signal) => runAtEdge(consumeMessage(message), signal),
-    abandon: (message, reason) => runAtEdge(abandonMessage(message, reason)),
+    resolve: resolveJob,
+    execute: runBackground,
   });
   connectWorker(worker.wake);
   worker.start();
   startAssistant(makeAssistantHost(), ASSISTANT_TICK_MS);
 
-  const scheduler = createScheduler(SCHEDULES, tickLedger, (schedule, cron) =>
-    runCron(schedule.name, cron),
+  const scheduler = createScheduler(SCHEDULES, tickLedger, (schedule) =>
+    runBackground(schedule.run),
   );
   // Not awaited: catch-up runs and the ref index check must not hold up listening (Fly's health-check grace).
   let stopping = false;

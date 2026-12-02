@@ -158,7 +158,7 @@ describe("sync/run", () => {
       const out = await queued(acc.id);
 
       const [job] = queue.syncJobs();
-      expect(await consumeJob(job)).toEqual({ acked: true, retried: false });
+      expect((await consumeJob(job)).outcome).toBe("done");
 
       const round = Option.getOrNull(await db(USER).syncRounds.get(out.portfolioId));
       expect(round?.roundId).toBe(out.roundId);

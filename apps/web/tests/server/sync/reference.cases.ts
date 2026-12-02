@@ -2,22 +2,21 @@ import type { Balance } from "@folio/connectors-basic";
 import { DEFAULT_TOP_N, SUPPORTED_CURRENCIES } from "@folio/oracle-basic";
 import { Effect, Option } from "effect";
 import { beforeEach, describe, expect, it } from "vitest";
-import { consumeMessage, type JobMessage } from "@/lib/server/jobs/consume";
-import type { Job } from "@/lib/server/jobs/message";
-import { type Enqueued, JobQueue } from "@/lib/server/jobs/queue";
-import { fanOutDaily } from "@/lib/server/jobs/schedule";
+import type { Job } from "@/lib/server/jobs/registry";
 import { handleGetCurrencyPreference } from "@/lib/server/preferences/currency";
 import { runEffect } from "@/lib/server/runtime";
+import { fanOutDaily } from "@/lib/server/schedules/list";
 import { revalue } from "@/lib/server/sync/revalue";
 import { handleListFiatOptions } from "@/lib/server/tokens/list-fiat-options";
 import { sql } from "../_kit/database";
 import { db } from "../_kit/db";
 import { blockOutbound, json, stubOutbound } from "../_kit/outbound";
+import { captureQueue, consumeJob } from "../_kit/queue";
 import { call } from "../_kit/run";
 import { DAY, seedAccount, seedSnapshot } from "../_kit/seed";
 import { freshUser } from "../_kit/user";
 
-// The reference layer's five small jobs: rates / platforms / catalogue / DeFi graph / note pruning, one message each.
+// The reference layer's five small jobs: rates / platforms / catalogue / DeFi graph / note pruning, one job each.
 // Each pins three things: outbound count within the worst case below (counted on real fetches), a rerun makes zero outbound calls
 // (redelivery on an at-least-once queue must be free), and the data is really written. Also pins that the read paths
 // (display currency / fiat dropdown / sync revaluation) never hit the upstream, even on a cold cache.
@@ -35,24 +34,9 @@ const MAX_CALLS = {
 describe("jobs/reference", () => {
   const USER = "h-jobs-reference";
 
-  const consume = async (body: Job) => {
-    const state = { acked: false, retried: false };
-    const message: JobMessage = {
-      id: `m-${Math.random()}`,
-      body,
-      attempts: 1,
-      ack: () => {
-        state.acked = true;
-      },
-      retry: () => {
-        state.retried = true;
-      },
-    };
-    await Effect.runPromise(consumeMessage(message));
-    return state;
-  };
+  const consume = async (body: Job) => (await consumeJob(body)).outcome;
 
-  const ACKED = { acked: true, retried: false };
+  const DONE = "done";
 
   // The upstream endpoint is BTC-based: value = how much of the currency 1 BTC is worth. All supported currencies are given
   // (as the real upstream does): `fx.warm()` skips only when all supported currencies are fresh, so a gap would refetch every
@@ -71,7 +55,7 @@ describe("jobs/reference", () => {
 
   const warmFx = async () => {
     stubOutbound([["/exchange_rates", () => json(RATES)]]);
-    expect(await consume({ kind: "fx", userId: USER })).toEqual(ACKED);
+    expect(await consume({ kind: "fx", userId: USER })).toBe(DONE);
   };
 
   // Push the rates' expiry stamp into the past ("not warmed for a long time").
@@ -87,14 +71,14 @@ describe("jobs/reference", () => {
   describe("fx", () => {
     it("one call pulls all currencies into this user's cache; run again right after warming -> zero outbound", async () => {
       const first = stubOutbound([["/exchange_rates", () => json(RATES)]]);
-      expect(await consume({ kind: "fx", userId: USER })).toEqual(ACKED);
+      expect(await consume({ kind: "fx", userId: USER })).toBe(DONE);
       expect(first.calls).toHaveLength(1);
       expect(first.calls.length).toBeLessThanOrEqual(MAX_CALLS.fx);
       const hit = await db(USER).cache.get("fx:EUR");
       expect(Option.map(hit, (e) => Number(e.value))).toEqual(Option.some(EUR_USD));
 
       const again = blockOutbound();
-      expect(await consume({ kind: "fx", userId: USER })).toEqual(ACKED);
+      expect(await consume({ kind: "fx", userId: USER })).toBe(DONE);
       expect(again.calls).toEqual([]);
     });
   });
@@ -109,19 +93,19 @@ describe("jobs/reference", () => {
       ]);
 
       const first = stubOutbound([["/asset_platforms", () => json(CHAINS)]]);
-      expect(await consume({ kind: "platforms", userId: USER })).toEqual(ACKED);
+      expect(await consume({ kind: "platforms", userId: USER })).toBe(DONE);
       expect(first.calls.length).toBeLessThanOrEqual(MAX_CALLS.platforms);
       const hit = await db(USER).cache.get("platform:arbitrum-one");
       expect(Option.isSome(hit)).toBe(true);
 
       const again = blockOutbound();
-      expect(await consume({ kind: "platforms", userId: USER })).toEqual(ACKED);
+      expect(await consume({ kind: "platforms", userId: USER })).toBe(DONE);
       expect(again.calls).toEqual([]);
     });
 
     it("no snapshot -> asks nothing", async () => {
       const outbound = blockOutbound();
-      expect(await consume({ kind: "platforms", userId: USER })).toEqual(ACKED);
+      expect(await consume({ kind: "platforms", userId: USER })).toBe(DONE);
       expect(outbound.calls).toEqual([]);
     });
   });
@@ -134,12 +118,12 @@ describe("jobs/reference", () => {
 
     it("cold -> fetch the catalogue once into the cache (within the worst case); rerun inside the one-week TTL -> zero outbound", async () => {
       const first = stubOutbound([["/coins/markets", () => json(MARKETS)]]);
-      expect(await consume({ kind: "catalogue", userId: USER })).toEqual(ACKED);
+      expect(await consume({ kind: "catalogue", userId: USER })).toBe(DONE);
       expect(first.calls.length).toBeLessThanOrEqual(MAX_CALLS.catalogue);
       expect(Option.isSome(await db(USER).cache.get("warm"))).toBe(true);
 
       const again = blockOutbound();
-      expect(await consume({ kind: "catalogue", userId: USER })).toEqual(ACKED);
+      expect(await consume({ kind: "catalogue", userId: USER })).toBe(DONE);
       expect(again.calls).toEqual([]);
     });
   });
@@ -158,8 +142,8 @@ describe("jobs/reference", () => {
       ]);
       const outbound = blockOutbound();
 
-      expect(await consume({ kind: "defi-logos", userId: USER })).toEqual(ACKED);
-      expect(await consume({ kind: "defi-logos", userId: USER })).toEqual(ACKED);
+      expect(await consume({ kind: "defi-logos", userId: USER })).toBe(DONE);
+      expect(await consume({ kind: "defi-logos", userId: USER })).toBe(DONE);
 
       expect(outbound.calls).toEqual([]);
       const hit = await db(USER).cache.get("defi-logo:aave");
@@ -188,30 +172,23 @@ describe("jobs/reference", () => {
       const latest = await withNote(acc.id, now);
       const outbound = blockOutbound();
 
-      expect(await consume({ kind: "prune-notes", userId: USER })).toEqual(ACKED);
+      expect(await consume({ kind: "prune-notes", userId: USER })).toBe(DONE);
       expect(await noteOf(old)).toBeNull();
       expect(await noteOf(recent)).not.toBeNull();
       expect(await noteOf(latest)).not.toBeNull();
 
       // Idempotent: a rerun changes nothing.
-      expect(await consume({ kind: "prune-notes", userId: USER })).toEqual(ACKED);
+      expect(await consume({ kind: "prune-notes", userId: USER })).toBe(DONE);
       expect(await noteOf(recent)).not.toBeNull();
       expect(outbound.calls).toEqual([]);
     });
   });
 
-  describe("the daily cron's enqueue", () => {
+  describe("the daily schedule's enqueue", () => {
     it("one ref-index for the deployment, one prune-notes + one catalogue per user, not delayed; no upstream calls", async () => {
       const outbound = blockOutbound();
-      const sent: Enqueued[] = [];
-      const result = await Effect.runPromise(
-        fanOutDaily(["u1", "u2"]).pipe(
-          Effect.provideService(JobQueue, {
-            poke: Effect.void,
-            send: (batch) => Effect.sync(() => void sent.push(...batch)),
-          }),
-        ),
-      );
+      const { sent, provide } = captureQueue();
+      const result = await Effect.runPromise(provide(fanOutDaily(["u1", "u2"])));
       expect(sent).toEqual([
         { job: { kind: "ref-index" } },
         { job: { kind: "prune-notes", userId: "u1" } },

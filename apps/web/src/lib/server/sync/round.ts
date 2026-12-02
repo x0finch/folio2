@@ -8,7 +8,7 @@ import {
 } from "@folio/db";
 import { type AccountSyncResult, Sweep } from "@folio/sync";
 import { getLogger } from "@logtape/logtape";
-import { Cause, Clock, Effect, Option } from "effect";
+import { Cause, Clock, Effect, Option, Schema } from "effect";
 import { z } from "zod";
 import { dataFreshness } from "@/lib/core/sync-status";
 import {
@@ -16,9 +16,9 @@ import {
   SCHEDULING_SLACK_MS,
   SYNC_ATTEMPT_BUDGET_MS,
 } from "@/lib/server/jobs/constants";
-import type { SyncAccountJob } from "@/lib/server/jobs/message";
-import { type Enqueued, enqueue } from "@/lib/server/jobs/queue";
-import { hourlyUserJobs } from "@/lib/server/jobs/schedule";
+import { defineJob } from "@/lib/server/jobs/define";
+import { type Enqueued, enqueue, jobOf } from "@/lib/server/jobs/queue";
+import { hourlyUserJobs } from "@/lib/server/jobs/user-jobs";
 import { scopedMembership } from "@/lib/server/portfolio/scope";
 import { enqueueForUser, forUser, type UserJobs } from "@/lib/server/runtime";
 import { serverFn } from "@/lib/server/server-fn";
@@ -28,9 +28,9 @@ import { isSyncableAccount, type SyncRoundView, syncRoundView } from "./status";
 // Server-side truth of a sync round: who's in it, what counts as alive, and how it reads.
 
 /**
- * The only timeout knob. A round is alive until it expires; each settle and each consumer start
+ * The only timeout knob. A round is alive until it expires; each settle and each attempt's start
  * renews it, since no single task runs a round end to end. Derived from the retry chain: the
- * longest gap between renewals is one delivery + the longest backoff + slack (210s), so a round
+ * longest gap between renewals is one attempt + the longest backoff + slack (210s), so a round
  * isn't reported interrupted while retries remain. A runner backlog longer than
  * this still shows "interrupted" first; late settles carry the round id and still land.
  * Deliberately independent of roster size.
@@ -117,23 +117,33 @@ const planFreshSkips = (
     return toRun;
   });
 
+const SyncAccountPayload = {
+  userId: Schema.NonEmptyString,
+  /** Round key (`sync-round:<portfolioId>`). */
+  portfolioId: Schema.NonEmptyString,
+  /** If the key now holds another round, this job is stale and skipped. */
+  roundId: Schema.NonEmptyString,
+  accountId: Schema.NonEmptyString,
+};
+type SyncAccountJob = Schema.Struct.Type<typeof SyncAccountPayload>;
+
 const syncJobOf = (
   userId: string,
   round: Pick<SyncRoundRecord, "portfolioId" | "roundId">,
   accountId: string,
-): SyncAccountJob => ({
-  kind: "sync-account",
-  userId,
-  portfolioId: round.portfolioId,
-  roundId: round.roundId,
-  accountId,
-});
+): Enqueued =>
+  jobOf(syncAccountJob, {
+    userId,
+    portfolioId: round.portfolioId,
+    roundId: round.roundId,
+    accountId,
+  });
 
 const syncJobsOf = (
   userId: string,
   round: Pick<SyncRoundRecord, "portfolioId" | "roundId">,
   accountIds: Iterable<string>,
-): Enqueued[] => Array.from(accountIds, (id) => ({ job: syncJobOf(userId, round, id) }));
+): Enqueued[] => Array.from(accountIds, (id) => syncJobOf(userId, round, id));
 
 const slotOf = (round: Pick<SyncRoundRecord, "portfolioId" | "roundId">) => ({
   portfolioId: round.portfolioId,
@@ -192,8 +202,8 @@ export const startSyncRound = (input: {
   });
 
 /**
- * Single-account sync: open a one-account round, or enlist into the live one. Duplicate messages
- * are harmless since the consumer checks "still pending" first. A failed enlist (round finished
+ * Single-account sync: open a one-account round, or enlist into the live one. Duplicate jobs
+ * are harmless since the handler checks "still pending" first. A failed enlist (round finished
  * between calls) retries the open once, which must then succeed. Enqueue failure marks the account
  * failed.
  */
@@ -226,7 +236,7 @@ export const startAccountRound = (account: {
     if (Option.isNone(round)) return yield* Effect.die(new Error("could not start a sync round"));
     const slot = { ...slotOf(round.value), accountId: account.id };
     yield* enqueueForUser((userId) => [
-      { job: syncJobOf(userId, round.value, account.id) },
+      syncJobOf(userId, round.value, account.id),
       ...hourlyUserJobs(userId),
     ]).pipe(Effect.tapCause(() => settleQueued(slot, { status: "failed", error: ENQUEUE_FAILED })));
     return round.value;
@@ -314,7 +324,7 @@ const abandonClaims = (
   }).pipe(Effect.catchCause(() => Effect.void));
 
 /**
- * Cron, per user: one round per portfolio; only opens rounds and enqueues, no network, so the tick
+ * Sweep, per user: one round per portfolio; only opens rounds and enqueues, no network, so the tick
  * stays short and each account syncs and retries as its own job. Each account belongs to exactly one portfolio,
  * so each settle writes one key. Empty rounds finish immediately; failures abandon claims first.
  */
@@ -360,7 +370,7 @@ const fanOutUserRounds = (userId: string): Effect.Effect<Enqueued[], Error> =>
     return batch;
   }).pipe((work) => forUser(userId, work));
 
-/** Cron pass tally; sync outcomes aren't known yet. */
+/** Sweep tally; sync outcomes aren't known yet. */
 export interface FanOutResult {
   users: number;
   accounts: number;
@@ -369,7 +379,7 @@ export interface FanOutResult {
 }
 
 /**
- * Cron sweep, serial per user. `prices` and `sync-account` are queued together without ordering:
+ * The hourly sweep, serial per user. `prices` and `sync-account` are queued together without ordering:
  * delaying sync for fresher snapshot values isn't worth the visible delay. Each user is isolated at
  * the Cause level (failures are defects), so one bad user can't block the rest; logs omit userId.
  * `fanOutOne` is injectable for tests.
@@ -381,13 +391,13 @@ export const fanOutAllUsers = (
   Effect.forEach(userIds, (userId) =>
     fanOutOne(userId).pipe(
       Effect.map((batch) => ({
-        accounts: batch.filter((m) => m.job.kind === "sync-account").length,
+        accounts: batch.filter((m) => m.job.kind === syncAccountJob.kind).length,
         failed: 0,
         jobs: batch.length,
       })),
       Effect.catchCause((cause) =>
         Effect.sync(() => {
-          getLogger(["folio", "cron"]).warn("user fan-out failed, user skipped", {
+          getLogger(["folio", "schedules"]).warn("user fan-out failed, user skipped", {
             error: Cause.pretty(cause),
           });
           return { accounts: 0, failed: 1, jobs: 0 };
@@ -403,8 +413,8 @@ export const fanOutAllUsers = (
     })),
   );
 
-// Still worth running? Same round on the key, not finished, account still pending. Delivery is
-// at-least-once and a manual round may have replaced the key.
+// Still worth running? Same round on the key, not finished, account still pending. A job may
+// run more than once and a manual round may have replaced the key.
 const stillPending = (round: Option.Option<SyncRoundRecord>, job: SyncAccountJob): boolean =>
   Option.exists(
     round,
@@ -416,7 +426,7 @@ const stillPending = (round: Option.Option<SyncRoundRecord>, job: SyncAccountJob
 
 /**
  * Settles one account and finishes the round if it was the last (a conditional UPDATE, so only one
- * concurrent consumer wins). The finisher logs the tally.
+ * concurrent run wins). The finisher logs the tally.
  */
 const settleQueued = (
   job: Pick<SyncAccountJob, "portfolioId" | "roundId" | "accountId">,
@@ -450,11 +460,11 @@ const settleQueued = (
   });
 
 /**
- * Consumer for `sync-account`: same sync core as manual rounds, restricted to one account. An
+ * Runs `sync-account`: same sync core as manual rounds, restricted to one account. An
  * account gone from the roster settles as `skipped`. Per-account failures settle in the core; only
  * defects or `SyncDepError` reach the runner's retry.
  */
-export const syncQueuedAccount = (job: SyncAccountJob): Effect.Effect<void, Error> =>
+const syncQueuedAccount = (job: SyncAccountJob): Effect.Effect<void, Error> =>
   Effect.gen(function* () {
     const db = yield* Database;
     if (!stillPending(yield* db.syncRounds.get(job.portfolioId), job)) {
@@ -479,16 +489,24 @@ export const syncQueuedAccount = (job: SyncAccountJob): Effect.Effect<void, Erro
     );
   }).pipe((work) => forUser(job.userId, work));
 
-/** Final delivery failed: mark the account failed so the round doesn't stay pending. */
-export const giveUpQueuedAccount = (
-  job: SyncAccountJob,
-  reason: string,
-): Effect.Effect<void, Error> =>
+/** Final attempt failed: mark the account failed so the round doesn't stay pending. */
+const giveUpQueuedAccount = (job: SyncAccountJob, reason: string): Effect.Effect<void, Error> =>
   Effect.gen(function* () {
     const db = yield* Database;
     if (!stillPending(yield* db.syncRounds.get(job.portfolioId), job)) return;
     yield* settleQueued(job, { status: "failed", error: reason });
   }).pipe((work) => forUser(job.userId, work));
+
+/**
+ * Sync one account and record it in its round. Its limits are the defaults, which `ROUND_HEARTBEAT_MS` and
+ * `SYNC_RETRY_CHAIN_MS` are derived from.
+ */
+export const syncAccountJob = defineJob({
+  kind: "sync-account",
+  payload: SyncAccountPayload,
+  run: syncQueuedAccount,
+  onGiveUp: giveUpQueuedAccount,
+});
 
 // The selection lives only on the client.
 export const GetSyncRoundInput = z.object({ portfolioId: z.string().min(1) });

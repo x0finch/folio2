@@ -28,7 +28,7 @@ import { revalue } from "./revalue";
 import { isSyncableAccount } from "./status";
 
 // Server-only (reads the platform config): reached from server fn handlers, which the client
-// bundle strips, and from the cron.
+// bundle strips, and from the `sync-account` job.
 // Stays an Effect end to end: a Promise hop would cut the sync timeout/interrupt off from the
 // provider. Decrypt / validate failures are our own steps, never retried.
 const fetchViaConnector = (

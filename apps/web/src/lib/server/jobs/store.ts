@@ -9,6 +9,8 @@ export interface JobStore {
   add(jobs: readonly NewJob[]): Promise<void>;
   /** Claims one due job: counts the attempt and pushes `run_at` out by the lease. */
   claimNext(now: number, leaseMs: number): Promise<ClaimedJob | null>;
+  /** Moves a claimed job's lease to `until`. */
+  extendLease(id: number, until: number): Promise<void>;
   done(id: number): Promise<void>;
   retryAt(id: number, runAt: number, error: string): Promise<void>;
   /** Kept for inspection, never claimed again. */
@@ -28,6 +30,7 @@ const run = <A>(op: (ledger: Ledger) => Effect.Effect<A, never, DbClient>): Prom
 export const databaseJobStore = (): JobStore => ({
   add: (jobs) => run((ledger) => ledger.add(jobs)),
   claimNext: (now, leaseMs) => run((ledger) => ledger.claimNext(now, leaseMs)),
+  extendLease: (id, until) => run((ledger) => ledger.extendLease(id, until)),
   done: (id) => run((ledger) => ledger.done(id)),
   retryAt: (id, runAt, error) => run((ledger) => ledger.retryAt(id, runAt, error)),
   bury: (id, now, error) => run((ledger) => ledger.bury(id, now, error)),

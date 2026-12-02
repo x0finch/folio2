@@ -138,7 +138,7 @@ describe("sync/round", () => {
 
     const consumeAll = async () => {
       for (const job of queue.syncJobs()) {
-        expect(await consumeJob(job)).toEqual({ acked: true, retried: false });
+        expect((await consumeJob(job)).outcome).toBe("done");
       }
     };
 
@@ -172,7 +172,7 @@ describe("sync/round", () => {
       expect(
         queue.sent
           .filter((m) => m.job.kind !== "sync-account")
-          .map((m) => [m.job.kind, m.delaySeconds !== undefined]),
+          .map((m) => [m.job.kind, m.delayMs !== undefined]),
       ).toEqual([
         ["prices", false],
         ["daily-prices", false],
@@ -286,7 +286,6 @@ describe("sync/round", () => {
         Effect.exit(
           startSyncRound({ auto: false }).pipe(
             Effect.provideService(JobQueue, {
-              poke: Effect.void,
               send: () => Effect.die(new Error("queue down")),
             }),
           ),
@@ -386,7 +385,6 @@ describe("sync/round", () => {
         Effect.exit(
           startSyncRound({ auto: false }).pipe(
             Effect.provideService(JobQueue, {
-              poke: Effect.void,
               send: () => Effect.die(new Error("queue down")),
             }),
           ),

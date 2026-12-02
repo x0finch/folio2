@@ -12,7 +12,7 @@ vi.mock("@/lib/server/sync", () => ({ syncAccount, getSyncRound }));
 const { ACCOUNT_SYNC_TIMEOUT_MS, accountOutcomeIn, syncAccountAndWait } = await import(
   "@/lib/queries/account-sync"
 );
-const { JOB_MAX_RETRIES, jobRetryDelayMs, SYNC_RETRY_CHAIN_MS } = await import(
+const { JOB_DEFAULT_MAX_ATTEMPTS, jobRetryDelayMs, SYNC_RETRY_CHAIN_MS } = await import(
   "@/lib/server/jobs/constants"
 );
 const { syncKeys } = await import("@/lib/queries/keys");
@@ -167,7 +167,7 @@ describe("syncAccountAndWait", () => {
 // chain; giving up earlier shows a generic failure while the server settles later. Must outlast the chain.
 describe("ACCOUNT_SYNC_TIMEOUT_MS", () => {
   it("outlasts the runner's worst-case retry chain (4 × 80s + backoff 30 + 60 + 120s + 3 × 10s slack = 560s)", () => {
-    expect(JOB_MAX_RETRIES).toBe(3);
+    expect(JOB_DEFAULT_MAX_ATTEMPTS).toBe(4);
     expect([1, 2, 3].map(jobRetryDelayMs)).toEqual([30_000, 60_000, 120_000]);
     expect(SYNC_RETRY_CHAIN_MS).toBe(560_000);
     expect(ACCOUNT_SYNC_TIMEOUT_MS).toBeGreaterThan(SYNC_RETRY_CHAIN_MS);

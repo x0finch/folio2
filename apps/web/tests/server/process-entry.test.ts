@@ -1,15 +1,18 @@
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { refreshStaleRefIndex, runCron } from "@/lib/server/entry/cron";
+import { DEAD_JOB_RETENTION_MS } from "@/lib/server/jobs/constants";
 import type { Enqueued } from "@/lib/server/jobs/queue";
+import { runBackground } from "@/lib/server/runtime";
+import { SCHEDULES } from "@/lib/server/schedules/list";
+import { refreshStaleRefIndex } from "@/lib/server/sync/ref-index";
 import { sql } from "./_kit/database";
 import { db } from "./_kit/db";
 import { freshUser } from "./_kit/user";
 
-// The two entry shells. `fetch` (`src/server.ts`) adds `private, no-store` when the response declares no cache policy and rethrows errors.
-// A scheduled run (`runCron`) enqueues by kind (daily: per-user jobs and the ref index; sweep: a full sync round), pokes the queue after
-// enqueueing, rejects on an enqueue failure but still pokes, and a poke failure never masks a successful enqueue.
-// The framework handler, the process start-up and the job ledger are replaced by test doubles.
+// The entry shells. `fetch` (`src/server.ts`) adds `private, no-store` when the response declares no cache policy and rethrows errors.
+// A scheduled run enqueues what its schedule declares (daily: per-user jobs and the ref index; sweep: a full sync round) and
+// rejects on an enqueue failure, so its tick stays unrecorded; dead-job pruning is a schedule of its own.
+// The framework handler, the process start-up and the job queue are replaced by test doubles.
 
 const inner = vi.hoisted(() => ({
   fetch: async (_req: Request): Promise<Response> => new Response("ok"),
@@ -29,10 +32,7 @@ vi.mock("@/lib/server/platform/process", () => ({
 
 const ledger = vi.hoisted(() => ({
   sent: [] as unknown[],
-  pokes: 0,
-  sentAtPoke: -1,
   failEnqueue: false,
-  failPoke: false,
 }));
 vi.mock("@/lib/server/platform/job-queue", () => ({
   runnerQueue: {
@@ -41,29 +41,20 @@ vi.mock("@/lib/server/platform/job-queue", () => ({
         if (ledger.failEnqueue) throw new Error("ledger unreachable");
         ledger.sent.push(...batch);
       }),
-    poke: Effect.promise(async () => {
-      // Record how many were enqueued at poke time: the poke is a final check after enqueueing.
-      ledger.pokes += 1;
-      ledger.sentAtPoke = ledger.sent.length;
-      if (ledger.failPoke) throw new Error("poke refused");
-    }),
   },
 }));
 
 const { default: entry } = await import("@/server");
 
-const DAILY = "0 23 * * *";
-const HOURLY = "30 * * * *";
+const runSchedule = (name: string): Promise<void> => {
+  const schedule = SCHEDULES.find((s) => s.name === name);
+  if (!schedule) throw new Error(`no schedule ${name}`);
+  return runBackground(schedule.run);
+};
 const USER = "process-entry-user";
 
 beforeEach(async () => {
-  Object.assign(ledger, {
-    sent: [],
-    pokes: 0,
-    sentAtPoke: -1,
-    failEnqueue: false,
-    failPoke: false,
-  });
+  Object.assign(ledger, { sent: [], failEnqueue: false });
   background.started = 0;
   await freshUser(USER);
   await db(USER).accounts.create({
@@ -89,41 +80,47 @@ const jobsFor = (userId: string) =>
     .map((m) => m.job.kind);
 
 describe("scheduled runs", () => {
-  it("daily: enqueues prune-notes + catalogue per user and one ref-index, no sync; pokes the queue after", async () => {
-    const out = await settle(runCron("daily", DAILY));
+  it("daily: enqueues prune-notes + catalogue per user and one ref-index, no sync", async () => {
+    const out = await settle(runSchedule("daily"));
 
     expect(out.status).toBe("fulfilled");
     expect(jobsFor(USER).sort()).toEqual(["catalogue", "prune-notes"]);
     expect(sent().filter((m) => m.job.kind === "ref-index")).toHaveLength(1);
-    expect(ledger.pokes).toBe(1);
-    expect(ledger.sentAtPoke).toBe(sent().length);
   });
 
-  it("sweep: one sync-account per account plus per-user price / reference jobs; pokes again", async () => {
-    const out = await settle(runCron("sweep", HOURLY));
+  it("sweep: one sync-account per account plus per-user price / reference jobs", async () => {
+    const out = await settle(runSchedule("sweep"));
 
     expect(out.status).toBe("fulfilled");
     const kinds = jobsFor(USER);
     expect(kinds.filter((k) => k === "sync-account")).toHaveLength(1);
     expect(kinds).toContain("prices");
     expect(kinds).not.toContain("prune-notes");
-    expect(ledger.pokes).toBe(1);
   });
 
-  it("enqueue failure -> the run rejects (so the tick stays unrecorded) but the queue is still poked", async () => {
+  it("enqueue failure -> the run rejects, so the tick stays unrecorded", async () => {
     ledger.failEnqueue = true;
-    const out = await settle(runCron("daily", DAILY));
-
-    expect(out.status).toBe("rejected");
-    expect(ledger.pokes).toBe(1);
+    expect((await settle(runSchedule("daily"))).status).toBe("rejected");
   });
 
-  it("poke failure -> does not mask a successful enqueue, the run still counts as success", async () => {
-    ledger.failPoke = true;
-    const out = await settle(runCron("daily", DAILY));
+  it("prune-dead-jobs: deletes jobs buried longer than the retention, keeps recent dead and live ones", async () => {
+    const now = Date.now();
+    await sql("DELETE FROM jobs");
+    await sql(
+      "INSERT INTO jobs (body, run_at, dead_at) VALUES (?, ?, ?), (?, ?, ?), (?, ?, NULL)",
+      "old",
+      0,
+      now - DEAD_JOB_RETENTION_MS - 60_000,
+      "recent",
+      0,
+      now - 60_000,
+      "live",
+      now,
+    );
 
-    expect(out.status).toBe("fulfilled");
-    expect(jobsFor(USER).sort()).toEqual(["catalogue", "prune-notes"]);
+    expect((await settle(runSchedule("prune-dead-jobs"))).status).toBe("fulfilled");
+    const left = await sql<{ body: string }>("SELECT body FROM jobs ORDER BY id");
+    expect(left.map((r) => r.body)).toEqual(["recent", "live"]);
   });
 });
 

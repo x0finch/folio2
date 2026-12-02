@@ -1,7 +1,7 @@
 import { Database } from "@folio/db";
 import { getLogger } from "@logtape/logtape";
-import { Clock, Effect } from "effect";
-import type { PruneNotesJob } from "@/lib/server/jobs/message";
+import { Clock, Effect, Schema } from "effect";
+import { defineJob } from "@/lib/server/jobs/define";
 import { forUser } from "@/lib/server/runtime";
 
 // Display-note retention: notes rarely change but each sync rewrites them (a note-bearing snapshot row is 25x larger).
@@ -12,18 +12,22 @@ const NOTE_RETENTION_DAYS = 7;
 const DAY_MS = 86_400_000;
 
 /**
- * Consumer of `prune-notes`: prunes one user's notes outside retention; the daily cron enqueues one per user.
+ * Prunes one user's notes outside retention; the daily schedule enqueues one per user. No upstream.
  * Idempotent (both UPDATEs gate on `note IS NOT NULL`); the window is computed from `Clock` when it runs, not when
- * enqueued. Failures (defects only) go to queue redelivery. Logs carry counts only.
+ * enqueued. Logs carry counts only.
  */
-export const runPruneNotesJob = (job: PruneNotesJob): Effect.Effect<void, Error> =>
-  forUser(
-    job.userId,
-    Effect.gen(function* () {
-      const now = yield* Clock.currentTimeMillis;
-      const pruned = yield* (yield* Database).snapshots.pruneNotes(
-        now - NOTE_RETENTION_DAYS * DAY_MS,
-      );
-      getLogger(["folio", "jobs"]).info("prune notes done", pruned);
-    }),
-  );
+export const pruneNotesJob = defineJob({
+  kind: "prune-notes",
+  payload: { userId: Schema.NonEmptyString },
+  run: ({ userId }) =>
+    forUser(
+      userId,
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis;
+        const pruned = yield* (yield* Database).snapshots.pruneNotes(
+          now - NOTE_RETENTION_DAYS * DAY_MS,
+        );
+        getLogger(["folio", "jobs"]).info("prune notes done", pruned);
+      }),
+    ),
+});

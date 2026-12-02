@@ -56,8 +56,8 @@ vi.mock("@/lib/server/platform/scheduler", () => ({
     };
   },
 }));
-vi.mock("@/lib/server/entry/cron", () => ({
-  runCron: async () => {},
+vi.mock("@/lib/server/sync/ref-index", async (original) => ({
+  ...(await original<typeof import("@/lib/server/sync/ref-index")>()),
   refreshStaleRefIndex: async () => {
     steps.push("ref index check");
   },

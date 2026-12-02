@@ -47,6 +47,16 @@ describe("job store", () => {
     expect((await store.claimNext(LEASE, LEASE))?.attempts).toBe(2);
   });
 
+  it("extendLease keeps a claimed job out of reach until the new time, attempts untouched", async () => {
+    await store.add([{ body: "long", runAt: 0 }]);
+    const long = await store.claimNext(0, LEASE);
+    await store.extendLease(long!.id, 5 * LEASE);
+
+    expect(await store.claimNext(5 * LEASE - 1, LEASE)).toBeNull();
+    expect(await store.nextRunAt()).toBe(5 * LEASE);
+    expect(await store.claimNext(5 * LEASE, LEASE)).toMatchObject({ id: long!.id, attempts: 2 });
+  });
+
   it("two claimers at once never get the same job", async () => {
     await store.add(Array.from({ length: 8 }, (_, i) => ({ body: `j${i}`, runAt: 0 })));
     const claimed = await Promise.all(
