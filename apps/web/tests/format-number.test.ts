@@ -138,6 +138,12 @@ describe("formatMoney — fiat(Intl currency style)", () => {
   it("≥1e8 compact", () => {
     expect(formatMoney(123_456_789, { currency: USD })).toBe("$123.46M");
   });
+
+  it("past the last compact suffix (≥1e15): scientific, not '$14,717,749,748,063.13T'", () => {
+    expect(formatMoney(999e12, { currency: USD })).toBe("$999.00T");
+    expect(formatMoney(1.471774974806313e25, { currency: USD })).toBe("$1.47e25");
+    expect(formatMoney(-1.5e16, { currency: EUR })).toBe("-€1.5e16");
+  });
 });
 
 describe("formatMoney — crypto (₿/Ξ prefix + high precision)", () => {

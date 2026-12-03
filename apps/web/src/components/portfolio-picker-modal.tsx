@@ -5,7 +5,6 @@ import {
   Input,
   MorphingModal,
   SharedLayoutBg,
-  SwipeableList,
   type SwipeableListClassNames,
   type SwipeableListItem,
   toast,
@@ -29,6 +28,7 @@ import {
 } from "@/lib/server/portfolios";
 import { EditableName } from "./editable-name";
 import { Portal } from "./portal";
+import { SwipeRows } from "./swipe-rows";
 
 const swipeClasses: SwipeableListClassNames = {
   root: "gap-0",
@@ -185,7 +185,7 @@ function ManageList({
   return (
     <div className="flex flex-col gap-3">
       <PickerHeader title={t("manageTitle")} onClose={onClose} />
-      <SwipeableList items={items} classNames={swipeClasses} />
+      <SwipeRows items={items} classNames={swipeClasses} />
     </div>
   );
 }
@@ -235,7 +235,9 @@ function MoveList({
               type="button"
               aria-current={current}
               className={cn(
-                "flex min-h-12 w-full items-center rounded-xl px-3 py-2 text-left text-sm transition-colors",
+                // Block, not flex: as a flex item the wrapper SharedLayoutBg adds could not shrink
+                // below a long name, so the name would run out of the dialog instead of truncating.
+                "block w-full rounded-xl px-3 py-2 text-left text-sm transition-colors",
                 current && "cursor-default",
               )}
               onClick={() => {
@@ -243,7 +245,7 @@ function MoveList({
                 assignMut.mutate(p.id);
               }}
             >
-              <span className="flex w-full min-w-0 items-center gap-2">
+              <span className="flex min-h-8 w-full min-w-0 items-center gap-2">
                 <span className="min-w-0 flex-1 truncate font-medium">{p.name}</span>
                 {current && <Check className="ml-auto shrink-0 text-pos" />}
               </span>

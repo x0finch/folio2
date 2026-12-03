@@ -27,6 +27,7 @@ import { tokenValueHistoryFromRaw } from "@/lib/core/portfolio";
 import { holdingDisplayUsd } from "@/lib/core/prefer-currency";
 import { roundShares } from "@/lib/core/shares";
 import { useChartScrub } from "@/lib/hooks/use-chart-scrub";
+import { usePlatformName } from "@/lib/hooks/use-connector-label";
 import { useDisplayValue } from "@/lib/hooks/use-display-value";
 import { usePortfolio } from "@/lib/hooks/use-portfolio";
 import { usePreferCurrency } from "@/lib/hooks/use-prefer-currency";
@@ -36,7 +37,7 @@ import { DayWindowNote, deltaTone, NO_VALUE } from "@/routes/_authed/-home/holdi
 import { ACCOUNT_SLOTS, groupByAccount, groupByPlatform, type SourceGroup } from "./source-groups";
 
 // Token drill-down drawer: token header + source breakdown, in a right Drawer on desktop and a
-// BottomSheet on mobile. The header background is the token's holding-value history (line follows
+// BottomSheet on mobile. Under the header sits the token's holding-value history (line follows
 // --pos/--neg); sources toggle between Platforms and Accounts (transposed views). The window switch
 // (RangeTabs) is shared with the account drawer.
 
@@ -195,10 +196,15 @@ function TokenSheetContent({ holding }: { holding: Holding }) {
   // 24h PnL computed server-side, the same number as the home row.
   const dayValue = holding.gain24h?.amount ?? null;
   const dayPct = holding.gain24h?.pct ?? null;
-  const platformGroups = groupByPlatform(sources);
-  const accountGroups = groupByAccount(sources);
+  const platformName = usePlatformName();
+  const named = sources.map((s) => ({
+    ...s,
+    platform: { ...s.platform, name: platformName(s.platform) },
+  }));
+  const platformGroups = groupByPlatform(named);
+  const accountGroups = groupByAccount(named);
 
-  // Holding-value history by holding key + window, feeding the header background; keepPrevious avoids flashing on window switch.
+  // Holding-value history by holding key + window, feeding the header chart; keepPrevious avoids flashing on window switch.
   const [range, setRange] = useState<Range>("30d");
   const since = rangeSince(range, Date.now());
   const historyQuery = useQuery({
@@ -282,7 +288,12 @@ function TokenSheetContent({ holding }: { holding: Holding }) {
           </div>
         </div>
         <div className={cn(TREND_BAND, "mt-4")}>
-          <TrendPanel series={series} loading={historyQuery.isPending} onActive={scrub.onActive} />
+          <TrendPanel
+            series={series}
+            since={since}
+            loading={historyQuery.isPending}
+            onActive={scrub.onActive}
+          />
         </div>
         <div className="mt-2 flex justify-end">
           <RangeTabs value={range} onChange={setRange} />

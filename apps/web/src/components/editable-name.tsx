@@ -1,6 +1,6 @@
 import { Button, cn, Input, Tooltip } from "@folio/ui";
 import { Pencil } from "@folio/ui/icons";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ComponentProps, type ReactNode, useEffect, useState } from "react";
 import { useTranslations } from "use-intl";
 import { NAME_MAX_LENGTH } from "@/lib/core/names";
 
@@ -17,6 +17,7 @@ export function EditableName({
   className,
   children,
   tooltip = true,
+  tooltipSide = "top",
 }: {
   value: string;
   editing: boolean;
@@ -30,6 +31,9 @@ export function EditableName({
   children?: ReactNode;
   /** "Click to edit" tooltip; clipped inside overflow-hidden containers (e.g. SwipeableList rows), so can be turned off. */
   tooltip?: boolean;
+  /** Where the tooltip sits; a name at the top of a sheet has no room above, and below it would
+   * cover the figure under the name. */
+  tooltipSide?: ComponentProps<typeof Tooltip>["side"];
 }) {
   const tc = useTranslations("Common");
   const [draft, setDraft] = useState(value);
@@ -90,7 +94,9 @@ export function EditableName({
       type="button"
       onClick={() => onEditingChange(true)}
       className={cn(
-        "relative block max-w-full rounded-md text-left outline-none",
+        // min-w-0: the name gives way to the badges beside it, truncating instead of pushing them
+        // out of the row.
+        "relative block min-w-0 max-w-full rounded-md text-left outline-none",
         // Reserve room for the pencil: always without a tooltip, otherwise only on touch.
         tooltip ? "pointer-coarse:pr-6" : "pr-6",
       )}
@@ -111,7 +117,7 @@ export function EditableName({
     <div className={cn("flex min-w-0 items-center gap-2", className)}>
       {/* The tooltip is clipped inside overflow-hidden containers, so the parent can disable it. */}
       {tooltip ? (
-        <Tooltip content={tc("clickToEdit")} side="top">
+        <Tooltip content={tc("clickToEdit")} side={tooltipSide}>
           {trigger}
         </Tooltip>
       ) : (

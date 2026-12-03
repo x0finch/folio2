@@ -13,8 +13,9 @@ import { useHoverPopover } from "@/lib/hooks/use-hover-popover";
 import { usePortfolio } from "@/lib/hooks/use-portfolio";
 import { PortfolioPickerModal } from "./portfolio-picker-modal";
 
-const rowClass =
-  "flex w-full items-center rounded-md px-3 py-2 text-left text-sm transition-colors";
+// Not a flex container: SharedLayoutBg wraps the content in a div that, as a flex item, could not
+// shrink below the name, so a long name would widen the closed menu and with it the page.
+const rowClass = "block w-full rounded-md px-3 py-2 text-left text-sm transition-colors";
 
 // Shown only with 2+ portfolios; selection is in memory (usePortfolio), not persisted.
 export function PortfolioSelector() {
@@ -47,8 +48,9 @@ export function PortfolioSelector() {
             className="rounded-full outline-none focus-visible:ring-1 focus-visible:ring-ring"
           >
             <AnimatedBadge size="sm" showIcon={false} className="border-transparent">
-              {/* The badge clips but cannot ellipsize, so the name truncates inside its own box. */}
-              <span className="block max-w-48 truncate sm:max-w-80">
+              {/* The badge clips but cannot ellipsize, so the name truncates inside its own box. On a
+                  phone it shares the row with the absolutely placed sync pill ("Needs attention"). */}
+              <span className="block max-w-32 truncate sm:max-w-80">
                 {selected?.name ?? t("selectorLabel")}
               </span>
             </AnimatedBadge>
@@ -56,8 +58,7 @@ export function PortfolioSelector() {
         </PopoverTrigger>
         <PopoverContent>
           <div className="w-52">
-            {/* SharedLayoutBg carries the hover pill; each button's content must be one flex container
-                (it wraps children in a non-flex z-10 div). */}
+            {/* SharedLayoutBg carries the hover pill; each button's content must be one flex container. */}
             <SharedLayoutBg className="gap-1" inset={0} pillClassName="rounded-md bg-muted">
               {portfolios.map((p) => (
                 <button key={p.id} type="button" className={rowClass} onClick={() => select(p.id)}>

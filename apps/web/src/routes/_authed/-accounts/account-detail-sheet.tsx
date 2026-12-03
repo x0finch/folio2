@@ -63,7 +63,7 @@ import {
 import { type AccountRow, accountShare, manualStatusKey, shareLabel } from "./list-rows";
 
 // Account detail drawer: desktop Drawer / mobile BottomSheet around one <DetailBody>. The header
-// is a value-history chart backdrop with window switch and a ⋯ menu; holdings reuse the home components.
+// holds the figures and a ⋯ menu above a value-history chart; holdings reuse the home components.
 export function AccountDetailSheet({
   account,
   total,
@@ -182,14 +182,15 @@ function DetailBody({
   }, [tagLinks]);
 
   const [range, setRange] = useState<Range>("30d");
+  // Archived accounts anchor the window at the seal time: anchored at now, a year-old archive has
+  // no points in the default 30D window and the chart wouldn't render.
+  const since = rangeSince(range, sealedAt ?? Date.now());
   const gone = writes.deleteMut.isPending || writes.deleteMut.isSuccess;
   const historyQuery = useQuery({
     ...accountHistoryQuery({
       accountId: account.id,
       range,
-      // Archived accounts anchor the window at the seal time: anchored at now, a year-old
-      // archive has no points in the default 30D window and the chart wouldn't render.
-      since: rangeSince(range, sealedAt ?? Date.now()),
+      since,
       connectorId: account.connectorId,
     }),
     placeholderData: keepPreviousData,
@@ -231,6 +232,7 @@ function DetailBody({
             }}
             displayClassName="font-semibold text-lg"
             className="pr-10"
+            tooltipSide="right"
           >
             <ConnectorBadge connectorId={account.connectorId} />
             {archived && (
@@ -288,7 +290,12 @@ function DetailBody({
 
       {/* Reserved even while loading, so the async chart doesn't resize the list. */}
       <div className={cn(TREND_BAND, "mt-4")}>
-        <TrendPanel series={series} loading={historyQuery.isPending} onActive={scrub.onActive} />
+        <TrendPanel
+          series={series}
+          since={since}
+          loading={historyQuery.isPending}
+          onActive={scrub.onActive}
+        />
       </div>
 
       <div className="mt-2 flex items-center justify-between gap-3">

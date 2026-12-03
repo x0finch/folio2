@@ -43,6 +43,8 @@ const SECTION_LABEL: Record<TokenSectionKey, "sectionOwned" | "sectionFiat" | "s
 
 // Throttles the upstream search only; local filtering has no network cost.
 const SEARCH_DEBOUNCE_MS = 250;
+const NEXT_FIELD = "input:not([disabled]), textarea:not([disabled]), select:not([disabled])";
+const NEXT_CONTROL = "button:not([disabled])";
 const MIN_SEARCH_LEN = 2;
 
 function Highlighted({ text, query }: { text: string; query: string }) {
@@ -146,6 +148,9 @@ export function TokenCombobox({
   const [active, setActive] = useState(0);
   const search = query.trim();
   const rootRef = useRef<HTMLDivElement>(null);
+  // Picking unmounts the search input that held focus, which would drop it to the page body: focus
+  // moves on to the form's next field instead.
+  const focusNextField = useRef(false);
   const listRef = useRef<HTMLDivElement>(null);
 
   // Prefetched on mount: the user still has to open the dropdown, which leaves time for ~35KB.
@@ -247,7 +252,24 @@ export function TokenCombobox({
     });
     setOpen(false);
     setQuery("");
+    focusNextField.current = true;
   };
+
+  useEffect(() => {
+    if (open || !focusNextField.current) return;
+    focusNextField.current = false;
+    const root = rootRef.current;
+    if (!root) return;
+    const scope = root.closest("form, [role=dialog]") ?? document.body;
+    const after = (selector: string) =>
+      [...scope.querySelectorAll<HTMLElement>(selector)].find(
+        (el) =>
+          !root.contains(el) && root.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING,
+      );
+    // A field to type into first: the "can't find it" link beside the picker isn't the next step.
+    const next = after(NEXT_FIELD) ?? after(NEXT_CONTROL);
+    (next ?? root.querySelector<HTMLElement>("button"))?.focus();
+  }, [open]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reset active whenever the visible result set changes
   useEffect(() => {

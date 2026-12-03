@@ -1,6 +1,6 @@
 import { NumberTicker } from "@folio/ui";
 import { useBalancePrivacy } from "@/lib/hooks/use-balance-privacy";
-import { useDisplayValue } from "@/lib/hooks/use-display-value";
+import { useDisplayValue, useFormattingKey } from "@/lib/hooks/use-display-value";
 import { usePreferCurrency } from "@/lib/hooks/use-prefer-currency";
 import { Sensitive } from "./sensitive";
 
@@ -26,6 +26,7 @@ export function AmountTicker({
   const usd = useDisplayValue();
   const { rate } = usePreferCurrency();
   const { hidden } = useBalancePrivacy();
+  const formattingKey = useFormattingKey();
   // Static blurred value when hidden: a rolling ticker would re-rasterize the blur every frame.
   if (hidden) {
     return <Sensitive className={className}>{usd(value, { compact })}</Sensitive>;
@@ -33,6 +34,7 @@ export function AmountTicker({
   if (compact) {
     return (
       <NumberTicker
+        key={formattingKey}
         value={value}
         startOnView={false}
         duration={scrubbing ? SCRUB_ROLL_SECONDS : undefined}
@@ -55,6 +57,7 @@ export function AmountTicker({
           startOnView={false} because streamed / hydrated numbers are already on screen. Scrubbing
           shortens the roll and drops the per-digit stagger. */}
       <NumberTicker
+        key={formattingKey}
         value={value < 0 ? -whole : whole}
         startOnView={false}
         duration={scrubbing ? SCRUB_ROLL_SECONDS : undefined}

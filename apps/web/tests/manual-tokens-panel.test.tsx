@@ -454,6 +454,18 @@ describe("ManualTokensPanel — record / edit", () => {
     await waitFor(() => expect(m.text()).toContain(t.confirmDeleteActivity));
   });
 
+  it("a row swiped open keeps its logo and amount in view: the content moves in by the actions' width", async () => {
+    const m = mount();
+    await m.ready();
+    fireEvent.click(m.tab(t.title));
+    const row = m.action("dca buy", tc.delete).closest(".isolate") as HTMLElement;
+    const content = row.querySelector("[data-slot=swipe-row-content]") as HTMLElement;
+    expect(content.style.paddingLeft).toBe("0px");
+    // The keyboard stand-in for the swipe: it opens the trailing actions (Edit, Delete; 56px each).
+    fireEvent.click(row.querySelector("button[aria-expanded]") as HTMLElement);
+    await waitFor(() => expect(content.style.paddingLeft).toBe("112px"));
+  });
+
   it("an entry dated before a later Adjust of its token is marked in the list", async () => {
     const m = mount({
       ...DETAIL,

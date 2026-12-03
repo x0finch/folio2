@@ -1,4 +1,4 @@
-import { act, cleanup, render, renderHook, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { IntlProvider } from "use-intl";
 import { afterEach, describe, expect, it } from "vitest";
@@ -69,6 +69,53 @@ describe("four states", () => {
     const c = renderPanel({ series: two, decorate: true });
     expect(chartWrapper(c)).toBeTruthy();
     expect(note()).toBeNull();
+  });
+});
+
+describe("scale and time", () => {
+  const curveHeight = (c: HTMLElement) =>
+    (chartWrapper(c)?.firstElementChild as HTMLElement | null)?.style.height;
+
+  it("a small move is drawn small: $29,709 → $30,146 takes 19px of the 128px band, not all of it", () => {
+    // 437 is 14.5% of the 10% floor (3,014.6): 128 × 437 / 3,014.6 ≈ 18.6.
+    const c = renderPanel({
+      series: [
+        { t: T0 - DAY, total: 29_709 },
+        { t: T0, total: 30_146 },
+      ],
+    });
+    expect(curveHeight(c)).toBe("19px");
+  });
+
+  it("a move past a tenth of the value fills the band", () => {
+    const c = renderPanel({
+      series: [
+        { t: T0 - DAY, total: 100 },
+        { t: T0, total: 200 },
+      ],
+    });
+    expect(curveHeight(c)).toBe("128px");
+  });
+
+  it("samples keep their place in the window: the 30-day window opens on an empty stretch", () => {
+    const reported: (HistoryPoint | null)[] = [];
+    const c = renderPanel({
+      series: two,
+      since: T0 - 30 * DAY,
+      onActive: (p) => reported.push(p),
+    });
+    const summary = chartWrapper(c)?.querySelector("svg")?.getAttribute("aria-label") ?? "";
+    // The summary names the first and last sample drawn; the empty start adds none. Home reads
+    // the window's first day (2023-10-15, 30 days before T0) with no value: nothing was held yet.
+    expect(summary).toContain("from $100.00 to $110.00");
+    const slider = c.querySelector("input[type=range]") as HTMLInputElement;
+    fireEvent.keyDown(slider, { key: "Home" });
+    fireEvent.change(slider, { target: { value: "0" } });
+    expect(slider.getAttribute("aria-valuetext")).toBe("Oct 15");
+    expect(reported.filter((p) => p !== null)).toEqual([]);
+    // The last slot is the live sample.
+    fireEvent.change(slider, { target: { value: slider.max } });
+    expect(reported.at(-1)).toEqual({ t: T0, total: 110 });
   });
 });
 

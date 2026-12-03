@@ -80,8 +80,8 @@ function IslandFailed() {
 }
 
 function HeroSkeleton() {
-  // Same height as PortfolioHero's `min-h-60` so the tab strip isn't pushed down when numbers arrive.
-  return <Skeleton className="min-h-60 w-full" />;
+  // Same height as PortfolioHero's `min-h-66` so the tab strip isn't pushed down when numbers arrive.
+  return <Skeleton className="min-h-66 w-full" />;
 }
 
 function TabStripSkeleton() {

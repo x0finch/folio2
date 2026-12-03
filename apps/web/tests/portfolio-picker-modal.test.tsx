@@ -128,6 +128,18 @@ describe("PortfolioPickerModal — manage", () => {
     await waitFor(() => expect(document.body.querySelector("input")).toBeNull());
   });
 
+  it("swiping a row by its name does not open the rename: the release after a drag is not a tap", () => {
+    const { byText } = mount({ mode: "manage" });
+    const name = byText("Degen");
+    fireEvent.pointerDown(name, { clientX: 300 });
+    fireEvent.click(name, { clientX: 150 });
+    expect(document.body.querySelector("input")).toBeNull();
+    // A tap where it pressed still renames.
+    fireEvent.pointerDown(name, { clientX: 300 });
+    fireEvent.click(name, { clientX: 302 });
+    expect(document.body.querySelector("input")).not.toBeNull();
+  });
+
   it("rename fails -> error shown, stays in edit mode", async () => {
     fns.renamePortfolio.mockRejectedValue(new Error("boom"));
     const { byText } = mount({ mode: "manage" });

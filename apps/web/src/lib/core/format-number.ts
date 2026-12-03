@@ -119,13 +119,12 @@ const currencyFormatter = (
   return f;
 };
 
-// Intl alone would round 0.005 to $0.01; keep the locale's currency shell around a subscript body.
-const formatTinyCurrency = (
-  value: number,
+// The locale's currency shell (symbol, placement) around a body Intl can't produce itself.
+const inCurrencyShell = (
+  body: string,
+  negative: boolean,
   { locale = "en-US", currency = "USD" }: Partial<{ locale: string; currency: string }> = {},
 ): string => {
-  const negative = value < 0;
-  const body = formatTiny(Math.abs(value));
   const parts = new Intl.NumberFormat(locale, { style: "currency", currency }).formatToParts(0);
   const NUMERIC = new Set(["integer", "group", "decimal", "fraction"]);
   let emitted = false;
@@ -171,9 +170,21 @@ export const formatMoney = (
     return `${converted < 0 ? "-" : ""}${sym}${body}`;
   }
 
-  if (isTiny(converted)) return formatTinyCurrency(converted, { locale, currency: currency.code });
+  // Intl alone would round 0.005 to $0.01.
+  if (isTiny(converted))
+    return inCurrencyShell(formatTiny(Math.abs(converted)), converted < 0, {
+      locale,
+      currency: currency.code,
+    });
   // Auto-compact at ≥1e8 unless set; chart axes pass true for short labels.
   const useCompact = compact ?? Math.abs(converted) >= COMPACT_THRESHOLD;
+  // Past the last compact suffix Intl prints "$14,717,749,748,063.13T"; the amount reads as
+  // scientific, as a token quantity that large does.
+  if (useCompact && Math.abs(converted) >= SCIENTIFIC_THRESHOLD)
+    return inCurrencyShell(formatNumber(Math.abs(converted)), converted < 0, {
+      locale,
+      currency: currency.code,
+    });
   return currencyFormatter(locale, currency.code, useCompact).format(converted);
 };
 

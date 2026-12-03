@@ -4,7 +4,6 @@ import {
   LogoAvatar,
   MorphingModal,
   type SwipeAction,
-  SwipeableList,
   type SwipeableListClassNames,
   type SwipeableListItem,
   Tabs,
@@ -53,6 +52,7 @@ import {
 } from "./manual-activity-modal";
 import { Portal } from "./portal";
 import { Sensitive } from "./sensitive";
+import { SwipeRows } from "./swipe-rows";
 import { buildOwnedOptions } from "./token-search";
 
 // Data is read live from getManualAccountDetail; writes invalidate that query.
@@ -482,7 +482,7 @@ export function ManualTokensPanel({
           {detailQuery.isLoading ? (
             <DetailSkeleton />
           ) : tokenItems.length > 0 ? (
-            <SwipeableList items={tokenItems} classNames={flatSwipe} />
+            <SwipeRows items={tokenItems} classNames={flatSwipe} />
           ) : (
             <EmptyState title={t("tokensEmpty")} />
           )}
@@ -492,7 +492,7 @@ export function ManualTokensPanel({
           {detailQuery.isLoading ? (
             <DetailSkeleton />
           ) : activityItems.length > 0 ? (
-            <SwipeableList items={activityItems} classNames={flatSwipe} />
+            <SwipeRows items={activityItems} classNames={flatSwipe} />
           ) : (
             <EmptyState title={t("empty")} />
           )}
