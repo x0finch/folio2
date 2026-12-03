@@ -291,12 +291,7 @@ function TokenSheetContent({ holding }: { holding: Holding }) {
           </div>
         </div>
         <div className={cn(TREND_BAND, "mt-4")}>
-          <TrendPanel
-            series={series}
-            since={since}
-            loading={historyQuery.isPending}
-            onActive={scrub.onActive}
-          />
+          <TrendPanel series={series} loading={historyQuery.isPending} onActive={scrub.onActive} />
         </div>
         <div className="mt-2 flex justify-end">
           <RangeTabs value={range} onChange={setRange} />
