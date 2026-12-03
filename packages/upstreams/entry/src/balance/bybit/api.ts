@@ -1,6 +1,7 @@
 import {
   UpstreamAuthError,
   type UpstreamError,
+  UpstreamRateLimitError,
   UpstreamUnavailableError,
 } from "@folio/upstream-basic";
 import { Clock, Effect, Schema } from "effect";
@@ -19,6 +20,7 @@ import {
   HEADER_SIGN_TYPE,
   HEADER_TIMESTAMP,
   ID,
+  RATE_LIMIT_CODES,
   RECV_WINDOW,
   RET_CODE_OK,
   SIGN_TYPE_HMAC,
@@ -102,9 +104,9 @@ const retCodeError = (body: BybitEnvelope, where: string): UpstreamError | undef
   const code = body.retCode ?? -1;
   // Not `status`: that is the HTTP status.
   const cause = `bybit retCode ${code}: ${body.retMsg || "unknown"}`;
-  return AUTH_ERROR_CODES.has(code)
-    ? new UpstreamAuthError({ upstream: ID, where, cause })
-    : new UpstreamUnavailableError({ upstream: ID, where, cause });
+  if (AUTH_ERROR_CODES.has(code)) return new UpstreamAuthError({ upstream: ID, where, cause });
+  if (RATE_LIMIT_CODES.has(code)) return new UpstreamRateLimitError({ upstream: ID, where, cause });
+  return new UpstreamUnavailableError({ upstream: ID, where, cause });
 };
 
 const get = <A extends BybitEnvelope, I>(

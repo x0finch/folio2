@@ -164,9 +164,7 @@ describe("fetchBalances", () => {
         "/v5/earn/position": okEmpty,
       });
     const open = await run(withUpl("-123.456"), bybitBalance.fetchBalances(ctx()));
-    expect(open.note?.find((n) => n.title === "Futures positions detected")?.content).toContain(
-      "-$123.46",
-    );
+    expect(open.note?.map((n) => n.says)).toEqual(["futuresNotCounted"]);
     const flat = await run(withUpl("0"), bybitBalance.fetchBalances(ctx()));
     expect(flat.note).toBeUndefined();
   });
@@ -195,6 +193,11 @@ describe("failure classification", () => {
     expect((await failWith(() => json({ retCode: 10016, retMsg: "boom" })))._tag).toBe(
       "UpstreamUnavailableError",
     );
+  });
+
+  it("its rate limit, sent as 200 + retCode 10006, is a rate limit, not an outage", async () => {
+    const err = await failWith(() => json({ retCode: 10006, retMsg: "Too many visits!" }));
+    expect(err._tag).toBe("UpstreamRateLimitError");
   });
 
   it("retCode and retMsg go into cause, not posing as an HTTP status", async () => {

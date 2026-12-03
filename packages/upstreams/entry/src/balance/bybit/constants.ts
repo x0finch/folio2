@@ -31,6 +31,8 @@ export const AUTH_ERROR_CODES: ReadonlySet<number> = new Set([
   10010, // request ip mismatch
   33004, // apikey expired
 ]);
+// Its API rate limit answers HTTP 200 with this code ("Too many visits!"), not a 429.
+export const RATE_LIMIT_CODES: ReadonlySet<number> = new Set([10006]);
 
 // Fallback $1 valuation for funding / earn rows, which carry no price of their own.
 export const STABLECOINS: ReadonlySet<string> = new Set([

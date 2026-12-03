@@ -71,7 +71,7 @@ export const binanceBalance = balanceUpstream(binance, {
       // Forked first: the gated public ticker must not hold up the signed calls.
       const prices = yield* Effect.forkChild(remember("ticker", tickerPrices(call)));
 
-      const { ok, failed, unread, kept } = yield* fetchBuckets(
+      const { ok, failed, unread, missed, kept } = yield* fetchBuckets(
         {
           Spot: spotAccount(call, creds),
           "USDⓈ-M Futures": usdmAccount(call, creds),
@@ -106,7 +106,7 @@ export const binanceBalance = balanceUpstream(binance, {
         ...(earn ? parseEarnPositions({ rows: earn[0] }, { rows: earn[1] }, priceMap) : []),
       ];
       const note = failedBucketsNote("Wallets not synced", failed);
-      return { balances, note: note ? [note] : undefined, unread, kept };
+      return { balances, note: note ? [note] : undefined, unread, missed, kept };
     }),
 
   // Spot only: a key without futures permission still syncs best-effort.

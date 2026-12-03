@@ -1,5 +1,8 @@
-import { inOneTransaction } from "@folio/db";
-import { Data, Effect } from "effect";
+import { Database, inOneTransaction } from "@folio/db";
+import { Cause, Data, Effect } from "effect";
+import { isManual } from "@/lib/core/manual";
+import { refillManualPrices } from "@/lib/server/prices/daily";
+import { startAccountRound } from "@/lib/server/sync/round-start";
 import { createImporter, type ImportCounts, ImportError, NOT_A_BACKUP } from "./import";
 
 // POST /api/import: an import lands whole or not at all. The upload is read and every line checked before the
@@ -73,6 +76,28 @@ const applyAll = (chunks: readonly Uint8Array[], importer: ReturnType<typeof cre
   });
 
 /**
+ * What adding the same accounts by hand starts: manual holdings priced at the market now rather than
+ * after the next round, and this user's own first sync of each synced account the file brought, so no
+ * row passes the exporter's sync age off as theirs. Best effort: the import has already landed.
+ */
+const startWorkFor = (accounts: readonly { readonly id: string; readonly created: boolean }[]) =>
+  Effect.gen(function* () {
+    const db = yield* Database;
+    for (const { id, created } of accounts) {
+      const account = yield* db.accounts.getById(id);
+      if (!account || account.archivedAt != null) continue;
+      if (isManual(account.connectorId)) yield* refillManualPrices(id);
+      else if (created) yield* startAccountRound(account);
+    }
+  }).pipe(
+    Effect.catchCause((cause) =>
+      Effect.logWarning("work after import not started").pipe(
+        Effect.annotateLogs("error", Cause.pretty(cause)),
+      ),
+    ),
+  );
+
+/**
  * `write` checks the whole upload, then applies it in one transaction. `check` stops after the checks and writes
  * nothing, so the user isn't asked to confirm a merge for a file that would be refused.
  */
@@ -96,7 +121,10 @@ export const importData = Effect.fn("importData")(function* (
     }
     yield* importer.check(lines.end(), ++line, true);
     yield* importer.finish;
-    if (mode === "write") yield* inOneTransaction(applyAll(chunks, importer));
+    if (mode === "write") {
+      yield* inOneTransaction(applyAll(chunks, importer));
+      yield* startWorkFor(importer.accounts());
+    }
     return importer.summary();
   }).pipe(
     Effect.map((summary) => ({ kind: "ok", ...summary }) as const),

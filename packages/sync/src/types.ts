@@ -9,6 +9,7 @@ export type FetchOutcome =
       totalUsd: number;
       note?: Note[];
       unread?: readonly UnreadWallet[];
+      missed?: readonly UnreadWallet[];
       kept?: readonly KeptWallet[];
     }
   | { status: "needs-credentials" };
@@ -37,6 +38,8 @@ export interface AccountSyncResult {
   retryAfterMs?: number;
   /** On ok: wallets not read this time, whose last known rows were written again. */
   unread?: UnreadWalletResult[];
+  /** On ok: wallets that failed for a reason waiting won't fix; they show nothing until it is. */
+  missed?: UnreadWalletResult[];
 }
 
 export interface UnreadWalletResult {

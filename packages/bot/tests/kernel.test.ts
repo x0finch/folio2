@@ -1,4 +1,4 @@
-import { Effect, Fiber, Layer, Logger } from "effect";
+import { Clock, Effect, Fiber, Layer, Logger } from "effect";
 import { TestClock } from "effect/testing";
 import { describe, expect, it } from "vitest";
 import {
@@ -581,6 +581,27 @@ describe("it does one thing at a time", () => {
         yield* bot.drain;
         expect(rig.brain.inputs).toHaveLength(2);
         expect(rig.brain.inputs.at(-1)?.trigger.instruction).toContain("one\ntwo");
+      }),
+    ));
+
+  it("a message written while an earlier one waits out a retry is never answered before it", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig();
+        const bot = yield* rig.boot();
+        yield* bot.drain;
+        rig.brain.script(fail("retryable"), say("both answered"));
+        yield* bot.receive({ id: "m1", provenance: "owner", text: "one" });
+        yield* bot.drain;
+        const [waiting] = yield* rig.store.events(OWNER, { status: "pending" });
+        expect(waiting?.dueAt).toBeGreaterThan(yield* Clock.currentTimeMillis);
+
+        yield* TestClock.adjust(MINUTE / 6);
+        yield* bot.receive({ id: "m2", provenance: "owner", text: "two" });
+        yield* bot.drain;
+        // One run, the earlier message first: no reply to "two" lands above the one to "one".
+        expect(rig.brain.inputs.at(-1)?.trigger.instruction).toContain("one\ntwo");
+        expect(yield* rig.store.events(OWNER, { status: "pending" })).toEqual([]);
       }),
     ));
 

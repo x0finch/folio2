@@ -200,6 +200,23 @@ describe("each kind of message", () => {
     expect(screen.queryByText("Not answered")).toBeNull();
   });
 
+  it("a retry whose time has gone by no longer names that time", () => {
+    render(
+      wrap(
+        <ThreadItem
+          item={letter({
+            status: "pending",
+            failure: { cause: "unavailable", retryAt: AT - 60_000 },
+          })}
+        />,
+      ),
+    );
+    expect(
+      screen.getByText("Trying again shortly · the model provider is unavailable"),
+    ).toBeTruthy();
+    expect(screen.queryByText(/Trying again at/)).toBeNull();
+  });
+
   it("an older message shows its date as well", () => {
     const { container } = render(wrap(<ThreadItem item={reply({ at: AT - 3 * 86_400_000 })} />));
     expect(container.querySelector("time")?.textContent).toBe("Nov 28, 9:30 AM");

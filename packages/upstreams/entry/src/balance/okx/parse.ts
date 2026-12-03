@@ -1,6 +1,6 @@
 import type { Note, Spot } from "@folio/connectors-basic";
 import { tokenRef } from "@folio/oracle-ref";
-import { formatAmount, formatWhole } from "../../runtime/note-format";
+import { FUTURES_NOT_COUNTED, formatAmount, formatWhole } from "../../runtime/note-format";
 import type {
   OkxDetail,
   OkxFundingAsset,
@@ -186,13 +186,5 @@ export function classicNote(valuation: OkxValuationResponse): Note | undefined {
 // Perps aren't parsed yet. Only non-zero `pos` counts: /positions may return closed rows.
 export function perpNote(positions: OkxPositionsResponse): Note | undefined {
   const hasOpen = (positions.data ?? []).some((p) => Number(p.pos ?? 0) !== 0);
-  return hasOpen ? perpFallbackNote() : undefined;
-}
-
-function perpFallbackNote(): Note {
-  return {
-    title: "Futures positions detected",
-    icon: "warning",
-    content: "Futures uPnL isn't included yet — coming when the perp path ships",
-  };
+  return hasOpen ? FUTURES_NOT_COUNTED : undefined;
 }

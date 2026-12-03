@@ -234,6 +234,7 @@ function MoveList({
   const queryClient = useQueryClient();
   const { portfolios } = usePortfolio();
   const [createHover, setCreateHover] = useState(false);
+  const errorText = useErrorText();
 
   const assignMut = useSubmitMutation({
     mutationFn: (portfolioId: string) =>
@@ -244,7 +245,7 @@ function MoveList({
       await invalidateFor(queryClient, "portfolio.write");
       toast.success(t("moved"));
     },
-    onError: () => toast.error(t("moveFailed")),
+    onError: (error) => toast.error(errorText(error, t("moveFailed"))),
   });
 
   return (
@@ -384,8 +385,11 @@ function DeletePage({ portfolio, onDone }: { portfolio: PortfolioSummary; onDone
       if (portfolio.id === selectedId) select(defaultId);
 
       toast.success(t("deleted"));
-      // Deleting returns its accounts to the default portfolio, so refresh the whole domain.
-      await invalidateFor(queryClient, "portfolio.write");
+      // Deleting returns its accounts to the default portfolio, so refresh the whole domain. Its own
+      // queries (this page's delete plan among them) would ask the server for a gone id: left out, then dropped.
+      const own = (key: readonly unknown[]) => key.includes(portfolio.id);
+      await invalidateFor(queryClient, "portfolio.write", own);
+      queryClient.removeQueries({ predicate: (q) => own(q.queryKey) });
     },
     onError: () => toast.error(t("manageFailed")),
   });

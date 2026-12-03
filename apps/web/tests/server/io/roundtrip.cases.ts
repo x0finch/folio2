@@ -2,7 +2,9 @@ import { registry as connectorRegistry, getConnector } from "@folio/connectors";
 import { beforeEach, describe, expect, it } from "vitest";
 import { sealCreds, toInputSpec } from "@/lib/server/creds";
 import { exportText, importText, storedBackup } from "../_kit/backup";
+import { sql } from "../_kit/database";
 import { dbFor } from "../_kit/db-effect";
+import { clearJobs, queuedJobs } from "../_kit/ledger";
 import { readOverview } from "../_kit/run";
 import { freshUser } from "../_kit/user";
 
@@ -177,6 +179,30 @@ describe("io/roundtrip", () => {
       const src = await storedBackup(SRC);
       expect(src.portfolios.map((p) => p.name)).toEqual(["Trading", `${SRC}'s`]);
       expect(await storedBackup(DST)).toEqual(withCredsAsImported(src));
+    });
+
+    it("into another user: manual holdings are priced at the market now, and each synced account it brought gets this user's own first sync", async () => {
+      await seedSource();
+      await clearJobs();
+      await importText(DST, await exportText(SRC));
+
+      const here = await dbFor(DST).accounts.list();
+      const idOf = (label: string) => here.find((a) => a.label === label)?.id;
+      const jobs = await queuedJobs();
+      // As adding the manual account by hand does: its tokens' current and daily prices.
+      const cashTokens = await dbFor(DST).manual.listAllActivity();
+      const mine = cashTokens[0]?.tokenId;
+      expect(jobs).toContainEqual(expect.objectContaining({ kind: "prices", tokenIds: [mine] }));
+      expect(jobs).toContainEqual(
+        expect.objectContaining({ kind: "daily-prices", tokenIds: [mine] }),
+      );
+      // Rows say "Syncing…", then their own sync age, never the exporter's; the archived one stays out.
+      const rounds = await sql<{ v: string }>(
+        "SELECT v FROM user_cache WHERE user_id = ? AND v::json ->> 'roundId' IS NOT NULL",
+        DST,
+      );
+      const queued = new Set(rounds.flatMap((r) => Object.keys(JSON.parse(r.v).accounts)));
+      expect(queued).toEqual(new Set([idOf("Wallet"), idOf("Binance")]));
     });
 
     it("the file holds no secret: neither the sealed secret nor the full semi key", async () => {

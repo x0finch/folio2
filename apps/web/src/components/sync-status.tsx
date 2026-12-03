@@ -175,17 +175,17 @@ export function SyncPanel({
   // "Needs attention" rather than "partially synced": the list may be only stale-but-synced sources.
   const statusLabel = busy ? t("syncing") : needsAttention ? t("needsAttention") : t("allSynced");
 
-  // One segment per outcome (synced / failed / needs keys / skipped), zero segments omitted.
-  // Manual sources count as synced since they are valued on read. No round = never ran, so no
-  // tally at all (a partial count would read as "only 2 of 10 synced").
-  const notInRound = Math.max(0, summary.total - summary.accounts.length);
+  // One segment per outcome (synced / failed / needs keys / skipped), zero segments omitted; they
+  // add up to the round's `N` of "x / N". Manual accounts never sync, so they are in no segment. No
+  // round = never ran, so no tally at all (a partial count would read as "only 2 of 10 synced").
+  const syncable = summary.accounts.length;
   // The round counts a sync that wrote a snapshot as synced; one that left wallets unread is not.
   const partialCount = round
     ? summary.attention.filter((a) => a.kind === "partial" && round.statuses[a.id] === "synced")
         .length
     : 0;
-  // Clamp to the total: archiving a synced account mid-round shrinks the summary but not the round.
-  const syncedCount = round ? Math.min(summary.total, round.synced - partialCount + notInRound) : 0;
+  // Clamp: archiving a synced account mid-round shrinks the summary but not the round.
+  const syncedCount = round ? Math.min(syncable, round.synced - partialCount) : 0;
   const tally = round
     ? [
         syncedCount > 0 ? t("tallySynced", { count: syncedCount }) : null,

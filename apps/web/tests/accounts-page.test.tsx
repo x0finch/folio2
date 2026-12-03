@@ -1,6 +1,6 @@
 import type { AccountTagLink } from "@folio/db";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { IntlProvider } from "use-intl";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { BalancePrivacyProvider } from "@/lib/hooks/use-balance-privacy";
@@ -257,7 +257,14 @@ describe("list", () => {
     ]);
 
     await screen.findByText("My CEX");
-    expect(within(rowButton("My CEX")).getByText("Click to add credentials")).toBeTruthy();
+    expect(
+      within(rowButton("My CEX")).getByText("Missing credentials · click to add"),
+    ).toBeTruthy();
+    // The row names the state as the sync popover does, in both languages.
+    for (const locale of ["en", "zh"] as const) {
+      const { Accounts, Sync } = messages[locale];
+      expect(Accounts.completePrompt.startsWith(Sync.missingCredentials)).toBe(true);
+    }
     expect(within(rowButton("Cash")).getByText("Live")).toBeTruthy();
     expect(within(rowButton("Old one")).getByText("Sealed Jan 2, 2025")).toBeTruthy();
   });
@@ -315,7 +322,9 @@ describe("row status line", () => {
       }),
     ]);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Click to add credentials" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Missing credentials · click to add" }),
+    );
 
     expect(screen.getByTestId("add-modal").textContent).toContain(
       `complete:${JSON.stringify({ accountId: "x", connectorId: "binance", label: "Binance", credsSafe: { apiKey: "ab…yz" }, completing: true })}`,
@@ -333,9 +342,12 @@ describe("row status line", () => {
       }),
     ]);
 
-    fireEvent.keyDown(await screen.findByRole("button", { name: "Click to add credentials" }), {
-      key: "Enter",
-    });
+    fireEvent.keyDown(
+      await screen.findByRole("button", { name: "Missing credentials · click to add" }),
+      {
+        key: "Enter",
+      },
+    );
 
     expect(screen.getByTestId("add-modal").textContent).toContain('complete:{"accountId":"x"');
     expect(screen.queryByTestId("sheet")).toBeNull();
@@ -370,22 +382,38 @@ describe("row status line", () => {
   it("a label that mounts later reads the same clock as the rows already on screen", async () => {
     vi.useFakeTimers({ now: NOW, toFake: ["Date", "setInterval", "clearInterval"] });
     try {
-      holdingsView.current = () => ({ rows: [holdingRow("x", 500, NOW - 14_000)] });
+      holdingsView.current = () => ({ rows: [holdingRow("x", 500, NOW - 100_000)] });
       mount([acct({ id: "x", label: "Main" })]);
-      expect(await within(rowButton("Main")).findByText("Synced 14 seconds ago")).toBeTruthy();
+      expect(await within(rowButton("Main")).findByText("Synced 2 minutes ago")).toBeTruthy();
 
-      // The sync pill's panel opens seven seconds later and reads the same snapshot.
-      vi.setSystemTime(NOW + 7_000);
+      // The sync pill's panel opens a minute later and reads the same snapshot.
+      vi.setSystemTime(NOW + 60_000);
       function PillLabel() {
-        return <span data-testid="pill">{useRelativeSyncedAt()(NOW - 14_000)}</span>;
+        return <span data-testid="pill">{useRelativeSyncedAt()(NOW - 100_000)}</span>;
       }
       render(
         <IntlProvider locale="en" messages={messages.en} timeZone="UTC" now={new Date(NOW)}>
           <PillLabel />
         </IntlProvider>,
       );
-      expect(screen.getByTestId("pill").textContent).toBe("21 seconds ago");
-      expect(within(rowButton("Main")).getByText("Synced 21 seconds ago")).toBeTruthy();
+      expect(screen.getByTestId("pill").textContent).toBe("3 minutes ago");
+      expect(within(rowButton("Main")).getByText("Synced 3 minutes ago")).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("under a minute old: no count of seconds, which the once-a-minute clock would freeze; a minute on it moves", async () => {
+    vi.useFakeTimers({ now: NOW, toFake: ["Date", "setInterval", "clearInterval"] });
+    try {
+      holdingsView.current = () => ({ rows: [holdingRow("x", 500, NOW - 36_000)] });
+      mount([acct({ id: "x", label: "Main" })]);
+      expect(await within(rowButton("Main")).findByText("Synced just now")).toBeTruthy();
+
+      await act(async () => {
+        vi.advanceTimersByTime(60_000);
+      });
+      expect(within(rowButton("Main")).getByText("Synced 2 minutes ago")).toBeTruthy();
     } finally {
       vi.useRealTimers();
     }

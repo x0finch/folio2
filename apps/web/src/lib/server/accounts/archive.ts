@@ -1,6 +1,8 @@
 import { Database } from "@folio/db";
 import { getLogger } from "@logtape/logtape";
 import { z } from "zod";
+import { duplicateAccount } from "@/lib/server/accounts/create";
+import { loadPeers, twinIn } from "@/lib/server/accounts/twins";
 import { sealManualAccount } from "@/lib/server/manual/store";
 import { serverFn } from "@/lib/server/server-fn";
 
@@ -31,6 +33,11 @@ export const handleArchiveAccount = serverFn("archiveAccount")(function* (
       yield* (yield* Database).tabPins.removeByAccount(data.accountId);
     }
   } else {
+    // While archived it counted toward nothing, so its portfolio may since have taken the same wallet.
+    const { peers } = yield* loadPeers();
+    const waking = peers.find((p) => p.id === data.accountId);
+    const twin = waking ? twinIn(peers, waking.portfolioId, waking) : undefined;
+    if (twin) return yield* duplicateAccount(twin.label);
     yield* accounts.setArchived(data.accountId, false);
   }
   log.info("account archived", {

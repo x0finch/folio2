@@ -1,6 +1,6 @@
-import type { Note, Spot } from "@folio/connectors-basic";
+import type { Spot } from "@folio/connectors-basic";
 import { tokenRef } from "@folio/oracle-ref";
-import { formatAmount, formatCents } from "../../runtime/note-format";
+import { formatAmount } from "../../runtime/note-format";
 import type { BybitCoin, BybitEarnPosition, BybitFundingCoin } from "./api";
 import { ID, STABLECOINS } from "./constants";
 
@@ -102,16 +102,4 @@ export function parseEarn(
     });
   }
   return out;
-}
-
-const fmtSignedUsd = (n: number): string => `${n < 0 ? "-" : "+"}$${formatCents(Math.abs(n))}`;
-
-// Perps aren't parsed yet; a non-zero totalPerpUPL (in the unified response, no extra request) is
-// exactly the uPnL hidden from walletBalance.
-export function perpFallbackNote(uplUsd: number): Note {
-  return {
-    title: "Futures positions detected",
-    icon: "warning",
-    content: `Futures uPnL (${fmtSignedUsd(uplUsd)}) isn't in your balance yet — coming when the perp path ships`,
-  };
 }

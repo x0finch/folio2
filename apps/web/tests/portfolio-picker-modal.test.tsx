@@ -3,6 +3,7 @@ import { fireEvent, render, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { IntlProvider } from "use-intl";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { InputError } from "@/lib/core/input-error";
 import type { PortfolioSummary } from "@/lib/hooks/use-portfolio";
 import { messages } from "@/lib/i18n/messages";
 
@@ -224,6 +225,9 @@ describe("PortfolioPickerModal — manage", () => {
     );
     await waitFor(() => expect(fns.toastSuccess).toHaveBeenCalledWith(tp.deleted));
     await waitFor(() => expect(heading()).toEqual([tp.manageTitle]));
+    // Its delete plan is not asked for again: the server no longer knows that portfolio.
+    await new Promise((r) => setTimeout(r, 20));
+    expect(fns.planDeletePortfolio).toHaveBeenCalledTimes(1);
   });
 
   it("the default already holds one of its wallets -> says which and offers archive or delete, never a silent move", async () => {
@@ -325,6 +329,21 @@ describe("PortfolioPickerModal — move", () => {
     const { byText, onClose } = mount({ mode: "move", currentPortfolioId: "p2" });
     fireEvent.click(byText("Cold"));
     await waitFor(() => expect(fns.toastError).toHaveBeenCalledWith(tp.moveFailed));
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("refused as a duplicate -> the toast names the account it duplicates, not the generic failure", async () => {
+    fns.moveAccountToPortfolio.mockRejectedValue(
+      new InputError("already in this portfolio as HL", {
+        code: "duplicateAccount",
+        params: { name: "HL" },
+      }),
+    );
+    const { byText, onClose } = mount({ mode: "move", currentPortfolioId: "p2" });
+    fireEvent.click(byText("Cold"));
+    await waitFor(() =>
+      expect(fns.toastError).toHaveBeenCalledWith('This is already in this portfolio as "HL".'),
+    );
     expect(onClose).not.toHaveBeenCalled();
   });
 

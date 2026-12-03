@@ -136,12 +136,14 @@ export const issueOf = (
   const wait = followUp ? retryAfterOf(r) : undefined;
   const retry = wait === undefined ? {} : { retryAt: at + wait + FOLLOW_UP_AFTER_HOLD_MS };
   if (!r.ok) return { at, failure: namedFailure(r.failure ?? GENERIC_FAILURE), ...retry };
-  const [first] = r.unread ?? [];
+  // A wallet that failed for good leaves the account as partly read as one that blinked.
+  const notRead = [...(r.unread ?? []), ...(r.missed ?? [])];
+  const [first] = notRead;
   if (!first) return null;
   return {
     at,
     failure: namedFailure(first.failure),
-    wallets: (r.unread ?? []).map(({ name, wallet, since }) =>
+    wallets: notRead.map(({ name, wallet, since }) =>
       since === undefined ? { name, wallet } : { name, wallet, since },
     ),
     ...retry,
