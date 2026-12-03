@@ -195,6 +195,43 @@ const tsxFiles = (dir: string): string[] =>
     return entry.name.endsWith(".tsx") ? [path] : [];
   });
 
+/**
+ * Free text the assistant wrote about its owner's money: no formatter marks it, so each place it
+ * renders is named here and must sit inside <Sensitive>.
+ */
+const ASSISTANT_WORDS: ReadonlyArray<readonly [file: string, words: RegExp]> = [
+  ["routes/_authed/-assistant/conversation.tsx", /<Sensitive[^>]*>\{item\.text\}/],
+  ["routes/_authed/-assistant/run-line.tsx", /\{open \? text : shown\}/],
+  ["routes/_authed/-assistant/pins-tab.tsx", /\{pin\.text\}/],
+  ["routes/_authed/-home/assistant-pins.tsx", /\{pin\.text\}|t\("pins\.why"/],
+];
+
+/** Whether `pos` sits between a `<Sensitive` and its close. */
+const insideSensitive = (source: string, pos: number): boolean =>
+  source.lastIndexOf("<Sensitive", pos) > source.lastIndexOf("</Sensitive>", pos);
+
+const unmaskedWords = (source: string, words: RegExp): number[] => {
+  const all = new RegExp(words.source, "g");
+  const found = [...source.matchAll(all)];
+  if (found.length === 0) return [-1];
+  return found.flatMap((m) => (insideSensitive(source, m.index ?? 0) ? [] : [m.index ?? 0]));
+};
+
+describe("the assistant's words render through <Sensitive>", () => {
+  it.each(ASSISTANT_WORDS)("%s", (file, words) => {
+    expect(unmaskedWords(readFileSync(join(SRC, file), "utf8"), words)).toEqual([]);
+  });
+
+  it("self-test: a bare use, or none at all, is caught", () => {
+    expect(unmaskedWords("<Sensitive>{pin.text}</Sensitive>", /\{pin\.text\}/)).toEqual([]);
+    expect(unmaskedWords("<p>{pin.text}</p>", /\{pin\.text\}/)).toEqual([3]);
+    expect(unmaskedWords("<Sensitive>a</Sensitive><p>{pin.text}</p>", /\{pin\.text\}/)).toEqual([
+      27,
+    ]);
+    expect(unmaskedWords("<p>renamed</p>", /\{pin\.text\}/)).toEqual([-1]);
+  });
+});
+
 describe("amounts render through <Sensitive>", () => {
   it("scans the app's components", () => {
     const files = tsxFiles(SRC).map((f) => relative(SRC, f));

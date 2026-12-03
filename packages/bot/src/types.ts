@@ -71,6 +71,10 @@ export interface Usage {
 export interface ToolCallRecord {
   readonly name: string;
   readonly ok: boolean;
+  /** The arguments as JSON, cut to `TOOL_TRACE_MAX_CHARS`; absent in a private run. */
+  readonly args?: string | undefined;
+  /** What came back (the failure's reason when it failed), as JSON, cut the same way. */
+  readonly result?: string | undefined;
 }
 
 export type RunStatus = "ok" | "skipped" | "failed" | "stopped";

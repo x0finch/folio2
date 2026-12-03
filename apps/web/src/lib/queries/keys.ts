@@ -93,6 +93,8 @@ export const assistantKeys = {
   seriesPoints: (name: string) => [...assistantKeys.series(), name] as const,
   /** Pending wake-ups and what each past run sent. */
   tasks: () => [...assistantKeys.all, "tasks"] as const,
+  /** The lines it pinned on the overview and beside holdings. */
+  pins: () => [...assistantKeys.all, "pins"] as const,
 };
 
 export const preferenceKeys = {

@@ -94,8 +94,15 @@ describe("bot bench", () => {
       { kind: "message", status: "ok", messages: [{ text: reply, status: "sent" }] },
     ]);
     const { conversation } = await bench.state();
-    expect(conversation.items.map((item) => [item.kind, item.text, item.status])).toEqual([
+    expect(
+      conversation.items.map((item) => [
+        item.kind,
+        item.kind === "run" ? item.calls.map((call) => call.name).join(" ") : item.text,
+        item.status,
+      ]),
+    ).toEqual([
       ["letter", QUESTION, "done"],
+      ["run", "get_overview", "ok"],
       ["message", reply, "sent"],
     ]);
   });

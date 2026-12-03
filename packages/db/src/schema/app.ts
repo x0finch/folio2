@@ -594,6 +594,8 @@ export const assistantSettings = pgTable("assistant_settings", {
   timeZone: text("time_zone"),
   // ISO 4217 code the assistant reports in besides USD; null reads as USD.
   currency: text("currency"),
+  // What the owner calls the assistant; null until they name it.
+  name: text("name"),
   updatedAt: epochMs("updated_at").notNull(),
 });
 

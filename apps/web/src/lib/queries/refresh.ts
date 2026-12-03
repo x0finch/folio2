@@ -120,6 +120,7 @@ export const REFRESH_MAP = {
     assistantKeys.timeline(),
     assistantKeys.memory(),
     assistantKeys.tasks(),
+    assistantKeys.pins(),
   ],
 
   /** A memory, the goals or the profile edited by the owner: every view of them, and the tasks a deleted memory ends. */
@@ -128,7 +129,13 @@ export const REFRESH_MAP = {
   /** A task run, paused, resumed or removed by the owner: the tasks, and the thread a run now writes to. */
   "assistant.tasks": [assistantKeys.tasks(), assistantKeys.conversation(), assistantKeys.status()],
 
-  /** Pause / resume: the status, and the conversation the resumed assistant goes on answering. */
+  /** A pin dismissed by the owner: the pins, wherever they show. */
+  "assistant.pins": [assistantKeys.pins()],
+
+  /** Reset or renamed: everything it keeps, and every screen that shows its name. */
+  "assistant.reset": [assistantKeys.all],
+
+  /** Pause / resume / stop: the status, and the conversation the resumed assistant goes on answering. */
   "assistant.state": [
     assistantKeys.status(),
     assistantKeys.conversation(),

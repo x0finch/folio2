@@ -32,6 +32,7 @@ import {
   handleSendMessage,
   SendMessageInput,
 } from "@/lib/server/assistant/conversation";
+import type { ConversationItem } from "@/lib/server/assistant/conversation-view";
 import { makeAssistantHost } from "@/lib/server/assistant/host";
 import {
   handleGetModelKeys,
@@ -95,6 +96,9 @@ import { call, callExit, failureOf } from "../_kit/run";
 import { seedAccount, seedManualAccount, seedSnapshot } from "../_kit/seed";
 import { freshUser } from "../_kit/user";
 import { enableAssistant } from "./_rig";
+
+/** A thread item's words; a run line has none of its own. */
+const textOf = (item: ConversationItem) => (item.kind === "run" ? null : item.text);
 
 describe("assistant/assistant", () => {
   // The assistant wired into Folio, through the production host, store, model source and tools; only
@@ -447,7 +451,7 @@ describe("assistant/assistant", () => {
       scripted.script(say("Hi, I am your Folio assistant."));
       await tick();
       const read = await call(ALICE, handleGetConversation({ limit: 50 }));
-      expect(read.items.map((item) => [item.kind, item.text, item.status])).toEqual([
+      expect(read.items.map((item) => [item.kind, textOf(item), item.status])).toEqual([
         ["message", "Hi, I am your Folio assistant.", "sent"],
       ]);
       expect(read).toMatchObject({ running: false, waiting: 0, delivering: false });
@@ -463,7 +467,7 @@ describe("assistant/assistant", () => {
       expect(waiting).toMatchObject({ running: false, waiting: 1 });
       await tick();
       const read = await call(ALICE, handleGetConversation({ limit: 50 }));
-      expect(read.items.map((item) => [item.kind, item.text, item.status])).toEqual([
+      expect(read.items.map((item) => [item.kind, textOf(item), item.status])).toEqual([
         ["message", "Hi, I am your Folio assistant.", "sent"],
         ["letter", "What do I hold?", "done"],
         ["message", "You hold nothing yet.", "sent"],
@@ -539,8 +543,8 @@ describe("assistant/assistant", () => {
         await call(ALICE, handleSendMessage({ text: "Quick question" }));
         await vi.waitFor(async () =>
           expect(
-            (await call(ALICE, handleGetConversation({ limit: 50 }))).items.map(
-              (item) => item.text,
+            (await call(ALICE, handleGetConversation({ limit: 50 }))).items.map((item) =>
+              textOf(item),
             ),
           ).toEqual(["Hello.", "Quick question", "Right away."]),
         );
@@ -621,7 +625,7 @@ describe("assistant/assistant", () => {
       expect(status.fix).toContain("Anthropic");
       const notice = (await call(ALICE, handleGetConversation({ limit: 50 }))).items.at(-1);
       expect(notice).toMatchObject({ kind: "message", system: true });
-      expect(notice?.text).toContain("no API key for anthropic");
+      expect(notice && textOf(notice)).toContain("no API key for anthropic");
 
       scripted.script(say("Yes, I am back."));
       await call(ALICE, handleSaveModelKey({ provider: "anthropic", key: ANTHROPIC_KEY }));
@@ -911,9 +915,9 @@ describe("assistant/assistant", () => {
       await call(ALICE, handleResumeAssistant());
       await tick();
       expect((await statusOf(ALICE)).state).toBe("active");
-      expect((await call(ALICE, handleGetConversation({ limit: 50 }))).items.at(-1)?.text).toBe(
-        "Back.",
-      );
+      expect(
+        (await call(ALICE, handleGetConversation({ limit: 50 }))).items.map(textOf).at(-1),
+      ).toBe("Back.");
     });
 
     it("takes an answer to a request once, and shows its life as a timeline", async () => {
@@ -1350,10 +1354,12 @@ describe("assistant/assistant", () => {
       expect((await memoryScreen()).memories.map((m) => m.text)).toEqual(["Alice reports in EUR."]);
 
       const thread = await call(ALICE, handleGetConversation({ limit: 50 }));
-      expect(thread.items.slice(-2).map((item) => [item.kind, item.text, item.private])).toEqual([
-        ["letter", "I'm buying a house", true],
-        ["message", "That stays between us.", true],
-      ]);
+      expect(thread.items.slice(-2).map((item) => [item.kind, textOf(item), item.private])).toEqual(
+        [
+          ["letter", "I'm buying a house", true],
+          ["message", "That stays between us.", true],
+        ],
+      );
 
       scripted.script(say("Fine."));
       await call(ALICE, handleSendMessage({ text: "And now?" }));
@@ -1362,7 +1368,7 @@ describe("assistant/assistant", () => {
       // Once the owner writes normally again, nothing of the private exchange is left anywhere.
       expect(JSON.stringify(await storedFor(ALICE))).not.toMatch(/house|between us/);
       const after = await call(ALICE, handleGetConversation({ limit: 50 }));
-      expect(after.items.map((item) => item.text)).not.toContain("I'm buying a house");
+      expect(after.items.map((item) => textOf(item))).not.toContain("I'm buying a house");
     });
 
     it("a private run can set nothing up for later: no wake-up, no message, no goals", async () => {

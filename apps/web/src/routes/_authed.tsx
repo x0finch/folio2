@@ -22,6 +22,7 @@ import {
   useStoredCurrency,
 } from "@/lib/hooks/use-prefer-currency";
 import { reloadIfOutdated } from "@/lib/pwa/service-worker";
+import { assistantStatusQuery } from "@/lib/queries/assistant";
 import { RETRY, withRetry } from "@/lib/queries/constants";
 import { watchDataVersion } from "@/lib/queries/data-version";
 import { dataVersionKeys } from "@/lib/queries/keys";
@@ -138,13 +139,19 @@ function StalledShell({ reset }: { reset?: () => void }) {
 function ShellWithSync({ userName, children }: { userName: string; children: ReactNode }) {
   const { selectedId } = usePortfolio();
   const queryClient = useQueryClient();
+  const assistantName = useQuery(assistantStatusQuery()).data?.name ?? null;
   // Warm a page's chunk + data on nav-item press; with strict lazy loading this is the only head
   // start. Lives here because the shell file must keep AppShellSkeleton dependency-free.
   const warm = (page: PageKey) => prefetchPage(page, queryClient, selectedId);
   // Inside the lock screen on purpose: nothing to refresh while locked.
   useEffect(() => watchDataVersion(queryClient, dataVersionQuery()), [queryClient]);
   return (
-    <AppShell userName={userName} selector={<PortfolioSelector />} onNavIntent={warm}>
+    <AppShell
+      userName={userName}
+      selector={<PortfolioSelector />}
+      onNavIntent={warm}
+      assistantName={assistantName}
+    >
       {children}
     </AppShell>
   );

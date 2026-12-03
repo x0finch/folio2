@@ -570,13 +570,16 @@ describe("settings and keys", () => {
       defaultModel: null,
       timeZone: null,
       currency: null,
+      name: null,
     });
     await assistant(USER).updateSettings({ timeZone: "Europe/Berlin" });
     await assistant(USER).updateSettings({ defaultModel: "openai:gpt-5" });
+    await assistant(USER).updateSettings({ name: "Ada" });
     expect(await assistant(USER).settings()).toEqual({
       defaultModel: "openai:gpt-5",
       timeZone: "Europe/Berlin",
       currency: null,
+      name: "Ada",
     });
     await assistant(USER).updateSettings({ defaultModel: null });
     expect((await assistant(USER).settings()).defaultModel).toBeNull();

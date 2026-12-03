@@ -5,6 +5,7 @@ import { buildStack } from "@/components/avatar-stack";
 import type { Holding } from "@/lib/core/portfolio";
 import { holdingDisplayUsd } from "@/lib/core/prefer-currency";
 import { usePreferCurrency } from "@/lib/hooks/use-prefer-currency";
+import { HoldingPinLine, useHoldingPins } from "@/routes/_authed/-home/assistant-pins";
 import { useHomeViewState } from "@/routes/_authed/-home/view-state";
 import { TokenRowContent } from "./token-row";
 import { TokenSheet } from "./token-sheet";
@@ -69,6 +70,7 @@ export function TokenHoldings({
   const [showDust, setShowDust] = useState(false);
   // The open drawer's token lives in component state (HomeViewStateProvider); opening is a plain setState.
   const { token: selectedKey, setToken } = useHomeViewState();
+  const pins = useHoldingPins();
   // An unrecognized key (token gone after a portfolio switch) means closed. The fallback must live
   // here: the two instances (main list / custom tab) each hold their own holdings.
   const selected = holdings.find((h) => h.key === selectedKey) ?? null;
@@ -88,11 +90,15 @@ export function TokenHoldings({
   return (
     <>
       <SharedLayoutBg inset={0} pillClassName="rounded-xl bg-muted">
-        {rows.map((h) => (
-          <button key={h.key} type="button" onClick={() => setToken(h.key)} className={rowClass}>
-            <RowContent h={h} gainPending={gainPending} />
-          </button>
-        ))}
+        {rows.map((h) => {
+          const pin = h.token.id ? pins.get(h.token.id) : undefined;
+          return (
+            <button key={h.key} type="button" onClick={() => setToken(h.key)} className={rowClass}>
+              <RowContent h={h} gainPending={gainPending} />
+              {pin ? <HoldingPinLine pin={pin} /> : null}
+            </button>
+          );
+        })}
       </SharedLayoutBg>
       {/* Dust toggle: a standalone button outside SharedLayoutBg's sliding pill. Expanded: a compact
           floating chip, sticky at the bottom of the list viewport so long lists can be collapsed from

@@ -41,7 +41,7 @@ const decodeRemovals = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.A
 const RUNS_SEARCHED = 20;
 
 const OBEY =
-  "These are their own edits on their Memory, Tasks and Data screens: take them as their current wishes. Do not restore what they removed, define again a series they deleted, or set again a task they removed or paused; if they still want it, they will say so. Cancel any wake-up that served a memory or followed a skill they deleted. A skill they edited is followed as it reads now.";
+  "These are their own edits on their screens: take them as their current wishes. Do not restore what they removed, define again a series they deleted, or set again a task they removed or paused; if they still want it, they will say so. Cancel any wake-up that served a memory or followed a skill they deleted. A skill they edited is followed as it reads now.";
 
 const TASK_LINES: Record<TaskChange, string> = {
   removed: "removed task",
@@ -67,7 +67,10 @@ const lastSeen = (ctx: RunContext): Effect.Effect<number | undefined, StoreError
         ?.endedAt,
   );
 
-const changesSince = (ctx: RunContext, since: number) =>
+/** How the host words a removed document of its own namespaces, from the body it held. */
+export type RemovedDocWords = Readonly<Record<string, (body: string, key: string) => string>>;
+
+const changesSince = (ctx: RunContext, since: number, words: RemovedDocWords) =>
   Effect.gen(function* () {
     const [memories, goals, profile, removals, skills] = yield* Effect.all([
       ctx.memories(),
@@ -111,7 +114,9 @@ const changesSince = (ctx: RunContext, since: number) =>
               ? `- deleted memory [${removal.memory}]: ${removal.text}`
               : removal.doc === SKILLS_NAMESPACE
                 ? `- deleted skill [${removal.key ?? ""}] "${parseSkill(removal.text)?.name ?? ""}"`
-                : `- cleared ${DOC_NAMES[removal.doc ?? ""] ?? removal.doc}, which read: ${removal.text}`,
+                : removal.doc !== undefined && words[removal.doc] !== undefined
+                  ? `- ${words[removal.doc]?.(removal.text, removal.key ?? "")}`
+                  : `- cleared ${DOC_NAMES[removal.doc ?? ""] ?? removal.doc}, which read: ${removal.text}`,
       );
     return [...edited, ...rewritten, ...skillEdits, ...removed];
   });
@@ -120,14 +125,16 @@ const changesSince = (ctx: RunContext, since: number) =>
  * The owner edits what the bot keeps outside any run; this tells the next run what they changed,
  * so a deleted wish is not carried out from a stale note.
  */
-export const ownerEdits = (): Capability => ({
+export const ownerEdits = (
+  options: { readonly removedDocs?: RemovedDocWords } = {},
+): Capability => ({
   name: "owner-edits",
   recall: (ctx) =>
     Effect.gen(function* () {
       if (ctx.trigger.private) return [];
       const since = yield* lastSeen(ctx);
       if (since === undefined) return [];
-      const lines = yield* changesSince(ctx, since);
+      const lines = yield* changesSince(ctx, since, options.removedDocs ?? {});
       if (lines.length === 0) return [];
       return [
         { title: OWNER_EDITS_SECTION_TITLE, body: [...lines, OBEY].join("\n") },

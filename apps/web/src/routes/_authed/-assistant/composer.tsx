@@ -70,7 +70,7 @@ export function Composer({
             }
             ariaLabel={t("chooseModel")}
             side="top"
-            className="h-8 w-56 border-transparent px-3 hover:bg-muted"
+            className="h-8 w-36 border-transparent px-3 hover:bg-muted sm:w-56"
           />
         </>
       }

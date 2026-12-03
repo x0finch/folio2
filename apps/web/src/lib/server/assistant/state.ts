@@ -21,6 +21,12 @@ export const readAssistant = Effect.gen(function* () {
   return { settings, keys, kernel, readiness };
 });
 
+/** Whether a run holds an event now: the kernel claims an event for as long as its run lasts. */
+export const isWorking = Effect.map(
+  Effect.flatMap(Database, (db) => db.assistant.events({ status: "pending" })),
+  (pending) => pending.some((event) => event.claimedAt !== undefined),
+);
+
 /**
  * The owner's bot, for an assistant that may run. Asking the host for a bot creates it, and a
  * created bot is ticked, so a dormant assistant is never asked for one.

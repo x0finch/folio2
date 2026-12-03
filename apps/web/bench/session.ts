@@ -19,6 +19,7 @@ import {
   UpdateMemoryInput,
 } from "@/lib/server/assistant/memory";
 import { handleSetDefaultModel } from "@/lib/server/assistant/models";
+import { DismissPinInput, handleDismissPin, handleGetPins } from "@/lib/server/assistant/pins";
 import { DEFAULT_TIME_ZONE } from "@/lib/server/assistant/readiness";
 import { handleGetSeries } from "@/lib/server/assistant/series";
 import { handleGetAssistantStatus, handleSetTimeZone } from "@/lib/server/assistant/settings";
@@ -194,6 +195,7 @@ export type LogEntry =
       readonly action: TaskAction;
       readonly id: string;
     }
+  | { readonly type: "pin"; readonly at: number; readonly action: "dismiss"; readonly key: string }
   /** Production's hourly sweep, run once for the ticks the clock passed, and the jobs it queued. */
   | { readonly type: "sweep"; readonly at: number; readonly accounts: ReadonlyArray<string> }
   | { readonly type: "request"; readonly at: number; readonly request: ModelRequest }
@@ -677,6 +679,17 @@ export const openBench = async (options: BenchOptions) => {
       await runForUser(userId, handleUpdateMemory(parsed.data));
     },
 
+    /** The owner takes a pin down, on the Overview or the Pins tab. */
+    pinDismiss: async (key: string) => {
+      const parsed = DismissPinInput.safeParse({ key });
+      if (!parsed.success) throw new BenchInputError("pin dismiss needs a pin key");
+      const pins = await runForUser(userId, handleGetPins());
+      if (!pins.some((pin) => pin.key === key)) throw new BenchInputError(`no pin ${key}`);
+      clock.advance(STEP_MS);
+      record({ type: "pin", at: clock.now(), action: "dismiss", key });
+      await runForUser(userId, handleDismissPin(parsed.data));
+    },
+
     /** The owner deletes one memory on the manage screen. */
     memoryDelete: async (id: string) => {
       const parsed = DeleteMemoryInput.safeParse({ id });
@@ -756,6 +769,7 @@ export const openBench = async (options: BenchOptions) => {
         tasks,
         accounts,
         series,
+        pins,
       ] = await Promise.all([
         runForUser(userId, handleGetAssistantStatus()),
         runForUser(userId, handleGetConversation({ limit: RECENT_RUNS })),
@@ -768,6 +782,7 @@ export const openBench = async (options: BenchOptions) => {
         runForUser(userId, handleGetTasks()),
         syncSummary(),
         runForUser(userId, handleGetSeries()),
+        runForUser(userId, handleGetPins()),
       ]);
       return {
         at: clock.now(),
@@ -780,6 +795,7 @@ export const openBench = async (options: BenchOptions) => {
         docs: docs.filter((doc) => doc.namespace !== SKILLS_NAMESPACE),
         tasks: tasks.tasks,
         series,
+        pins,
         accounts,
         scheduled: events,
         outbox: messages.filter((message) => message.status !== "sent"),

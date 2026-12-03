@@ -20,6 +20,7 @@ const page = (items: ConversationItem[]): ConversationPage => ({
   items,
   running: false,
   waiting: 0,
+  working: false,
   delivering: false,
   approvals: [],
 });

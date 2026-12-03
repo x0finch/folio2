@@ -115,7 +115,12 @@ export interface AssistantRun {
   readonly status: AssistantRunStatus;
   readonly error?: string | undefined;
   readonly usage: { readonly inputTokens: number; readonly outputTokens: number };
-  readonly toolCalls: ReadonlyArray<{ readonly name: string; readonly ok: boolean }>;
+  readonly toolCalls: ReadonlyArray<{
+    readonly name: string;
+    readonly ok: boolean;
+    readonly args?: string | undefined;
+    readonly result?: string | undefined;
+  }>;
   readonly messageIds: ReadonlyArray<string>;
   readonly summary: string;
   readonly model?: string | undefined;
@@ -235,12 +240,14 @@ export interface AssistantSettingsView {
   readonly defaultModel: string | null;
   readonly timeZone: string | null;
   readonly currency: string | null;
+  readonly name: string | null;
 }
 
 export interface AssistantSettingsPatch {
   readonly defaultModel?: string | null;
   readonly timeZone?: string | null;
   readonly currency?: string | null;
+  readonly name?: string | null;
 }
 
 /** A stored key as the app opens it; `sealedKey` never leaves the server. */
@@ -256,7 +263,12 @@ export interface ModelKeyRow {
 
 export type ModelKeyInput = Omit<ModelKeyRow, "updatedAt">;
 
-const NO_SETTINGS: AssistantSettingsView = { defaultModel: null, timeZone: null, currency: null };
+const NO_SETTINGS: AssistantSettingsView = {
+  defaultModel: null,
+  timeZone: null,
+  currency: null,
+  name: null,
+};
 
 const json = (value: unknown): string | null =>
   value === undefined ? null : (JSON.stringify(value) ?? null);
@@ -1091,6 +1103,7 @@ export const makeAssistantStore = (client: DbClient["Service"], userId: string) 
               defaultModel: assistantSettings.defaultModel,
               timeZone: assistantSettings.timeZone,
               currency: assistantSettings.currency,
+              name: assistantSettings.name,
             })
             .from(assistantSettings)
             .where(eq(assistantSettings.userId, userId)),

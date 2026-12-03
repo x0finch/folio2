@@ -12,7 +12,10 @@ const THEME_COLOR_DARK = SPLASH_COLOR_DARK;
 const SPLASH_MUTED = "#868686";
 
 // viewport-fit=cover: layout extends under the notch; safe-area insets pad it back.
-export const VIEWPORT = "width=device-width, initial-scale=1, viewport-fit=cover";
+// The on-screen keyboard shrinks the layout (where the browser lets it), so a composer pinned to the
+// bottom stays above it.
+export const VIEWPORT =
+  "width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content";
 
 interface HeadLink {
   rel: string;

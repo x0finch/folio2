@@ -43,6 +43,13 @@
       "when": 1796329182737,
       "tag": "0005_assistant_series",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796332417059,
+      "tag": "0006_assistant_name",
+      "breakpoints": true
     }
   ]
 }

@@ -2,6 +2,13 @@ import { createServerFn } from "@tanstack/react-start";
 import { runEffect } from "@/lib/server/runtime";
 import { requireAuth } from "@/lib/server/session/require-auth";
 import {
+  handleResetAssistant,
+  handleSetAssistantName,
+  handleStopAssistant,
+  ResetAssistantInput,
+  SetAssistantNameInput,
+} from "./control";
+import {
   AnswerApprovalInput,
   GetConversationInput,
   GetTimelineInput,
@@ -41,6 +48,7 @@ import {
   ListModelsInput,
   SetDefaultModelInput,
 } from "./models";
+import { DismissPinInput, handleDismissPin, handleGetPins } from "./pins";
 import {
   handleDeleteSeries,
   handleGetSeries,
@@ -246,3 +254,26 @@ export const deleteSeries = createServerFn({ method: "POST" })
   .middleware([requireAuth])
   .validator(SeriesNameInput)
   .handler(runEffect(handleDeleteSeries));
+
+export const stopAssistant = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .handler(runEffect(handleStopAssistant));
+
+export const resetAssistant = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(ResetAssistantInput)
+  .handler(runEffect(handleResetAssistant));
+
+export const setAssistantName = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(SetAssistantNameInput)
+  .handler(runEffect(handleSetAssistantName));
+
+export const getPins = createServerFn({ method: "GET" })
+  .middleware([requireAuth])
+  .handler(runEffect(handleGetPins));
+
+export const dismissPin = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(DismissPinInput)
+  .handler(runEffect(handleDismissPin));
