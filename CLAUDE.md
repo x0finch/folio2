@@ -108,5 +108,5 @@ TanStack Start + Vite, one Node process (`apps/web/server.mjs`) in Docker; Postg
 - Issues and PRs on GitHub. Branch from `main`; never push to `main`. Squash-merge only. Commits are signed.
 - Deploys: pushing to `release` deploys to Fly.io (`.github/workflows/fly.yml`); `release` only ever takes what is on `main`.
 - Small commits, each passing typecheck / test / biome / build. Conventional-commit messages.
-- Never `git commit` without explicit approval ("提交"/"commit" yes; "执行"/"go" no).
+- The agent works autonomously: it commits and pushes to its work branch, opens PRs, squash-merges them into `main` and pushes `main` to `release` without asking, as long as lint, typecheck, knip, tests and build pass and CI is green. Production is still in development. It asks first only for what cannot be undone: deleting user data, rewriting history, or anything touching secrets.
 - Planning drafts go in `.scratch/plans/` (gitignored).
