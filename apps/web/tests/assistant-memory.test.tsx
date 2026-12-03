@@ -22,6 +22,12 @@ const server = vi.hoisted(() => ({
   clearMemories: vi.fn(),
   setGoals: vi.fn(),
   setProfile: vi.fn(),
+  getSkills: vi.fn(),
+  getSkillVersions: vi.fn(),
+  saveSkill: vi.fn(),
+  setSkillEnabled: vi.fn(),
+  restoreSkill: vi.fn(),
+  deleteSkill: vi.fn(),
 }));
 vi.mock("@/lib/server/assistant", () => server);
 const toastError = vi.hoisted(() => vi.fn());
@@ -31,6 +37,7 @@ vi.mock("@folio/ui", async (orig) => ({
 }));
 
 const { MemoryBody } = await import("@/routes/_authed/-assistant/memory-sheet");
+const { SkillsTab } = await import("@/routes/_authed/-assistant/skills-tab");
 
 const AT = Date.UTC(2026, 11, 1, 9, 30);
 
@@ -87,6 +94,10 @@ beforeEach(() => {
     server.clearMemories,
     server.setGoals,
     server.setProfile,
+    server.saveSkill,
+    server.setSkillEnabled,
+    server.restoreSkill,
+    server.deleteSkill,
   ])
     write.mockResolvedValue({});
 });
@@ -266,6 +277,76 @@ describe("goals and profile", () => {
       expect(server.setProfile).toHaveBeenCalledWith({
         data: { text: "A patient long-term holder" },
       }),
+    );
+  });
+});
+
+describe("the skills tab", () => {
+  const skill = {
+    id: "s1",
+    name: "Weekly review",
+    description: "When the Monday review is due.",
+    body: "1. Holdings.\n2. Three bullets.",
+    tools: ["get_holdings"],
+    attachments: [],
+    enabled: true,
+    writtenBy: "bot" as const,
+    version: 2,
+    updatedAt: AT,
+    lastUsedAt: AT,
+  };
+  const version = (n: number, writtenBy: "owner" | "bot") => ({
+    version: n,
+    name: skill.name,
+    description: skill.description,
+    body: skill.body,
+    writtenBy,
+    updatedAt: AT,
+  });
+  beforeEach(() => {
+    server.getSkills.mockResolvedValue([
+      skill,
+      { ...skill, id: "s2", name: "Morning news", writtenBy: "owner", lastUsedAt: null },
+    ]);
+    server.getSkillVersions.mockResolvedValue([version(2, "owner"), version(1, "bot")]);
+  });
+
+  it("lists each skill with who wrote it and when it was last followed", async () => {
+    mount(<SkillsTab />);
+    await screen.findByText("Weekly review");
+    expect(within(rowOf("Weekly review")).getByText("It wrote it · used Dec 1")).toBeTruthy();
+    expect(within(rowOf("Morning news")).getByText("You wrote it · not used yet")).toBeTruthy();
+  });
+
+  it("disables one, edits its text, and restores an earlier version", async () => {
+    mount(<SkillsTab />);
+    await screen.findByText("Weekly review");
+    fireEvent.click(screen.getByRole("switch", { name: "Use this skill: Weekly review" }));
+    await waitFor(() =>
+      expect(server.setSkillEnabled).toHaveBeenCalledWith({ data: { id: "s1", enabled: false } }),
+    );
+    fireEvent.click(within(rowOf("Weekly review")).getByRole("button", { name: "Edit skill" }));
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Steps, and what the result should look like" }),
+      { target: { value: `${skill.body}\n3. End with a question.` } },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(server.saveSkill).toHaveBeenCalledWith({
+        data: {
+          id: "s1",
+          name: "Weekly review",
+          description: "When the Monday review is due.",
+          body: "1. Holdings.\n2. Three bullets.\n3. End with a question.",
+        },
+      }),
+    );
+    fireEvent.click(within(rowOf("Weekly review")).getByRole("button", { name: "Edit skill" }));
+    expect(await screen.findByText("Version 1 · It wrote it · Dec 1, 9:30 AM")).toBeTruthy();
+    expect(screen.queryByText(/^Version 2/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Restore" }));
+    await waitFor(() =>
+      expect(server.restoreSkill).toHaveBeenCalledWith({ data: { id: "s1", version: 1 } }),
     );
   });
 });

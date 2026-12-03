@@ -1,4 +1,5 @@
 import { type BotMessage, FIRST_RUN_ID, type RunRecord } from "@folio/bot";
+import { SKILLS_NAMESPACE } from "@folio/bot/capabilities";
 import { Clock, Effect } from "effect";
 import {
   AnswerApprovalInput,
@@ -20,6 +21,14 @@ import {
 import { handleSetDefaultModel } from "@/lib/server/assistant/models";
 import { DEFAULT_TIME_ZONE } from "@/lib/server/assistant/readiness";
 import { handleGetAssistantStatus, handleSetTimeZone } from "@/lib/server/assistant/settings";
+import {
+  handleDeleteSkill,
+  handleGetSkills,
+  handleRestoreSkill,
+  handleSaveSkill,
+  handleSetSkillEnabled,
+  SaveSkillInput,
+} from "@/lib/server/assistant/skills";
 import { postgresBotStore } from "@/lib/server/assistant/store";
 import { attachAssistant } from "@/lib/server/platform/assistant";
 import { runForUser } from "@/lib/server/runtime";
@@ -27,6 +36,7 @@ import { type BenchClock, installBenchClock } from "./bench-clock";
 import {
   BENCH_MODEL_ORIGIN,
   BENCH_MODEL_REF,
+  type CannedPage,
   type CannedPrice,
   type DriverReply,
   type ModelGate,
@@ -123,6 +133,20 @@ export type LogEntry =
       readonly id: string;
       readonly text?: string;
     }
+  | {
+      readonly type: "skill";
+      readonly at: number;
+      readonly action: "edit" | "delete" | "enable" | "disable" | "restore";
+      readonly id: string;
+      readonly detail?: string;
+    }
+  | {
+      readonly type: "page";
+      readonly at: number;
+      readonly url: string;
+      readonly contentType: string;
+      readonly chars: number;
+    }
   | { readonly type: "request"; readonly at: number; readonly request: ModelRequest }
   | { readonly type: "response"; readonly at: number; readonly reply: DriverReply }
   | { readonly type: "run"; readonly at: number; readonly run: RunReport };
@@ -205,10 +229,13 @@ export const openBench = async (options: BenchOptions) => {
       ],
     ]),
   );
+  // Pages the web answers with, by exact URL; `page` sets one.
+  const pages = new Map<string, CannedPage>();
   const gate: ModelGate = makeModelGate({
     passthrough: previousFetch,
     allowHosts: options.allowHosts ?? [],
     prices: market,
+    pages,
     now: clock.now,
   });
   globalThis.fetch = gate.fetch;
@@ -468,24 +495,84 @@ export const openBench = async (options: BenchOptions) => {
       await runForUser(userId, handleDeleteMemory(parsed.data));
     },
 
+    /**
+     * The owner changes a skill on the manage screen: new text (`body` replaces, `append` adds a
+     * line), a new name or description; what is not given stays as it was.
+     */
+    skillEdit: async (
+      id: string,
+      change: {
+        readonly body?: string;
+        readonly append?: string;
+        readonly name?: string;
+        readonly description?: string;
+      },
+    ) => {
+      const existing = (await runForUser(userId, handleGetSkills())).find((s) => s.id === id);
+      if (existing === undefined) throw new BenchInputError(`no skill ${id}`);
+      const body = change.body ?? existing.body;
+      const parsed = SaveSkillInput.safeParse({
+        id,
+        name: change.name ?? existing.name,
+        description: change.description ?? existing.description,
+        body: change.append === undefined ? body : `${body}\n${change.append}`,
+      });
+      if (!parsed.success) throw new BenchInputError(parsed.error.issues[0]?.message ?? "invalid");
+      clock.advance(STEP_MS);
+      record({ type: "skill", at: clock.now(), action: "edit", id, detail: parsed.data.body });
+      await runForUser(userId, handleSaveSkill(parsed.data));
+    },
+
+    /** The owner deletes, enables, disables or restores a skill on the manage screen. */
+    skillAction: async (
+      action: "delete" | "enable" | "disable" | "restore",
+      id: string,
+      version?: number,
+    ) => {
+      clock.advance(STEP_MS);
+      record({
+        type: "skill",
+        at: clock.now(),
+        action,
+        id,
+        ...(version !== undefined && { detail: `version ${version}` }),
+      });
+      if (action === "delete") await runForUser(userId, handleDeleteSkill({ id }));
+      else if (action === "restore") {
+        if (version === undefined) throw new BenchInputError("skill restore needs a version");
+        await runForUser(userId, handleRestoreSkill({ id, version }));
+      } else await runForUser(userId, handleSetSkillEnabled({ id, enabled: action === "enable" }));
+    },
+
+    /** The web answers `url` with this page from now on. */
+    page: (url: string, body: string, contentType: string) => {
+      if (URL.parse(url) === null) throw new BenchInputError(`not a URL: ${url}`);
+      pages.set(url, { body, contentType });
+      record({ type: "page", at: clock.now(), url, contentType, chars: body.length });
+    },
+
     /** What the owner could see now, and what the assistant keeps. */
     state: async () => {
-      const [status, conversation, journal, memory, docs, events, messages] = await Promise.all([
-        runForUser(userId, handleGetAssistantStatus()),
-        runForUser(userId, handleGetConversation({ limit: RECENT_RUNS })),
-        runForUser(userId, handleGetTimeline({ limit: JOURNAL_ENTRIES })),
-        runForUser(userId, handleGetMemory({})),
-        Effect.runPromise(store.docs(userId)),
-        Effect.runPromise(store.events(userId, { status: "pending" })),
-        Effect.runPromise(store.messages(userId)),
-      ]);
+      const [status, conversation, journal, memory, skills, docs, events, messages] =
+        await Promise.all([
+          runForUser(userId, handleGetAssistantStatus()),
+          runForUser(userId, handleGetConversation({ limit: RECENT_RUNS })),
+          runForUser(userId, handleGetTimeline({ limit: JOURNAL_ENTRIES })),
+          runForUser(userId, handleGetMemory({})),
+          runForUser(userId, handleGetSkills()),
+          Effect.runPromise(store.docs(userId)),
+          Effect.runPromise(store.events(userId, { status: "pending" })),
+          Effect.runPromise(store.messages(userId)),
+        ]);
       return {
         at: clock.now(),
         status,
         conversation,
         journal,
         memories: memory.memories,
-        docs,
+        skills,
+        // Skills are listed on their own; the rest is what the screens do not show.
+        docs: docs.filter((doc) => doc.namespace !== SKILLS_NAMESPACE),
         scheduled: events,
         outbox: messages.filter((message) => message.status !== "sent"),
         waiting: gate.pending() !== undefined,

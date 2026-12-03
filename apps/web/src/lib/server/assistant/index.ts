@@ -49,6 +49,18 @@ import {
   SetAssistantCurrencyInput,
   SetTimeZoneInput,
 } from "./settings";
+import {
+  handleDeleteSkill,
+  handleGetSkills,
+  handleGetSkillVersions,
+  handleRestoreSkill,
+  handleSaveSkill,
+  handleSetSkillEnabled,
+  RestoreSkillInput,
+  SaveSkillInput,
+  SetSkillEnabledInput,
+  SkillIdInput,
+} from "./skills";
 
 export const getModelKeys = createServerFn({ method: "GET" })
   .middleware([requireAuth])
@@ -153,3 +165,32 @@ export const setProfile = createServerFn({ method: "POST" })
   .middleware([requireAuth])
   .validator(SetProfileInput)
   .handler(runEffect(handleSetProfile));
+
+export const getSkills = createServerFn({ method: "GET" })
+  .middleware([requireAuth])
+  .handler(runEffect(handleGetSkills));
+
+export const getSkillVersions = createServerFn({ method: "GET" })
+  .middleware([requireAuth])
+  .validator(SkillIdInput)
+  .handler(runEffect(handleGetSkillVersions));
+
+export const saveSkill = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(SaveSkillInput)
+  .handler(runEffect(handleSaveSkill));
+
+export const setSkillEnabled = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(SetSkillEnabledInput)
+  .handler(runEffect(handleSetSkillEnabled));
+
+export const restoreSkill = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(RestoreSkillInput)
+  .handler(runEffect(handleRestoreSkill));
+
+export const deleteSkill = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(SkillIdInput)
+  .handler(runEffect(handleDeleteSkill));

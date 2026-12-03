@@ -11,6 +11,7 @@ import {
   handleGetAssistantSettings,
   handleGetAssistantStatus,
 } from "@/lib/server/assistant/settings";
+import { handleGetSkills, handleGetSkillVersions } from "@/lib/server/assistant/skills";
 import {
   handleGetConnectorCredentialSpecs,
   handleListConnectors,
@@ -249,6 +250,12 @@ const cases = (f: Fixture): Case[] => [
   },
   { name: "getTimeline", fn: "getTimeline", run: () => handleGetTimeline({ limit: 50 }) },
   { name: "getMemory", fn: "getMemory", run: () => handleGetMemory({ query: "euro" }) },
+  { name: "getSkills", fn: "getSkills", run: () => handleGetSkills() },
+  {
+    name: "getSkillVersions",
+    fn: "getSkillVersions",
+    run: () => handleGetSkillVersions({ id: "s1" }),
+  },
 ];
 
 // getProviderKeyStatus reads only env (not Effect): called directly, also under the offline fetch.

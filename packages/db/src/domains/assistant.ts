@@ -37,7 +37,7 @@ export type AssistantProvenance = "owner" | "self" | "outside";
 
 /**
  * A document the owner's removals are noted in, newest last, as `{ at, text, memory }` for a memory
- * or `{ at, text, doc }` (its namespace) for a document: a removal leaves nothing else to read.
+ * or `{ at, text, doc, key }` for a document: a removal leaves nothing else to read.
  */
 interface RemovalNote {
   readonly namespace: string;
@@ -50,6 +50,7 @@ interface Removal {
   readonly text: string;
   readonly memory?: string;
   readonly doc?: string;
+  readonly key?: string;
 }
 type AssistantEventStatus = "pending" | "done" | "dead" | "cancelled";
 type AssistantMessageStatus = "pending" | "sending" | "sent" | "failed" | "unknown" | "dropped";
@@ -772,7 +773,7 @@ export const makeAssistantStore = (client: DbClient["Service"], userId: string) 
                 tx,
                 userId,
                 note,
-                removed.map((doc) => ({ at: updatedAt, text: doc.body, doc: namespace })),
+                removed.map((doc) => ({ at: updatedAt, text: doc.body, doc: namespace, key })),
               );
             return;
           }

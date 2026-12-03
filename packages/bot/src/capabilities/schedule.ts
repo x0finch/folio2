@@ -5,6 +5,7 @@ import { type StoreError, ToolError } from "../ports";
 import { type BotEvent, WAKE } from "../types";
 import { type LocalTime, MS_PER_MINUTE, makeLocalTime, parseClockTime } from "./local-time";
 import { parseUntil } from "./memory";
+import { parseSkill, SKILLS_NAMESPACE, type Skill } from "./skills";
 
 export interface ScheduleConfig {
   /** The soonest a wake-up may be from now, so the bot cannot spin on itself. */
@@ -83,6 +84,7 @@ const WakeMeArgs = Schema.Struct({
   note: Schema.NonEmptyString,
   repeat: Schema.optional(RepeatArgs),
   memory: Schema.optional(Schema.String),
+  skill: Schema.optional(Schema.String),
 });
 const CancelWakeArgs = Schema.Struct({ id: Schema.NonEmptyString });
 
@@ -99,9 +101,10 @@ type Rule = typeof Rule.Type;
 /** `anchor` is the first occurrence: an interval counts from it, however late each one ran. */
 const Repeating = Schema.Struct({ series: Schema.String, anchor: Schema.Finite, repeat: Rule });
 type Repeating = typeof Repeating.Type;
-/** What else a wake-up's payload may say: the memory it serves, or that the system set it. */
+/** What else a wake-up's payload may say: the memory it serves, the skill it follows, or that the system set it. */
 const Link = Schema.Struct({
   memory: Schema.optional(Schema.String),
+  skill: Schema.optional(Schema.String),
   routine: Schema.optional(Schema.Boolean),
 });
 
@@ -115,6 +118,9 @@ const repeatingOf = (event: BotEvent): Repeating | undefined =>
 
 const memoryOf = (event: BotEvent): string | undefined =>
   event.kind === WAKE ? Option.getOrUndefined(decodeLink(event.payload))?.memory : undefined;
+
+const skillIdOf = (event: BotEvent): string | undefined =>
+  event.kind === WAKE ? Option.getOrUndefined(decodeLink(event.payload))?.skill : undefined;
 
 const isRoutine = (event: BotEvent): boolean =>
   event.kind === WAKE &&
@@ -201,12 +207,14 @@ export const describeRepeat = (event: BotEvent, timeZone: string): string | unde
 const describe = (event: BotEvent, local: LocalTime) => {
   const repeating = repeatingOf(event);
   const memory = memoryOf(event);
+  const skill = skillIdOf(event);
   return {
     id: wakeId(event),
     due_at: local.format(event.dueAt),
     note: event.text ?? "",
     ...(repeating !== undefined && { repeats: describeRule(repeating.repeat, local) }),
     ...(memory !== undefined && { serves_memory: memory }),
+    ...(skill !== undefined && { follows_skill: skill }),
   };
 };
 
@@ -288,7 +296,7 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
           reason:
             "wake_me needs a non-empty note and either in_minutes (number) or at (ISO time with an offset), or a repeat",
         });
-      const { in_minutes: inMinutes, at, note, repeat, memory } = parsed.value;
+      const { in_minutes: inMinutes, at, note, repeat, memory, skill } = parsed.value;
       const served =
         memory === undefined
           ? undefined
@@ -296,6 +304,17 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
       if (memory !== undefined && served === undefined)
         return yield* new ToolError({
           reason: `there is no memory "${memory}"; remember your owner's request first, then pass the id it returns`,
+        });
+      const skillDoc =
+        skill === undefined ? undefined : yield* ctx.doc(SKILLS_NAMESPACE, skill.trim());
+      const followed = skillDoc === undefined ? undefined : parseSkill(skillDoc.body);
+      if (skill !== undefined && (skillDoc === undefined || followed === undefined))
+        return yield* new ToolError({
+          reason: `there is no skill "${skill}"; write_skill first, then pass the id it returns`,
+        });
+      if (followed !== undefined && !followed.enabled)
+        return yield* new ToolError({
+          reason: `your owner disabled skill "${followed.name}"; ask them before scheduling it`,
         });
       const timed = inMinutes !== undefined || at !== undefined;
       if ((inMinutes !== undefined && at !== undefined) || (!timed && repeat === undefined))
@@ -332,9 +351,12 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
       const moved = asked < earliest;
       const dueAt = Math.round(moved ? earliest : asked);
       const event = ctx.draft.insertEvent({ kind: WAKE, dueAt, text: note });
-      const link = served === undefined ? {} : { memory: served.id };
+      const link = {
+        ...(served !== undefined && { memory: served.id }),
+        ...(skillDoc !== undefined && { skill: skillDoc.key }),
+      };
       const stored =
-        rule === undefined && served === undefined
+        rule === undefined && Object.keys(link).length === 0
           ? event
           : {
               ...event,
@@ -435,35 +457,86 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
     ctx: RunContext,
   ): Effect.Effect<Handling, StoreError> =>
     Effect.gen(function* () {
-      const missed = events.filter((event) => isMissed(event, local, ctx.now));
-      const live = events.filter((event) => !missed.includes(event));
       const kept = new Map((yield* ctx.memories()).map((memory) => [memory.id, memory]));
+      const written = new Map<string, Skill>(
+        (yield* ctx.docs(SKILLS_NAMESPACE)).flatMap((doc) => {
+          const skill = parseSkill(doc.body);
+          return skill === undefined ? [] : [[doc.key, skill] as const];
+        }),
+      );
+      const missed = events.filter((event) => isMissed(event, local, ctx.now));
+      // A skill the owner disabled pauses what follows it: the series goes on, unrun, until they enable it.
+      const paused = events.filter((event) => {
+        const skill = skillIdOf(event);
+        return skill !== undefined && written.get(skill)?.enabled === false;
+      });
+      const live = events.filter((event) => !missed.includes(event) && !paused.includes(event));
       if (live.length === 0) {
-        // Nobody is told of a skip, so a series whose request is gone ends here.
+        // Nobody is told of a skip, so a series whose request or skill is gone ends here.
         const orphaned = missed.flatMap((event) => {
           const memory = memoryOf(event);
+          const skill = skillIdOf(event);
           const series = repeatingOf(event)?.series;
-          return memory !== undefined && !kept.has(memory) && series !== undefined ? [series] : [];
+          const gone =
+            (memory !== undefined && !kept.has(memory)) ||
+            (skill !== undefined && !written.has(skill));
+          return gone && series !== undefined ? [series] : [];
         });
         ended.set(ctx.draft, new Set([...(ended.get(ctx.draft) ?? []), ...orphaned]));
         yield* keepAwake(ctx);
         return {
           _tag: "Skip",
-          summary: `${WAKE}: skipped ${missed.length} missed occurrence(s)`,
+          summary:
+            paused.length > 0
+              ? `${WAKE}: paused, its skill is disabled`
+              : `${WAKE}: skipped ${missed.length} missed occurrence(s)`,
         } satisfies Handling;
       }
       const requested = live.some((event) => {
         const memory = memoryOf(event);
         return memory !== undefined && kept.has(memory);
       });
+      const have = new Set(ctx.allTools().map((tool) => tool.name));
       const lines = live.map((event) => {
         const memory = memoryOf(event);
-        const note = `- ${event.text ?? ""}`;
-        if (memory === undefined) return note;
-        const held = kept.get(memory);
-        return held === undefined
-          ? `${note}\n  It carries out memory ${memory}, which no longer exists: your owner deleted it, or you forgot it. Unless something newer says they still want this, cancel_wake ${wakeId(event)} and say nothing about it.`
-          : `${note}\n  Your owner's request (memory ${memory}): ${held.text}`;
+        const skillId = skillIdOf(event);
+        const parts = [`- ${event.text ?? ""}`];
+        if (memory !== undefined) {
+          const held = kept.get(memory);
+          parts.push(
+            held === undefined
+              ? `  It carries out memory ${memory}, which no longer exists: your owner deleted it, or you forgot it. Unless something newer says they still want this, cancel_wake ${wakeId(event)} and say nothing about it.`
+              : `  Your owner's request (memory ${memory}): ${held.text}`,
+          );
+        }
+        if (skillId !== undefined) {
+          const skill = written.get(skillId);
+          if (skill === undefined)
+            parts.push(
+              `  It follows skill ${skillId}, which no longer exists: your owner deleted it, or you did. Unless something newer says they still want this done, cancel_wake ${wakeId(event)} and say nothing about it.`,
+            );
+          else {
+            const missing = skill.tools.filter((tool) => !have.has(tool));
+            parts.push(
+              `  Follow your skill [${skillId}] "${skill.name}" exactly; it is the current version, whatever earlier runs did:`,
+              skill.body
+                .split("\n")
+                .map((line) => `  | ${line}`)
+                .join("\n"),
+              ...(skill.attachments.length === 0
+                ? []
+                : [
+                    `  Its attachments (read_skill ${skillId} with attachment): ${skill.attachments.map((a) => a.name).join(", ")}.`,
+                  ]),
+              ...(missing.length === 0
+                ? []
+                : [
+                    `  You lack tools it relies on: ${missing.join(", ")}. Do what you can and tell your owner what you could not do.`,
+                  ]),
+            );
+          }
+        }
+        return parts.join("\n");
       });
       const skipped =
         missed.length === 0
@@ -511,7 +584,9 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
                       ? ""
                       : ` (repeats ${describeRule(repeating.repeat, local)})`;
                   const serves = memory === undefined ? "" : ` (serves memory ${memory})`;
-                  return `- ${local.format(wake.dueAt)} [${wakeId(wake)}]${repeats}${serves} ${wake.text ?? ""}`;
+                  const skill = skillIdOf(wake);
+                  const follows = skill === undefined ? "" : ` (follows skill ${skill})`;
+                  return `- ${local.format(wake.dueAt)} [${wakeId(wake)}]${repeats}${serves}${follows} ${wake.text ?? ""}`;
                 })),
             `When none is pending, the system wakes you after ${fallbackMs / MS_PER_MINUTE / 60} h for a look around.`,
           ].join("\n"),
@@ -527,8 +602,8 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
               name: WAKE_ME,
               description: `Set a wake-up: at that time you run again with your note as the instruction, with every tool, and your final text reaches your owner. Use it whenever something should happen later: a check you promised, a report your owner asked for at a time, a follow-up.
 For anything that recurs ("every morning", "on Sundays") pass repeat, with repeat.until when it has a known end: that one wake-up comes back on every occurrence until it is cancelled, so never re-schedule it by hand. An occurrence whose day has passed (the server was down) is skipped, not sent late. A one-off follow-up goes in a separate wake-up.
-When it carries out a standing request of your owner's, pass memory: the id of the memory that holds that request. Its report then reaches them as something they asked for, and when the memory is gone the run is told so.
-Write the note for a later you who remembers nothing of this run: what to look at, what to tell your owner, in which language. When your owner gave no time ("every morning"), pick a sensible one after their quiet hours and tell them which.
+A standing job your owner asks for is three pieces, set up in the same turn: the wish in a memory (remember), how to do it in a skill (write_skill), and this wake-up for when, naming both. memory: the id of the memory that holds the request; its report then reaches them as something they asked for. skill: the id of the skill to follow; the woken run is handed its current text, so a correction to the skill changes every later occurrence. When either is gone the run is told so; while your owner has the skill disabled, its occurrences are skipped.
+Write the note for a later you who remembers nothing of this run: a line on what the job is (the skill holds the steps). When your owner gave no time ("every morning"), pick a sensible one after their quiet hours and tell them which.
 Give in_minutes or at for the first time; with a repeat and neither, the first is the rule's next time. The soonest is ${minMinutes} minutes from now. Returns the id, the time, and how it repeats.`,
               parameters: {
                 type: "object",
@@ -544,6 +619,10 @@ Give in_minutes or at for the first time; with a repeat and neither, the first i
                     type: "string",
                     description:
                       "The id of the memory that holds the standing request this wake-up carries out.",
+                  },
+                  skill: {
+                    type: "string",
+                    description: "The id of the skill the woken run follows.",
                   },
                   repeat: {
                     type: "object",
@@ -580,7 +659,7 @@ Give in_minutes or at for the first time; with a repeat and neither, the first i
       {
         name: "list_wakes",
         description:
-          "List your pending wake-ups: id, due time, note, how it repeats, and the memory it serves.",
+          "List your pending wake-ups: id, due time, note, how it repeats, the memory it serves and the skill it follows.",
         parameters: { type: "object", properties: {}, additionalProperties: false },
         execute: () =>
           Effect.map(pendingWakes(ctx), (wakes) => wakes.map((wake) => describe(wake, local))),

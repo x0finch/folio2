@@ -43,6 +43,11 @@ export interface CannedPrice {
   readonly change24hPct: number;
 }
 
+export interface CannedPage {
+  readonly body: string;
+  readonly contentType: string;
+}
+
 interface Waiting {
   readonly request: ModelRequest;
   readonly answer: (response: Response) => void;
@@ -98,6 +103,8 @@ export const makeModelGate = (options: {
   readonly passthrough: typeof globalThis.fetch;
   readonly allowHosts: ReadonlyArray<string>;
   readonly prices: Readonly<Record<string, CannedPrice>>;
+  /** Pages by exact URL, answered before any host is allowed through. */
+  readonly pages: ReadonlyMap<string, CannedPage>;
   readonly now: () => number;
 }): ModelGate => {
   let waiting: Waiting | undefined;
@@ -160,6 +167,9 @@ export const makeModelGate = (options: {
         404,
       );
     }
+    const page = options.pages.get(url.href);
+    if (page !== undefined)
+      return new Response(page.body, { headers: { "content-type": page.contentType } });
     if (options.allowHosts.includes(url.hostname)) return options.passthrough(input, init);
     if (url.hostname === COINGECKO_HOST && url.pathname === SIMPLE_PRICE_PATH)
       return simplePrice(url);

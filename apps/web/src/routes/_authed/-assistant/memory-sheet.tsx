@@ -42,6 +42,8 @@ import {
   updateMemory,
 } from "@/lib/server/assistant";
 import { dateInputValue, defaultEndDate, endOfLocalDay } from "./memory-view";
+import { ICON_BUTTON, TEXTAREA_CLASS } from "./sheet-styles";
+import { SkillsTab } from "./skills-tab";
 
 // What the assistant keeps about its owner, and the owner's hand on it: every memory, searchable and
 // editable, plus the goals and the assistant's picture of them as plain text.
@@ -52,13 +54,7 @@ const DEFAULT_IMPORTANCE = "3";
 const SOURCES: ReadonlyArray<MemorySource> = ["owner", "bot", "manual"];
 const ALL_FILTER: MemoryFilter = { query: "", source: "all", durability: "all" };
 
-// No beUI Textarea: a token-only one mirroring Input, as the activity notes do.
-const TEXTAREA_CLASS =
-  "w-full resize-none rounded-2xl border border-border bg-transparent px-4 py-3 text-sm text-foreground outline-none transition-colors placeholder:text-muted-foreground/60 focus-visible:border-foreground/40 focus-visible:ring-2 focus-visible:ring-ring/40 [field-sizing:content] min-h-24";
-const ICON_BUTTON =
-  "flex size-8 items-center justify-center rounded-full text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring";
-
-type Tab = "memories" | "goals" | "profile";
+type Tab = "memories" | "goals" | "profile" | "skills";
 
 export function MemorySheet({
   open,
@@ -120,6 +116,7 @@ export function MemoryBody({ heading = true }: { heading?: boolean }) {
           <TabsTrigger value="memories">{t("memoryTabs.memories")}</TabsTrigger>
           <TabsTrigger value="goals">{t("memoryTabs.goals")}</TabsTrigger>
           <TabsTrigger value="profile">{t("memoryTabs.profile")}</TabsTrigger>
+          <TabsTrigger value="skills">{t("skillsTab")}</TabsTrigger>
         </TabsList>
         <TabsContent value="memories">
           <Memories
@@ -144,6 +141,13 @@ export function MemoryBody({ heading = true }: { heading?: boolean }) {
             placeholder={t("profilePlaceholder")}
             save={(text) => setProfile({ data: { text } })}
           />
+        </TabsContent>
+        <TabsContent value="skills">
+          {tab === "skills" ? (
+            <Suspense fallback={<MemorySkeleton />}>
+              <SkillsTab />
+            </Suspense>
+          ) : null}
         </TabsContent>
       </Tabs>
     </div>

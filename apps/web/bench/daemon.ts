@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { appendFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
@@ -117,6 +117,41 @@ const run = async (bench: Bench, body: CommandBody, dir: string): Promise<string
               : Date.parse(String(until)),
       });
       return `Memory ${id} edited.`;
+    }
+    case "skill": {
+      const [action, id, ...words] = body.args;
+      if (id === undefined)
+        throw new BenchInputError(
+          "skill needs edit, delete, enable, disable or restore, and an id",
+        );
+      const text = (flag: string | boolean | undefined) =>
+        typeof flag === "string" ? flag : undefined;
+      if (action === "edit") {
+        await bench.skillEdit(id, {
+          body: words.length === 0 ? undefined : words.join(" "),
+          append: text(flags.append),
+          name: text(flags.name),
+          description: text(flags.description),
+        });
+        return `Skill ${id} edited.`;
+      }
+      if (
+        action !== "delete" &&
+        action !== "enable" &&
+        action !== "disable" &&
+        action !== "restore"
+      )
+        throw new BenchInputError(`unknown skill action: ${action}`);
+      await bench.skillAction(action, id, words[0] === undefined ? undefined : Number(words[0]));
+      return `Skill ${id}: ${action} done.`;
+    }
+    case "page": {
+      const [url, file] = body.args;
+      if (url === undefined || file === undefined)
+        throw new BenchInputError("page needs a URL and a file holding its body");
+      const type = typeof flags.type === "string" ? flags.type : "text/html; charset=utf-8";
+      bench.page(url, readFileSync(file, "utf8"), type);
+      return `${url} now answers with ${file} (${type}).`;
     }
     case "prices": {
       const moves: Record<string, number> = {};

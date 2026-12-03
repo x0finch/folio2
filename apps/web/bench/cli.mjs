@@ -30,6 +30,11 @@ const USAGE = `Usage: pnpm --filter @folio/web bench <command> [args] [--flag[=v
   approve <id> [--note=<text>] / decline <id> [--note=<text>]
   memory edit <id> "<text>" [--importance=<1-5>] [--until=<ISO time|none>]
   memory delete <id>     the owner changes a memory on the manage screen
+  skill edit <id> ["<new body>"] [--append=<line>] [--name=<text>] [--description=<text>]
+  skill enable|disable|delete <id> / skill restore <id> <version>
+                         the owner changes a skill on the manage screen
+  page <url> <absolute file> [--type=<content type>]
+                         the web answers that exact URL with the file (default text/html)
   state [--json]         what the owner can see and what the assistant keeps
   sql "<select ...>"     a read-only query on the session database
   transcript [--out=<file>]

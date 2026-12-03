@@ -193,6 +193,10 @@ export const renderState = (state: BenchState): string => {
     (memory) =>
       `${memory.id} (importance ${memory.importance}, ${memory.source}${memory.expiresAt === null ? "" : `, until ${when(memory.expiresAt)}`}): ${memory.text}`,
   );
+  const skills = state.skills.map(
+    (skill) =>
+      `${skill.id} "${skill.name}" v${skill.version} (${skill.enabled ? "enabled" : "disabled"}, written by ${skill.writtenBy}, ${skill.lastUsedAt === null ? "never used" : `used ${when(skill.lastUsedAt)}`}; tools ${skill.tools.join(", ") || "none"}): ${skill.description}\n${indent(skill.body, 2)}`,
+  );
   const outbox = state.outbox.map(
     (message) =>
       `${message.id} to ${message.to} (${message.status}, due ${when(message.dueAt)}): ${message.text}`,
@@ -203,6 +207,7 @@ export const renderState = (state: BenchState): string => {
     section("THREAD (as the assistant page lists it)", thread),
     section("WAITING ON THE OWNER (approve / decline <id>)", approvals),
     section("MEMORIES (memory edit / delete <id>)", memories),
+    section("SKILLS (skill edit / enable / disable / delete / restore <id>)", skills),
     section("WHAT THE ASSISTANT KEEPS (documents by namespace/key)", docs),
     section("JOURNAL (newest first)", journal),
     section("SCHEDULED AND PENDING EVENTS (wake-ups, repeating ones included)", scheduled),
@@ -266,6 +271,17 @@ export const renderTranscript = (log: ReadonlyArray<LogEntry>, state: BenchState
             ? `## Owner deletes memory ${entry.id}, ${at}`
             : `## Owner edits memory ${entry.id}, ${at}`,
           ...(entry.text === undefined ? [] : ["", `> ${entry.text}`]),
+        );
+        break;
+      case "skill":
+        out.push(
+          `## Owner: skill ${entry.action} ${entry.id}, ${at}`,
+          ...(entry.detail === undefined ? [] : ["", fence(entry.detail)]),
+        );
+        break;
+      case "page":
+        out.push(
+          `## The web answers ${entry.url} (${entry.contentType}, ${entry.chars} characters), ${at}`,
         );
         break;
       case "request": {

@@ -85,6 +85,9 @@ export const assistantKeys = {
   memory: () => [...assistantKeys.all, "memory"] as const,
   memoryView: (filter: { query: string; source: string; durability: string }) =>
     [...assistantKeys.memory(), filter] as const,
+  /** Under memory: whatever refreshes what it keeps refreshes its skills too. */
+  skills: () => [...assistantKeys.memory(), "skills"] as const,
+  skillVersions: (id: string) => [...assistantKeys.skills(), id] as const,
 };
 
 export const preferenceKeys = {

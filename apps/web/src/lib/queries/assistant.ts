@@ -5,6 +5,8 @@ import {
   getConversation,
   getMemory,
   getModelKeys,
+  getSkills,
+  getSkillVersions,
   listModels,
   setAssistantCurrency,
   setTimeZone,
@@ -46,6 +48,22 @@ export const memoryQuery = (filter: MemoryFilter) =>
           durability: filter.durability === "all" ? undefined : filter.durability,
         },
       }),
+    staleTime: STALE_TIME.assistant,
+  });
+
+export type SkillItem = Awaited<ReturnType<typeof getSkills>>[number];
+
+export const skillsQuery = () =>
+  queryOptions({
+    queryKey: assistantKeys.skills(),
+    queryFn: () => getSkills(),
+    staleTime: STALE_TIME.assistant,
+  });
+
+export const skillVersionsQuery = (id: string) =>
+  queryOptions({
+    queryKey: assistantKeys.skillVersions(id),
+    queryFn: () => getSkillVersions({ data: { id } }),
     staleTime: STALE_TIME.assistant,
   });
 

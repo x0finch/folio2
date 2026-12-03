@@ -10,6 +10,7 @@ import {
   ownerEdits,
   quietHours,
   schedule,
+  skills,
 } from "@folio/bot/capabilities";
 import { Database } from "@folio/db";
 import { Effect } from "effect";
@@ -17,6 +18,7 @@ import { forUser } from "@/lib/server/runtime";
 import { folioTools } from "./folio-tools";
 import { persona } from "./persona";
 import { DEFAULT_TIME_ZONE } from "./readiness";
+import { webReading } from "./web";
 
 /** Tokens a day before the assistant slows down; past 1.5 times this it stops until midnight. */
 export const ASSISTANT_DAILY_TOKENS = 200_000;
@@ -118,8 +120,10 @@ const assistantCapabilities = (book: ZoneBook, owner: string): ReadonlyArray<Cap
   zoneRefresh(book),
   persona(),
   folioTools(),
+  webReading(),
   goals(),
   zoned(book, owner, (timeZone) => memory({ timeZone })),
+  skills(),
   ownerEdits(),
   zoned(book, owner, (timeZone) => conversation({ timeZone })),
   zoned(book, owner, (timeZone) => schedule({ timeZone })),

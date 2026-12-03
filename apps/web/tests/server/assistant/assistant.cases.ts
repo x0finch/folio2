@@ -8,8 +8,11 @@ import {
   OWNER_EDITS_SECTION_TITLE,
   PROFILE_SECTION_TITLE,
   PROPOSE_GOALS,
+  READ_SKILL,
   REMEMBER,
   SECRET_REMOVED,
+  SKILLS_SECTION_TITLE,
+  WRITE_SKILL,
 } from "@folio/bot/capabilities";
 import { callTool, makeScriptedBrain, type Script, say } from "@folio/bot/testing";
 import { ModelSource, parseModelRef } from "@folio/bot-effect-ai";
@@ -50,7 +53,16 @@ import {
   handleSetTimeZone,
   SetTimeZoneInput,
 } from "@/lib/server/assistant/settings";
+import {
+  handleDeleteSkill,
+  handleGetSkills,
+  handleGetSkillVersions,
+  handleRestoreSkill,
+  handleSaveSkill,
+  handleSetSkillEnabled,
+} from "@/lib/server/assistant/skills";
 import { postgresBotStore } from "@/lib/server/assistant/store";
+import { HTTP_GET } from "@/lib/server/assistant/web";
 import {
   assistantHost,
   attachAssistant,
@@ -1307,6 +1319,170 @@ describe("assistant/assistant", () => {
         ALICE,
       );
       expect(runs.map((run) => run.summary)).toEqual([PRIVATE_RUN_SUMMARY]);
+    });
+
+    describe("skills", () => {
+      const REVIEW = {
+        name: "Weekly review",
+        description: "When the Monday review is due.",
+        body: "1. get_holdings.\n2. Three bullets, BTC share first.",
+      };
+      const skillScreen = () => call(ALICE, handleGetSkills());
+
+      it("the owner writes, edits, restores, disables and deletes a skill, and the next run reads each change", async () => {
+        await introduced();
+        const { id } = await call(ALICE, handleSaveSkill(REVIEW));
+        await call(
+          ALICE,
+          handleSaveSkill({ ...REVIEW, id, body: `${REVIEW.body}\n3. End with one question.` }),
+        );
+        expect(await skillScreen()).toMatchObject([
+          { id, name: "Weekly review", writtenBy: "owner", enabled: true, version: 2 },
+        ]);
+        scripted.script(say("Fine."));
+        await call(ALICE, handleSendMessage({ text: "Anything new?" }));
+        await tick();
+        expect(pictureOf(scripted.inputs.at(-1), SKILLS_SECTION_TITLE)).toContain(
+          `[${id}] Weekly review (your owner wrote it): When the Monday review is due.`,
+        );
+
+        await call(ALICE, handleSetSkillEnabled({ id, enabled: false }));
+        await call(ALICE, handleRestoreSkill({ id, version: 1 }));
+        const versions = await call(ALICE, handleGetSkillVersions({ id }));
+        expect(versions.map((version) => version.version)).toEqual([4, 3, 2, 1]);
+        expect(await skillScreen()).toMatchObject([
+          { id, body: REVIEW.body, enabled: false, version: 4 },
+        ]);
+        scripted.script(say("Fine."));
+        await call(ALICE, handleSendMessage({ text: "Anything new?" }));
+        await tick();
+        const input = scripted.inputs.at(-1);
+        expect(pictureOf(input, OWNER_EDITS_SECTION_TITLE)).toContain(
+          `- edited skill [${id}] "Weekly review"; it is disabled`,
+        );
+        expect(pictureOf(input, SKILLS_SECTION_TITLE)).toContain(`Weekly review [${id}]`);
+
+        await call(ALICE, handleDeleteSkill({ id }));
+        expect(await skillScreen()).toEqual([]);
+        scripted.script(say("Fine."));
+        await call(ALICE, handleSendMessage({ text: "Anything new?" }));
+        await tick();
+        expect(pictureOf(scripted.inputs.at(-1), OWNER_EDITS_SECTION_TITLE)).toContain(
+          `- deleted skill [${id}] "Weekly review"`,
+        );
+        expect(await call(BOB, handleGetSkills())).toEqual([]);
+      });
+
+      it("refuses a secret or a name already taken, from the screen", async () => {
+        await introduced();
+        await call(ALICE, handleSaveSkill(REVIEW));
+        const secret = await callExit(
+          ALICE,
+          handleSaveSkill({ ...REVIEW, name: "Login", body: "password: hunter2025" }),
+        );
+        expect(failureOf(secret)).toMatchObject({ _tag: "db/InvalidInput", code: "secret" });
+        const twin = await callExit(ALICE, handleSaveSkill({ ...REVIEW, name: "weekly review" }));
+        expect(failureOf(twin)).toMatchObject({ code: "duplicateName" });
+        expect(await skillScreen()).toHaveLength(1);
+      });
+
+      it("shows a skill the assistant wrote as its own, and when it last followed it", async () => {
+        await introduced();
+        let written: { id?: string } = {};
+        scripted.script((input) =>
+          Effect.map(
+            callTool(input, WRITE_SKILL, { ...REVIEW, tools: ["get_holdings"] }),
+            (out) => {
+              written = out as { id?: string };
+              return { text: "Written.", usage: { inputTokens: 0, outputTokens: 0 }, summary: "" };
+            },
+          ),
+        );
+        await call(ALICE, handleSendMessage({ text: "Every Monday, review my week" }));
+        await tick();
+        expect(await skillScreen()).toMatchObject([
+          { id: written.id, writtenBy: "bot", lastUsedAt: null },
+        ]);
+        scripted.script(toolsThen([[READ_SKILL, { id: written.id }]], "Here it is."));
+        await call(ALICE, handleSendMessage({ text: "Do the review now" }));
+        await tick();
+        const [shown] = await skillScreen();
+        expect(shown?.lastUsedAt).toEqual(expect.any(Number));
+      });
+    });
+
+    describe("reading the web", () => {
+      const PAGE =
+        "<html><body><nav>Menu Login</nav><h1>ETF approved</h1><p>Flows are large. <a href='https://news.example/story'>Read more</a></p><script>track()</script></body></html>";
+      /** Serves the given pages and passes everything else to the providers' stub. */
+      const servePages = (pages: Record<string, () => Response>) => {
+        const providers = vi.mocked(globalThis.fetch).getMockImplementation();
+        const inits: Array<RequestInit | undefined> = [];
+        vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+          const url = String(input instanceof Request ? input.url : input);
+          const page = pages[url];
+          if (page === undefined) return (providers ?? fetch)(input, init);
+          inits.push(init);
+          return page();
+        });
+        return inits;
+      };
+
+      it("fetches a public page through the outbound guard and returns its readable text", async () => {
+        await introduced();
+        const inits = servePages({
+          "https://news.example/": () =>
+            new Response(PAGE, { headers: { "content-type": "text/html; charset=utf-8" } }),
+          "https://api.example/price": () => json({ btc: 91000 }),
+        });
+        const out: Array<unknown> = [];
+        scripted.script((input) =>
+          Effect.gen(function* () {
+            out.push(yield* callTool(input, HTTP_GET, { url: "https://news.example/" }));
+            out.push(yield* callTool(input, HTTP_GET, { url: "https://api.example/price" }));
+            out.push(yield* callTool(input, HTTP_GET, { url: "file:///etc/passwd" }));
+            return { text: "Read.", usage: { inputTokens: 0, outputTokens: 0 }, summary: "" };
+          }),
+        );
+        await call(ALICE, handleSendMessage({ text: "What is on news.example?" }));
+        await tick();
+        const [page, api, file] = out as Array<Record<string, unknown>>;
+        expect(page).toMatchObject({ status: 200, content_type: "text/html", truncated: false });
+        expect(page?.text).toContain("ETF APPROVED");
+        expect(page?.text).toContain("Read more [https://news.example/story]");
+        expect(page?.text).not.toContain("Menu");
+        expect(page?.text).not.toContain("track()");
+        expect(api).toMatchObject({ text: '{"btc":91000}' });
+        expect(file).toEqual({ failed: expect.stringContaining("only http and https") });
+        // The guard is the request's dispatcher: it checks every connection, redirects included.
+        expect(inits.map((init) => (init as { dispatcher?: unknown })?.dispatcher)).toEqual([
+          expect.anything(),
+          expect.anything(),
+        ]);
+      });
+
+      it("cuts a long page and says so, and stops a run that fetches too often", async () => {
+        await introduced();
+        servePages({
+          "https://long.example/": () =>
+            new Response("word ".repeat(10_000), { headers: { "content-type": "text/plain" } }),
+        });
+        const out: Array<unknown> = [];
+        scripted.script((input) =>
+          Effect.gen(function* () {
+            for (let i = 0; i < 9; i++)
+              out.push(yield* callTool(input, HTTP_GET, { url: "https://long.example/" }));
+            return { text: "Read.", usage: { inputTokens: 0, outputTokens: 0 }, summary: "" };
+          }),
+        );
+        await call(ALICE, handleSendMessage({ text: "Read it" }));
+        await tick();
+        const first = out[0] as { text: string; truncated: boolean };
+        expect(first.truncated).toBe(true);
+        expect(first.text).toHaveLength(20_000);
+        expect(out.at(7)).toMatchObject({ status: 200 });
+        expect(out.at(8)).toEqual({ failed: expect.stringContaining("8 fetches") });
+      });
     });
 
     describe("a secret the owner pastes", () => {

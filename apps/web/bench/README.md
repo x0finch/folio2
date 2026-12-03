@@ -29,7 +29,9 @@ inside `apps/web`). Flags take `=`: `--tz=Europe/Berlin`.
 | `prices [<COIN>=<usd> …]` | The market moves: every seeded coin (BTC, ETH, SOL, USDC) is quoted now, at the price given or its last one, as the price job would store it; its 24h move is against its quote a day before. Without it, prices keep the time the session started, so data ages as the clock moves. Accounts are not re-synced. |
 | `approve <id>` / `decline <id>` `[--note=<text>]` | The owner answers a request the assistant made. |
 | `memory edit <id> "<text>" [--importance=<1-5>] [--until=<ISO\|none>]` / `memory delete <id>` | The owner changes a memory on the manage screen, through its handlers. |
-| `state [--json]` | The thread as the assistant page lists it, requests waiting on the owner, the memories, every document the assistant keeps (goals, profile…), the journal, pending events (wake-ups, and how a repeating one repeats), and the outbox. |
+| `skill edit <id> ["<body>"] [--append=<line>] [--name=…] [--description=…]` / `skill enable\|disable\|delete <id>` / `skill restore <id> <version>` | The owner changes a skill on the manage screen, through its handlers. |
+| `page <url> <absolute file> [--type=<content type>]` | The web answers that exact URL with the file's text (default `text/html`), as `http_get` will read it. |
+| `state [--json]` | The thread as the assistant page lists it, requests waiting on the owner, the memories, the skills, every document the assistant keeps (goals, profile…), the journal, pending events (wake-ups, and how a repeating one repeats), and the outbox. |
 | `sql "<select …>"` | A read-only query on the session database (`assistant_events`, `assistant_messages`, `assistant_runs`, `assistant_docs`, …). |
 | `transcript [--out=<file>]` | The whole session as markdown for a reviewer. |
 | `stop` | Ends the session process. |

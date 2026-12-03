@@ -5,6 +5,7 @@ import type { Section } from "../types";
 import { DREAM } from "./dreaming";
 import { GOALS_KEY, GOALS_NAMESPACE, GOALS_SECTION_TITLE } from "./goals";
 import { PROFILE_KEY, PROFILE_NAMESPACE, PROFILE_SECTION_TITLE } from "./memory";
+import { parseSkill, SKILLS_NAMESPACE } from "./skills";
 
 /** Where the host notes what the owner removed, since a deleted memory or doc leaves nothing to read. */
 export const OWNER_EDITS_NAMESPACE = "owner-edits";
@@ -13,12 +14,13 @@ export const REMOVALS_KEY = "removed";
 export const MAX_REMOVALS_KEPT = 50;
 export const OWNER_EDITS_SECTION_TITLE = "What your owner changed since your last run";
 
-/** One removal as the host notes it: a memory by its id, or a document by its namespace. */
+/** One removal as the host notes it: a memory by its id, or a document by its namespace and key. */
 export const Removal = Schema.Struct({
   at: Schema.Finite,
   text: Schema.String,
   memory: Schema.optional(Schema.String),
   doc: Schema.optional(Schema.String),
+  key: Schema.optional(Schema.String),
 });
 export type Removal = typeof Removal.Type;
 
@@ -28,7 +30,7 @@ const decodeRemovals = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.A
 const RUNS_SEARCHED = 20;
 
 const OBEY =
-  "These are their own edits on the memory screen: take them as their current wishes. Do not restore what they removed, and cancel any wake-up that served a memory they deleted.";
+  "These are their own edits on the memory screen: take them as their current wishes. Do not restore what they removed, and cancel any wake-up that served a memory or followed a skill they deleted. A skill they edited is followed as it reads now.";
 
 const DOC_NAMES: Record<string, string> = {
   [GOALS_NAMESPACE]: `your goals ("${GOALS_SECTION_TITLE}")`,
@@ -49,11 +51,12 @@ const lastSeen = (ctx: RunContext): Effect.Effect<number | undefined, StoreError
 
 const changesSince = (ctx: RunContext, since: number) =>
   Effect.gen(function* () {
-    const [memories, goals, profile, removals] = yield* Effect.all([
+    const [memories, goals, profile, removals, skills] = yield* Effect.all([
       ctx.memories(),
       ctx.doc(GOALS_NAMESPACE, GOALS_KEY),
       ctx.doc(PROFILE_NAMESPACE, PROFILE_KEY),
       ctx.doc(OWNER_EDITS_NAMESPACE, REMOVALS_KEY),
+      ctx.docs(SKILLS_NAMESPACE),
     ]);
     const edited = memories
       .filter((memory) => memory.provenance === "owner" && memory.updatedAt >= since)
@@ -64,6 +67,18 @@ const changesSince = (ctx: RunContext, since: number) =>
     const rewritten = [goals, profile]
       .filter((doc) => doc !== undefined && doc.provenance === "owner" && doc.updatedAt >= since)
       .map((doc) => `- rewrote ${DOC_NAMES[doc?.namespace ?? ""]}`);
+    const skillEdits = skills
+      .filter((doc) => doc.provenance === "owner" && doc.updatedAt >= since)
+      .flatMap((doc) => {
+        const skill = parseSkill(doc.body);
+        if (skill === undefined) return [];
+        const state = skill.enabled
+          ? ""
+          : "; it is disabled: do not follow it, and what follows it is paused until they enable it";
+        return [
+          `- ${doc.version === 1 ? "wrote" : "edited"} skill [${doc.key}] "${skill.name}"${state}`,
+        ];
+      });
     const removed = Option.getOrElse(
       decodeRemovals(removals?.body ?? "[]"),
       (): ReadonlyArray<Removal> => [],
@@ -72,9 +87,11 @@ const changesSince = (ctx: RunContext, since: number) =>
       .map((removal) =>
         removal.memory !== undefined
           ? `- deleted memory [${removal.memory}]: ${removal.text}`
-          : `- cleared ${DOC_NAMES[removal.doc ?? ""] ?? removal.doc}, which read: ${removal.text}`,
+          : removal.doc === SKILLS_NAMESPACE
+            ? `- deleted skill [${removal.key ?? ""}] "${parseSkill(removal.text)?.name ?? ""}"`
+            : `- cleared ${DOC_NAMES[removal.doc ?? ""] ?? removal.doc}, which read: ${removal.text}`,
       );
-    return [...edited, ...rewritten, ...removed];
+    return [...edited, ...rewritten, ...skillEdits, ...removed];
   });
 
 /**
