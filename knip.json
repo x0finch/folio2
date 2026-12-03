@@ -7,7 +7,9 @@
       "entry": [
         "src/server.ts",
         "e2e/fixtures/binance-server.mjs",
-        "e2e/fixtures/anthropic-server.mjs"
+        "e2e/fixtures/anthropic-server.mjs",
+        "bench/daemon.mjs",
+        "bench/daemon.ts"
       ]
     },
     "packages/ui": {

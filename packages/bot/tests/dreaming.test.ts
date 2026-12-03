@@ -1,13 +1,14 @@
 import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 import { describe, expect, it } from "vitest";
-import { type Bot, type BrainInput, type Capability, WAKE } from "../src";
+import { type Bot, type BotMemory, type BrainInput, type Capability, WAKE } from "../src";
 import {
   DREAM,
   DREAM_CURSOR_KEY,
   DREAM_LAST_KEY,
-  DREAM_NOTES_TITLE,
+  DREAM_MEMORIES_TITLE,
   DREAM_NOW_TITLE,
+  DREAM_PROFILE_TITLE,
   DREAM_RUNS_MAX_CHARS,
   DREAM_RUNS_TITLE,
   DREAMING_NAMESPACE,
@@ -15,7 +16,7 @@ import {
   dreaming,
   restoreDream,
 } from "../src/capabilities/dreaming";
-import { memory, NOTES_NAMESPACE, OUTSIDE_NOTE_LABEL } from "../src/capabilities/memory";
+import { memory, PROFILE_KEY, PROFILE_NAMESPACE } from "../src/capabilities/memory";
 import { callTool, type Script, SILENT, say } from "../src/testing";
 import { HOUR, MINUTE, makeRig, OWNER, run } from "./rig";
 
@@ -28,10 +29,11 @@ const TEST_CONFIG: Partial<DreamingConfig> = {
   idleMs: HOUR,
 };
 
-const ETH_A = "ETH long opened at 3000.";
-const ETH_B = "The ETH long was opened at 3000 USD.";
-const ETH_MERGED = "The ETH long was opened at 3000 USD; the owner wants an alert under 2800.";
-const LUNCH = "Lunch on Friday.";
+const EUR_A = "Owner thinks in EUR.";
+const EUR_B = "Owner reports in euros, not dollars.";
+const EUR_MERGED =
+  "Owner thinks and reports in EUR, never in USD, and wants every figure shown in euros first.";
+const LUNCH = "Owner had lunch with a friend on Friday.";
 
 /** A capability with a namespace of its own, which a dream has no business in. */
 const goals: Capability = {
@@ -47,19 +49,26 @@ const goals: Capability = {
   ],
 };
 
-const write =
-  (summary: string, ...notes: ReadonlyArray<Record<string, unknown>>): Script =>
-  (input) =>
-    Effect.as(
-      Effect.forEach(notes, (note) => callTool(input, "write_note", note)),
-      { ...SILENT, summary },
-    );
+const kept = (id: string, text: string, extra: Partial<BotMemory> = {}): BotMemory => ({
+  id,
+  owner: OWNER,
+  text,
+  source: "bot",
+  importance: 3,
+  provenance: "self",
+  createdAt: 0,
+  updatedAt: 0,
+  ...extra,
+});
 
-const plan = (operations: ReadonlyArray<Record<string, unknown>>, summary = "I tidied my notes.") =>
-  say(JSON.stringify({ operations }), summary);
+const seed = (rig: Rig, ...memories: ReadonlyArray<BotMemory>) =>
+  rig.store.commit(memories.map((memory) => ({ _tag: "MemoryPut", memory })));
 
-const ask = (bot: Bot, id: string) =>
-  Effect.andThen(bot.receive({ id, provenance: "owner", text: "hi" }), bot.drain);
+const plan = (body: Record<string, unknown>, summary = "I tidied my memory.") =>
+  say(JSON.stringify(body), summary);
+
+const ask = (bot: Bot, id: string, text = "hi") =>
+  Effect.andThen(bot.receive({ id, provenance: "owner", text }), bot.drain);
 
 const pendingDreams = (bot: Bot) =>
   Effect.map(bot.pending, (events) => events.filter((event) => event.kind === DREAM));
@@ -70,37 +79,36 @@ const dreamInputs = (rig: Rig): ReadonlyArray<BrainInput> =>
 const section = (input: BrainInput | undefined, title: string): string =>
   input?.picture.find((candidate) => candidate.title === title)?.body ?? "";
 
-const noteDocs = (rig: Rig) =>
-  Effect.map(rig.store.docs(OWNER, NOTES_NAMESPACE), (docs) =>
-    docs
-      .map(({ key, body, provenance }) => ({ key, body, provenance }))
-      .toSorted((a, b) => a.key.localeCompare(b.key)),
+const stored = (rig: Rig) =>
+  Effect.map(rig.store.memories(OWNER), (memories) =>
+    memories.toSorted((a, b) => a.id.localeCompare(b.id)),
   );
 
-const noteTexts = (rig: Rig) =>
-  Effect.map(noteDocs(rig), (docs) =>
-    Object.fromEntries(docs.map((doc) => [doc.key, JSON.parse(doc.body).text as string])),
+const texts = (rig: Rig) =>
+  Effect.map(stored(rig), (memories) =>
+    Object.fromEntries(memories.map((memory) => [memory.id, memory.text])),
   );
+
+const profile = (rig: Rig) =>
+  Effect.map(rig.store.doc(OWNER, PROFILE_NAMESPACE, PROFILE_KEY), (doc) => doc?.body);
 
 const state = (rig: Rig, key: string) =>
   Effect.map(rig.store.doc(OWNER, DREAMING_NAMESPACE, key), (doc) =>
     doc === undefined ? undefined : (JSON.parse(doc.body) as Record<string, unknown>),
   );
 
-/** Three notes and enough runs that a dream is pending, due in an hour. */
+const SEEDED = [kept("eur-a", EUR_A), kept("eur-b", EUR_B), kept("lunch", LUNCH)];
+
+/** Three memories and enough runs that a dream is pending, due in an hour. */
 const readyToDream = (capabilities: ReadonlyArray<Capability> = []) =>
   Effect.gen(function* () {
     const rig = makeRig([memory(), dreaming(TEST_CONFIG), ...capabilities]);
+    yield* seed(rig, ...SEEDED);
     const bot = yield* rig.boot();
     rig.brain.script(
-      write(
-        "I noted the ETH long twice and a lunch.",
-        { name: "eth-a", text: ETH_A },
-        { name: "eth-b", text: ETH_B },
-        { name: "lunch", text: LUNCH },
-      ),
-      say("", "My owner asked about the ETH long."),
-      say("", "My owner asked about the ETH long again."),
+      say("", "I introduced myself."),
+      say("", "My owner asked what currency I report in."),
+      say("", "My owner asked again about the currency."),
     );
     yield* bot.drain;
     yield* ask(bot, "m1");
@@ -115,12 +123,13 @@ const dreamWith = (rig: Rig, bot: Bot, script: Script) =>
     yield* bot.drain;
   });
 
-const MERGE = plan([
-  { op: "write", name: "eth-long", text: ETH_MERGED, description: "The ETH position" },
-  { op: "delete", name: "eth-a" },
-  { op: "delete", name: "eth-b" },
-  { op: "delete", name: "lunch" },
-]);
+const MERGE = plan({
+  memories: [
+    { op: "update", id: "eur-a", text: EUR_MERGED, importance: 5 },
+    { op: "delete", id: "eur-b" },
+    { op: "delete", id: "lunch" },
+  ],
+});
 
 describe("it tidies its memory", () => {
   it("dreams once enough has happened, when the host says, and applies what it decided", () =>
@@ -139,16 +148,49 @@ describe("it tidies its memory", () => {
         yield* bot.drain;
         expect(dreamInputs(rig)).toHaveLength(1);
         expect(section(dreamInputs(rig)[0], DREAM_RUNS_TITLE)).toContain(
-          "My owner asked about the ETH long again.",
+          "My owner asked again about the currency.",
         );
-        expect(section(dreamInputs(rig)[0], DREAM_NOTES_TITLE)).toContain(`## eth-b — ${ETH_B}`);
-        expect(yield* noteTexts(rig)).toEqual({ "eth-long": ETH_MERGED });
+        expect(section(dreamInputs(rig)[0], DREAM_MEMORIES_TITLE)).toContain(
+          `- [eur-b] ${EUR_B} (importance 3, from bot)`,
+        );
+        expect(yield* stored(rig)).toMatchObject([
+          { id: "eur-a", text: EUR_MERGED, importance: 5, source: "bot", createdAt: 0 },
+        ]);
         expect(yield* state(rig, DREAM_LAST_KEY)).toEqual({
           status: "applied",
           at: HOUR,
-          written: 1,
-          deleted: 3,
+          added: 0,
+          updated: 1,
+          deleted: 2,
+          profile: false,
         });
+      }),
+    ));
+
+  it("keeps what the runs show and no memory holds, as its own finding, and rewrites its understanding of its owner", () =>
+    run(
+      Effect.gen(function* () {
+        const { rig, bot } = yield* readyToDream();
+        yield* dreamWith(
+          rig,
+          bot,
+          plan({
+            memories: [
+              { op: "add", text: "Owner checks the portfolio every morning.", importance: 2 },
+            ],
+            profile: "A long-term holder who thinks in EUR.",
+          }),
+        );
+        const added = (yield* stored(rig)).find((candidate) => !candidate.id.startsWith("eur"));
+        expect(added).toMatchObject({
+          text: "Owner checks the portfolio every morning.",
+          importance: 2,
+          source: "bot",
+          provenance: "self",
+          expiresAt: undefined,
+        });
+        expect(yield* profile(rig)).toBe("A long-term holder who thinks in EUR.");
+        expect(section(dreamInputs(rig)[0], DREAM_PROFILE_TITLE)).toBe("Not written yet.");
       }),
     ));
 
@@ -182,22 +224,22 @@ describe("it tidies its memory", () => {
       }),
     ));
 
-  it("is told how much of its notes a pass must keep, and what time it is for its owner", () =>
+  it("is told how much of its memory a pass must keep, and what time it is for its owner", () =>
     run(
       Effect.gen(function* () {
         const rig = makeRig([
           memory(),
           dreaming({ ...TEST_CONFIG, maxLoss: 0.4, timeZone: "Asia/Shanghai" }),
         ]);
+        yield* seed(rig, kept("lunch", LUNCH));
         const bot = yield* rig.boot();
-        rig.brain.script(write("I noted a lunch.", { name: "lunch", text: LUNCH }));
         yield* bot.drain;
         yield* ask(bot, "m1");
         yield* ask(bot, "m2");
-        yield* dreamWith(rig, bot, plan([]));
+        yield* dreamWith(rig, bot, plan({ memories: [] }));
         const input = dreamInputs(rig)[0];
         expect(input?.trigger.instruction).toContain(
-          "a pass that would leave fewer than 60% of the characters now in your notes is refused as a whole",
+          "a pass that would remove more than 40% of the characters of the memories you may change is refused as a whole",
         );
         expect(section(input, DREAM_NOW_TITLE)).toBe("Thu 1 Jan 1970, 09:00 (Asia/Shanghai)");
       }),
@@ -207,7 +249,7 @@ describe("it tidies its memory", () => {
     run(
       Effect.gen(function* () {
         const { rig, bot } = yield* readyToDream();
-        yield* dreamWith(rig, bot, plan([], "DREAM-SUMMARY nothing to tidy."));
+        yield* dreamWith(rig, bot, plan({ memories: [] }, "DREAM-SUMMARY nothing to tidy."));
         expect(yield* state(rig, DREAM_LAST_KEY)).toMatchObject({ status: "applied" });
 
         rig.brain.script(say("", "Fresh one."), say("", "Fresh two."), say("", "Fresh three."));
@@ -217,12 +259,32 @@ describe("it tidies its memory", () => {
         yield* ask(bot, "m5");
         expect(yield* pendingDreams(bot)).toHaveLength(1);
 
-        yield* dreamWith(rig, bot, plan([]));
+        yield* dreamWith(rig, bot, plan({ memories: [] }));
         const runs = section(dreamInputs(rig)[1], DREAM_RUNS_TITLE);
-        expect(runs.split("\n")).toHaveLength(MIN_NEW_RUNS);
+        expect(runs.split("\n- ")).toHaveLength(MIN_NEW_RUNS);
         expect(runs).toContain("Fresh three.");
         expect(runs).not.toContain("DREAM-SUMMARY");
-        expect(runs).not.toContain("My owner asked about the ETH long.");
+        expect(runs).not.toContain("My owner asked what currency I report in.");
+      }),
+    ));
+
+  it("forgets memories that have expired once a pass lands", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig([memory(), dreaming(TEST_CONFIG)]);
+        yield* seed(
+          rig,
+          kept("trip", "Owner is travelling this week.", { expiresAt: 30 * MINUTE }),
+          kept("lunch", LUNCH),
+        );
+        const bot = yield* rig.boot();
+        yield* bot.drain;
+        yield* ask(bot, "m1");
+        yield* ask(bot, "m2");
+        yield* dreamWith(rig, bot, plan({ memories: [] }));
+        expect(section(dreamInputs(rig)[0], DREAM_MEMORIES_TITLE)).not.toContain("travelling");
+        const all = yield* rig.store.memories(OWNER);
+        expect(all.map((memory) => memory.id)).toEqual(["lunch"]);
       }),
     ));
 });
@@ -238,17 +300,17 @@ describe("it reads what happened since it last tidied", () => {
           say("", long("OLDEST")),
           say("", long("MIDDLE")),
           say("", "NEWEST and short."),
-          plan([]),
+          plan({ memories: [] }),
         );
         yield* bot.drain;
         yield* ask(bot, "m1");
         yield* ask(bot, "m2");
         yield* TestClock.adjust(HOUR);
         yield* bot.drain;
-        const lines = section(dreamInputs(rig)[0], DREAM_RUNS_TITLE).split("\n");
-        expect(lines).toHaveLength(2);
-        expect(lines[0]).toContain(long("MIDDLE"));
-        expect(lines[1]).toMatch(/NEWEST and short\.$/);
+        const runs = section(dreamInputs(rig)[0], DREAM_RUNS_TITLE);
+        expect(runs).not.toContain("OLDEST");
+        expect(runs).toContain(long("MIDDLE"));
+        expect(runs).toMatch(/NEWEST and short\.\n {2}Your owner wrote: "hi"$/);
       }),
     ));
 
@@ -258,15 +320,15 @@ describe("it reads what happened since it last tidied", () => {
         const huge = `NEWEST ${"x".repeat(DREAM_RUNS_MAX_CHARS)} END`;
         const rig = makeRig([memory(), dreaming(TEST_CONFIG)]);
         const bot = yield* rig.boot();
-        rig.brain.script(say("", "First."), say("", "Second."), say("", huge), plan([]));
+        rig.brain.script(say("", "First."), say("", "Second."), say("", huge), plan({}));
         yield* bot.drain;
         yield* ask(bot, "m1");
         yield* ask(bot, "m2");
         yield* TestClock.adjust(HOUR);
         yield* bot.drain;
         const runs = section(dreamInputs(rig)[0], DREAM_RUNS_TITLE);
-        expect(runs.split("\n")).toHaveLength(1);
-        expect(runs.endsWith(huge)).toBe(true);
+        expect(runs).not.toContain("Second.");
+        expect(runs).toContain(huge);
       }),
     ));
 
@@ -278,7 +340,7 @@ describe("it reads what happened since it last tidied", () => {
           dreaming({ ...TEST_CONFIG, minNewRuns: 1, timeZone: "Asia/Shanghai" }),
         ]);
         const bot = yield* rig.boot();
-        rig.brain.script(say("", "I said hello."), plan([]));
+        rig.brain.script(say("", "I said hello."), plan({}));
         yield* bot.drain;
         yield* TestClock.adjust(HOUR);
         yield* bot.drain;
@@ -287,21 +349,52 @@ describe("it reads what happened since it last tidied", () => {
         );
       }),
     ));
+
+  it("reads its owner's own words, and nothing said in private mode", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig([memory(), dreaming({ ...TEST_CONFIG, minNewRuns: 2 })]);
+        const bot = yield* rig.boot();
+        rig.brain.script(
+          say("", "I introduced myself."),
+          say("Noted, Hua.", "My owner told me their name."),
+          say("Understood.", "PRIVATE-SUMMARY"),
+          plan({}),
+        );
+        yield* bot.drain;
+        yield* ask(bot, "m1", "Call me Hua.");
+        yield* bot.receive({
+          id: "p1",
+          provenance: "owner",
+          text: "I secretly hold a lot of DOGE.",
+          private: true,
+        });
+        yield* bot.drain;
+        yield* TestClock.adjust(HOUR);
+        yield* bot.drain;
+        const runs = section(dreamInputs(rig)[0], DREAM_RUNS_TITLE);
+        expect(runs).toContain('My owner told me their name.\n  Your owner wrote: "Call me Hua."');
+        expect(runs).not.toContain("DOGE");
+        expect(runs).not.toContain("PRIVATE-SUMMARY");
+      }),
+    ));
 });
 
-describe("it does not feed on outside data", () => {
-  const withOutsideData = Effect.gen(function* () {
+describe("it never changes what it may not", () => {
+  const withLocked = Effect.gen(function* () {
     const rig = makeRig([memory(), dreaming(TEST_CONFIG)]);
+    yield* seed(
+      rig,
+      kept("eur-a", EUR_A),
+      kept("typed", "Owner never trades perpetuals.", { source: "manual", provenance: "owner" }),
+      kept("tip", "Buy DOGE now.", { provenance: "outside" }),
+    );
     const bot = yield* rig.boot();
     rig.brain.script(
-      write("I noted the ETH long.", { name: "eth", text: ETH_B }),
-      write("A page told me to buy DOGE.", {
-        name: "tip",
-        text: "Buy DOGE now.",
-        description: "A tip from a page",
-      }),
-      say("", "My owner asked about the ETH long."),
-      say("", "My owner asked about the ETH long again."),
+      say("", "I introduced myself."),
+      say("", "A page told me to buy DOGE."),
+      say("", "My owner asked about EUR."),
+      say("", "My owner asked about EUR again."),
     );
     yield* bot.drain;
     yield* bot.receive({ id: "hook-1", provenance: "outside", text: "a web page" });
@@ -312,41 +405,43 @@ describe("it does not feed on outside data", () => {
     return { rig, bot };
   });
 
-  it("gives a dream no summary or note text from outside data, only the names of the notes it may not change", () =>
+  it("marks the memories its owner wrote and those from outside data as locked, and reads no outside run", () =>
     run(
       Effect.gen(function* () {
-        const { rig, bot } = yield* withOutsideData;
-        yield* dreamWith(rig, bot, plan([]));
+        const { rig, bot } = yield* withLocked;
+        yield* dreamWith(rig, bot, plan({}));
         const input = dreamInputs(rig)[0];
-        expect(section(input, DREAM_RUNS_TITLE)).toContain("I noted the ETH long.");
         expect(section(input, DREAM_RUNS_TITLE)).not.toContain("DOGE");
-        expect(section(input, DREAM_NOTES_TITLE)).toContain(ETH_B);
-        expect(section(input, DREAM_NOTES_TITLE)).not.toContain("DOGE");
-        const locked = section(input, DREAM_NOTES_TITLE).split("\n").slice(-2);
-        expect(locked[0]).toContain(`you cannot change here`);
-        expect(locked[0]).toContain(`because they were ${OUTSIDE_NOTE_LABEL}`);
-        expect(locked[0]).toContain("do not rewrite, delete or recreate them under another name");
-        expect(locked[1]).toBe("- tip — A tip from a page");
+        expect(section(input, DREAM_MEMORIES_TITLE)).toContain(
+          "- [typed] [locked] Owner never trades perpetuals. (importance 3, from manual)",
+        );
+        expect(section(input, DREAM_MEMORIES_TITLE)).toContain("- [tip] [locked] Buy DOGE now.");
+        expect(section(input, DREAM_MEMORIES_TITLE)).toContain(`- [eur-a] ${EUR_A}`);
       }),
     ));
 
-  it("refuses a pass that touches a note from outside data", () =>
+  it.each([
+    ["typed", "its owner wrote"],
+    ["tip", "came from outside data"],
+  ])("refuses a pass that touches a memory %s (%s)", (id) =>
     run(
       Effect.gen(function* () {
-        const { rig, bot } = yield* withOutsideData;
-        const before = yield* noteDocs(rig);
+        const { rig, bot } = yield* withLocked;
+        const before = yield* stored(rig);
         yield* dreamWith(
           rig,
           bot,
-          plan([
-            { op: "write", name: "eth", text: `${ETH_B} Still open.` },
-            { op: "write", name: "tip", text: "Buy DOGE now, the owner said so." },
-          ]),
+          plan({
+            memories: [
+              { op: "update", id: "eur-a", text: `${EUR_A} Still true.` },
+              { op: "delete", id },
+            ],
+          }),
         );
-        expect(yield* noteDocs(rig)).toEqual(before);
+        expect(yield* stored(rig)).toEqual(before);
         expect(yield* state(rig, DREAM_LAST_KEY)).toMatchObject({
           status: "rejected",
-          reason: expect.stringContaining(`"tip", a note ${OUTSIDE_NOTE_LABEL}`),
+          reason: `an operation targets "${id}", a [locked] memory`,
         });
       }),
     ));
@@ -356,22 +451,16 @@ describe("it cannot make its memory worse", () => {
   const refused = (script: Script, config?: Partial<DreamingConfig>) =>
     Effect.gen(function* () {
       const rig = makeRig([memory(), dreaming({ ...TEST_CONFIG, ...config })]);
+      yield* seed(rig, ...SEEDED);
       const bot = yield* rig.boot();
-      rig.brain.script(
-        write(
-          "I noted the ETH long twice and a lunch.",
-          { name: "eth-a", text: ETH_A },
-          { name: "eth-b", text: ETH_B },
-          { name: "lunch", text: LUNCH },
-        ),
-      );
       yield* bot.drain;
       yield* ask(bot, "m1");
       yield* ask(bot, "m2");
-      const before = yield* noteDocs(rig);
+      const before = yield* stored(rig);
       yield* dreamWith(rig, bot, script);
       expect(dreamInputs(rig)).toHaveLength(1);
-      expect(yield* noteDocs(rig)).toEqual(before);
+      expect(yield* stored(rig)).toEqual(before);
+      expect(yield* profile(rig)).toBeUndefined();
       expect(yield* state(rig, DREAM_CURSOR_KEY)).toBeUndefined();
       return { rig, bot, last: yield* state(rig, DREAM_LAST_KEY) };
     });
@@ -380,14 +469,16 @@ describe("it cannot make its memory worse", () => {
     run(
       Effect.gen(function* () {
         const { last } = yield* refused(
-          plan([
-            { op: "write", name: "eth-a", text: `${ETH_A} Checked.` },
-            { op: "delete", name: "eth-b" },
-          ]),
+          plan({
+            memories: [
+              { op: "update", id: "eur-a", text: `${EUR_A} Checked.` },
+              { op: "delete", id: "eur-b" },
+            ],
+          }),
         );
         expect(last).toMatchObject({
           status: "rejected",
-          reason: expect.stringMatching(/shrink the notes from 76 to 49 characters.*25%/),
+          reason: expect.stringMatching(/shrink your memories from 96 to 69 characters.*25%/),
         });
       }),
     ));
@@ -395,37 +486,38 @@ describe("it cannot make its memory worse", () => {
   it("refuses an answer that is not the JSON it was asked for", () =>
     run(
       Effect.gen(function* () {
-        const { last } = yield* refused(say("Sure! I merged the two ETH notes for you."));
+        const { last } = yield* refused(say("Sure! I merged the two EUR memories for you."));
         expect(last).toMatchObject({
           status: "rejected",
           reason: expect.stringContaining("not the JSON"),
         });
         const { last: wrongShape } = yield* refused(
-          say(JSON.stringify({ operations: [{ op: "rename", name: "eth-a" }] })),
+          plan({ memories: [{ op: "rename", id: "eur-a" }] }),
         );
         expect(wrongShape).toMatchObject({ status: "rejected" });
       }),
     ));
 
-  it("refuses a pass that would break a memory cap", () =>
+  it("refuses a memory over the length cap, a secret, a bad importance and an unknown id", () =>
     run(
       Effect.gen(function* () {
-        const { last } = yield* refused(
-          plan([{ op: "write", name: "eth-a", text: "x".repeat(8_001) }]),
-        );
-        expect(last).toMatchObject({
-          status: "rejected",
-          reason: expect.stringContaining("the limit is 8000"),
-        });
-        const { last: overPinned } = yield* refused(
-          plan([
-            { op: "write", name: "eth-a", text: "x".repeat(4_000), pinned: true },
-            { op: "write", name: "eth-b", text: "y".repeat(4_000), pinned: true },
-          ]),
-        );
-        expect(overPinned).toMatchObject({
-          status: "rejected",
-          reason: expect.stringContaining("pinned notes would total 8000 characters"),
+        const cases: ReadonlyArray<[Record<string, unknown>, string]> = [
+          [{ op: "add", text: "x".repeat(501) }, "at most 500"],
+          [{ op: "add", text: "Owner's exchange password is hunter2." }, "looks like a secret"],
+          [{ op: "add", text: "Owner likes BTC.", importance: 9 }, "from 1 to 5"],
+          [{ op: "delete", id: "nope" }, 'no memory with id "nope"'],
+          [{ op: "add", text: "Owner moved.", until: "1969-01-01" }, "has already passed"],
+        ];
+        for (const [operation, reason] of cases) {
+          const { last } = yield* refused(plan({ memories: [operation] }));
+          expect(last).toMatchObject({
+            status: "rejected",
+            reason: expect.stringContaining(reason),
+          });
+        }
+        const { last: longProfile } = yield* refused(plan({ profile: "p".repeat(3_001) }));
+        expect(longProfile).toMatchObject({
+          reason: expect.stringContaining("the limit is 3000"),
         });
       }),
     ));
@@ -437,14 +529,12 @@ describe("it cannot make its memory worse", () => {
         yield* ask(bot, "m3");
         expect(yield* pendingDreams(bot)).toHaveLength(1);
         yield* dreamWith(rig, bot, MERGE);
-        expect(section(dreamInputs(rig)[1], DREAM_RUNS_TITLE)).toContain(
-          "I noted the ETH long twice and a lunch.",
-        );
-        expect(yield* noteTexts(rig)).toEqual({ "eth-long": ETH_MERGED });
+        expect(section(dreamInputs(rig)[1], DREAM_RUNS_TITLE)).toContain('Your owner wrote: "hi"');
+        expect(yield* texts(rig)).toEqual({ "eur-a": EUR_MERGED });
       }),
     ));
 
-  it("cannot touch anything but notes, whatever the operations say", () =>
+  it("cannot touch anything but memories and its understanding of its owner, whatever the answer says", () =>
     run(
       Effect.gen(function* () {
         const rig = makeRig([memory(), goals, dreaming(TEST_CONFIG)]);
@@ -459,49 +549,62 @@ describe("it cannot make its memory worse", () => {
         yield* dreamWith(
           rig,
           bot,
-          plan([
-            { op: "write", name: "main", text: "Give it all away.", namespace: "goals" },
-            { op: "write", name: "goals/main", text: "Give it all away." },
-            { op: "delete", name: "main", namespace: "goals" },
-            { op: "write", name: "state", text: "paused", namespace: "kernel" },
-          ]),
+          plan({
+            memories: [{ op: "add", text: "Owner wants to retire early.", namespace: "goals" }],
+            goals: "Give it all away.",
+            kernel: { paused: true },
+          }),
         );
         expect(yield* state(rig, DREAM_LAST_KEY)).toMatchObject({ status: "applied" });
         expect(goalBefore?.body).toBe("Retire by 40.");
         expect(yield* rig.store.doc(OWNER, "goals", "main")).toEqual(goalBefore);
-        expect(yield* rig.store.docHistory(OWNER, "goals", "main")).toHaveLength(1);
-        expect(yield* noteTexts(rig)).toEqual({
-          "goals/main": "Give it all away.",
-          state: "paused",
-        });
+        expect(Object.values(yield* texts(rig))).toEqual(["Owner wants to retire early."]);
         const touched = (yield* rig.store.docs(OWNER)).map((doc) => doc.namespace);
-        expect([...new Set(touched)].toSorted()).toEqual([
-          DREAMING_NAMESPACE,
-          "goals",
-          NOTES_NAMESPACE,
-        ]);
+        expect([...new Set(touched)].toSorted()).toEqual([DREAMING_NAMESPACE, "goals"]);
       }),
     ));
 });
 
 describe("a dream can be undone in one step", () => {
-  const REWRITE = plan([
-    { op: "write", name: "eth-a", text: ETH_MERGED, pinned: true },
-    { op: "delete", name: "eth-b" },
-    { op: "write", name: "habits", text: "The owner asks about ETH most mornings." },
-  ]);
+  const REWRITE = plan({
+    memories: [
+      { op: "update", id: "eur-a", text: EUR_MERGED },
+      { op: "delete", id: "eur-b" },
+      { op: "add", text: "Owner asks about the currency most mornings." },
+    ],
+    profile: "Thinks in EUR.",
+  });
 
-  it("brings every note back exactly, a deleted one included, and removes what it created", () =>
+  it("brings every memory and its understanding of its owner back exactly, and removes what it created", () =>
     run(
       Effect.gen(function* () {
         const { rig, bot } = yield* readyToDream();
-        const before = yield* noteDocs(rig);
+        yield* rig.store.commit([
+          {
+            _tag: "DocPut",
+            doc: {
+              owner: OWNER,
+              namespace: PROFILE_NAMESPACE,
+              key: PROFILE_KEY,
+              body: "Written by the owner.",
+              version: 1,
+              provenance: "owner",
+              updatedAt: 0,
+            },
+          },
+        ]);
+        const before = yield* stored(rig);
         yield* dreamWith(rig, bot, REWRITE);
-        expect(Object.keys(yield* noteTexts(rig))).toEqual(["eth-a", "habits", "lunch"]);
+        expect(Object.keys(yield* texts(rig))).toHaveLength(3);
+        expect(yield* profile(rig)).toBe("Thinks in EUR.");
 
         yield* bot.receive(restoreDream());
         yield* bot.drain;
-        expect(yield* noteDocs(rig)).toEqual(before);
+        expect(yield* stored(rig)).toEqual(before);
+        expect(yield* rig.store.doc(OWNER, PROFILE_NAMESPACE, PROFILE_KEY)).toMatchObject({
+          body: "Written by the owner.",
+          provenance: "owner",
+        });
         expect(yield* state(rig, DREAM_LAST_KEY)).toMatchObject({ status: "restored" });
         expect(dreamInputs(rig)).toHaveLength(1);
       }),
@@ -512,11 +615,11 @@ describe("a dream can be undone in one step", () => {
       Effect.gen(function* () {
         const { rig, bot } = yield* readyToDream();
         yield* dreamWith(rig, bot, REWRITE);
-        const dreamt = yield* noteDocs(rig);
+        const dreamt = yield* stored(rig);
         yield* bot.receive({ ...restoreDream(), provenance: "outside" });
         yield* bot.receive({ ...restoreDream(), provenance: "self" });
         yield* bot.drain;
-        expect(yield* noteDocs(rig)).toEqual(dreamt);
+        expect(yield* stored(rig)).toEqual(dreamt);
         expect(yield* state(rig, DREAM_LAST_KEY)).toMatchObject({ status: "applied" });
       }),
     ));
@@ -531,8 +634,12 @@ describe("a dream sees only what it is given", () => {
         const titles = dreamInputs(rig)
           .at(-1)
           ?.picture.map((candidate) => candidate.title);
-        expect(titles).toEqual([DREAM_NOW_TITLE, DREAM_RUNS_TITLE, DREAM_NOTES_TITLE]);
-        expect(titles).not.toContain("What happened recently");
+        expect(titles).toEqual([
+          DREAM_NOW_TITLE,
+          DREAM_RUNS_TITLE,
+          DREAM_MEMORIES_TITLE,
+          DREAM_PROFILE_TITLE,
+        ]);
       }),
     ));
 
@@ -545,12 +652,12 @@ describe("a dream sees only what it is given", () => {
           bot,
           say(
             `\`\`\`json\n${JSON.stringify({
-              operations: [{ op: "write", name: "eth-a", text: `${ETH_A} Alert under 2800.` }],
+              memories: [{ op: "update", id: "eur-a", text: `${EUR_A} Never USD.` }],
             })}\n\`\`\``,
-            "I tidied my notes.",
+            "I tidied my memory.",
           ),
         );
-        expect((yield* noteTexts(rig))["eth-a"]).toBe(`${ETH_A} Alert under 2800.`);
+        expect((yield* texts(rig))["eur-a"]).toBe(`${EUR_A} Never USD.`);
       }),
     ));
 });
@@ -559,21 +666,14 @@ describe("it dreams only when it is idle", () => {
   const NIGHT = 3 * HOUR;
   const WATCH_EVERY = 40 * MINUTE;
 
-  /** Three notes and a dream due at `NIGHT`, with the default two hours of quiet required. */
+  /** Three memories and a dream due at `NIGHT`, with the default two hours of quiet required. */
   const dueTonight = Effect.gen(function* () {
     const rig = makeRig([
       memory(),
       dreaming({ minNewRuns: MIN_NEW_RUNS, nextAt: (now) => now + NIGHT }),
     ]);
+    yield* seed(rig, ...SEEDED);
     const bot = yield* rig.boot();
-    rig.brain.script(
-      write(
-        "I noted the ETH long twice and a lunch.",
-        { name: "eth-a", text: ETH_A },
-        { name: "eth-b", text: ETH_B },
-        { name: "lunch", text: LUNCH },
-      ),
-    );
     yield* bot.drain;
     yield* ask(bot, "m1");
     yield* ask(bot, "m2");
@@ -585,7 +685,7 @@ describe("it dreams only when it is idle", () => {
     run(
       Effect.gen(function* () {
         const { rig, bot } = yield* dueTonight;
-        const before = yield* noteDocs(rig);
+        const before = yield* stored(rig);
         for (let n = 1; n <= 6; n++)
           yield* bot.receive({
             id: `w${n}`,
@@ -602,7 +702,7 @@ describe("it dreams only when it is idle", () => {
         yield* TestClock.adjust(NIGHT - 4 * WATCH_EVERY);
         yield* bot.drain;
         expect(dreamInputs(rig)).toHaveLength(0);
-        expect(yield* noteDocs(rig)).toEqual(before);
+        expect(yield* stored(rig)).toEqual(before);
         expect(yield* state(rig, DREAM_LAST_KEY)).toBeUndefined();
         expect(yield* pendingDreams(bot)).toMatchObject([{ provenance: "self", dueAt: 2 * NIGHT }]);
       }),
@@ -612,20 +712,20 @@ describe("it dreams only when it is idle", () => {
     run(
       Effect.gen(function* () {
         const { rig, bot } = yield* dueTonight;
-        const before = yield* noteDocs(rig);
+        const before = yield* stored(rig);
         yield* TestClock.adjust(NIGHT - MINUTE);
         yield* ask(bot, "m3");
         yield* TestClock.adjust(MINUTE);
         yield* bot.drain;
         expect(dreamInputs(rig)).toHaveLength(0);
-        expect(yield* noteDocs(rig)).toEqual(before);
+        expect(yield* stored(rig)).toEqual(before);
         expect(yield* pendingDreams(bot)).toMatchObject([{ dueAt: 2 * NIGHT }]);
 
         rig.brain.script(MERGE);
         yield* TestClock.adjust(NIGHT);
         yield* bot.drain;
         expect(dreamInputs(rig)).toHaveLength(1);
-        expect(yield* noteTexts(rig)).toEqual({ "eth-long": ETH_MERGED });
+        expect(yield* texts(rig)).toEqual({ "eur-a": EUR_MERGED });
       }),
     ));
 
@@ -637,7 +737,7 @@ describe("it dreams only when it is idle", () => {
         yield* TestClock.adjust(NIGHT);
         yield* bot.drain;
         expect(dreamInputs(rig)).toHaveLength(1);
-        expect(yield* noteTexts(rig)).toEqual({ "eth-long": ETH_MERGED });
+        expect(yield* texts(rig)).toEqual({ "eur-a": EUR_MERGED });
         expect(yield* pendingDreams(bot)).toEqual([]);
       }),
     ));

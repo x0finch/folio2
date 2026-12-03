@@ -1,0 +1,303 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { FIRST_RUN_ID } from "@folio/bot";
+import { Effect } from "effect";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { handleSendMessage } from "@/lib/server/assistant/conversation";
+import { makeAssistantHost } from "@/lib/server/assistant/host";
+import { handleSaveModelKey } from "@/lib/server/assistant/keys";
+import { handleSetDefaultModel } from "@/lib/server/assistant/models";
+import { handleSetTimeZone } from "@/lib/server/assistant/settings";
+import { attachAssistant } from "@/lib/server/platform/assistant";
+import { installBenchClock } from "../../bench/bench-clock";
+import type { ModelRequest } from "../../bench/model-gate";
+import { renderRequest, renderState } from "../../bench/render";
+import { seedPortfolio } from "../../bench/seed";
+import { type Bench, openBench, STEP_MS } from "../../bench/session";
+import { sql } from "./_kit/database";
+import { json } from "./_kit/outbound";
+import { call } from "./_kit/run";
+import { freshUser } from "./_kit/user";
+
+// The bot bench (apps/web/bench): a driver plays the model against the production host, brain,
+// store and tools. Its own file: a session swaps process globals (Date.now, fetch, the attached
+// assistant host) for as long as it is open.
+
+const START = Date.parse("2026-12-03T09:12:00Z");
+const ZONE = "Europe/Berlin";
+const QUESTION = "What is my portfolio worth?";
+const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
+
+/** The wake-ups the assistant set itself, without the system's regular look around. */
+const ownWakes = (events: ReadonlyArray<{ payload?: unknown }>) =>
+  events.filter((event) => (event.payload as { routine?: boolean } | undefined)?.routine !== true);
+
+const readOnly = async (text: string) => {
+  await sql("BEGIN TRANSACTION READ ONLY");
+  try {
+    return await sql(text);
+  } finally {
+    await sql("ROLLBACK");
+  }
+};
+
+const systemOf = (request: ModelRequest): string =>
+  typeof request.system === "string"
+    ? request.system
+    : (request.system ?? []).map((block) => block.text ?? "").join("\n\n");
+
+describe("bot bench", () => {
+  let bench: Bench | undefined;
+  afterEach(async () => {
+    await bench?.close();
+    bench = undefined;
+    vi.restoreAllMocks();
+  });
+
+  const open = (userId: string) =>
+    openBench({ startAt: START, userId, timeZone: ZONE, skipIntro: true, exec: sql, readOnly });
+
+  it("drives one turn: the owner asks, the driver reads the real request, the real tool answers, the thread shows the reply", async () => {
+    bench = await open("bench-turn");
+
+    const sent = await bench.owner(QUESTION);
+    expect(sent.waiting?.newRun).toBe(true);
+    const request = bench.request();
+    const shown = renderRequest(request);
+    expect(systemOf(request)).toContain("I am the assistant inside Folio");
+    expect(shown).toContain("I am the assistant inside Folio");
+    expect(request.tools?.map((tool) => tool.name)).toEqual(
+      expect.arrayContaining(["get_overview", "get_holdings", "get_history", "finish"]),
+    );
+    expect(shown).toContain("--- get_overview ---\nYour owner's net worth now");
+    expect(shown).toContain(`[1] user:\nYour owner wrote to you:\n${QUESTION}`);
+
+    const looked = await bench.respond(JSON.stringify({ calls: [{ name: "get_overview" }] }));
+    // Hand-summed from the seed: wallet 6.5 ETH + 2 ETH in Aave at 3,410 and 4,200 USDC; Binance
+    // 120 SOL at 182.40, 0.15 BTC and 1,500 USDC; 0.42 BTC on chain and 0.5 BTC by hand at 97,250.
+    expect(JSON.parse(looked.results[0]?.content ?? "{}")).toMatchObject({
+      net_worth_usd: 160_630.5,
+      defi_usd: 6_820,
+      accounts: 4,
+    });
+    expect(looked.waiting?.newRun).toBe(false);
+
+    const reply = "Your portfolio is worth 160,630.50 USD.";
+    const ended = await bench.respond(
+      JSON.stringify({
+        calls: [{ name: "finish", input: { text: reply, summary: "Gave the net worth." } }],
+      }),
+    );
+    expect(ended.waiting).toBeUndefined();
+    expect(ended.ended).toMatchObject([
+      { kind: "message", status: "ok", messages: [{ text: reply, status: "sent" }] },
+    ]);
+    const { conversation } = await bench.state();
+    expect(conversation.items.map((item) => [item.kind, item.text, item.status])).toEqual([
+      ["letter", QUESTION, "done"],
+      ["message", reply, "sent"],
+    ]);
+  });
+
+  it("asks the model exactly what the production assistant asks for the same state", async () => {
+    // The production path, as a user sets it up in the browser: key, default model, time zone,
+    // then a message; the provider is a stub that records what it was sent.
+    const clock = installBenchClock(START);
+    const sent: Array<ModelRequest> = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const request = new Request(input, init);
+      if (new URL(request.url).pathname === "/v1/models")
+        return json({
+          data: [
+            {
+              type: "model",
+              id: "bench-model",
+              display_name: "Bench",
+              created_at: "2026-01-01T00:00:00Z",
+            },
+          ],
+          has_more: false,
+          first_id: "bench-model",
+          last_id: "bench-model",
+        });
+      sent.push((await request.json()) as ModelRequest);
+      return json({
+        id: "msg_reference",
+        type: "message",
+        role: "assistant",
+        model: "bench-model",
+        content: [
+          { type: "tool_use", id: "toolu_ref", name: "finish", input: { text: "", summary: "-" } },
+        ],
+        stop_reason: "tool_use",
+        stop_sequence: null,
+        usage: { input_tokens: 1, output_tokens: 1 },
+      });
+    });
+    const reference = await freshUser("bench-reference");
+    await seedPortfolio(reference, clock.now(), sql);
+    await call(reference, handleSetTimeZone({ timeZone: ZONE }));
+    await call(reference, handleSaveModelKey({ provider: "anthropic", key: "sk-ant-reference" }));
+    await call(reference, handleSetDefaultModel({ ref: "anthropic:bench-model" }));
+    const host = makeAssistantHost();
+    attachAssistant(host);
+    const bot = await Effect.runPromise(host.bot(reference));
+    await Effect.runPromise(bot.cancel(FIRST_RUN_ID));
+    clock.advance(STEP_MS);
+    await call(reference, handleSendMessage({ text: QUESTION }));
+    await Effect.runPromise(host.wake(reference));
+    clock.restore();
+    vi.restoreAllMocks();
+    expect(sent).toHaveLength(1);
+
+    bench = await open("bench-same");
+    await bench.owner(QUESTION);
+    expect(bench.request()).toEqual(sent[0]);
+  });
+
+  it("shows a repeating wake-up and the memories, and edits and deletes memories as the manage screen does", async () => {
+    bench = await open("bench-keeps");
+    await bench.owner("Every morning tell me how ETH is doing");
+    const finish = (text: string) => ({
+      name: "finish",
+      input: { text, summary: "Set up the morning ETH note." },
+    });
+    await bench.respond(
+      JSON.stringify({
+        calls: [
+          { name: "remember", input: { text: "Wants a morning ETH note.", importance: 3 } },
+          { name: "remember", input: { text: "Holds ETH long term.", importance: 3 } },
+          {
+            name: "wake_me",
+            input: { note: "Tell the owner how ETH is doing.", repeat: { at: "08:00" } },
+          },
+        ],
+      }),
+    );
+    await bench.respond(JSON.stringify({ calls: [finish("Every morning at 08:00.")] }));
+
+    const state = await bench.state();
+    expect(ownWakes(state.scheduled)).toEqual([
+      expect.objectContaining({
+        kind: "wake",
+        dueAt: Date.parse("2026-12-04T07:00:00Z"),
+      }),
+    ]);
+    expect(renderState(state)).toContain("(self), repeats every day at 08:00: Tell the owner");
+    expect(state.tasks.map((task) => task.id)).toEqual(["t1", "look-around"]);
+    expect(renderState(state)).toContain("t1: next Fri 2026-12-04 08:00 Europe/Berlin");
+    const [kept, dropped] = state.memories.toSorted((a, b) => a.text.localeCompare(b.text));
+    await bench.memoryEdit(kept?.id ?? "", "Holds ETH for ten years.", { importance: 4 });
+    await bench.memoryDelete(dropped?.id ?? "");
+    expect((await bench.state()).memories).toMatchObject([
+      { text: "Holds ETH for ten years.", importance: 4 },
+    ]);
+
+    // The next morning it wakes on its own and its final text reaches the owner.
+    await bench.clock(Date.parse("2026-12-04T07:00:00Z") - bench.now());
+    expect((await bench.wake()).waiting?.newRun).toBe(true);
+    const ended = await bench.respond(JSON.stringify({ calls: [finish("ETH is up 2%.")] }));
+    expect(ended.ended.at(-1)?.messages).toMatchObject([{ text: "ETH is up 2%." }]);
+    const after = await bench.state();
+    expect(ownWakes(after.scheduled)).toEqual([
+      expect.objectContaining({ dueAt: Date.parse("2026-12-05T07:00:00Z") }),
+    ]);
+    expect(after.tasks[0]?.history).toMatchObject([{ outcome: "sent", sent: ["ETH is up 2%."] }]);
+  });
+
+  const ask = async (tool: string, input: object = {}) => {
+    const looked = await bench?.respond(JSON.stringify({ calls: [{ name: tool, input }] }));
+    return JSON.parse(looked?.results[0]?.content ?? "{}");
+  };
+
+  it("moves the market, which Folio reads only when the hourly sweep syncs and prices", async () => {
+    bench = await open("bench-market");
+    // ETH was 3,410 when the session started, a day ago.
+    await bench.clock(DAY_MS);
+    expect(await bench.prices({ ETH: 3_751 })).toContainEqual({
+      symbol: "ETH",
+      usd: 3_751,
+      change24hPct: expect.closeTo(10, 6),
+    });
+    await bench.owner("How is ETH?");
+    expect((await ask("get_token_price", { token: "ETH" })).matches[0]).toMatchObject({
+      price_usd: 3_410,
+    });
+    await ask("finish", { text: "", summary: "-" });
+
+    // Past half past the hour the sweep syncs every account and the price job runs after it.
+    const { swept } = await bench.clock(HOUR_MS);
+    expect(swept).toHaveLength(3);
+    await bench.owner("And now?");
+    expect((await ask("get_token_price", { token: "ETH" })).matches[0]).toMatchObject({
+      price_usd: 3_751,
+      price_change_24h_pct: expect.closeTo(10, 6),
+      price_as_of: expect.stringContaining("just now"),
+    });
+  });
+
+  it("syncs what an account holds on its canned upstream, the way the shipped adapters read it", async () => {
+    bench = await open("bench-balance");
+    bench.balance("Binance", "SOL", 200);
+    bench.balance("BTC savings", "BTC", 1);
+    await bench.clock(HOUR_MS);
+    await bench.owner("What do I hold?");
+    const { holdings } = await ask("get_holdings");
+    const amountOf = (symbol: string) =>
+      holdings.find((holding: { symbol: string }) => holding.symbol === symbol)?.amount;
+    // 1 BTC on chain, 0.15 on Binance and 0.5 by hand; the wallet's ETH as before.
+    expect(amountOf("SOL")).toBe(200);
+    expect(amountOf("BTC")).toBeCloseTo(1.65, 8);
+    expect(amountOf("ETH")).toBe(6.5);
+  });
+
+  it("lets a tool's wait for a sync pass on bench time, so refresh_holdings sees the round end", async () => {
+    bench = await open("bench-refresh");
+    // The seed's latest snapshots are a day old, and short of half past no sweep has synced since.
+    await sql(
+      "DELETE FROM snapshots WHERE taken_at = ? AND account_id IN (SELECT id FROM accounts WHERE user_id = ?)",
+      START,
+      "bench-refresh",
+    );
+    expect((await bench.clock(15 * 60_000)).swept).toBeUndefined();
+    await bench.owner("Is my data fresh?");
+    expect(await ask("refresh_holdings")).toMatchObject({
+      finished: true,
+      accounts: expect.arrayContaining([{ account: "Binance", outcome: "synced" }]),
+      prices_refreshed: true,
+    });
+  });
+
+  it("presses a task's buttons as the Tasks tab does, and runs one at once", async () => {
+    bench = await open("bench-tasks");
+    await bench.owner("Remind me tomorrow to check SOL");
+    await ask("wake_me", { note: "Remind the owner to check SOL.", in_minutes: 24 * 60 });
+    await ask("finish", { text: "Tomorrow.", summary: "Set t1." });
+    await bench.task("pause", "t1");
+    expect((await bench.state()).tasks[0]).toMatchObject({ id: "t1", paused: true });
+    await bench.task("resume", "t1");
+    const ran = await bench.task("run", "t1");
+    expect(ran.waiting?.newRun).toBe(true);
+    await ask("finish", { text: "Check SOL.", summary: "Reminded." });
+    await bench.task("remove", "t1");
+    const { tasks } = await bench.state();
+    expect(tasks.map((task) => task.id)).toEqual(["look-around"]);
+  });
+
+  // The build bundles only what `src` reaches, so this keeps the bench out of the image and off
+  // every route.
+  it("is never part of the app: nothing under src imports it", () => {
+    const BENCH_IMPORT = /(from|import\()\s*["'][^"']*\/bench\//;
+    expect(BENCH_IMPORT.test('import { openBench } from "../../bench/session";')).toBe(true);
+    const src = join(import.meta.dirname, "../../src");
+    const files = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((file) =>
+      /\.tsx?$/.test(file),
+    );
+    expect(files).toContain(join("lib", "server", "runtime.ts"));
+    const offenders = files.filter((file) =>
+      BENCH_IMPORT.test(readFileSync(join(src, file), "utf8")),
+    );
+    expect(offenders).toEqual([]);
+  });
+});

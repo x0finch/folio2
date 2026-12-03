@@ -35,3 +35,35 @@ test("set up the assistant in Settings, then talk to it", async ({ page }) => {
   await expect(page.getByText("Anything new? ECHO:pineapple")).toBeVisible();
   await expect(page.getByText("ECHOED:pineapple")).toBeVisible();
 });
+
+test("what it is told is on the memory screen; a private message is kept out of it", async ({
+  page,
+}) => {
+  await signUpAndLogin(page);
+  await dismissPasskeyPrompt(page);
+  await gotoHydrated(page, "/settings");
+  const anthropic = page.locator('[data-provider="anthropic"]');
+  await anthropic.getByRole("button", { name: "Add" }).click();
+  await page.getByLabel("API key").fill("sk-ant-e2e-fake-key-m3m0");
+  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("combobox", { name: "Default model" }).click();
+  await page.getByRole("option", { name: "Fake Claude Large" }).click();
+  await page.getByRole("link", { name: "Open", exact: true }).click();
+
+  const box = page.getByRole("textbox", { name: "Message" });
+  await box.fill("I report in euros. REMEMBER:reports-in-EUR ECHO:kept");
+  await box.press("Enter");
+  await expect(page.getByText("ECHOED:kept")).toBeVisible();
+
+  await page.getByRole("button", { name: "Private mode" }).click();
+  await box.fill("Between us. REMEMBER:private-plan ECHO:hush");
+  await box.press("Enter");
+  const privateReply = page.locator("[data-kind='message']").filter({ hasText: "ECHOED:hush" });
+  await expect(privateReply.locator("[data-private]")).toBeVisible();
+
+  await page.getByRole("button", { name: "Memory" }).click();
+  const sheet = page.getByRole("dialog", { name: "Memory" });
+  await expect(sheet.getByText("reports-in-EUR")).toBeVisible();
+  await expect(sheet.getByText("You told it · Normal importance · Permanent")).toBeVisible();
+  await expect(sheet.getByText("private-plan")).toHaveCount(0);
+});

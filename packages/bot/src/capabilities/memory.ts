@@ -1,404 +1,490 @@
 import { Effect, Option, Schema } from "effect";
-import type { Inbound } from "../bot";
-import type { BotContext, Capability, Handling, RunContext } from "../capability";
+import type { Capability, RunContext } from "../capability";
 import { type BotTool, type StoreError, ToolError } from "../ports";
-import type { BotDoc, BotEvent, Provenance, Section } from "../types";
+import { byImportance } from "../query";
+import {
+  type BotMemory,
+  MAX_IMPORTANCE,
+  MESSAGE,
+  type MemorySource,
+  MIN_IMPORTANCE,
+  type Section,
+} from "../types";
+import { type LocalTime, MS_PER_DAY, makeLocalTime } from "./local-time";
 
-export const NOTES_NAMESPACE = "notes";
-export const NOTE_RESTORE = "note-restore";
-/** A convention, not a mechanism: what the bot knows about its owner lives in this note. */
-export const OWNER_PROFILE_NOTE = "owner-profile";
-export const MEMORY_SECTION_TITLE = "Your notes";
-/** Says when, not what: the bot's rewrite in a run outside data did not start clears it. */
-export const OUTSIDE_NOTE_LABEL = "last written while handling outside data";
+export const REMEMBER = "remember";
+export const FORGET = "forget";
+export const SEARCH_MEMORIES = "search_memories";
 
-export const DEFAULT_MAX_NOTE_CHARS = 8_000;
-export const DEFAULT_MAX_NOTES = 100;
-export const DEFAULT_MAX_PINNED_CHARS = 6_000;
-export const MAX_NOTE_NAME_CHARS = 64;
-export const MAX_DESCRIPTION_CHARS = 200;
+/** The bot's standing portrait of its owner: written by the dream and by the owner, never by a run. */
+export const PROFILE_NAMESPACE = "profile";
+export const PROFILE_KEY = "owner";
 
-const SNIPPET_RADIUS_CHARS = 60;
-const MAX_SEARCH_RESULTS = 20;
-const FIRST_PRINTABLE_CHAR_CODE = 0x20;
-const DELETE_CHAR_CODE = 0x7f;
+export const MEMORY_SECTION_TITLE = "What you remember";
+export const PROFILE_SECTION_TITLE = "Your understanding of your owner";
+export const PRIVATE_SECTION_TITLE = "Private conversation";
+/** Says when, not what: the bot's own rewrite outside such a run clears it. */
+export const OUTSIDE_MEMORY_LABEL = "written while handling outside data";
+
+export const DEFAULT_IMPORTANCE = 3;
+/** From this importance up a memory is in every picture, as far as the room allows. */
+export const DEFAULT_CORE_MIN_IMPORTANCE = 4;
 
 export interface MemoryConfig {
-  readonly maxNoteChars: number;
-  readonly maxNotes: number;
-  /** Pinned notes are in every picture, so their total is capped separately. */
-  readonly maxPinnedChars: number;
+  /** One memory is one fact; longer text is refused with advice to split it. */
+  readonly maxChars: number;
+  readonly maxMemories: number;
+  readonly profileMaxChars: number;
+  readonly coreMinImportance: number;
+  /** Room in every picture for the most important memories. */
+  readonly coreChars: number;
+  /** Room in every picture for the memories that match what woke the run. */
+  readonly relevantChars: number;
+  readonly relevantCount: number;
+  readonly searchResults: number;
+  /** IANA zone the dates shown to the brain, and a bare `until` date, are read in. */
+  readonly timeZone: string;
 }
 
 export const DEFAULT_MEMORY_CONFIG: MemoryConfig = {
-  maxNoteChars: DEFAULT_MAX_NOTE_CHARS,
-  maxNotes: DEFAULT_MAX_NOTES,
-  maxPinnedChars: DEFAULT_MAX_PINNED_CHARS,
+  maxChars: 500,
+  maxMemories: 500,
+  profileMaxChars: 3_000,
+  coreMinImportance: DEFAULT_CORE_MIN_IMPORTANCE,
+  coreChars: 3_000,
+  relevantChars: 2_000,
+  relevantCount: 8,
+  searchResults: 20,
+  timeZone: "UTC",
 };
 
-const NoteBodySchema = Schema.Struct({
-  text: Schema.String,
-  description: Schema.String,
-  pinned: Schema.Boolean,
-});
+/** How much of what woke the run is used to find related memories. */
+const ABOUT_MAX_CHARS = 1_000;
+const NOON_UTC = "T12:00:00Z";
+const HALF_DAY_MS = MS_PER_DAY / 2;
+const NEVER = "never";
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+const ENDS_WITH_OFFSET = /(?:Z|[+-]\d{2}:?\d{2})$/i;
 
-export type NoteBody = typeof NoteBodySchema.Type;
+// What a secret looks like, by shape rather than by name: key material and credentials. Each
+// pattern's last group, when it has one, is the secret itself; otherwise the whole match is.
+const SECRET_SHAPES: ReadonlyArray<RegExp> = [
+  /\b(?:0x)?[0-9a-f]{64}\b/dgi,
+  /\b[xyzt]prv[1-9A-HJ-NP-Za-km-z]{50,}/dg,
+  /\b(?:sk|pk|rk)[-_](?:live|test|ant|proj|or)?[-_]?[A-Za-z0-9_-]{16,}/dg,
+  /\b(?:ghp|gho|ghu|ghs|github_pat|xox[abprs]|AKIA|ASIA)[A-Za-z0-9_-]{12,}/dg,
+  /\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*/dg,
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/dg,
+  /(?:\bpassword|\bpassphrase|\bpasscode|\bapi[ _-]?key|\bsecret[ _-]?key|\baccess[ _-]?token|\bauth[ _-]?token|密码|口令|私钥|助记词|密钥)\s*(?:is|was|=|:|：|是|为)\s*((?=\S*\d)\S{4,}|\S{8,})/dgi,
+  // A long token a few words after a word that names a secret: "and secret s3cr3t…".
+  /\b(?:api[ _-]?secret|secret(?:[ _-]?key)?|private[ _-]?key|api[ _-]?key|access[ _-]?token|auth[ _-]?token|bearer)\b[^\n]{0,40}?((?<![\w/+=-])(?!0x[0-9a-f]{40}\b|(?:bc1|tb1)|[xyzt]pub)(?=[A-Za-z0-9+/=_-]*\d)(?=[A-Za-z0-9+/=_-]*[A-Za-z])[A-Za-z0-9+/=_-]{16,})/dgi,
+];
+// BIP-39 words are 3 to 8 letters: a run of 12 to 24 of them is a seed phrase.
+const SEED_WORDS = /\b(?:[a-z]{3,8}\s+){11,23}[a-z]{3,8}\b/dg;
+const ONLY_SEED_WORDS = /^(?:[a-z]{3,8}\s+){11,23}[a-z]{3,8}$/;
+const SEED_CONTEXT = /seed|mnemonic|recovery phrase|secret phrase|助记词|种子/i;
 
-export interface Note extends NoteBody {
-  readonly name: string;
-  readonly provenance: Provenance;
-  readonly version: number;
-  readonly updatedAt: number;
-}
+/** What a removed secret leaves in a text, so whoever reads it knows something was there. */
+export const SECRET_REMOVED = "[secret removed]";
 
-export interface NoteInput {
-  readonly text: string;
-  readonly description?: string | undefined;
-  readonly pinned?: boolean | undefined;
-}
-
-const decodeNoteBody = Schema.decodeUnknownOption(Schema.fromJsonString(NoteBodySchema));
-
-export const parseNoteBody = (body: string): NoteBody | undefined =>
-  Option.getOrUndefined(decodeNoteBody(body));
-
-export const encodeNoteBody = ({ text, description, pinned }: NoteBody): string =>
-  JSON.stringify({ text, description, pinned });
-
-/** Undefined for a document that is not a readable note. */
-export const parseNote = (doc: BotDoc): Note | undefined => {
-  const body = parseNoteBody(doc.body);
-  if (body === undefined) return undefined;
-  return {
-    ...body,
-    name: doc.key,
-    provenance: doc.provenance,
-    version: doc.version,
-    updatedAt: doc.updatedAt,
-  };
+/** Where the secrets in a text are, as [start, end) spans in order, never overlapping. */
+const secretSpans = (text: string): ReadonlyArray<readonly [number, number]> => {
+  const shapes =
+    ONLY_SEED_WORDS.test(text.trim()) || SEED_CONTEXT.test(text)
+      ? [...SECRET_SHAPES, SEED_WORDS]
+      : SECRET_SHAPES;
+  const found: Array<readonly [number, number]> = [];
+  for (const shape of shapes) {
+    for (const match of text.matchAll(shape)) {
+      const span = match.indices?.at(-1) ?? match.indices?.[0];
+      if (span !== undefined) found.push([span[0], span[1]]);
+    }
+  }
+  const merged: Array<readonly [number, number]> = [];
+  for (const [start, end] of found.toSorted((a, b) => a[0] - b[0])) {
+    const last = merged.at(-1);
+    if (last !== undefined && start <= last[1])
+      merged[merged.length - 1] = [last[0], Math.max(last[1], end)];
+    else merged.push([start, end]);
+  }
+  return merged;
 };
-
-/** Every readable note, by name. Reads through a run's context see that run's own writes. */
-export const readNotes = (
-  ctx: Pick<BotContext, "docs">,
-): Effect.Effect<ReadonlyArray<Note>, StoreError> =>
-  Effect.map(ctx.docs(NOTES_NAMESPACE), (docs) =>
-    docs
-      .flatMap((doc) => parseNote(doc) ?? [])
-      .toSorted((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),
-  );
-
-const hasControlCharacter = (value: string): boolean =>
-  [...value].some((char) => {
-    const code = char.charCodeAt(0);
-    return code < FIRST_PRINTABLE_CHAR_CODE || code === DELETE_CHAR_CODE;
-  });
-
-/** Why a name cannot be a note's name, worded for the brain; undefined when it can. */
-export const noteNameProblem = (name: string): string | undefined => {
-  if (name.trim() === "") return "a note needs a name";
-  if (name !== name.trim()) return "a note name cannot start or end with a space";
-  if (name.length > MAX_NOTE_NAME_CHARS)
-    return `the note name is ${name.length} characters; use at most ${MAX_NOTE_NAME_CHARS}`;
-  if (hasControlCharacter(name)) return "a note name cannot contain control characters";
-  return undefined;
-};
-
-const firstLine = (text: string): string =>
-  (text.trim().split("\n").at(0) ?? "").slice(0, MAX_DESCRIPTION_CHARS);
-
-/** What a write makes of a note: fields left out keep their value, or get their default. */
-export const nextNoteBody = (
-  name: string,
-  existing: NoteBody | undefined,
-  input: NoteInput,
-): NoteBody => ({
-  text: input.text,
-  description: input.description ?? existing?.description ?? firstLine(input.text),
-  pinned: input.pinned ?? existing?.pinned ?? name === OWNER_PROFILE_NOTE,
-});
-
-/** Why one note cannot be stored as it is; undefined when it can. */
-export const noteProblem = (
-  name: string,
-  body: NoteBody,
-  config: MemoryConfig,
-): string | undefined => {
-  const nameProblem = noteNameProblem(name);
-  if (nameProblem !== undefined) return nameProblem;
-  if (body.text.trim() === "") return `note "${name}" would be empty; delete it instead`;
-  if (body.text.length > config.maxNoteChars)
-    return `note "${name}" would be ${body.text.length} characters; the limit is ${config.maxNoteChars}. Shorten it or split it into several notes`;
-  if (body.description.length > MAX_DESCRIPTION_CHARS)
-    return `the description of "${name}" is ${body.description.length} characters; use at most ${MAX_DESCRIPTION_CHARS}`;
-  return undefined;
-};
-
-/** Why a whole set of notes is over the memory's limits; undefined when it fits. */
-export const capsProblem = (
-  notes: ReadonlyArray<Pick<Note, "text" | "pinned">>,
-  config: MemoryConfig,
-): string | undefined => {
-  if (notes.length > config.maxNotes)
-    return `that would make ${notes.length} notes; the limit is ${config.maxNotes}. Merge or delete notes first`;
-  const pinnedChars = notes.reduce((sum, note) => sum + (note.pinned ? note.text.length : 0), 0);
-  if (pinnedChars > config.maxPinnedChars)
-    return `pinned notes would total ${pinnedChars} characters; the limit is ${config.maxPinnedChars}. Unpin a note or shorten the pinned ones`;
-  return undefined;
-};
-
-const RestorePayload = Schema.Struct({ name: Schema.String, version: Schema.Number });
-const decodeRestorePayload = Schema.decodeUnknownOption(RestorePayload);
 
 /**
- * The owner's request to put a note back to an earlier version; pass it to `bot.receive`.
- * `id` is the delivery id: the default is unique, so asking twice restores twice.
+ * The text with every secret the check recognises replaced by `SECRET_REMOVED`, and how many were;
+ * what a person pastes is cleaned this way before anything stores it.
  */
-export const restoreNote = (
-  name: string,
-  version: number,
-  id = `${NOTE_RESTORE}:${crypto.randomUUID()}`,
-): Inbound => ({
-  id,
-  provenance: "owner",
-  kind: NOTE_RESTORE,
-  payload: { name, version },
+export const redactSecrets = (
+  text: string,
+): { readonly text: string; readonly removed: number } => {
+  const spans = secretSpans(text);
+  let redacted = text;
+  for (const [start, end] of spans.toReversed())
+    redacted = `${redacted.slice(0, start)}${SECRET_REMOVED}${redacted.slice(end)}`;
+  return { text: redacted, removed: spans.length };
+};
+
+/** Why a text must not be kept because it holds a secret; undefined when it is safe to keep. */
+export const secretProblem = (text: string): string | undefined =>
+  secretSpans(text).length > 0
+    ? "this looks like a secret (a key, a password, a token or a seed phrase); secrets are never kept as memories. Keep at most that one exists, never its value"
+    : undefined;
+
+/** Why a memory's text cannot be kept as it is; undefined when it can. */
+export const memoryTextProblem = (text: string, config: MemoryConfig): string | undefined => {
+  if (text.trim() === "") return "a memory needs text";
+  if (text.length > config.maxChars)
+    return `the memory is ${text.length} characters; keep one fact in at most ${config.maxChars}, and split the rest into separate memories`;
+  return secretProblem(text);
+};
+
+export const importanceProblem = (importance: number): string | undefined =>
+  Number.isInteger(importance) && importance >= MIN_IMPORTANCE && importance <= MAX_IMPORTANCE
+    ? undefined
+    : `importance is a whole number from ${MIN_IMPORTANCE} to ${MAX_IMPORTANCE}`;
+
+/** The last moment of that local day, for a date given without a time: it reads as that day. */
+const endOfLocalDay = (date: string, local: LocalTime): number => {
+  let probe = Date.parse(`${date}${NOON_UTC}`);
+  // Zones far east of UTC are already on the next day at noon UTC.
+  if (local.dateKey(probe) > date) probe -= HALF_DAY_MS;
+  return probe + local.msUntilNextMidnight(probe) - 1;
+};
+
+/**
+ * When an `until` ends: a date is the end of that day in the owner's zone, a time must carry its
+ * offset, and "never" makes the memory permanent. A string is the reason it cannot be read.
+ */
+export const parseUntil = (
+  until: string,
+  now: number,
+  local: LocalTime,
+): { readonly expiresAt: number | undefined } | string => {
+  const value = until.trim();
+  if (value.toLowerCase() === NEVER) return { expiresAt: undefined };
+  const expiresAt = DATE_ONLY.test(value)
+    ? endOfLocalDay(value, local)
+    : ENDS_WITH_OFFSET.test(value)
+      ? Date.parse(value)
+      : Number.NaN;
+  if (Number.isNaN(expiresAt))
+    return `"${value}" is not a date (YYYY-MM-DD), a time with a zone offset, or "${NEVER}"`;
+  if (expiresAt <= now) return `"${value}" has already passed`;
+  return { expiresAt };
+};
+
+const SOURCE_WORDS: Record<MemorySource, string> = {
+  owner: "your owner told you",
+  bot: "you gathered it",
+  manual: "your owner wrote it",
+};
+
+/** What the brain reads about one memory, on one line. */
+const describeMemory = (memory: BotMemory, local: LocalTime): string => {
+  const until = memory.expiresAt === undefined ? "" : `; until ${local.format(memory.expiresAt)}`;
+  const outside = memory.provenance === "outside" ? `; ${OUTSIDE_MEMORY_LABEL}` : "";
+  return `- [${memory.id}] ${memory.text} (importance ${memory.importance}${until}; ${SOURCE_WORDS[memory.source]}${outside})`;
+};
+
+const asResult = (memory: BotMemory, local: LocalTime) => ({
+  id: memory.id,
+  text: memory.text,
+  importance: memory.importance,
+  until: memory.expiresAt === undefined ? NEVER : local.format(memory.expiresAt),
+  source: memory.source,
+  ...(memory.provenance === "outside" && { label: OUTSIDE_MEMORY_LABEL }),
 });
 
-const NameArgs = Schema.Struct({ name: Schema.String });
-const WriteArgs = Schema.Struct({
-  name: Schema.String,
+/** Whole lines while they fit; the first always, so one long memory never empties a list. */
+const fitting = (
+  memories: ReadonlyArray<BotMemory>,
+  chars: number,
+  count: number,
+  local: LocalTime,
+): ReadonlyArray<BotMemory> => {
+  const kept: Array<BotMemory> = [];
+  let room = chars;
+  for (const memory of memories) {
+    if (kept.length >= count) break;
+    const size = describeMemory(memory, local).length;
+    if (kept.length > 0 && size > room) break;
+    room -= size;
+    kept.push(memory);
+  }
+  return kept;
+};
+
+/** What woke the run, in its own words: the text related memories are found by. */
+const aboutOf = (ctx: RunContext): string | undefined => {
+  const text = ctx.trigger.events
+    .flatMap((event) => (event.text === undefined ? [] : [event.text]))
+    .join("\n")
+    .slice(0, ABOUT_MAX_CHARS)
+    .trim();
+  return text === "" ? undefined : text;
+};
+
+const PRIVATE_BODY =
+  "Your owner is writing in private mode: nothing of this conversation is kept for later. Your memories are not shown to you; you have no tools to remember, change goals, set or cancel wake-ups, or send any message besides your reply. Your summary is replaced by a fixed line, later runs never see this exchange, and it is erased from the thread once your owner writes outside private mode again. In your first reply in this private conversation, tell them once, in a few words, that you will not remember it, so later answers cannot take it into account. If they ask you to remember or schedule something, tell them to say it again outside private mode.";
+
+const memorySections = (
+  ctx: RunContext,
+  config: MemoryConfig,
+  local: LocalTime,
+): Effect.Effect<ReadonlyArray<Section>, StoreError> =>
+  Effect.gen(function* () {
+    const profile = (yield* ctx.doc(PROFILE_NAMESPACE, PROFILE_KEY))?.body.trim() ?? "";
+    const all = (yield* ctx.memories()).toSorted(byImportance);
+    const core = fitting(
+      all.filter((memory) => memory.importance >= config.coreMinImportance),
+      config.coreChars,
+      Number.POSITIVE_INFINITY,
+      local,
+    );
+    const shown = new Set(core.map((memory) => memory.id));
+    const about = aboutOf(ctx);
+    const related =
+      about === undefined
+        ? []
+        : fitting(
+            (yield* ctx.memories({ about, limit: config.relevantCount + shown.size })).filter(
+              (memory) => !shown.has(memory.id),
+            ),
+            config.relevantChars,
+            config.relevantCount,
+            local,
+          );
+    ctx.draft.touchMemories([...core, ...related].map((memory) => memory.id));
+
+    const unseen = all.length - core.length - related.length;
+    const parts = [
+      ...(core.length === 0
+        ? []
+        : [["Most important:", ...core.map((memory) => describeMemory(memory, local))].join("\n")]),
+      ...(related.length === 0
+        ? []
+        : [
+            [
+              "Related to what woke you:",
+              ...related.map((memory) => describeMemory(memory, local)),
+            ].join("\n"),
+          ]),
+      ...(unseen <= 0 ? [] : [`${unseen} more not shown here; ${SEARCH_MEMORIES} finds them.`]),
+    ];
+    return [
+      ...(profile === "" ? [] : [{ title: PROFILE_SECTION_TITLE, body: profile }]),
+      {
+        title: MEMORY_SECTION_TITLE,
+        body: parts.length === 0 ? "Nothing yet." : parts.join("\n\n"),
+      },
+    ];
+  });
+
+const RememberArgs = Schema.Struct({
   text: Schema.String,
-  description: Schema.optional(Schema.String),
-  pinned: Schema.optional(Schema.Boolean),
+  importance: Schema.optional(Schema.Number),
+  until: Schema.optional(Schema.String),
+  replaces: Schema.optional(Schema.String),
+  source: Schema.optional(Schema.Literals(["owner", "you"])),
 });
-const SearchArgs = Schema.Struct({ query: Schema.String });
+const ForgetArgs = Schema.Struct({ id: Schema.String });
+const SearchArgs = Schema.Struct({
+  query: Schema.optional(Schema.String),
+  limit: Schema.optional(Schema.Number),
+});
 
-const decodeNameArgs = Schema.decodeUnknownOption(NameArgs);
-const decodeWriteArgs = Schema.decodeUnknownOption(WriteArgs);
-const decodeSearchArgs = Schema.decodeUnknownOption(SearchArgs);
-
-const NAME_PARAMETER = { type: "string", description: "The note's name." };
+const decodeRemember = Schema.decodeUnknownOption(RememberArgs);
+const decodeForget = Schema.decodeUnknownOption(ForgetArgs);
+const decodeSearch = Schema.decodeUnknownOption(SearchArgs);
 
 const refuse = (reason: string) => new ToolError({ reason });
 
-const parseArgs =
+const parsed =
   <A>(decode: (input: unknown) => Option.Option<A>, expected: string) =>
   (input: unknown): Effect.Effect<A, ToolError> =>
-    Option.match(decode(input), {
+    Option.match(decode(input ?? {}), {
       onNone: () => Effect.fail(refuse(`invalid arguments; expected ${expected}`)),
-      onSome: (value) => Effect.succeed(value),
+      onSome: Effect.succeed,
     });
 
-const outsideMark = (note: Note) =>
-  note.provenance === "outside" ? { label: OUTSIDE_NOTE_LABEL } : {};
+const sameText = (a: string, b: string): boolean =>
+  a.trim().replace(/\s+/g, " ").toLowerCase() === b.trim().replace(/\s+/g, " ").toLowerCase();
 
-const snippetAround = (value: string, index: number, length: number): string => {
-  const start = Math.max(0, index - SNIPPET_RADIUS_CHARS);
-  const end = Math.min(value.length, index + length + SNIPPET_RADIUS_CHARS);
-  return `${start > 0 ? "…" : ""}${value.slice(start, end)}${end < value.length ? "…" : ""}`;
-};
+const IMPORTANCE_GUIDE = `${MAX_IMPORTANCE}: a rule for every answer (the language to use, the currency they think in, a hard no such as never trading perpetuals). 4: a lasting preference, plan or view that bears on many answers (their risk tolerance, their horizon). ${DEFAULT_IMPORTANCE}: useful context (the default). 2: minor. ${MIN_IMPORTANCE}: trivial. From ${DEFAULT_CORE_MIN_IMPORTANCE} up it is in front of you on every run.`;
 
-const searchNote = (note: Note, keywords: ReadonlyArray<string>): string | undefined => {
-  const fields = [note.text, note.description, note.name];
-  const haystack = fields.join("\n").toLowerCase();
-  if (!keywords.every((keyword) => haystack.includes(keyword))) return undefined;
-  for (const field of fields) {
-    const lower = field.toLowerCase();
-    for (const keyword of keywords) {
-      const index = lower.indexOf(keyword);
-      if (index >= 0) return snippetAround(field, index, keyword.length);
-    }
-  }
-  return undefined;
-};
+const REMEMBER_DESCRIPTION = `Keep a lasting fact about your owner for every later run, or correct one you keep. Memory holds who they are and how to address them, the language and currency they think in, their views on markets and assets, how they invest and what they avoid, their circumstances, and how they want you to work: what to watch, when to speak, what to do for them regularly. What they want their money to achieve, and by when, is their goals instead.
+A standing request that needs you to act at a time ("a summary every Sunday") is kept here as their wish; how to do it goes in a skill (write_skill), and when in a repeating wake_me that names both ids.
+Not here: small talk, what happened in this run, figures that go stale (balances, prices, P&L: your tools give fresh ones), or a secret's value (refused).
+One memory holds one subject, in a sentence that stands on its own, in your owner's language, about them in the third person ("Owner never trades perpetuals."). When your owner changes their mind on a subject you keep, even in part, pass that memory's id as \`replaces\` and write their whole current view in one sentence ("Owner accepts high risk for about 20% of the portfolio and wants the rest kept low risk."): the old view is never kept beside the new. Check "${MEMORY_SECTION_TITLE}" or ${SEARCH_MEMORIES} for one to replace first. Give \`until\` for what stops being true at a known time (a trip, an event, a temporary position).
+When your owner asked you to remember something, tell them in a few words what you kept.
+Returns the id and the text as kept.`;
 
-const memoryTools = (ctx: RunContext, config: MemoryConfig): ReadonlyArray<BotTool> => {
-  const find = (name: string) =>
-    Effect.flatMap(readNotes(ctx), (notes) => {
-      const note = notes.find((candidate) => candidate.name === name);
-      return note === undefined
-        ? Effect.fail(refuse(`there is no note named "${name}"; list_notes shows what exists`))
-        : Effect.succeed(note);
+const memoryTools = (
+  ctx: RunContext,
+  config: MemoryConfig,
+  local: LocalTime,
+): ReadonlyArray<BotTool> => {
+  const fromOwnerMessage = ctx.trigger.kind === MESSAGE && ctx.trigger.provenance === "owner";
+
+  const find = (id: string) =>
+    Effect.flatMap(ctx.memories(), (memories) => {
+      const memory = memories.find((candidate) => candidate.id === id);
+      return memory === undefined
+        ? Effect.fail(
+            refuse(`there is no memory with id "${id}"; ${SEARCH_MEMORIES} shows what you keep`),
+          )
+        : Effect.succeed(memory);
+    });
+
+  const remember = (input: unknown) =>
+    Effect.gen(function* () {
+      const args = yield* parsed(
+        decodeRemember,
+        '{ text: string, importance?: 1-5, until?: string, replaces?: string, source?: "owner" | "you" }',
+      )(input);
+      const text = args.text.trim();
+      const textProblem = memoryTextProblem(text, config);
+      if (textProblem !== undefined) return yield* refuse(textProblem);
+      const replaced = args.replaces === undefined ? undefined : yield* find(args.replaces);
+      const importance = args.importance ?? replaced?.importance ?? DEFAULT_IMPORTANCE;
+      const rankProblem = importanceProblem(importance);
+      if (rankProblem !== undefined) return yield* refuse(rankProblem);
+      const until = args.until === undefined ? undefined : parseUntil(args.until, ctx.now, local);
+      if (typeof until === "string") return yield* refuse(until);
+      const expiresAt = until === undefined ? replaced?.expiresAt : until.expiresAt;
+
+      const kept = yield* ctx.memories();
+      if (replaced === undefined) {
+        const same = kept.find((memory) => sameText(memory.text, text));
+        if (same !== undefined)
+          return { ...asResult(same, local), note: "you already keep exactly this" };
+        if (kept.length >= config.maxMemories)
+          return yield* refuse(
+            `you keep ${kept.length} memories, the limit; forget or merge some first`,
+          );
+      }
+      // Only a run answering the owner can hear them say something; anywhere else it is the bot's own finding.
+      const source: MemorySource =
+        args.source === undefined && replaced !== undefined
+          ? replaced.source
+          : args.source === "owner" && fromOwnerMessage
+            ? "owner"
+            : "bot";
+      const memory = yield* ctx.draft.putMemory({
+        id: replaced?.id,
+        text,
+        source,
+        importance,
+        expiresAt,
+      });
+      return {
+        ...asResult(memory, local),
+        ...(replaced !== undefined && { replaced: replaced.text }),
+      };
     });
 
   return [
     {
-      name: "list_notes",
-      description: "Lists every note you keep: name, description, pinned, size, last update.",
-      parameters: { type: "object", properties: {}, additionalProperties: false },
-      execute: () =>
-        Effect.map(readNotes(ctx), (notes) =>
-          notes.map((note) => ({
-            name: note.name,
-            description: note.description,
-            pinned: note.pinned,
-            size: note.text.length,
-            updatedAt: new Date(note.updatedAt).toISOString(),
-            ...outsideMark(note),
-          })),
-        ),
-    },
-    {
-      name: "read_note",
-      description: "Reads the full text of one note.",
-      parameters: {
-        type: "object",
-        properties: { name: NAME_PARAMETER },
-        required: ["name"],
-        additionalProperties: false,
-      },
-      execute: (input) =>
-        Effect.gen(function* () {
-          const { name } = yield* parseArgs(decodeNameArgs, "{ name: string }")(input);
-          const note = yield* find(name);
-          return {
-            name: note.name,
-            description: note.description,
-            pinned: note.pinned,
-            text: note.text,
-            ...outsideMark(note),
-          };
-        }),
-    },
-    {
-      name: "write_note",
-      description: `Creates a note or replaces its text. Notes are your long-term memory: what should outlive the recent timeline. A pinned note is in front of you in full on every run; the others show only their name and description, so write a description that tells you when to read it. Keep what you know about your owner in "${OWNER_PROFILE_NOTE}"; that note is pinned unless you pass pinned: false.`,
+      name: REMEMBER,
+      description: REMEMBER_DESCRIPTION,
       parameters: {
         type: "object",
         properties: {
-          name: NAME_PARAMETER,
-          text: { type: "string", description: "The whole note; it replaces the old text." },
-          description: { type: "string", description: "One line shown in the index." },
-          pinned: { type: "boolean", description: "Whether every run sees the note in full." },
+          text: {
+            type: "string",
+            description: `The fact, in one sentence that makes sense on its own; at most ${config.maxChars} characters.`,
+          },
+          importance: {
+            type: "integer",
+            minimum: MIN_IMPORTANCE,
+            maximum: MAX_IMPORTANCE,
+            description: `${IMPORTANCE_GUIDE} When replacing, leave it out to keep the old one.`,
+          },
+          until: {
+            type: "string",
+            description: `When it stops being true: a date (YYYY-MM-DD, the end of that day in your owner's zone) or a time with a zone offset. Leave it out for something lasting. When replacing, leave it out to keep the old end, or pass "${NEVER}" to make it lasting.`,
+          },
+          replaces: {
+            type: "string",
+            description: "The id of the memory this corrects or supersedes.",
+          },
+          source: {
+            type: "string",
+            enum: ["owner", "you"],
+            description:
+              '"owner" when your owner said it or asked you to remember it; "you" when you concluded it yourself.',
+          },
         },
-        required: ["name", "text"],
+        required: ["text"],
         additionalProperties: false,
       },
-      execute: (input) =>
-        Effect.gen(function* () {
-          const args = yield* parseArgs(
-            decodeWriteArgs,
-            "{ name: string, text: string, description?: string, pinned?: boolean }",
-          )(input);
-          const notes = yield* readNotes(ctx);
-          const existing = notes.find((note) => note.name === args.name);
-          const body = nextNoteBody(args.name, existing, args);
-          const others = notes.filter((note) => note.name !== args.name);
-          const problem =
-            noteProblem(args.name, body, config) ?? capsProblem([...others, body], config);
-          if (problem !== undefined) return yield* refuse(problem);
-          const doc = yield* ctx.draft.putDoc(NOTES_NAMESPACE, args.name, encodeNoteBody(body));
-          return { name: args.name, version: doc.version, pinned: body.pinned };
-        }),
+      execute: remember,
     },
     {
-      name: "delete_note",
-      description: "Deletes a note you no longer need.",
-      parameters: {
-        type: "object",
-        properties: { name: NAME_PARAMETER },
-        required: ["name"],
-        additionalProperties: false,
-      },
-      execute: (input) =>
-        Effect.gen(function* () {
-          const { name } = yield* parseArgs(decodeNameArgs, "{ name: string }")(input);
-          yield* find(name);
-          ctx.draft.deleteDoc(NOTES_NAMESPACE, name);
-          return { deleted: name };
-        }),
-    },
-    {
-      name: "search_notes",
+      name: FORGET,
       description:
-        "Finds notes whose name, description or text contains every keyword of the query, ignoring case.",
+        'Delete one memory for good: when your owner withdraws a wish or a fact ("forget the tax thing") and nothing takes its place, or when it is wrong; any wake-up that serves it ends with it. When they state a new view on the same subject, use remember with replaces instead. Tell your owner what you forgot.',
       parameters: {
         type: "object",
-        properties: { query: { type: "string", description: "One or more keywords." } },
-        required: ["query"],
+        properties: { id: { type: "string", description: "The memory's id." } },
+        required: ["id"],
         additionalProperties: false,
       },
       execute: (input) =>
         Effect.gen(function* () {
-          const { query } = yield* parseArgs(decodeSearchArgs, "{ query: string }")(input);
-          const keywords = query.toLowerCase().split(/\s+/).filter(Boolean);
-          if (keywords.length === 0) return yield* refuse("the query is empty; give a keyword");
-          return (yield* readNotes(ctx))
-            .flatMap((note) => {
-              const snippet = searchNote(note, keywords);
-              return snippet === undefined
-                ? []
-                : [{ name: note.name, snippet, ...outsideMark(note) }];
-            })
-            .slice(0, MAX_SEARCH_RESULTS);
+          const { id } = yield* parsed(decodeForget, "{ id: string }")(input);
+          const memory = yield* find(id);
+          ctx.draft.deleteMemory(memory.id);
+          return { forgot: memory.text };
+        }),
+    },
+    {
+      name: SEARCH_MEMORIES,
+      description: `Search everything you remember, beyond what "${MEMORY_SECTION_TITLE}" shows: the best matches for the words, weighed with importance and how recent they are. Leave the query out to list the most important first. Use it before answering something your owner may have told you before, and before remember, to find a memory to correct.`,
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "Words to look for, in any language." },
+          limit: {
+            type: "integer",
+            minimum: 1,
+            maximum: config.searchResults,
+            description: `How many to return; default ${config.searchResults}.`,
+          },
+        },
+        additionalProperties: false,
+      },
+      execute: (input) =>
+        Effect.gen(function* () {
+          const args = yield* parsed(decodeSearch, "{ query?: string, limit?: number }")(input);
+          const about = args.query?.trim() || undefined;
+          const limit = Math.min(
+            Math.max(1, Math.floor(args.limit ?? config.searchResults)),
+            config.searchResults,
+          );
+          const found = yield* ctx.memories({ about, limit });
+          ctx.draft.touchMemories(found.map((memory) => memory.id));
+          return found.map((memory) => asResult(memory, local));
         }),
     },
   ];
 };
 
-const labelOf = (note: Note): string =>
-  note.provenance === "outside" ? ` [${OUTSIDE_NOTE_LABEL}]` : "";
-
-const headOf = (note: Note): string => `${note.name} — ${note.description}${labelOf(note)}`;
-
-const memorySection = (notes: ReadonlyArray<Note>): Section => {
-  const pinned = notes.filter((note) => note.pinned);
-  const others = notes.filter((note) => !note.pinned);
-  const parts = [
-    ...(pinned.length === 0
-      ? []
-      : [
-          [
-            "Pinned notes, in full:",
-            ...pinned.map((note) => `## ${headOf(note)}\n${note.text}`),
-          ].join("\n\n"),
-        ]),
-    ...(others.length === 0
-      ? []
-      : [
-          [
-            "Other notes, by name and description (read one to see its text):",
-            ...others.map((note) => `- ${headOf(note)}`),
-          ].join("\n"),
-        ]),
-  ];
-  return {
-    title: MEMORY_SECTION_TITLE,
-    body: parts.length === 0 ? "No notes yet." : parts.join("\n\n"),
-  };
-};
-
-const restoreOne = (event: BotEvent, ctx: RunContext): Effect.Effect<string, StoreError> =>
-  Effect.gen(function* () {
-    if (event.provenance !== "owner") return "ignored a note restore that is not from the owner";
-    const payload = Option.getOrUndefined(decodeRestorePayload(event.payload));
-    if (payload === undefined) return "ignored a note restore with no note and version";
-    const { name, version } = payload;
-    const kept = (yield* ctx.docHistory(NOTES_NAMESPACE, name)).find(
-      (doc) => doc.version === version,
-    );
-    if (kept === undefined || parseNoteBody(kept.body) === undefined)
-      return `note "${name}" has no readable version ${version}`;
-    // An earlier body keeps the label it had: restoring a note that came from outside data does
-    // not make that data the owner's words.
-    yield* ctx.draft.putDoc(NOTES_NAMESPACE, name, kept.body, kept.provenance);
-    return `restored note "${name}" to version ${version}`;
-  });
-
-/** Long-term memory outside the timeline: named notes the bot writes, reads and keeps small. */
+/**
+ * Long-term memory: one fact per memory, each with a source, an importance and an optional end.
+ * Every run sees the most important ones and those related to what woke it; the rest are a
+ * search away. A private run sees none of it and can keep nothing.
+ */
 export const memory = (config?: Partial<MemoryConfig>): Capability => {
   const resolved: MemoryConfig = { ...DEFAULT_MEMORY_CONFIG, ...config };
+  const local = makeLocalTime(resolved.timeZone);
   return {
     name: "memory",
-    recall: (ctx) => Effect.map(readNotes(ctx), (notes) => [memorySection(notes)]),
-    tools: (tools, ctx) => [...tools, ...memoryTools(ctx, resolved)],
-    handle: {
-      [NOTE_RESTORE]: (events, ctx) =>
-        Effect.map(
-          Effect.forEach(events, (event) => restoreOne(event, ctx)),
-          (outcomes): Handling => ({ _tag: "Skip", summary: outcomes.join("; ") }),
-        ),
-    },
+    recall: (ctx) =>
+      ctx.trigger.private
+        ? Effect.succeed([{ title: PRIVATE_SECTION_TITLE, body: PRIVATE_BODY }])
+        : memorySections(ctx, resolved, local),
+    tools: (tools, ctx) =>
+      ctx.trigger.private ? tools : [...tools, ...memoryTools(ctx, resolved, local)],
   };
 };

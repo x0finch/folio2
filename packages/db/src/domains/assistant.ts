@@ -1,11 +1,27 @@
-import { and, asc, desc, eq, exists, isNotNull, lte, type SQL } from "drizzle-orm";
-import { Effect } from "effect";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  exists,
+  gt,
+  gte,
+  inArray,
+  isNotNull,
+  isNull,
+  lte,
+  or,
+  type SQL,
+  sql,
+} from "drizzle-orm";
+import { Clock, Effect } from "effect";
 import type { DbClient } from "../client";
 import type { Drizzle } from "../connect";
 import {
   assistantDocs,
   assistantDocVersions,
   assistantEvents,
+  assistantMemories,
   assistantMessages,
   assistantRuns,
   assistantSettings,
@@ -18,6 +34,27 @@ import {
 // refused before anything is written.
 
 export type AssistantProvenance = "owner" | "self" | "outside";
+
+/**
+ * A document the owner's removals are noted in, newest last, as `{ at, text, memory }` for a memory
+ * or `{ at, text, doc, key }` for a document: a removal leaves nothing else to read.
+ */
+interface RemovalNote {
+  readonly namespace: string;
+  readonly key: string;
+  readonly keep: number;
+}
+
+interface Removal {
+  readonly at: number;
+  readonly text: string;
+  readonly memory?: string;
+  readonly doc?: string;
+  readonly key?: string;
+  /** A task (a wake-up) by its id, with what the owner did to it. */
+  readonly task?: string;
+  readonly change?: "removed" | "paused" | "resumed" | "ended";
+}
 type AssistantEventStatus = "pending" | "done" | "dead" | "cancelled";
 type AssistantMessageStatus = "pending" | "sending" | "sent" | "failed" | "unknown" | "dropped";
 type AssistantRunStatus = "ok" | "skipped" | "failed" | "stopped";
@@ -38,6 +75,7 @@ export interface AssistantEvent {
   readonly payload?: unknown;
   readonly reason?: string | undefined;
   readonly model?: string | undefined;
+  readonly private?: boolean | undefined;
 }
 
 export interface AssistantMessage {
@@ -57,6 +95,7 @@ export interface AssistantMessage {
   readonly createdAt: number;
   readonly sentAt?: number | undefined;
   readonly reason?: string | undefined;
+  readonly private?: boolean | undefined;
 }
 
 export interface AssistantRun {
@@ -75,6 +114,7 @@ export interface AssistantRun {
   readonly messageIds: ReadonlyArray<string>;
   readonly summary: string;
   readonly model?: string | undefined;
+  readonly private?: boolean | undefined;
 }
 
 export interface AssistantDoc {
@@ -85,6 +125,32 @@ export interface AssistantDoc {
   readonly version: number;
   readonly provenance: AssistantProvenance;
   readonly updatedAt: number;
+}
+
+type AssistantMemorySource = "owner" | "bot" | "manual";
+
+export interface AssistantMemory {
+  readonly id: string;
+  readonly owner: string;
+  readonly text: string;
+  readonly source: AssistantMemorySource;
+  readonly importance: number;
+  readonly expiresAt?: number | undefined;
+  readonly provenance: AssistantProvenance;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly lastUsedAt?: number | undefined;
+}
+
+export interface AssistantMemoryQuery {
+  /** Leaves out what expired at or before it; absent keeps everything. */
+  readonly now?: number | undefined;
+  /** Only full-text matches of these words, best first. */
+  readonly about?: string | undefined;
+  readonly source?: AssistantMemorySource | undefined;
+  readonly durability?: "permanent" | "temporary" | undefined;
+  readonly minImportance?: number | undefined;
+  readonly limit?: number | undefined;
 }
 
 export type AssistantChange =
@@ -98,7 +164,15 @@ export type AssistantChange =
       readonly namespace: string;
       readonly key: string;
     }
-  | { readonly _tag: "RunPut"; readonly run: AssistantRun };
+  | { readonly _tag: "RunPut"; readonly run: AssistantRun }
+  | { readonly _tag: "MemoryPut"; readonly memory: AssistantMemory }
+  | { readonly _tag: "MemoryDelete"; readonly owner: string; readonly id: string }
+  | {
+      readonly _tag: "MemoryTouch";
+      readonly owner: string;
+      readonly ids: ReadonlyArray<string>;
+      readonly at: number;
+    };
 
 export interface AssistantEventQuery {
   readonly status?: AssistantEventStatus | undefined;
@@ -166,6 +240,7 @@ const toEvent = (row: EventRow): AssistantEvent => ({
   payload: parsed(row.payload),
   reason: optional(row.reason),
   model: optional(row.model),
+  private: optional(row.private),
 });
 
 const eventColumns = (event: AssistantEvent) => ({
@@ -182,6 +257,7 @@ const eventColumns = (event: AssistantEvent) => ({
   payload: json(event.payload),
   reason: event.reason ?? null,
   model: event.model ?? null,
+  private: event.private ?? null,
 });
 
 const toMessage = (row: MessageRow): AssistantMessage => ({
@@ -201,6 +277,7 @@ const toMessage = (row: MessageRow): AssistantMessage => ({
   createdAt: row.createdAt,
   sentAt: optional(row.sentAt),
   reason: optional(row.reason),
+  private: optional(row.private),
 });
 
 const messageColumns = (message: AssistantMessage) => ({
@@ -218,6 +295,7 @@ const messageColumns = (message: AssistantMessage) => ({
   createdAt: message.createdAt,
   sentAt: message.sentAt ?? null,
   reason: message.reason ?? null,
+  private: message.private ?? null,
 });
 
 const toRun = (row: RunRow): AssistantRun => ({
@@ -236,6 +314,7 @@ const toRun = (row: RunRow): AssistantRun => ({
   messageIds: JSON.parse(row.messageIds) as string[],
   summary: row.summary,
   model: optional(row.model),
+  private: optional(row.private),
 });
 
 const toDoc = (row: DocRow): AssistantDoc => ({
@@ -248,6 +327,53 @@ const toDoc = (row: DocRow): AssistantDoc => ({
   updatedAt: row.updatedAt,
 });
 
+type MemoryRow = Omit<typeof assistantMemories.$inferSelect, "search">;
+
+const toMemory = (row: MemoryRow): AssistantMemory => ({
+  id: row.id,
+  owner: row.userId,
+  text: row.text,
+  source: row.source as AssistantMemorySource,
+  importance: row.importance,
+  expiresAt: optional(row.expiresAt),
+  provenance: row.provenance as AssistantProvenance,
+  createdAt: row.createdAt,
+  updatedAt: row.updatedAt,
+  lastUsedAt: optional(row.lastUsedAt),
+});
+
+const memoryColumns = (memory: AssistantMemory) => ({
+  text: memory.text,
+  source: memory.source,
+  importance: memory.importance,
+  expiresAt: memory.expiresAt ?? null,
+  provenance: memory.provenance,
+  createdAt: memory.createdAt,
+  updatedAt: memory.updatedAt,
+  lastUsedAt: memory.lastUsedAt ?? null,
+});
+
+// Everything but the search vector, which only the database reads.
+const memorySelection = {
+  userId: assistantMemories.userId,
+  id: assistantMemories.id,
+  text: assistantMemories.text,
+  source: assistantMemories.source,
+  importance: assistantMemories.importance,
+  expiresAt: assistantMemories.expiresAt,
+  provenance: assistantMemories.provenance,
+  createdAt: assistantMemories.createdAt,
+  updatedAt: assistantMemories.updatedAt,
+  lastUsedAt: assistantMemories.lastUsedAt,
+};
+
+// A memory that was written or read a month ago weighs half as much as a fresh one, all else equal.
+const MEMORY_RECENCY_MS = 30 * 24 * 60 * 60 * 1000;
+
+// `plainto_tsquery` wants every word; a memory that holds any of them should rank, by how many.
+const anyWordOf = (about: string): SQL =>
+  sql`regexp_replace(plainto_tsquery('english'::regconfig, assistant_memory_terms(${about}::text))::text, ' (&|<->|<[0-9]+>) ', ' | ', 'g')::tsquery`;
+
 const ownerOf = (change: AssistantChange): string => {
   switch (change._tag) {
     case "EventInsert":
@@ -258,10 +384,49 @@ const ownerOf = (change: AssistantChange): string => {
     case "DocPut":
       return change.doc.owner;
     case "DocDelete":
+    case "MemoryDelete":
+    case "MemoryTouch":
       return change.owner;
     case "RunPut":
       return change.run.owner;
+    case "MemoryPut":
+      return change.memory.owner;
   }
+};
+
+/** Appends to the note in place: it is bookkeeping, so it keeps no versions. */
+const noteRemovals = async (
+  tx: Drizzle,
+  userId: string,
+  note: RemovalNote,
+  removals: ReadonlyArray<Removal>,
+): Promise<void> => {
+  if (removals.length === 0) return;
+  const where = and(
+    eq(assistantDocs.userId, userId),
+    eq(assistantDocs.namespace, note.namespace),
+    eq(assistantDocs.key, note.key),
+  );
+  const [current] = await tx
+    .select({ body: assistantDocs.body, version: assistantDocs.version })
+    .from(assistantDocs)
+    .where(where);
+  // Only this function writes the note, so its body is always the array it wrote.
+  const noted: ReadonlyArray<Removal> = current === undefined ? [] : JSON.parse(current.body);
+  const body = JSON.stringify([...noted, ...removals].slice(-note.keep));
+  const columns = {
+    body,
+    version: (current?.version ?? 0) + 1,
+    provenance: "owner" as const,
+    updatedAt: Math.max(...removals.map((removal) => removal.at)),
+  };
+  await tx
+    .insert(assistantDocs)
+    .values({ userId, namespace: note.namespace, key: note.key, ...columns })
+    .onConflictDoUpdate({
+      target: [assistantDocs.userId, assistantDocs.namespace, assistantDocs.key],
+      set: columns,
+    });
 };
 
 /** Applies one change inside the commit's transaction; true when it was a duplicate insert. */
@@ -337,9 +502,35 @@ const apply = async (tx: Drizzle, userId: string, change: AssistantChange): Prom
         messageIds: JSON.stringify(run.messageIds),
         summary: run.summary,
         model: run.model ?? null,
+        private: run.private ?? null,
       });
       return false;
     }
+    case "MemoryPut": {
+      const columns = memoryColumns(change.memory);
+      await tx
+        .insert(assistantMemories)
+        .values({ userId, id: change.memory.id, ...columns })
+        .onConflictDoUpdate({
+          target: [assistantMemories.userId, assistantMemories.id],
+          set: columns,
+        });
+      return false;
+    }
+    case "MemoryDelete":
+      await tx
+        .delete(assistantMemories)
+        .where(and(eq(assistantMemories.userId, userId), eq(assistantMemories.id, change.id)));
+      return false;
+    case "MemoryTouch":
+      if (change.ids.length === 0) return false;
+      await tx
+        .update(assistantMemories)
+        .set({ lastUsedAt: change.at })
+        .where(
+          and(eq(assistantMemories.userId, userId), inArray(assistantMemories.id, [...change.ids])),
+        );
+      return false;
   }
 };
 
@@ -474,6 +665,189 @@ export const makeAssistantStore = (client: DbClient["Service"], userId: string) 
         (rows) => rows.map(toDoc),
       ),
 
+    /**
+     * Without `about`: most important first, then most recently written. With it: full-text matches
+     * of any of its words, ranked by match weighed with importance and recency.
+     */
+    memories: (query: AssistantMemoryQuery = {}): Effect.Effect<AssistantMemory[]> =>
+      Effect.gen(function* () {
+        const rankedAt = query.now ?? (yield* Clock.currentTimeMillis);
+        const found = yield* client.query((db) => {
+          const m = assistantMemories;
+          const filtered = db
+            .select(memorySelection)
+            .from(m)
+            .where(
+              whereAll([
+                eq(m.userId, userId),
+                query.now === undefined
+                  ? undefined
+                  : or(isNull(m.expiresAt), gt(m.expiresAt, query.now)),
+                query.source === undefined ? undefined : eq(m.source, query.source),
+                query.durability === undefined
+                  ? undefined
+                  : query.durability === "permanent"
+                    ? isNull(m.expiresAt)
+                    : isNotNull(m.expiresAt),
+                query.minImportance === undefined
+                  ? undefined
+                  : gte(m.importance, query.minImportance),
+                query.about === undefined
+                  ? undefined
+                  : sql`${m.search} @@ ${anyWordOf(query.about)}`,
+              ]),
+            );
+          const ordered =
+            query.about === undefined
+              ? filtered.orderBy(desc(m.importance), desc(m.updatedAt), asc(m.id))
+              : filtered.orderBy(
+                  sql`ts_rank(${m.search}, ${anyWordOf(query.about)}, 1)
+                    * (0.5 + ${m.importance} / 5.0)
+                    * (0.5 + 0.5 * exp(-greatest(0, ${rankedAt}::bigint - greatest(${m.updatedAt}, coalesce(${m.lastUsedAt}, 0)))::float8 / ${MEMORY_RECENCY_MS}))
+                    desc`,
+                  desc(m.importance),
+                  desc(m.updatedAt),
+                  asc(m.id),
+                );
+          return query.limit === undefined ? ordered : ordered.limit(query.limit);
+        });
+        return found.map(toMemory);
+      }),
+
+    /** The owner's own edit of one memory: written as theirs, so the assistant's tidying leaves it alone. */
+    putOwnMemory: (memory: Omit<AssistantMemory, "owner" | "provenance">): Effect.Effect<void> =>
+      client.transaction(async (tx) => {
+        await apply(tx, userId, {
+          _tag: "MemoryPut",
+          memory: { ...memory, owner: userId, provenance: "owner" },
+        });
+      }),
+
+    /**
+     * Forgets one memory, or every one without an id, noting each in `note` when given. `ending`
+     * are the wake-ups that served them, written ended in the same transaction and noted too.
+     */
+    deleteMemories: (
+      id?: string,
+      note?: RemovalNote,
+      ending: ReadonlyArray<{ readonly event: AssistantEvent; readonly task: string }> = [],
+    ): Effect.Effect<void> =>
+      Effect.gen(function* () {
+        const at = yield* Clock.currentTimeMillis;
+        yield* client.transaction(async (tx) => {
+          const deleted = await tx
+            .delete(assistantMemories)
+            .where(
+              whereAll([
+                eq(assistantMemories.userId, userId),
+                id === undefined ? undefined : eq(assistantMemories.id, id),
+              ]),
+            )
+            .returning({ id: assistantMemories.id, text: assistantMemories.text });
+          for (const { event } of ending)
+            await apply(tx, userId, { _tag: "EventUpdate", event: { ...event, owner: userId } });
+          if (note === undefined) return;
+          await noteRemovals(tx, userId, note, [
+            ...deleted.map((memory) => ({ at, text: memory.text, memory: memory.id })),
+            ...ending.map(({ event, task }) => ({
+              at,
+              text: event.text ?? "",
+              task,
+              change: "ended" as const,
+            })),
+          ]);
+        });
+      }),
+
+    /** The owner's change to their wake-ups, noted in `note` in the same transaction. */
+    putOwnEvents: (
+      events: ReadonlyArray<AssistantEvent>,
+      note: RemovalNote,
+      noted: ReadonlyArray<Removal>,
+    ): Effect.Effect<void> =>
+      client.transaction(async (tx) => {
+        for (const event of events)
+          await apply(tx, userId, { _tag: "EventUpdate", event: { ...event, owner: userId } });
+        await noteRemovals(tx, userId, note, noted);
+      }),
+
+    /**
+     * The owner's own text for a document, as its next version; empty text deletes it, noted in
+     * `note` when given.
+     */
+    putOwnDoc: (
+      namespace: string,
+      key: string,
+      body: string,
+      note?: RemovalNote,
+    ): Effect.Effect<void> =>
+      Effect.gen(function* () {
+        const updatedAt = yield* Clock.currentTimeMillis;
+        yield* client.transaction(async (tx) => {
+          if (body === "") {
+            const removed = await tx
+              .delete(assistantDocs)
+              .where(
+                and(
+                  eq(assistantDocs.userId, userId),
+                  eq(assistantDocs.namespace, namespace),
+                  eq(assistantDocs.key, key),
+                ),
+              )
+              .returning({ body: assistantDocs.body });
+            if (note !== undefined)
+              await noteRemovals(
+                tx,
+                userId,
+                note,
+                removed.map((doc) => ({ at: updatedAt, text: doc.body, doc: namespace, key })),
+              );
+            return;
+          }
+          const [latest] = await tx
+            .select({ version: sql<number>`max(${assistantDocVersions.version})` })
+            .from(assistantDocVersions)
+            .where(
+              and(
+                eq(assistantDocVersions.userId, userId),
+                eq(assistantDocVersions.namespace, namespace),
+                eq(assistantDocVersions.key, key),
+              ),
+            );
+          const version = Number(latest?.version ?? 0) + 1;
+          await apply(tx, userId, {
+            _tag: "DocPut",
+            doc: { owner: userId, namespace, key, body, version, provenance: "owner", updatedAt },
+          });
+        });
+      }),
+
+    /**
+     * Erases the private exchanges that are settled: the owner's private letters no run will take
+     * again, and the private messages no longer on their way.
+     */
+    erasePrivate: (): Effect.Effect<void> =>
+      client.transaction(async (tx) => {
+        await tx
+          .delete(assistantEvents)
+          .where(
+            and(
+              eq(assistantEvents.userId, userId),
+              eq(assistantEvents.private, true),
+              inArray(assistantEvents.status, ["done", "dead", "cancelled"]),
+            ),
+          );
+        await tx
+          .delete(assistantMessages)
+          .where(
+            and(
+              eq(assistantMessages.userId, userId),
+              eq(assistantMessages.private, true),
+              inArray(assistantMessages.status, ["sent", "failed", "unknown", "dropped"]),
+            ),
+          );
+      }),
+
     /** Forgets the assistant's whole store; settings and keys stay. */
     deleteAll: (): Effect.Effect<void> =>
       client.transaction(async (tx) => {
@@ -483,6 +857,7 @@ export const makeAssistantStore = (client: DbClient["Service"], userId: string) 
           assistantRuns,
           assistantDocs,
           assistantDocVersions,
+          assistantMemories,
         ]) {
           await tx.delete(table).where(eq(table.userId, userId));
         }

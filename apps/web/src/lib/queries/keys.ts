@@ -81,6 +81,15 @@ export const assistantKeys = {
   models: () => [...assistantKeys.all, "models"] as const,
   conversation: () => [...assistantKeys.all, "conversation"] as const,
   timeline: () => [...assistantKeys.all, "timeline"] as const,
+  /** Memories, goals and profile; a search or filter is a child of it. */
+  memory: () => [...assistantKeys.all, "memory"] as const,
+  memoryView: (filter: { query: string; source: string; durability: string }) =>
+    [...assistantKeys.memory(), filter] as const,
+  /** Under memory: whatever refreshes what it keeps refreshes its skills too. */
+  skills: () => [...assistantKeys.memory(), "skills"] as const,
+  skillVersions: (id: string) => [...assistantKeys.skills(), id] as const,
+  /** Pending wake-ups and what each past run sent. */
+  tasks: () => [...assistantKeys.all, "tasks"] as const,
 };
 
 export const preferenceKeys = {

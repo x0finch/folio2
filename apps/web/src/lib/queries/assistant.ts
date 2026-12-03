@@ -3,7 +3,11 @@ import {
   getAssistantSettings,
   getAssistantStatus,
   getConversation,
+  getMemory,
   getModelKeys,
+  getSkills,
+  getSkillVersions,
+  getTasks,
   listModels,
   setAssistantCurrency,
   setTimeZone,
@@ -23,6 +27,59 @@ export type SettledApproval = NonNullable<
 >;
 export type ProviderModels = Awaited<ReturnType<typeof listModels>>[number];
 export type ModelKey = Awaited<ReturnType<typeof getModelKeys>>[number];
+export type MemoryView = Awaited<ReturnType<typeof getMemory>>;
+export type MemoryItem = MemoryView["memories"][number];
+export type MemorySource = MemoryItem["source"];
+
+export interface MemoryFilter {
+  readonly query: string;
+  readonly source: MemorySource | "all";
+  readonly durability: "permanent" | "temporary" | "all";
+}
+
+/** What the assistant keeps, searched and filtered on the server. */
+export const memoryQuery = (filter: MemoryFilter) =>
+  queryOptions({
+    queryKey: assistantKeys.memoryView(filter),
+    queryFn: () =>
+      getMemory({
+        data: {
+          query: filter.query.trim() || undefined,
+          source: filter.source === "all" ? undefined : filter.source,
+          durability: filter.durability === "all" ? undefined : filter.durability,
+        },
+      }),
+    staleTime: STALE_TIME.assistant,
+  });
+
+export type SkillItem = Awaited<ReturnType<typeof getSkills>>[number];
+
+export const skillsQuery = () =>
+  queryOptions({
+    queryKey: assistantKeys.skills(),
+    queryFn: () => getSkills(),
+    staleTime: STALE_TIME.assistant,
+  });
+
+export const skillVersionsQuery = (id: string) =>
+  queryOptions({
+    queryKey: assistantKeys.skillVersions(id),
+    queryFn: () => getSkillVersions({ data: { id } }),
+    staleTime: STALE_TIME.assistant,
+  });
+
+export type TasksView = Awaited<ReturnType<typeof getTasks>>;
+export type TaskItem = TasksView["tasks"][number];
+export type TaskRun = TaskItem["history"][number];
+
+/** Polled until `pollUntil` after a "run now", whose run ends after the write that queued it. */
+export const tasksQuery = (pollUntil = 0) =>
+  queryOptions({
+    queryKey: assistantKeys.tasks(),
+    queryFn: () => getTasks(),
+    staleTime: STALE_TIME.assistant,
+    refetchInterval: () => (Date.now() < pollUntil ? POLL_INTERVAL.assistant : false),
+  });
 
 export const assistantStatusQuery = () =>
   queryOptions({

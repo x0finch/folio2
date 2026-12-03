@@ -168,9 +168,7 @@ describe("it asks before acting", () => {
         rig.brain.script(say("Done: 5 sent to 0xabc."));
         yield* bot.receive(answerApproval(id, "approve"));
         yield* bot.drain;
-        expect(lastInstruction(rig)).toMatch(
-          /Your final text is sent to your owner; leave it empty to say nothing\.$/,
-        );
+        expect(lastInstruction(rig)).toMatch(/Your final text is sent to them/);
         expect(rig.transport.delivered().slice(before)).toMatchObject([
           { text: "Done: 5 sent to 0xabc.", reply: false, to: "conversation" },
         ]);
@@ -522,7 +520,7 @@ describe("what its owner asked for happens unless they say no", () => {
         const { vault, rig, bot, id } = yield* announced;
         const told = rig.transport.delivered().at(-1);
         expect(told?.text).toContain(`"transfer" with arguments ${JSON.stringify(ARGS)}`);
-        expect(told?.text).toContain(`It will happen at ${AUTO_AT} unless you say no.`);
+        expect(told?.text).toContain(`This happens at ${AUTO_AT} unless you say no.`);
         expect(told?.text).toContain(`Request id: ${id}`);
         yield* TestClock.adjust(DEFAULT_REVOKE_MS - 1);
         yield* bot.drain;
@@ -668,7 +666,7 @@ describe("what its owner asked for happens unless they say no", () => {
             letter,
           );
           expect(told()).toMatchObject({ status: WAITING_FOR_OWNER, id });
-          expect(rig.transport.delivered().at(-1)?.text).toContain("I need your approval");
+          expect(rig.transport.delivered().at(-1)?.text).toContain("I would like to");
           expect(yield* rig.store.events(OWNER, { kind: APPROVAL_AUTO })).toEqual([]);
           yield* TestClock.adjust(DEFAULT_REVOKE_MS);
           yield* bot.drain;

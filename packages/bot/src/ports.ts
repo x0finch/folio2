@@ -2,10 +2,12 @@ import { Context, Data, type Effect } from "effect";
 import type {
   BotDoc,
   BotEvent,
+  BotMemory,
   BotMessage,
   Change,
   EventStatus,
   Limits,
+  MemorySource,
   MessageStatus,
   Provenance,
   RunRecord,
@@ -68,6 +70,11 @@ export interface BotTool {
    * lets that capability proceed without an answer when the owner asked for the action themself.
    */
   readonly needsApproval?: boolean | "unless-revoked" | undefined;
+  /**
+   * What a request to run it does, as the owner reads it: a phrase that completes "I would like to"
+   * and "I will", e.g. "set your goals to: …". Absent, the owner sees the tool's name and arguments.
+   */
+  readonly requestText?: ((args: unknown) => string) | undefined;
   readonly execute: (args: unknown) => Effect.Effect<unknown, ToolError | StoreError>;
 }
 
@@ -75,6 +82,8 @@ export interface Trigger {
   readonly kind: string;
   readonly thread: string;
   readonly provenance: Provenance;
+  /** A private-mode run: it neither reads nor keeps memories. */
+  readonly private: boolean;
   readonly events: ReadonlyArray<BotEvent>;
   /** How long past its due time the oldest event is; a bot that was down knows it is late. */
   readonly lateByMs: number;
@@ -129,6 +138,20 @@ export interface MessageQuery {
   readonly dueBefore?: number | undefined;
 }
 
+export interface MemoryQuery {
+  /** Memories expired at or before this moment are left out; absent keeps them. */
+  readonly now?: number | undefined;
+  /**
+   * Only the memories that match these words, best match first. How a match is scored is the
+   * store's (lexical, or by embedding), weighed with importance and recency.
+   */
+  readonly about?: string | undefined;
+  readonly source?: MemorySource | undefined;
+  readonly durability?: "permanent" | "temporary" | undefined;
+  readonly minImportance?: number | undefined;
+  readonly limit?: number | undefined;
+}
+
 export class BotStore extends Context.Service<
   BotStore,
   {
@@ -167,6 +190,11 @@ export class BotStore extends Context.Service<
       namespace: string,
       key: string,
     ) => Effect.Effect<ReadonlyArray<BotDoc>, StoreError>;
+    /** Without `about`: most important first, then most recently written. */
+    readonly memories: (
+      owner: string,
+      query?: MemoryQuery,
+    ) => Effect.Effect<ReadonlyArray<BotMemory>, StoreError>;
     readonly owners: Effect.Effect<ReadonlyArray<string>, StoreError>;
     readonly deleteOwner: (owner: string) => Effect.Effect<void, StoreError>;
   }

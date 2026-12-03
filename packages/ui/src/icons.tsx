@@ -20,6 +20,7 @@ import {
   FolderMove as FolderMoveGlyph,
   HelpCircle as HelpCircleGlyph,
   Home as HomeGlyph,
+  Incognito as IncognitoGlyph,
   InfoCircle as InfoCircleGlyph,
   Key as KeyGlyph,
   ListCheck as ListCheckGlyph,
@@ -29,7 +30,11 @@ import {
   Moon as MoonGlyph,
   More as MoreGlyph,
   MoreH as MoreHGlyph,
+  Notebook as NotebookGlyph,
+  Pause as PauseGlyph,
   Pin as PinGlyph,
+  PlayCircle as PlayCircleGlyph,
+  Play as PlayGlyph,
   Plus as PlusGlyph,
   Receipt as ReceiptGlyph,
   Record as RecordGlyph,
@@ -103,6 +108,7 @@ export const Ellipsis = boxed(MoreHGlyph);
 export const Fingerprint = boxed(FingerprintGlyph);
 export const FolderInput = boxed(FolderMoveGlyph);
 export const Home = boxed(HomeGlyph);
+export const Incognito = boxed(IncognitoGlyph);
 export const Info = boxed(InfoCircleGlyph);
 export const Key = boxed(KeyGlyph);
 export const ListChecks = boxed(ListCheckGlyph);
@@ -112,8 +118,12 @@ export const LogOut = boxed(LogoutGlyph);
 export const Monitor = boxed(MonitorGlyph);
 export const Moon = boxed(MoonGlyph);
 export const MoreVertical = boxed(MoreGlyph);
+export const Notebook = boxed(NotebookGlyph);
+export const Pause = boxed(PauseGlyph);
 export const Pencil = boxed(EditGlyph);
 export const Pin = boxed(PinGlyph);
+export const Play = boxed(PlayGlyph);
+export const PlayCircle = boxed(PlayCircleGlyph);
 export const Plus = boxed(PlusGlyph);
 export const Receipt = boxed(ReceiptGlyph);
 export const RefreshCw = boxed(RefreshGlyph);

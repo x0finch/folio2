@@ -1,11 +1,11 @@
 import { Effect } from "effect";
-import type { BotContext, Draft, NewEvent, NewMessage } from "./capability";
+import type { BotContext, Draft, NewEvent, NewMemory, NewMessage } from "./capability";
 import { MAIN_THREAD, type Policy } from "./constants";
 import type { BotStore, EventQuery, Trigger } from "./ports";
-import { matchesEvent } from "./query";
-import type { BotDoc, BotEvent, BotMessage, Change, Provenance } from "./types";
+import { byImportance, matchesEvent, matchesMemory } from "./query";
+import type { BotDoc, BotEvent, BotMemory, BotMessage, Change, Provenance } from "./types";
 
-type Reads = Pick<BotContext, "doc" | "docs" | "events">;
+type Reads = Pick<BotContext, "doc" | "docs" | "events" | "memories">;
 
 /** Reads of one bot straight from the store. */
 export const storeContext = (
@@ -21,7 +21,14 @@ export const storeContext = (
   events: (query) => store.events(owner, query),
   messages: (query) => store.messages(owner, query),
   runs: (limit) => store.runs(owner, limit),
+  memories: ({ includeExpired, ...query } = {}) =>
+    store.memories(owner, { ...query, now: includeExpired === true ? undefined : now }),
 });
+
+const MEMORY_ID_CHARS = 8;
+
+/** Short, because the brain reads and repeats them. */
+const newMemoryId = (): string => crypto.randomUUID().replaceAll("-", "").slice(0, MEMORY_ID_CHARS);
 
 interface DraftInput {
   readonly base: BotContext;
@@ -86,6 +93,36 @@ export const makeDraft = ({
       return [...byId.values()].filter((event) => matchesEvent(event, query));
     });
 
+  /** This run's memory writes by id, a deleted one as null. */
+  const pendingMemories = (): Map<string, BotMemory | null> => {
+    const byId = new Map<string, BotMemory | null>();
+    for (const change of changes) {
+      if (change._tag === "MemoryPut") byId.set(change.memory.id, change.memory);
+      if (change._tag === "MemoryDelete") byId.set(change.id, null);
+    }
+    return byId;
+  };
+
+  const memories: Reads["memories"] = (query = {}) => {
+    const pending = pendingMemories();
+    const { limit } = query;
+    return Effect.map(
+      base.memories({ ...query, limit: limit === undefined ? undefined : limit + pending.size }),
+      (stored) => {
+        const kept = stored.filter((memory) => !pending.has(memory.id));
+        const written = [...pending.values()].filter(
+          (memory): memory is BotMemory => memory !== null && matchesMemory(memory, query),
+        );
+        // What this run just wrote is what it is most likely asking about.
+        const merged =
+          query.about === undefined
+            ? [...kept, ...written].toSorted(byImportance)
+            : [...written, ...kept];
+        return limit === undefined ? merged : merged.slice(0, limit);
+      },
+    );
+  };
+
   const draft: Draft = {
     changes: () => changes,
     add: (change) => {
@@ -126,6 +163,8 @@ export const makeDraft = ({
         attempts: 0,
         text: input.text,
         payload: input.payload,
+        // What a private run sets up carries what was said in it, so it stays private too.
+        ...((input.private ?? trigger.private) && { private: true }),
       };
       changes.push({ _tag: "EventInsert", event });
       return event;
@@ -149,11 +188,42 @@ export const makeDraft = ({
         attempts: 0,
         dueAt: now,
         createdAt: now,
+        ...(trigger.private && { private: true }),
       };
       changes.push({ _tag: "MessagePut", message });
       return message;
     },
+    putMemory: (input: NewMemory) =>
+      Effect.gen(function* () {
+        const existing =
+          input.id === undefined
+            ? undefined
+            : (yield* memories({ includeExpired: true })).find((memory) => memory.id === input.id);
+        const memory: BotMemory = {
+          id: input.id ?? newMemoryId(),
+          owner,
+          text: input.text,
+          source: input.source,
+          importance: input.importance,
+          expiresAt: input.expiresAt,
+          provenance: input.provenance ?? written,
+          createdAt: existing?.createdAt ?? now,
+          updatedAt: now,
+          lastUsedAt: existing?.lastUsedAt,
+        };
+        changes.push({ _tag: "MemoryPut", memory });
+        return memory;
+      }),
+    restoreMemory: (memory) => {
+      changes.push({ _tag: "MemoryPut", memory });
+    },
+    deleteMemory: (id) => {
+      changes.push({ _tag: "MemoryDelete", owner, id });
+    },
+    touchMemories: (ids) => {
+      if (ids.length > 0) changes.push({ _tag: "MemoryTouch", owner, ids, at: now });
+    },
   };
 
-  return { draft, reads: { doc, docs, events } };
+  return { draft, reads: { doc, docs, events, memories } };
 };

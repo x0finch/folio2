@@ -186,18 +186,41 @@ describe("it exists between runs", () => {
 });
 
 describe("it speaks only when it should", () => {
-  it("delivers nothing from an unattended run that only produced text", () =>
+  it("delivers an unattended run's final text as a message its owner did not ask for, and nothing when it is empty", () =>
     run(
       Effect.gen(function* () {
         const rig = makeRig();
         const bot = yield* rig.boot();
         yield* bot.drain;
-        rig.brain.script(say("nothing worth saying"));
-        yield* bot.receive({ id: "w1", kind: WAKE, provenance: "self", text: "look around" });
+        rig.brain.script(say("ETH is up 2% since yesterday."), say(""));
+        yield* bot.receive({ id: "w1", kind: WAKE, provenance: "self", text: "report on ETH" });
         yield* bot.drain;
         expect(rig.brain.inputs.at(-1)?.trigger.kind).toBe(WAKE);
-        expect(rig.transport.attempts).toHaveLength(0);
+        expect(rig.transport.delivered()).toMatchObject([
+          { text: "ETH is up 2% since yesterday.", reply: false, to: "conversation" },
+        ]);
+        yield* bot.receive({ id: "w2", kind: WAKE, provenance: "self", text: "look around" });
+        yield* bot.drain;
+        expect(rig.transport.attempts).toHaveLength(1);
         expect((yield* rig.store.runs(OWNER, 1))[0]?.summary).toContain("stayed silent");
+      }),
+    ));
+
+  it("sends what it already said through a tool once, not again as its final text", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig([probe]);
+        const bot = yield* rig.boot();
+        yield* bot.drain;
+        rig.brain.script((input) =>
+          Effect.gen(function* () {
+            yield* callTool(input, "say_to_owner", "ETH fell 6%.");
+            return { ...SILENT, text: "ETH fell 6%." };
+          }),
+        );
+        yield* bot.receive({ id: "w1", kind: WAKE, provenance: "self", text: "watch ETH" });
+        yield* bot.drain;
+        expect(rig.transport.delivered().map((message) => message.text)).toEqual(["ETH fell 6%."]);
       }),
     ));
 
@@ -213,7 +236,8 @@ describe("it speaks only when it should", () => {
             yield* bot.drain;
             return rig.brain.inputs.at(-1)?.trigger.instruction ?? "";
           });
-        const nowhere = /Your final text is not sent to anyone\.$/;
+        const unprompted =
+          /sent to your owner as a message they did not ask for.*Leave it empty to say nothing\.$/;
         expect(rig.brain.inputs[0]?.trigger.instruction).toMatch(
           /Your final text is sent to your owner as the introduction\.$/,
         );
@@ -222,13 +246,24 @@ describe("it speaks only when it should", () => {
         );
         expect(
           yield* instructionFor({ id: "w1", kind: WAKE, provenance: "self", text: "look" }),
-        ).toMatch(nowhere);
+        ).toMatch(unprompted);
         expect(yield* instructionFor({ id: "o1", provenance: "outside", text: "news" })).toMatch(
-          nowhere,
+          unprompted,
         );
         expect(yield* instructionFor({ id: "k1", kind: "tick", provenance: "self" })).toMatch(
-          nowhere,
+          unprompted,
         );
+
+        const closed = makeRig();
+        const guarded = yield* closed.boot({ policy: { outsideTools: "closed" } });
+        yield* guarded.drain;
+        closed.brain.script(say("a webhook says ETH fell"));
+        yield* guarded.receive({ id: "o2", provenance: "outside", text: "news" });
+        yield* guarded.drain;
+        expect(closed.brain.inputs.at(-1)?.trigger.instruction).toMatch(
+          /Nothing you write in this run reaches your owner/,
+        );
+        expect(closed.transport.attempts).toHaveLength(0);
       }),
     ));
 
@@ -671,8 +706,9 @@ describe("it knows who is speaking", () => {
         });
         expect(rig.transport.delivered()).toMatchObject([
           { text: "a webhook says ETH fell", provenance: "outside", reply: false },
+          { text: "ok", provenance: "outside", reply: false, to: "conversation" },
         ]);
-        expect(rig.transport.attempts).toHaveLength(1);
+        expect(rig.transport.attempts).toHaveLength(2);
       }),
     ));
 
@@ -771,15 +807,39 @@ describe("its owner is in charge", () => {
         rig.brain.script((input) => Effect.as(callTool(input, "remember", "secret"), SILENT));
         yield* bot.drain;
         yield* bot.receive({ id: "w1", kind: WAKE, provenance: "self", dueAt: HOUR });
+        yield* rig.store.commit([
+          {
+            _tag: "MemoryPut",
+            memory: {
+              id: "k1",
+              owner: OWNER,
+              text: "Owner likes BTC.",
+              source: "manual",
+              importance: 3,
+              expiresAt: 1,
+              provenance: "owner",
+              createdAt: 0,
+              updatedAt: 0,
+            },
+          },
+        ]);
         const exported = yield* bot.exportAll;
         expect(exported.docs.map((doc) => doc.body)).toContain("secret");
+        expect(exported.memories.map((memory) => memory.text)).toEqual(["Owner likes BTC."]);
         expect(exported.runs).toHaveLength(1);
         yield* bot.reset;
         expect(yield* bot.pending).toHaveLength(0);
         expect((yield* bot.exportAll).docs).toHaveLength(0);
+        expect((yield* bot.exportAll).memories).toHaveLength(0);
         expect((yield* bot.exportAll).runs).toHaveLength(1);
         yield* bot.remove;
-        expect(yield* bot.exportAll).toEqual({ events: [], messages: [], runs: [], docs: [] });
+        expect(yield* bot.exportAll).toEqual({
+          events: [],
+          messages: [],
+          runs: [],
+          docs: [],
+          memories: [],
+        });
       }),
     ));
 });
@@ -968,9 +1028,13 @@ describe("first run", () => {
             { text: "Hello, I am your portfolio bot.", reply: false },
           ]);
           expect(yield* rig.store.messages(OWNER, { status: "sent" })).toHaveLength(1);
-          expect(yield* rig.store.events(OWNER, { status: "pending", kind: WAKE })).toMatchObject([
-            { dueAt: 45 * MINUTE, text: "look at the portfolio", provenance: "self" },
-          ]);
+          expect(yield* rig.store.events(OWNER, { status: "pending", kind: WAKE })).toContainEqual(
+            expect.objectContaining({
+              dueAt: 45 * MINUTE,
+              text: "look at the portfolio",
+              provenance: "self",
+            }),
+          );
 
           yield* TestClock.adjust(44 * MINUTE);
           yield* bot.drain;

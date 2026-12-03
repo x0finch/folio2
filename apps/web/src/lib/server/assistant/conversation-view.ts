@@ -34,6 +34,10 @@ export type ConversationItem =
       readonly status: AssistantEvent["status"];
       readonly model: string | null;
       readonly failure: LetterFailure | null;
+      /** Written in private mode: nothing of it reaches the assistant's memory. */
+      readonly private: boolean;
+      /** How many secrets were cut out of it before it was stored. */
+      readonly secretsRemoved: number;
     }
   | {
       readonly kind: "message";
@@ -46,6 +50,7 @@ export type ConversationItem =
       readonly reply: boolean;
       /** The system notice of a request that is settled: the page shows the decision in its place. */
       readonly approval: SettledApproval | null;
+      readonly private: boolean;
     };
 
 /** Letters before replies at the same millisecond: a reply never precedes what it answers. */
@@ -68,6 +73,16 @@ const letterFailure = (
 };
 
 const REQUEST_ID = /^Request id: (\S+)$/m;
+
+/** What an owner's letter carries besides its text. */
+export interface LetterPayload {
+  readonly secretsRemoved: number;
+}
+
+const secretsRemovedFrom = (payload: unknown): number => {
+  const count = (payload as Partial<LetterPayload> | null | undefined)?.secretsRemoved;
+  return typeof count === "number" && count > 0 ? count : 0;
+};
 
 export const conversationItems = (
   letters: ReadonlyArray<AssistantEvent>,
@@ -93,6 +108,8 @@ export const conversationItems = (
         status: event.status,
         model: event.model ?? null,
         failure: letterFailure(event, runs),
+        private: event.private === true,
+        secretsRemoved: secretsRemovedFrom(event.payload),
       }),
     ),
     // A dropped message never reached the owner.
@@ -109,6 +126,7 @@ export const conversationItems = (
           system: message.system === true,
           reply: message.reply,
           approval: (requestId && settled.get(requestId)) || null,
+          private: message.private === true,
         };
       }),
   ];

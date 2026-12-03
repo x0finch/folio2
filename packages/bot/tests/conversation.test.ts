@@ -224,17 +224,12 @@ describe("it knows what was actually said", () => {
 });
 
 describe("it speaks unprompted only on purpose", () => {
-  it("reaches its owner from an unattended run only through notify, as a proactive message", () =>
+  it("speaks unprompted through notify, to the usual destination or another", () =>
     run(
       Effect.gen(function* () {
         const rig = makeRig([conversation()]);
         const bot = yield* rig.boot();
         yield* bot.drain;
-        rig.brain.script(say("text nobody asked for"));
-        yield* bot.receive({ id: "w0", kind: "wake", provenance: "self", text: "look around" });
-        yield* bot.drain;
-        expect(rig.brain.inputs).toHaveLength(2);
-        expect(rig.transport.attempts).toEqual([]);
         rig.brain.script((input) =>
           Effect.gen(function* () {
             yield* callTool(input, NOTIFY, { text: "ETH is 5% from liquidation" });

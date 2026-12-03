@@ -15,7 +15,9 @@ type ErrorCode =
   | "notNumber"
   | "negative"
   | "notPositive"
-  | "tooLarge";
+  | "tooLarge"
+  | "secret"
+  | "pastDate";
 
 const CODES: ReadonlySet<string> = new Set<ErrorCode>([
   "required",
@@ -32,6 +34,8 @@ const CODES: ReadonlySet<string> = new Set<ErrorCode>([
   "negative",
   "notPositive",
   "tooLarge",
+  "secret",
+  "pastDate",
 ]);
 
 const isCode = (code: string): code is ErrorCode => CODES.has(code);

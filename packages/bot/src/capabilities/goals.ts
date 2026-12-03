@@ -9,7 +9,7 @@ export const GOALS_SET = "goals-set";
 export const PROPOSE_GOALS = "propose_goals";
 
 /** Says whose they are, not how they came about: a change nobody objected to was never confirmed. */
-export const GOALS_SECTION_TITLE = "What your owner wants from you";
+export const GOALS_SECTION_TITLE = "What your owner wants their money to achieve";
 
 export const DEFAULT_GOALS_MAX_CHARS = 4_000;
 
@@ -21,7 +21,7 @@ export interface GoalsConfig {
 export const DEFAULT_GOALS_CONFIG: GoalsConfig = { maxChars: DEFAULT_GOALS_MAX_CHARS };
 
 const NO_GOALS =
-  "No goals are confirmed yet. Ask your owner what they want from you before acting on your own.";
+  "No goals are set yet, so you do not know what your owner wants their money to achieve. Answer whatever they ask first; then, where it fits, ask them, once rather than in every reply. Until they say, speak unprompted only when they asked you to.";
 
 const decodeProposal = Schema.decodeUnknownOption(Schema.Struct({ text: Schema.String }));
 
@@ -53,35 +53,47 @@ export const goals = (config: Partial<GoalsConfig> = {}): Capability => {
         const text = doc?.body.trim() ?? "";
         return [{ title: GOALS_SECTION_TITLE, body: text === "" ? NO_GOALS : text }];
       }),
-    tools: (tools, ctx) => [
-      ...tools,
-      {
-        name: PROPOSE_GOALS,
-        description:
-          "Use it when your owner asks to change what they want from you. The text replaces the current goals in full. If they asked in the message you are answering, it takes effect after the notice period unless they object; otherwise they must approve it.",
-        parameters: {
-          type: "object",
-          properties: {
-            text: { type: "string", description: "The full new goals.", maxLength: maxChars },
-          },
-          required: ["text"],
-          additionalProperties: false,
-        },
-        needsApproval: "unless-revoked",
-        execute: (args) =>
-          Effect.gen(function* () {
-            const proposal = decodeProposal(args);
-            if (Option.isNone(proposal))
-              return yield* new ToolError({ reason: "expected { text: string }" });
-            const text = proposal.value.text.trim();
-            if (text === "") return yield* new ToolError({ reason: "goals cannot be empty" });
-            if (text.length > maxChars) return yield* new ToolError({ reason: tooLong });
-            // Guarded, this only runs on the owner's yes or on their own unrevoked ask: the goals are theirs.
-            yield* ctx.draft.putDoc(GOALS_NAMESPACE, GOALS_KEY, text, "owner");
-            return { status: "goals updated" };
-          }),
-      },
-    ],
+    // A private conversation leaves nothing behind, goals included.
+    tools: (tools, ctx) =>
+      ctx.trigger.private
+        ? tools
+        : [
+            ...tools,
+            {
+              name: PROPOSE_GOALS,
+              description: `Set your goals: what your owner wants their money to achieve, and by when, shown in every run under "${GOALS_SECTION_TITLE}". Use it when your owner tells you that, in any words. Who they are, their views and how they want you to work (what to watch, when to speak) are memories. The text replaces the goals in full, so send the current goals with your change worked in. Write them in your owner's voice and language ("Grow the portfolio to 500k USD by 2030 without leverage."). If your owner asked for this in the message you are answering, it takes effect after a short notice unless they object; otherwise it waits for their yes. Either way, tell them what you proposed.`,
+              parameters: {
+                type: "object",
+                properties: {
+                  text: {
+                    type: "string",
+                    description: "The full new goals, existing ones included.",
+                    maxLength: maxChars,
+                  },
+                },
+                required: ["text"],
+                additionalProperties: false,
+              },
+              needsApproval: "unless-revoked",
+              requestText: (args: unknown) =>
+                Option.match(decodeProposal(args), {
+                  onNone: () => "change your goals",
+                  onSome: ({ text }) => `set your goals to:\n${text.trim()}`,
+                }),
+              execute: (args) =>
+                Effect.gen(function* () {
+                  const proposal = decodeProposal(args);
+                  if (Option.isNone(proposal))
+                    return yield* new ToolError({ reason: "expected { text: string }" });
+                  const text = proposal.value.text.trim();
+                  if (text === "") return yield* new ToolError({ reason: "goals cannot be empty" });
+                  if (text.length > maxChars) return yield* new ToolError({ reason: tooLong });
+                  // Guarded, this only runs on the owner's yes or on their own unrevoked ask: the goals are theirs.
+                  yield* ctx.draft.putDoc(GOALS_NAMESPACE, GOALS_KEY, text, "owner");
+                  return { status: "goals updated" };
+                }),
+            },
+          ],
     handle: {
       [GOALS_SET]: (events, ctx) =>
         Effect.gen(function* () {

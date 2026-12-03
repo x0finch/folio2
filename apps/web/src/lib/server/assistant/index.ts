@@ -21,6 +21,21 @@ import {
   SaveModelKeyInput,
 } from "./keys";
 import {
+  AddMemoryInput,
+  DeleteMemoryInput,
+  GetMemoryInput,
+  handleAddMemory,
+  handleClearMemories,
+  handleDeleteMemory,
+  handleGetMemory,
+  handleSetGoals,
+  handleSetProfile,
+  handleUpdateMemory,
+  SetGoalsInput,
+  SetProfileInput,
+  UpdateMemoryInput,
+} from "./memory";
+import {
   handleListModels,
   handleSetDefaultModel,
   ListModelsInput,
@@ -34,6 +49,26 @@ import {
   SetAssistantCurrencyInput,
   SetTimeZoneInput,
 } from "./settings";
+import {
+  handleDeleteSkill,
+  handleGetSkills,
+  handleGetSkillVersions,
+  handleRestoreSkill,
+  handleSaveSkill,
+  handleSetSkillEnabled,
+  RestoreSkillInput,
+  SaveSkillInput,
+  SetSkillEnabledInput,
+  SkillIdInput,
+} from "./skills";
+import {
+  handleGetTasks,
+  handlePauseTask,
+  handleRemoveTask,
+  handleResumeTask,
+  handleRunTask,
+  TaskInput,
+} from "./tasks";
 
 export const getModelKeys = createServerFn({ method: "GET" })
   .middleware([requireAuth])
@@ -104,3 +139,90 @@ export const getTimeline = createServerFn({ method: "GET" })
   .middleware([requireAuth])
   .validator(GetTimelineInput)
   .handler(runEffect(handleGetTimeline));
+
+export const getMemory = createServerFn({ method: "GET" })
+  .middleware([requireAuth])
+  .validator(GetMemoryInput)
+  .handler(runEffect(handleGetMemory));
+
+export const addMemory = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(AddMemoryInput)
+  .handler(runEffect(handleAddMemory));
+
+export const updateMemory = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(UpdateMemoryInput)
+  .handler(runEffect(handleUpdateMemory));
+
+export const deleteMemory = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(DeleteMemoryInput)
+  .handler(runEffect(handleDeleteMemory));
+
+export const clearMemories = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .handler(runEffect(handleClearMemories));
+
+export const setGoals = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(SetGoalsInput)
+  .handler(runEffect(handleSetGoals));
+
+export const getTasks = createServerFn({ method: "GET" })
+  .middleware([requireAuth])
+  .handler(runEffect(handleGetTasks));
+
+export const runTask = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(TaskInput)
+  .handler(runEffect(handleRunTask));
+
+export const pauseTask = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(TaskInput)
+  .handler(runEffect(handlePauseTask));
+
+export const resumeTask = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(TaskInput)
+  .handler(runEffect(handleResumeTask));
+
+export const removeTask = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(TaskInput)
+  .handler(runEffect(handleRemoveTask));
+
+export const setProfile = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(SetProfileInput)
+  .handler(runEffect(handleSetProfile));
+
+export const getSkills = createServerFn({ method: "GET" })
+  .middleware([requireAuth])
+  .handler(runEffect(handleGetSkills));
+
+export const getSkillVersions = createServerFn({ method: "GET" })
+  .middleware([requireAuth])
+  .validator(SkillIdInput)
+  .handler(runEffect(handleGetSkillVersions));
+
+export const saveSkill = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(SaveSkillInput)
+  .handler(runEffect(handleSaveSkill));
+
+export const setSkillEnabled = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(SetSkillEnabledInput)
+  .handler(runEffect(handleSetSkillEnabled));
+
+export const restoreSkill = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(RestoreSkillInput)
+  .handler(runEffect(handleRestoreSkill));
+
+export const deleteSkill = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(SkillIdInput)
+  .handler(runEffect(handleDeleteSkill));

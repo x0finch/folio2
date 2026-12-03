@@ -1,38 +1,128 @@
 import { type BotTool, type Capability, ToolError } from "@folio/bot";
 import { Database } from "@folio/db";
-import { Cause, Effect, Schema } from "effect";
+import { Cause, Clock, Effect, Option, Schema } from "effect";
 import type { AppError } from "@/lib/server/errors";
+import { resolveCurrency } from "@/lib/server/preferences/currency-detect";
 import { displayRate } from "@/lib/server/preferences/fx";
 import { forUser, type UserServices } from "@/lib/server/runtime";
+import { startSyncRound } from "@/lib/server/sync/round-start";
 import { readHistory, readOverview, readTokens } from "./portfolio-read";
-import { DEFAULT_CURRENCY } from "./readiness";
+import { DEFAULT_CURRENCY, DEFAULT_TIME_ZONE } from "./readiness";
 import {
   HOLDINGS_DEFAULT_LIMIT,
   HOLDINGS_MAX_LIMIT,
   historyOutput,
   holdingsOutput,
+  inCurrency,
   overviewOutput,
+  type Reading,
+  refreshOutput,
   tokenPriceOutput,
 } from "./tool-output";
 
-// Read-only tools over the owner's Folio data. Each runs as the bot's own owner through the same
-// handlers the pages use, so a tool can read no one else's portfolio, and none can change anything.
+// Tools over the owner's Folio data. Each runs as the bot's own owner through the same handlers the
+// pages use, so a tool can read no one else's portfolio. None changes what the owner holds; the one
+// that writes starts a sync, as the Sync button does.
 
 const HISTORY_RANGES = ["7d", "30d", "1y", "all"] as const;
 const DEFAULT_HISTORY_RANGE = "30d";
 const TOKEN_QUERY_MAX_CHARS = 100;
 
-const NO_ARGS = { type: "object", properties: {}, additionalProperties: false } as const;
-
+const Currency = Schema.String.check(
+  Schema.makeFilter((code) =>
+    resolveCurrency(code.toUpperCase()).code === code.toUpperCase()
+      ? undefined
+      : `"${code}" is not a currency Folio supports`,
+  ),
+);
+const CurrencyArgs = Schema.Struct({ currency: Schema.optional(Currency) });
 const HoldingsArgs = Schema.Struct({
   limit: Schema.optional(
     Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: HOLDINGS_MAX_LIMIT })),
   ),
+  currency: Schema.optional(Currency),
 });
-const HistoryArgs = Schema.Struct({ range: Schema.optional(Schema.Literals(HISTORY_RANGES)) });
+const HistoryArgs = Schema.Struct({
+  range: Schema.optional(Schema.Literals(HISTORY_RANGES)),
+  currency: Schema.optional(Currency),
+});
 const TokenArgs = Schema.Struct({
   token: Schema.String.check(Schema.isMinLength(1), Schema.isMaxLength(TOKEN_QUERY_MAX_CHARS)),
+  currency: Schema.optional(Currency),
 });
+
+const CURRENCY_PARAMETER = {
+  type: "string",
+  description:
+    "An ISO currency code (EUR, JPY…) or BTC / ETH to report in besides USD; default your owner's display currency.",
+} as const;
+
+const MONEY_NOTE =
+  "Every money figure is in USD (*_usd) and in your owner's currency (see currency).";
+
+const STALE_NOTE =
+  "A 24h figure is null, with change_24h_unknown saying why, when the data behind it is older than a day.";
+
+const REFRESH_HOLDINGS = "refresh_holdings";
+const REFRESH_WAIT_DEFAULT_S = 60;
+/** Leaves room in a run's time limit for reading the data and reporting after the wait. */
+const REFRESH_WAIT_MAX_S = 90;
+const REFRESH_POLL_MS = 3_000;
+const MS_PER_SECOND = 1_000;
+
+const RefreshArgs = Schema.Struct({
+  wait_seconds: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: REFRESH_WAIT_MAX_S })),
+  ),
+});
+
+/** The newest price among the tokens the owner holds or held. */
+const newestPrice = Effect.map(readTokens, (tokens) =>
+  tokens.reduce<number | null>(
+    (newest, token) =>
+      token.price === undefined ? newest : Math.max(newest ?? 0, token.price.asOf),
+    null,
+  ),
+);
+
+/**
+ * Starts a sync round and waits, within `waitMs`, for it to end and for the prices it refreshes
+ * after it; returns what is known at that point.
+ */
+const refreshHoldings = (waitMs: number) =>
+  Effect.gen(function* () {
+    const startedAt = yield* Clock.currentTimeMillis;
+    const reading = yield* readReading(undefined);
+    const out = yield* startSyncRound({ auto: true });
+    const round = out.round;
+    const pending = (accounts: Record<string, { status: string }>) =>
+      Object.values(accounts).some((account) => account.status === "pending");
+    if (round === null || !pending(round.accounts))
+      return refreshOutput(
+        { accounts: null, startedAt, pricesAsOf: yield* newestPrice, waitedMs: 0 },
+        reading,
+      );
+    const db = yield* Database;
+    let accounts = Object.values(round.accounts);
+    let pricesAsOf = yield* newestPrice;
+    // Prices are taken by a job queued as the round ends, so both are waited for.
+    const done = () =>
+      !accounts.some((account) => account.status === "pending") &&
+      pricesAsOf !== null &&
+      pricesAsOf >= startedAt;
+    while (!done() && (yield* Clock.currentTimeMillis) - startedAt < waitMs) {
+      yield* Effect.sleep(REFRESH_POLL_MS);
+      const now = yield* db.syncRounds.get(round.portfolioId);
+      if (Option.isSome(now) && now.value.roundId === round.roundId)
+        accounts = Object.values(now.value.accounts);
+      pricesAsOf = yield* newestPrice;
+    }
+    const endedAt = yield* Clock.currentTimeMillis;
+    return refreshOutput(
+      { accounts, startedAt, pricesAsOf, waitedMs: endedAt - startedAt },
+      { ...reading, now: endedAt },
+    );
+  });
 
 const decode =
   <A>(schema: Schema.Decoder<A>) =>
@@ -41,11 +131,19 @@ const decode =
       Effect.mapError((issue) => new ToolError({ reason: `invalid arguments: ${issue.message}` })),
     );
 
-const readDisplayRate = Effect.gen(function* () {
-  const settings = yield* (yield* Database).assistant.settings();
-  const currency = settings.currency ?? DEFAULT_CURRENCY;
-  return { currency, usdPerUnit: yield* displayRate(currency) };
-});
+/** The owner's zone, and the currency asked for (else their display currency) with its rate. */
+const readReading = (asked: string | undefined) =>
+  Effect.gen(function* () {
+    const settings = yield* (yield* Database).assistant.settings();
+    const currency = asked?.toUpperCase() ?? settings.currency ?? DEFAULT_CURRENCY;
+    const reading: Reading = {
+      now: Date.now(),
+      timeZone: settings.timeZone ?? DEFAULT_TIME_ZONE,
+      currency,
+      usdPerUnit: yield* displayRate(currency),
+    };
+    return reading;
+  });
 
 export const folioTools = (): Capability => ({
   name: "folio-tools",
@@ -68,24 +166,37 @@ export const folioTools = (): Capability => ({
         ),
       ) as Effect.Effect<A, ToolError>;
 
+    /** A money tool: its output gets the shared currency shape. */
+    const money = <A extends object, E extends AppError>(
+      currency: string | undefined,
+      read: (reading: Reading) => Effect.Effect<A, E, UserServices>,
+    ) =>
+      asOwner(
+        Effect.gen(function* () {
+          const reading = yield* readReading(currency);
+          return inCurrency(yield* read(reading), reading);
+        }),
+      );
+
     const folio: ReadonlyArray<BotTool> = [
       {
         name: "get_overview",
-        description:
-          "Your owner's net worth now: in USD and in their display currency, with the 24h change, the spot and DeFi subtotals, the number of accounts and when they last synced.",
-        parameters: NO_ARGS,
-        execute: () =>
-          asOwner(
-            Effect.map(
-              Effect.all([readOverview, readDisplayRate], { concurrency: "unbounded" }),
-              ([read, rate]) => overviewOutput(read, rate),
+        description: `Your owner's net worth now, with its 24h change, the spot and DeFi subtotals, and how fresh each account's data is (when it last synced; accounts kept by hand are valued now). ${STALE_NOTE} ${MONEY_NOTE} Times are in your owner's zone.`,
+        parameters: {
+          type: "object",
+          properties: { currency: CURRENCY_PARAMETER },
+          additionalProperties: false,
+        },
+        execute: (args) =>
+          Effect.flatMap(decode(CurrencyArgs)(args), ({ currency }) =>
+            money(currency, (reading) =>
+              Effect.map(readOverview, (read) => overviewOutput(read, reading)),
             ),
           ),
       },
       {
         name: "get_holdings",
-        description:
-          "Your owner's holdings, largest first: per token the amount, USD value, share of net worth and 24h change (a token with no price has priced: false and null values: unknown, not zero); DeFi positions per protocol; perp positions with entry, mark and liquidation price and the distance to liquidation.",
+        description: `Your owner's holdings, largest first: per token the amount, value, share of net worth, what the holding's value did in 24h and the market price's own 24h move (a token with no price has priced: false and null values: unknown, not zero); perp positions (entry, mark and liquidation price, distance to liquidation); and DeFi positions per protocol, of which only the net value is known: no health factor, collateral, debt or liquidation risk. When your owner asks you to watch something here you can only partly see, keep the request as it is, tell them plainly what you can check (the net value and its moves) and what you cannot, and never imply you are watching the rest. DeFi and perp count in net worth but in no token's amount. ${STALE_NOTE} ${MONEY_NOTE}`,
         parameters: {
           type: "object",
           properties: {
@@ -95,22 +206,22 @@ export const folioTools = (): Capability => ({
               maximum: HOLDINGS_MAX_LIMIT,
               description: `How many tokens to list; default ${HOLDINGS_DEFAULT_LIMIT}.`,
             },
+            currency: CURRENCY_PARAMETER,
           },
           additionalProperties: false,
         },
         execute: (args) =>
-          Effect.flatMap(decode(HoldingsArgs)(args), ({ limit }) =>
-            asOwner(
-              Effect.map(readOverview, ({ overview }) =>
-                holdingsOutput(overview, limit ?? HOLDINGS_DEFAULT_LIMIT),
+          Effect.flatMap(decode(HoldingsArgs)(args), ({ limit, currency }) =>
+            money(currency, (reading) =>
+              Effect.map(readOverview, (read) =>
+                holdingsOutput(read, limit ?? HOLDINGS_DEFAULT_LIMIT, reading),
               ),
             ),
           ),
       },
       {
         name: "get_history",
-        description:
-          "Your owner's net worth in USD over a range, ending now: start, end, change, low and high, and a few dozen points.",
+        description: `Your owner's net worth over a range: start, end, change, low and high, and one closing point per day in their zone. The change covers change_from to change_to, which is "now" only when an account synced today; otherwise it ends at the last sync, so name that span when you report it. A day with no sync has no value (synced: false), not the day before's. Nothing finer than a day exists: no hourly, intraday or overnight values. ${MONEY_NOTE}`,
         parameters: {
           type: "object",
           properties: {
@@ -119,29 +230,54 @@ export const folioTools = (): Capability => ({
               enum: HISTORY_RANGES,
               description: `Default ${DEFAULT_HISTORY_RANGE}.`,
             },
+            currency: CURRENCY_PARAMETER,
           },
           additionalProperties: false,
         },
         execute: (args) =>
-          Effect.flatMap(decode(HistoryArgs)(args), ({ range = DEFAULT_HISTORY_RANGE }) =>
-            asOwner(Effect.map(readHistory(range), (series) => historyOutput(range, series))),
+          Effect.flatMap(decode(HistoryArgs)(args), ({ range = DEFAULT_HISTORY_RANGE, currency }) =>
+            money(currency, (reading) =>
+              Effect.map(readHistory(range), (read) => historyOutput(range, read, reading)),
+            ),
           ),
       },
       {
         name: "get_token_price",
-        description:
-          "The latest cached USD price and 24h change of a token your owner holds or held, by its token id or its symbol.",
+        description: `The latest cached price of a token your owner holds or held, by its token id or its symbol, with the market's 24h move and when the price was taken (in your owner's zone, and how long ago). The 24h move is the only change there is: no price at an earlier time, so nothing measures "overnight" or "since this morning". ${STALE_NOTE} ${MONEY_NOTE}`,
         parameters: {
           type: "object",
           properties: {
             token: { type: "string", description: "A token id, or a symbol such as BTC." },
+            currency: CURRENCY_PARAMETER,
           },
           required: ["token"],
           additionalProperties: false,
         },
         execute: (args) =>
-          Effect.flatMap(decode(TokenArgs)(args), ({ token }) =>
-            asOwner(Effect.map(readTokens, (tokens) => tokenPriceOutput(tokens, token))),
+          Effect.flatMap(decode(TokenArgs)(args), ({ token, currency }) =>
+            money(currency, (reading) =>
+              Effect.map(readTokens, (tokens) => tokenPriceOutput(tokens, token, reading)),
+            ),
+          ),
+      },
+      {
+        name: REFRESH_HOLDINGS,
+        description: `Sync your owner's accounts and prices, as the Sync button does, and wait for it to finish, up to wait_seconds (default ${REFRESH_WAIT_DEFAULT_S}). Use it before you report on data that is older than you can report on (a 24h figure is null, or an account's sync time or a price is hours old): refresh first, then read again and report once in this same run, saying how fresh the data is. Accounts synced in the last few minutes are skipped. Returns what it knows and nothing more: finished or not, each account's outcome (synced, failed, needs keys, skipped, still syncing) and when the prices were last taken. If it has not finished, report on what you have and say it is not fresh; do not promise a second message.`,
+        parameters: {
+          type: "object",
+          properties: {
+            wait_seconds: {
+              type: "integer",
+              minimum: 0,
+              maximum: REFRESH_WAIT_MAX_S,
+              description: `How long to wait for the sync to finish; 0 starts it and returns at once. Default ${REFRESH_WAIT_DEFAULT_S}.`,
+            },
+          },
+          additionalProperties: false,
+        },
+        execute: (args) =>
+          Effect.flatMap(decode(RefreshArgs)(args), ({ wait_seconds: wait }) =>
+            asOwner(refreshHoldings((wait ?? REFRESH_WAIT_DEFAULT_S) * MS_PER_SECOND)),
           ),
       },
     ];

@@ -5,7 +5,8 @@
 // - POST /v1/messages answers every run with one `finish` tool call carrying the reply and a summary.
 //   A prompt that contains "ECHO:<word>" is answered "ECHOED:<word>", so a spec can tell its own reply
 //   from the assistant's unprompted first message, which gets a fixed greeting. One that contains
-//   "GOALS:<words>" first asks to change the assistant's goals (an approval the owner then sees).
+//   "GOALS:<words>" first asks to change the assistant's goals (an approval the owner then sees). One
+//   that contains "REMEMBER:<word>" first keeps that word as a memory, when the run offers the tool.
 
 import { createServer } from "node:http";
 
@@ -13,6 +14,7 @@ const PORT = Number(process.env.FAKE_ANTHROPIC_PORT ?? 3098);
 const GREETING = "Hello from the fake model.";
 const ECHO = /ECHO:([\w-]+)/;
 const GOALS = /GOALS:([\w -]+)/;
+const REMEMBER = /REMEMBER:([\w-]+)/;
 
 const MODELS = [
   {
@@ -73,7 +75,29 @@ createServer(async (req, res) => {
     const first = JSON.stringify(body.messages?.at(0) ?? "");
     const echo = ECHO.exec(first);
     const goals = GOALS.exec(first);
+    const remember = body.tools?.some((tool) => tool.name === "remember")
+      ? REMEMBER.exec(first)
+      : null;
     calls += 1;
+    if (remember && (body.messages?.length ?? 0) === 1) {
+      return json(res, 200, {
+        id: `msg_fake_${calls}`,
+        type: "message",
+        role: "assistant",
+        model: body.model,
+        content: [
+          {
+            type: "tool_use",
+            id: `call_fake_${calls}`,
+            name: "remember",
+            input: { text: remember[1], source: "owner" },
+          },
+        ],
+        stop_reason: "tool_use",
+        stop_sequence: null,
+        usage: { input_tokens: 120, output_tokens: 12 },
+      });
+    }
     if (goals && (body.messages?.length ?? 0) === 1) {
       return json(res, 200, {
         id: `msg_fake_${calls}`,

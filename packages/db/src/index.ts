@@ -32,6 +32,8 @@ export type {
   AssistantDoc,
   AssistantEvent,
   AssistantEventQuery,
+  AssistantMemory,
+  AssistantMemoryQuery,
   AssistantMessage,
   AssistantMessageQuery,
   AssistantRun,

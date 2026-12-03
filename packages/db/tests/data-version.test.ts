@@ -224,7 +224,7 @@ describe("triggers", () => {
     rows(sql`
     select p.proname as name, p.prosrc as body
     from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-    where n.nspname = 'public' order by p.proname`);
+    where n.nspname = 'public' and p.prorettype = 'trigger'::regtype order by p.proname`);
 
   const version = async (): Promise<number> =>
     (await db.select().from(userDataVersion).where(eq(userDataVersion.userId, USER)))[0]?.version ??
