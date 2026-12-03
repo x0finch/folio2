@@ -374,9 +374,9 @@ describe("tool output", () => {
       {
         overview: overview(),
         accounts: [
-          { label: "Cold storage", manual: true, syncedAt: NOW },
-          { label: "Binance", manual: false, syncedAt: NOW - 22 * HOUR },
-          { label: "Wallet", manual: false, syncedAt: NOW - HOUR },
+          { id: "c", label: "Cold storage", manual: true, syncedAt: NOW },
+          { id: "b", label: "Binance", manual: false, syncedAt: NOW - 22 * HOUR },
+          { id: "w", label: "Wallet", manual: false, syncedAt: NOW - HOUR },
         ],
       },
       reading(),
@@ -396,13 +396,66 @@ describe("tool output", () => {
         ],
       },
     });
+    expect(out).not.toHaveProperty("change_24h_unknown");
+  });
+
+  it("gives no 24h change for data older than a day, and says which account is behind and by how much", () => {
+    const accounts = [
+      { id: "c", label: "Cold storage", manual: true, syncedAt: NOW },
+      { id: "b", label: "Binance", manual: false, syncedAt: NOW - 50 * HOUR },
+      { id: "a", label: "Cold", manual: false, syncedAt: NOW - HOUR },
+    ];
+    expect(overviewOutput({ overview: overview(), accounts }, reading())).toMatchObject({
+      net_worth_usd: 100_000,
+      net_worth_change_24h_usd: null,
+      net_worth_change_24h_pct: null,
+      change_24h_unknown: expect.stringMatching(/^Not given, as .*: Binance last synced 2 d ago\./),
+    });
+    // The BTC row is held only in a fresh account; its price is from two days ago.
+    const out = holdingsOutput(
+      {
+        overview: overview(),
+        accounts,
+        priceMoves: new Map([["btc", { change24h: 2.345, asOf: NOW - 49 * HOUR }]]),
+      },
+      10,
+      reading(),
+    );
+    expect(out.holdings[0]).toMatchObject({
+      value_change_24h_usd: 1_000,
+      price_change_24h_pct: null,
+      change_24h_unknown: expect.stringContaining(
+        "the price is from Tue 1 Dec 2026, 08:00 (Europe/Berlin), 2 d ago",
+      ),
+    });
+    const behind = holdingsOutput(
+      {
+        overview: overview(),
+        accounts: [{ id: "a", label: "Cold", manual: false, syncedAt: NOW - 25 * HOUR }],
+      },
+      10,
+      reading(),
+    );
+    expect(behind.holdings[0]).toMatchObject({
+      value_change_24h_usd: null,
+      value_change_24h_pct: null,
+      change_24h_unknown: expect.stringContaining("Cold last synced 25 h ago"),
+    });
   });
 
   it("lists holdings with shares, both 24h moves, DeFi per protocol and perp positions", () => {
     const view = overview();
     const [btc] = view.holdings;
     if (btc) btc.totalAmount = 1.0699999999999998;
-    const out = holdingsOutput(view, 10, new Map([["btc", 2.345]]));
+    const out = holdingsOutput(
+      {
+        overview: view,
+        accounts: [{ id: "a", label: "Cold", manual: false, syncedAt: NOW - HOUR }],
+        priceMoves: new Map([["btc", { change24h: 2.345, asOf: NOW - HOUR }]]),
+      },
+      10,
+      reading(),
+    );
     expect(out.holdings).toEqual([
       {
         token_id: "btc",
@@ -421,7 +474,13 @@ describe("tool output", () => {
     ]);
     expect(out.note).toContain("in no token's amount");
     expect(out.defi).toEqual([
-      { account: "Perps", protocol: "Aave", value_usd: 5, value_change_24h_usd: null },
+      {
+        account: "Perps",
+        protocol: "Aave",
+        value_usd: 5,
+        value_change_24h_usd: null,
+        not_known: expect.any(String),
+      },
     ]);
     expect(out.perp[0]?.positions[0]).toMatchObject({
       side: "long",
@@ -429,7 +488,10 @@ describe("tool output", () => {
       liquidation_price_usd: 2_000,
       distance_to_liquidation_pct: 20,
     });
-    expect(holdingsOutput(overview(), 0)).toMatchObject({ holdings_shown: 0, holdings_total: 1 });
+    expect(holdingsOutput({ overview: overview(), accounts: [] }, 0, reading())).toMatchObject({
+      holdings_shown: 0,
+      holdings_total: 1,
+    });
   });
 
   it("a coin with no price is listed as unpriced, never as worth $0", () => {
@@ -443,7 +505,7 @@ describe("tool output", () => {
       unpriced: true,
       sources: [],
     });
-    const out = holdingsOutput(view, 10);
+    const out = holdingsOutput({ overview: view, accounts: [] }, 10, reading());
     expect(out.holdings[1]).toMatchObject({
       symbol: "ZZZNOPRICE",
       amount: 42,
@@ -453,7 +515,9 @@ describe("tool output", () => {
       share_of_net_worth_pct: null,
     });
     expect(out.unpriced_note).toMatch(/^1 holding\(s\) have no price .*unknown, not zero/);
-    expect(holdingsOutput(overview(), 10).unpriced_note).toBeUndefined();
+    expect(
+      holdingsOutput({ overview: overview(), accounts: [] }, 10, reading()).unpriced_note,
+    ).toBeUndefined();
   });
 
   it("summarises history as one closing point per local day, bounded in number", () => {
@@ -464,7 +528,7 @@ describe("tool output", () => {
       { t: Date.UTC(2026, 11, 2, 22, 59), total: 120 },
       { t: NOW, total: 110 },
     ];
-    const out = historyOutput("7d", series, reading());
+    const out = historyOutput("7d", { series }, reading());
     expect(out).toMatchObject({
       start_usd: 100,
       end_usd: 110,
@@ -479,14 +543,34 @@ describe("tool output", () => {
       ],
     });
     const long = Array.from({ length: 500 }, (_, i) => ({ t: i * 24 * HOUR, total: 100 + i }));
-    expect(historyOutput("all", long, reading()).points.length).toBeLessThanOrEqual(
+    expect(historyOutput("all", { series: long }, reading()).points.length).toBeLessThanOrEqual(
       HISTORY_MAX_POINTS,
     );
-    expect(historyOutput("7d", [], reading())).toMatchObject({
+    expect(historyOutput("7d", { series: [] }, reading())).toMatchObject({
       start_usd: null,
       change_pct: null,
       points: [],
     });
+  });
+
+  it("leaves a day with no sync without a value instead of carrying the last one forward", () => {
+    // Synced on 1 Dec only; the curve repeats that value on 2 Dec and now.
+    const series = [
+      { t: Date.UTC(2026, 11, 1, 6), total: 100 },
+      { t: Date.UTC(2026, 11, 2, 22, 59), total: 100 },
+      { t: NOW, total: 100 },
+    ];
+    const out = historyOutput("7d", { series, observedAt: [Date.UTC(2026, 11, 1, 6)] }, reading());
+    expect(out).toMatchObject({
+      points: [
+        { day: "2026-12-01", net_worth_usd: 100 },
+        { day: "2026-12-02", net_worth_usd: null, synced: false },
+        { day: "2026-12-03", net_worth_usd: null, synced: false },
+      ],
+      note: expect.stringContaining("2 day(s) had no sync"),
+      end_note: expect.stringContaining("No account synced today"),
+    });
+    expect(out.note).toContain("no hourly or overnight values");
   });
 
   it("finds a token by id first, else by symbol in any case, with when its price was taken", () => {
@@ -500,6 +584,22 @@ describe("tool output", () => {
       },
       { id: "eth-2", symbol: "eth", name: "Bridged", hasLogo: false },
     ];
+    expect(
+      tokenPriceOutput(
+        [
+          {
+            ...tokens[0],
+            price: { unitPrice: 3_000, change24h: 2.3, asOf: NOW - 30 * HOUR, stale: true },
+          },
+        ],
+        "ETH",
+        reading(),
+      ).matches[0],
+    ).toMatchObject({
+      price_change_24h_pct: null,
+      price_as_of: "Wed 2 Dec 2026, 03:00 (Europe/Berlin), 30 h ago",
+      change_24h_unknown: expect.stringContaining("the price is from"),
+    });
     expect(tokenPriceOutput(tokens, "eth-2", reading()).matches.map((m) => m.token_id)).toEqual([
       "eth-2",
     ]);

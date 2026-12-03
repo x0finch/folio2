@@ -26,6 +26,7 @@ inside `apps/web`). Flags take `=`: `--tz=Europe/Berlin`.
 | `respond '<json>'` | Your answer to it (shape below); `respond -` reads it from stdin. Prints the tool results as the model receives them, then what is waiting next. |
 | `wake` | Runs what is due now, as the host's tick does every few seconds in production. |
 | `clock <+30m\|+6h\|+1d\|ISO>` | Moves bench time forward. Time stands still otherwise; each owner action and each model answer adds one second. Then `wake`. |
+| `prices [<COIN>=<usd> …]` | The market moves: every seeded coin (BTC, ETH, SOL, USDC) is quoted now, at the price given or its last one, as the price job would store it; its 24h move is against its quote a day before. Without it, prices keep the time the session started, so data ages as the clock moves. Accounts are not re-synced. |
 | `approve <id>` / `decline <id>` `[--note=<text>]` | The owner answers a request the assistant made. |
 | `memory edit <id> "<text>" [--importance=<1-5>] [--until=<ISO\|none>]` / `memory delete <id>` | The owner changes a memory on the manage screen, through its handlers. |
 | `state [--json]` | The thread as the assistant page lists it, requests waiting on the owner, the memories, every document the assistant keeps (goals, profile…), the journal, pending events (wake-ups, and how a repeating one repeats), and the outbox. |

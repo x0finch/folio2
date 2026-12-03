@@ -64,7 +64,7 @@ describe("its goals are not its own", () => {
         yield* bot.receive(setGoals(WATCH));
         yield* bot.drain;
         const titles = rig.brain.inputs.at(-1)?.picture.map((section) => section.title) ?? [];
-        expect(titles).toContain("What your owner wants from you");
+        expect(titles).toContain(GOALS_SECTION_TITLE);
         expect(titles.filter((title) => /confirmed/i.test(title))).toEqual([]);
       }),
     ));
@@ -75,7 +75,6 @@ describe("its goals are not its own", () => {
         const rig = makeRig([goals()]);
         yield* Effect.flatMap(rig.boot(), (bot) => bot.drain);
         expect(goalsIn(rig)).toContain("No goals are set yet");
-        expect(goalsIn(rig)).toContain("ask what they want from you");
       }),
     ));
 

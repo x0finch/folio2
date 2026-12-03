@@ -88,8 +88,25 @@ const SYNCED: ReadonlyArray<SeedAccount> = [
   },
 ];
 
+const priceOnDay = (token: SeedToken, daysAgo: number): number => {
+  if (daysAgo === 0) return token.usd;
+  if (daysAgo === 1) return token.usd / (1 + token.change24hPct / 100);
+  const wobble = WOBBLE * Math.sin(daysAgo / WOBBLE_PERIOD_DAYS + token.symbol.length);
+  return token.usd * (1 - DRIFT_PER_DAY * daysAgo + wobble);
+};
+
 /** Picked from the token search, as the form does: the same BTC the other accounts hold. */
 const MANUAL = { label: "Cold storage", symbol: "BTC", unitPrice: 97_250, amount: 0.5 };
+
+/** The seed's coins by symbol, with their CoinGecko id, price now and a day before. */
+export const SEED_COINS: Readonly<
+  Record<string, { readonly coin: string; readonly usd: number; readonly dayBefore: number }>
+> = Object.fromEntries(
+  Object.values(TOKENS).map((token) => [
+    token.symbol,
+    { coin: token.coin, usd: token.usd, dayBefore: priceOnDay(token, 1) },
+  ]),
+);
 
 /** What the canned price source answers, by CoinGecko id. */
 export const SEED_PRICES: Readonly<Record<string, CannedPrice>> = Object.fromEntries(
@@ -101,13 +118,6 @@ export const SEED_PRICES: Readonly<Record<string, CannedPrice>> = Object.fromEnt
 
 /** USD per unit of the fiat currencies an owner may pick. */
 const FX_USD_PER_UNIT: Record<string, number> = { EUR: 1.08, GBP: 1.27, JPY: 0.0067, CNY: 0.14 };
-
-const priceOn = (token: SeedToken, daysAgo: number): number => {
-  if (daysAgo === 0) return token.usd;
-  if (daysAgo === 1) return token.usd / (1 + token.change24hPct / 100);
-  const wobble = WOBBLE * Math.sin(daysAgo / WOBBLE_PERIOD_DAYS + token.symbol.length);
-  return token.usd * (1 - DRIFT_PER_DAY * daysAgo + wobble);
-};
 
 /** Seeds `userId`'s portfolio as of `now`. Returns the account ids by label. */
 export const seedPortfolio = async (
@@ -154,7 +164,7 @@ export const seedPortfolio = async (
     for (let daysAgo = HISTORY_DAYS; daysAgo >= 0; daysAgo--) {
       const balances = account.balances.map((balance) => {
         const token = TOKENS[balance.token];
-        const price = priceOn(token, daysAgo);
+        const price = priceOnDay(token, daysAgo);
         return {
           amount: balance.amount,
           usdValue: balance.amount * price,

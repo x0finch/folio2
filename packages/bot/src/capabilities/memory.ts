@@ -225,7 +225,7 @@ const aboutOf = (ctx: RunContext): string | undefined => {
 };
 
 const PRIVATE_BODY =
-  "Your owner is writing in private mode, and nothing of this conversation is kept. Your memories are not shown to you; you have no tools to remember, change goals, set or cancel wake-ups, or send any message besides your reply. Your summary is replaced by a fixed line, later runs never see this exchange, and it is erased from the thread once your owner writes outside private mode again. If they ask you to remember or schedule something, tell them to say it again outside private mode.";
+  "Your owner is writing in private mode: nothing of this conversation is kept for later. Your memories are not shown to you; you have no tools to remember, change goals, set or cancel wake-ups, or send any message besides your reply. Your summary is replaced by a fixed line, later runs never see this exchange, and it is erased from the thread once your owner writes outside private mode again. In your first reply in this private conversation, tell them once, in a few words, that you will not remember it, so later answers cannot take it into account. If they ask you to remember or schedule something, tell them to say it again outside private mode.";
 
 const memorySections = (
   ctx: RunContext,
@@ -312,8 +312,9 @@ const sameText = (a: string, b: string): boolean =>
 
 const IMPORTANCE_GUIDE = `${MAX_IMPORTANCE}: a rule for every answer (the language to use, the currency they think in, a hard no such as never trading perpetuals). 4: a lasting preference, plan or view that bears on many answers (their risk tolerance, their horizon). ${DEFAULT_IMPORTANCE}: useful context (the default). 2: minor. ${MIN_IMPORTANCE}: trivial. From ${DEFAULT_CORE_MIN_IMPORTANCE} up it is in front of you on every run.`;
 
-const REMEMBER_DESCRIPTION = `Keep a lasting fact about your owner for every later run, or correct one you keep. Memory holds what is true about them: who they are and how to address them, the language and currency they think in, their views on markets and assets, how they invest and what they avoid, their plans and circumstances, how they want you to work, and anything they ask you to remember.
-Not here: something to do at a time or on a schedule (that is a wake-up), small talk, what happened in this run, figures that go stale (balances, prices, P&L: your tools give fresh ones), or a secret's value (refused).
+const REMEMBER_DESCRIPTION = `Keep a lasting fact about your owner for every later run, or correct one you keep. Memory holds who they are and how to address them, the language and currency they think in, their views on markets and assets, how they invest and what they avoid, their circumstances, and how they want you to work: what to watch, when to speak, what to do for them regularly. What they want their money to achieve, and by when, is their goals instead.
+A standing request that needs you to act at a time ("a summary every Sunday") is kept here first; then set a repeating wake_me with memory set to the id this returns.
+Not here: small talk, what happened in this run, figures that go stale (balances, prices, P&L: your tools give fresh ones), or a secret's value (refused).
 One memory holds one subject, in a sentence that stands on its own, in your owner's language, about them in the third person ("Owner never trades perpetuals."). When your owner changes their mind on a subject you keep, even in part, pass that memory's id as \`replaces\` and write their whole current view in one sentence ("Owner accepts high risk for about 20% of the portfolio and wants the rest kept low risk."): the old view is never kept beside the new. Check "${MEMORY_SECTION_TITLE}" or ${SEARCH_MEMORIES} for one to replace first. Give \`until\` for what stops being true at a known time (a trip, an event, a temporary position).
 When your owner asked you to remember something, tell them in a few words what you kept.
 Returns the id and the text as kept.`;
@@ -422,7 +423,7 @@ const memoryTools = (
     {
       name: FORGET,
       description:
-        'Delete one memory for good: when your owner withdraws a wish or a fact ("stop the Sunday summaries", "forget the tax thing") and nothing takes its place, or when it is wrong. When they state a new view on the same subject, use remember with replaces instead. Tell your owner what you forgot.',
+        'Delete one memory for good: when your owner withdraws a wish or a fact ("forget the tax thing") and nothing takes its place, or when it is wrong; cancel any wake-up that serves it too. When they state a new view on the same subject, use remember with replaces instead. Tell your owner what you forgot.',
       parameters: {
         type: "object",
         properties: { id: { type: "string", description: "The memory's id." } },

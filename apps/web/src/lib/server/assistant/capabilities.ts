@@ -7,6 +7,7 @@ import {
   goals,
   makeLocalTime,
   memory,
+  ownerEdits,
   quietHours,
   schedule,
 } from "@folio/bot/capabilities";
@@ -119,6 +120,7 @@ const assistantCapabilities = (book: ZoneBook, owner: string): ReadonlyArray<Cap
   folioTools(),
   goals(),
   zoned(book, owner, (timeZone) => memory({ timeZone })),
+  ownerEdits(),
   zoned(book, owner, (timeZone) => conversation({ timeZone })),
   zoned(book, owner, (timeZone) => schedule({ timeZone })),
   zoned(book, owner, (timeZone) => quietHours({ timeZone })),

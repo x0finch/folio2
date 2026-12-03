@@ -5,5 +5,6 @@ export * from "./dreaming";
 export * from "./goals";
 export * from "./local-time";
 export * from "./memory";
+export * from "./owner-edits";
 export * from "./quiet-hours";
 export * from "./schedule";

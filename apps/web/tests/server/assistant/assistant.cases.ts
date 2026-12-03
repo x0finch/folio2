@@ -4,6 +4,8 @@ import {
   GOALS_NAMESPACE,
   GOALS_SECTION_TITLE,
   MEMORY_SECTION_TITLE,
+  OWNER_EDITS_NAMESPACE,
+  OWNER_EDITS_SECTION_TITLE,
   PROFILE_SECTION_TITLE,
   PROPOSE_GOALS,
   REMEMBER,
@@ -1015,6 +1017,36 @@ describe("assistant/assistant", () => {
       await tick();
       expect(history).toMatchObject({ range: "7d", end_usd: 50_000 });
     });
+
+    it("starts a sync of the owner's accounts when its data is old, and returns at once", async () => {
+      await setUpAlice();
+      const binance = await db(ALICE).accounts.create({
+        connectorId: "binance",
+        label: "Binance",
+        creds: JSON.stringify({ apiKey: "k", secret: "s" }),
+      });
+      const portfolio = await db(ALICE).portfolios.ensureDefault();
+      const outs: Array<unknown> = [];
+      const refresh: Script = (input) =>
+        Effect.map(callTool(input, "refresh_holdings"), (out) => {
+          outs.push(out);
+          return { text: "", usage: { inputTokens: 0, outputTokens: 0 }, summary: "Refreshed." };
+        });
+      scripted.script(refresh);
+      await tick();
+      expect(outs[0]).toMatchObject({ started: true, accounts_syncing: 1 });
+      const round = Option.getOrThrow(await db(ALICE).syncRounds.get(portfolio.id));
+      expect(round.accounts[binance.id]).toMatchObject({ status: "pending" });
+      expect(round.finishedAt).toBeNull();
+
+      // Asked again while that round runs: it joins it rather than opening a second.
+      await call(ALICE, handleSendMessage({ text: "Refresh again" }));
+      scripted.script(refresh);
+      await tick();
+      expect(Option.getOrThrow(await db(ALICE).syncRounds.get(portfolio.id)).roundId).toBe(
+        round.roundId,
+      );
+    });
   });
 
   describe("memory", () => {
@@ -1143,6 +1175,35 @@ describe("assistant/assistant", () => {
       expect((await memoryScreen()).total).toBe(2);
       await call(ALICE, handleClearMemories());
       expect(await memoryScreen()).toMatchObject({ memories: [], total: 0 });
+    });
+
+    it("tells the next run what the owner deleted on the screen, which nothing else could show it", async () => {
+      await introduced();
+      const { id } = await call(
+        ALICE,
+        handleAddMemory({ text: "Wants a summary every Sunday.", importance: 4, expiresAt: null }),
+      );
+      await call(ALICE, handleSetGoals({ text: "Retire by 2040." }));
+      scripted.script(say("Fine."));
+      await call(ALICE, handleSendMessage({ text: "Hello" }));
+      await tick();
+
+      await call(ALICE, handleDeleteMemory({ id }));
+      await call(ALICE, handleSetGoals({ text: "" }));
+      scripted.script(say("Fine."));
+      await call(ALICE, handleSendMessage({ text: "Anything new?" }));
+      await tick();
+      const changed = pictureOf(scripted.inputs.at(-1), OWNER_EDITS_SECTION_TITLE);
+      expect(changed).toContain(`[${id}]: Wants a summary every Sunday.`);
+      expect(changed).toContain("Retire by 2040.");
+      expect(await memoryScreen()).toMatchObject({ memories: [], goals: "" });
+      expect(
+        await sql(
+          "SELECT count(*)::int AS versions FROM assistant_doc_versions WHERE user_id = ? AND namespace = ?",
+          ALICE,
+          OWNER_EDITS_NAMESPACE,
+        ),
+      ).toEqual([{ versions: 0 }]);
     });
 
     it("refuses to keep a secret or an end that has passed, from the screen as from the bot", async () => {

@@ -118,6 +118,24 @@ const run = async (bench: Bench, body: CommandBody, dir: string): Promise<string
       });
       return `Memory ${id} edited.`;
     }
+    case "prices": {
+      const moves: Record<string, number> = {};
+      for (const arg of body.args) {
+        const [symbol, value] = arg.split("=");
+        const usd = Number(value);
+        if (symbol === undefined || symbol === "" || !(usd > 0))
+          throw new BenchInputError(`not <coin>=<usd>: ${arg}`);
+        moves[symbol.toUpperCase()] = usd;
+      }
+      const quoted = await bench.prices(moves);
+      return [
+        `Prices quoted at ${new Date(bench.now()).toISOString()}:`,
+        ...quoted.map(
+          (quote) =>
+            `  ${quote.symbol} ${quote.usd} USD (${quote.change24hPct.toFixed(2)}% in 24h)`,
+        ),
+      ].join("\n");
+    }
     case "state": {
       const state = await bench.state();
       return flags.json === true ? JSON.stringify(state, null, 2) : renderState(state);

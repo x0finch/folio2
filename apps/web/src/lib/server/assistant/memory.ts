@@ -4,8 +4,11 @@ import {
   DEFAULT_MEMORY_CONFIG,
   GOALS_KEY,
   GOALS_NAMESPACE,
+  MAX_REMOVALS_KEPT,
+  OWNER_EDITS_NAMESPACE,
   PROFILE_KEY,
   PROFILE_NAMESPACE,
+  REMOVALS_KEY,
   secretProblem,
 } from "@folio/bot/capabilities";
 import { Database, InvalidInput } from "@folio/db";
@@ -19,6 +22,13 @@ import { serverFn } from "@/lib/server/server-fn";
 const SEARCH_MAX_CHARS = 200;
 const SOURCES = ["owner", "bot", "manual"] as const;
 const DURABILITIES = ["permanent", "temporary"] as const;
+
+/** What the owner removes is noted for the assistant's next run, which could not see it go. */
+const REMOVAL_NOTE = {
+  namespace: OWNER_EDITS_NAMESPACE,
+  key: REMOVALS_KEY,
+  keep: MAX_REMOVALS_KEPT,
+};
 
 const MemoryText = z.string().trim().min(1).max(DEFAULT_MEMORY_CONFIG.maxChars);
 const Importance = z.number().int().min(MIN_IMPORTANCE).max(MAX_IMPORTANCE);
@@ -135,12 +145,12 @@ export const DeleteMemoryInput = z.object({ id: z.string().min(1) });
 export const handleDeleteMemory = serverFn("deleteMemory")(function* (
   data: z.infer<typeof DeleteMemoryInput>,
 ) {
-  yield* (yield* Database).assistant.deleteMemories(data.id);
+  yield* (yield* Database).assistant.deleteMemories(data.id, REMOVAL_NOTE);
   return { id: data.id };
 });
 
 export const handleClearMemories = serverFn("clearMemories")(function* () {
-  yield* (yield* Database).assistant.deleteMemories();
+  yield* (yield* Database).assistant.deleteMemories(undefined, REMOVAL_NOTE);
   return { cleared: true };
 });
 
@@ -148,7 +158,7 @@ export const SetGoalsInput = z.object({ text: z.string().trim().max(DEFAULT_GOAL
 
 /** The owner's goals, in full; empty clears them. `propose_goals` stays the assistant's way. */
 export const handleSetGoals = serverFn("setGoals")(function* (data: z.infer<typeof SetGoalsInput>) {
-  yield* (yield* Database).assistant.putOwnDoc(GOALS_NAMESPACE, GOALS_KEY, data.text);
+  yield* (yield* Database).assistant.putOwnDoc(GOALS_NAMESPACE, GOALS_KEY, data.text, REMOVAL_NOTE);
   return { text: data.text };
 });
 
@@ -161,6 +171,11 @@ export const handleSetProfile = serverFn("setProfile")(function* (
   data: z.infer<typeof SetProfileInput>,
 ) {
   yield* refuseSecret(data.text);
-  yield* (yield* Database).assistant.putOwnDoc(PROFILE_NAMESPACE, PROFILE_KEY, data.text);
+  yield* (yield* Database).assistant.putOwnDoc(
+    PROFILE_NAMESPACE,
+    PROFILE_KEY,
+    data.text,
+    REMOVAL_NOTE,
+  );
   return { text: data.text };
 });

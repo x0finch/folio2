@@ -27,13 +27,14 @@ import { type BenchClock, installBenchClock } from "./bench-clock";
 import {
   BENCH_MODEL_ORIGIN,
   BENCH_MODEL_REF,
+  type CannedPrice,
   type DriverReply,
   type ModelGate,
   type ModelRequest,
   makeModelGate,
   type ToolCall,
 } from "./model-gate";
-import { SEED_PRICES, seedPortfolio } from "./seed";
+import { SEED_COINS, SEED_PRICES, seedPortfolio } from "./seed";
 
 // One bench session: a seeded owner, the production assistant host on the production brain, and
 // the model provider replaced by whoever drives the bench. Each command returns what it did as
@@ -45,6 +46,8 @@ export const STEP_MS = 1_000;
 const RECENT_RUNS = 50;
 const JOURNAL_ENTRIES = 20;
 const BENCH_KEY = "sk-ant-bench-driver-0000";
+const DAY_MS = 86_400_000;
+const PERCENT = 100;
 
 type Rows = ReadonlyArray<Record<string, unknown>>;
 
@@ -104,6 +107,15 @@ export type LogEntry =
   | { readonly type: "answer"; readonly at: number; readonly id: string; readonly decision: string }
   | { readonly type: "clock"; readonly at: number; readonly to: number }
   | { readonly type: "wake"; readonly at: number }
+  | {
+      readonly type: "prices";
+      readonly at: number;
+      readonly quotes: ReadonlyArray<{
+        readonly symbol: string;
+        readonly usd: number;
+        readonly change24hPct: number;
+      }>;
+    }
   | {
       readonly type: "memory";
       readonly at: number;
@@ -182,10 +194,21 @@ export const openBench = async (options: BenchOptions) => {
   const clock: BenchClock = installBenchClock(options.startAt);
   const previousFetch = globalThis.fetch;
   const previousBaseUrl = process.env.ANTHROPIC_BASE_URL;
+  // The market as the canned price source answers it; `prices` moves it.
+  const market: Record<string, CannedPrice> = { ...SEED_PRICES };
+  const quotes = new Map(
+    Object.entries(SEED_COINS).map(([symbol, coin]) => [
+      symbol,
+      [
+        { at: options.startAt - DAY_MS, usd: coin.dayBefore },
+        { at: options.startAt, usd: coin.usd },
+      ],
+    ]),
+  );
   const gate: ModelGate = makeModelGate({
     passthrough: previousFetch,
     allowHosts: options.allowHosts ?? [],
-    prices: SEED_PRICES,
+    prices: market,
     now: clock.now,
   });
   globalThis.fetch = gate.fetch;
@@ -328,6 +351,39 @@ export const openBench = async (options: BenchOptions) => {
         (event) => event.dueAt <= clock.now(),
       );
       return { at: clock.now(), due };
+    },
+
+    /**
+     * The market moves: each coin is quoted now at the price given (else at its last one), as the
+     * price job would store it, and its 24h move is taken against its quote a day before.
+     */
+    prices: async (moves: Readonly<Record<string, number>>) => {
+      const unknown = Object.keys(moves).filter((symbol) => !quotes.has(symbol));
+      if (unknown.length > 0)
+        throw new BenchInputError(
+          `unknown coin(s) ${unknown.join(", ")}; the seed has ${[...quotes.keys()].join(", ")}`,
+        );
+      const now = clock.now();
+      const quoted: Array<{ symbol: string; usd: number; change24hPct: number }> = [];
+      for (const [symbol, series] of quotes) {
+        const usd = moves[symbol] ?? series.at(-1)?.usd ?? 0;
+        series.push({ at: now, usd });
+        const before = series.filter((quote) => quote.at <= now - DAY_MS).at(-1) ??
+          series.at(0) ?? { usd };
+        const change24hPct = before.usd > 0 ? (usd / before.usd - 1) * PERCENT : 0;
+        const coin = SEED_COINS[symbol]?.coin ?? symbol;
+        market[coin] = { usd, change24hPct };
+        await options.exec(
+          "UPDATE tokens SET unit_price = ?, change_24h = ?, price_as_of = ? WHERE symbol = ?",
+          usd,
+          change24hPct,
+          now,
+          symbol,
+        );
+        quoted.push({ symbol, usd, change24hPct });
+      }
+      record({ type: "prices", at: now, quotes: quoted });
+      return quoted;
     },
 
     /** The model call waiting on the driver, exactly as the production brain sent it. */

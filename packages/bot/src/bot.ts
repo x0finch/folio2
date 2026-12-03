@@ -22,6 +22,8 @@ import {
   MAIN_THREAD,
   type Policy,
   STATE_KEY,
+  TEXT_GOES_NOWHERE,
+  TEXT_GOES_TO_OWNER,
   TIMELINE_SCAN_RUNS,
 } from "./constants";
 import { makeDraft, storeContext } from "./draft";
@@ -146,11 +148,6 @@ const parseState = (doc: BotDoc | undefined): BotState => {
     reason: "reason" in parsed && typeof parsed.reason === "string" ? parsed.reason : undefined,
   };
 };
-
-const TEXT_GOES_NOWHERE =
-  "Nothing you write in this run reaches your owner: finish with empty text.";
-const TEXT_GOES_TO_OWNER =
-  "Your final text is sent to your owner as a message they did not ask for: it waits out their quiet hours and counts toward the day's limit. Leave it empty to say nothing.";
 
 /** What a private run leaves in the journal instead of its own summary, which may quote what was said. */
 export const PRIVATE_RUN_SUMMARY = "A private conversation; nothing of it was kept.";
@@ -567,7 +564,7 @@ export const makeBotWith =
             .some((change) => change._tag === "MessagePut" && change.message.text.trim() === text);
           if (handling.silent !== true && speaks && text !== "" && !queued)
             draft.send(
-              answersOwner
+              answersOwner || handling.requested === true
                 ? { text, reply: true }
                 : // The introduction follows the owner switching the bot on: it never waits for quiet hours.
                   { text, to: policy.replyTo, urgent: first.kind === FIRST_RUN },

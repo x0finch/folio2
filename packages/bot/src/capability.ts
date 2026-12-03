@@ -143,6 +143,11 @@ export type Handling =
        * is not an owner message. `silent` wins.
        */
       readonly deliver?: boolean | undefined;
+      /**
+       * With `deliver`: the text is what the owner asked for (a report they set up), so it goes as
+       * an answer, not as an unprompted message held for quiet hours and counted against the cap.
+       */
+      readonly requested?: boolean | undefined;
       readonly onResult?:
         | ((result: BrainResult, ctx: RunContext) => Effect.Effect<void, StoreError>)
         | undefined;

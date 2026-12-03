@@ -26,6 +26,7 @@ import { freshUser } from "./_kit/user";
 const START = Date.parse("2026-12-03T09:12:00Z");
 const ZONE = "Europe/Berlin";
 const QUESTION = "What is my portfolio worth?";
+const DAY_MS = 86_400_000;
 
 const readOnly = async (text: string) => {
   await sql("BEGIN TRANSACTION READ ONLY");
@@ -194,6 +195,26 @@ describe("bot bench", () => {
     expect((await bench.state()).scheduled).toEqual([
       expect.objectContaining({ dueAt: Date.parse("2026-12-05T07:00:00Z") }),
     ]);
+  });
+
+  it("moves the market: a quote is taken now, and its 24h move is against the quote a day before", async () => {
+    bench = await open("bench-market");
+    await bench.clock(DAY_MS);
+    // ETH was 3,410 when the session started, a day ago.
+    expect(await bench.prices({ ETH: 3_751 })).toContainEqual({
+      symbol: "ETH",
+      usd: 3_751,
+      change24hPct: expect.closeTo(10, 6),
+    });
+    await bench.owner("How is ETH?");
+    const looked = await bench.respond(
+      JSON.stringify({ calls: [{ name: "get_token_price", input: { token: "ETH" } }] }),
+    );
+    expect(JSON.parse(looked.results[0]?.content ?? "{}").matches[0]).toMatchObject({
+      price_usd: 3_751,
+      price_change_24h_pct: 10,
+      price_as_of: expect.stringContaining("just now"),
+    });
   });
 
   // The build bundles only what `src` reaches, so this keeps the bench out of the image and off

@@ -34,6 +34,23 @@ import {
 // refused before anything is written.
 
 export type AssistantProvenance = "owner" | "self" | "outside";
+
+/**
+ * A document the owner's removals are noted in, newest last, as `{ at, text, memory }` for a memory
+ * or `{ at, text, doc }` (its namespace) for a document: a removal leaves nothing else to read.
+ */
+interface RemovalNote {
+  readonly namespace: string;
+  readonly key: string;
+  readonly keep: number;
+}
+
+interface Removal {
+  readonly at: number;
+  readonly text: string;
+  readonly memory?: string;
+  readonly doc?: string;
+}
 type AssistantEventStatus = "pending" | "done" | "dead" | "cancelled";
 type AssistantMessageStatus = "pending" | "sending" | "sent" | "failed" | "unknown" | "dropped";
 type AssistantRunStatus = "ok" | "skipped" | "failed" | "stopped";
@@ -373,6 +390,41 @@ const ownerOf = (change: AssistantChange): string => {
   }
 };
 
+/** Appends to the note in place: it is bookkeeping, so it keeps no versions. */
+const noteRemovals = async (
+  tx: Drizzle,
+  userId: string,
+  note: RemovalNote,
+  removals: ReadonlyArray<Removal>,
+): Promise<void> => {
+  if (removals.length === 0) return;
+  const where = and(
+    eq(assistantDocs.userId, userId),
+    eq(assistantDocs.namespace, note.namespace),
+    eq(assistantDocs.key, note.key),
+  );
+  const [current] = await tx
+    .select({ body: assistantDocs.body, version: assistantDocs.version })
+    .from(assistantDocs)
+    .where(where);
+  // Only this function writes the note, so its body is always the array it wrote.
+  const noted: ReadonlyArray<Removal> = current === undefined ? [] : JSON.parse(current.body);
+  const body = JSON.stringify([...noted, ...removals].slice(-note.keep));
+  const columns = {
+    body,
+    version: (current?.version ?? 0) + 1,
+    provenance: "owner" as const,
+    updatedAt: Math.max(...removals.map((removal) => removal.at)),
+  };
+  await tx
+    .insert(assistantDocs)
+    .values({ userId, namespace: note.namespace, key: note.key, ...columns })
+    .onConflictDoUpdate({
+      target: [assistantDocs.userId, assistantDocs.namespace, assistantDocs.key],
+      set: columns,
+    });
+};
+
 /** Applies one change inside the commit's transaction; true when it was a duplicate insert. */
 const apply = async (tx: Drizzle, userId: string, change: AssistantChange): Promise<boolean> => {
   switch (change._tag) {
@@ -667,28 +719,61 @@ export const makeAssistantStore = (client: DbClient["Service"], userId: string) 
         });
       }),
 
-    /** Forgets one memory, or every one without an id. */
-    deleteMemories: (id?: string): Effect.Effect<void> =>
-      Effect.asVoid(
-        client.query((db) =>
-          db
+    /** Forgets one memory, or every one without an id, noting each in `note` when given. */
+    deleteMemories: (id?: string, note?: RemovalNote): Effect.Effect<void> =>
+      Effect.gen(function* () {
+        const at = yield* Clock.currentTimeMillis;
+        yield* client.transaction(async (tx) => {
+          const deleted = await tx
             .delete(assistantMemories)
             .where(
               whereAll([
                 eq(assistantMemories.userId, userId),
                 id === undefined ? undefined : eq(assistantMemories.id, id),
               ]),
-            ),
-        ),
-      ),
+            )
+            .returning({ id: assistantMemories.id, text: assistantMemories.text });
+          if (note === undefined) return;
+          await noteRemovals(
+            tx,
+            userId,
+            note,
+            deleted.map((memory) => ({ at, text: memory.text, memory: memory.id })),
+          );
+        });
+      }),
 
-    /** The owner's own text for a document, as its next version; empty text deletes it. */
-    putOwnDoc: (namespace: string, key: string, body: string): Effect.Effect<void> =>
+    /**
+     * The owner's own text for a document, as its next version; empty text deletes it, noted in
+     * `note` when given.
+     */
+    putOwnDoc: (
+      namespace: string,
+      key: string,
+      body: string,
+      note?: RemovalNote,
+    ): Effect.Effect<void> =>
       Effect.gen(function* () {
         const updatedAt = yield* Clock.currentTimeMillis;
         yield* client.transaction(async (tx) => {
           if (body === "") {
-            await apply(tx, userId, { _tag: "DocDelete", owner: userId, namespace, key });
+            const removed = await tx
+              .delete(assistantDocs)
+              .where(
+                and(
+                  eq(assistantDocs.userId, userId),
+                  eq(assistantDocs.namespace, namespace),
+                  eq(assistantDocs.key, key),
+                ),
+              )
+              .returning({ body: assistantDocs.body });
+            if (note !== undefined)
+              await noteRemovals(
+                tx,
+                userId,
+                note,
+                removed.map((doc) => ({ at: updatedAt, text: doc.body, doc: namespace })),
+              );
             return;
           }
           const [latest] = await tx

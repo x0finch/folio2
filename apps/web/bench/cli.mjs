@@ -24,6 +24,9 @@ const USAGE = `Usage: pnpm --filter @folio/web bench <command> [args] [--flag[=v
   wake                   run what is due now, as the host's tick would
   clock <+6h|+30m|+1d|ISO>
                          move bench time forward (then \`wake\`)
+  prices [<COIN>=<usd> ...]
+                         the market moves: every coin is quoted now (at the price given, else
+                         its last), as the price job would; its 24h move is against a day before
   approve <id> [--note=<text>] / decline <id> [--note=<text>]
   memory edit <id> "<text>" [--importance=<1-5>] [--until=<ISO time|none>]
   memory delete <id>     the owner changes a memory on the manage screen

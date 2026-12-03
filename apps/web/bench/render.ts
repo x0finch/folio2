@@ -248,6 +248,18 @@ export const renderTranscript = (log: ReadonlyArray<LogEntry>, state: BenchState
       case "wake":
         out.push(`## Wake, ${at}`);
         break;
+      case "prices":
+        out.push(
+          `## Market quoted, ${at}`,
+          "",
+          entry.quotes
+            .map(
+              (quote) =>
+                `${quote.symbol} ${quote.usd} USD (${quote.change24hPct.toFixed(2)}% in 24h)`,
+            )
+            .join(", "),
+        );
+        break;
       case "memory":
         out.push(
           entry.action === "delete"
