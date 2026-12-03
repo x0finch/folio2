@@ -61,6 +61,14 @@ import {
   SetSkillEnabledInput,
   SkillIdInput,
 } from "./skills";
+import {
+  handleGetTasks,
+  handlePauseTask,
+  handleRemoveTask,
+  handleResumeTask,
+  handleRunTask,
+  TaskInput,
+} from "./tasks";
 
 export const getModelKeys = createServerFn({ method: "GET" })
   .middleware([requireAuth])
@@ -160,6 +168,30 @@ export const setGoals = createServerFn({ method: "POST" })
   .middleware([requireAuth])
   .validator(SetGoalsInput)
   .handler(runEffect(handleSetGoals));
+
+export const getTasks = createServerFn({ method: "GET" })
+  .middleware([requireAuth])
+  .handler(runEffect(handleGetTasks));
+
+export const runTask = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(TaskInput)
+  .handler(runEffect(handleRunTask));
+
+export const pauseTask = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(TaskInput)
+  .handler(runEffect(handlePauseTask));
+
+export const resumeTask = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(TaskInput)
+  .handler(runEffect(handleResumeTask));
+
+export const removeTask = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(TaskInput)
+  .handler(runEffect(handleRemoveTask));
 
 export const setProfile = createServerFn({ method: "POST" })
   .middleware([requireAuth])

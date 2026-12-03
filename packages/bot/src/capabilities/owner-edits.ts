@@ -14,13 +14,22 @@ export const REMOVALS_KEY = "removed";
 export const MAX_REMOVALS_KEPT = 50;
 export const OWNER_EDITS_SECTION_TITLE = "What your owner changed since your last run";
 
-/** One removal as the host notes it: a memory by its id, or a document by its namespace and key. */
+/** What the owner did to a task (a wake-up) on their screen. */
+export const TASK_CHANGES = ["removed", "paused", "resumed", "ended"] as const;
+export type TaskChange = (typeof TASK_CHANGES)[number];
+
+/**
+ * One removal as the host notes it: a memory by its id, a document by its namespace and key, or a
+ * task by its id with what happened to it (`ended`: it ended with the memory it served).
+ */
 export const Removal = Schema.Struct({
   at: Schema.Finite,
   text: Schema.String,
   memory: Schema.optional(Schema.String),
   doc: Schema.optional(Schema.String),
   key: Schema.optional(Schema.String),
+  task: Schema.optional(Schema.String),
+  change: Schema.optional(Schema.Literals(TASK_CHANGES)),
 });
 export type Removal = typeof Removal.Type;
 
@@ -30,7 +39,14 @@ const decodeRemovals = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.A
 const RUNS_SEARCHED = 20;
 
 const OBEY =
-  "These are their own edits on the memory screen: take them as their current wishes. Do not restore what they removed, and cancel any wake-up that served a memory or followed a skill they deleted. A skill they edited is followed as it reads now.";
+  "These are their own edits on their Memory and Tasks screens: take them as their current wishes. Do not restore what they removed or set again a task they removed or paused; if they still want it, they will say so. Cancel any wake-up that served a memory or followed a skill they deleted. A skill they edited is followed as it reads now.";
+
+const TASK_LINES: Record<TaskChange, string> = {
+  removed: "removed task",
+  paused: "paused task",
+  resumed: "resumed task",
+  ended: "ended, with the memory it served, task",
+};
 
 const DOC_NAMES: Record<string, string> = {
   [GOALS_NAMESPACE]: `your goals ("${GOALS_SECTION_TITLE}")`,
@@ -85,11 +101,13 @@ const changesSince = (ctx: RunContext, since: number) =>
     )
       .filter((removal) => removal.at >= since)
       .map((removal) =>
-        removal.memory !== undefined
-          ? `- deleted memory [${removal.memory}]: ${removal.text}`
-          : removal.doc === SKILLS_NAMESPACE
-            ? `- deleted skill [${removal.key ?? ""}] "${parseSkill(removal.text)?.name ?? ""}"`
-            : `- cleared ${DOC_NAMES[removal.doc ?? ""] ?? removal.doc}, which read: ${removal.text}`,
+        removal.task !== undefined
+          ? `- ${TASK_LINES[removal.change ?? "removed"]} [${removal.task}]: ${removal.text}`
+          : removal.memory !== undefined
+            ? `- deleted memory [${removal.memory}]: ${removal.text}`
+            : removal.doc === SKILLS_NAMESPACE
+              ? `- deleted skill [${removal.key ?? ""}] "${parseSkill(removal.text)?.name ?? ""}"`
+              : `- cleared ${DOC_NAMES[removal.doc ?? ""] ?? removal.doc}, which read: ${removal.text}`,
       );
     return [...edited, ...rewritten, ...skillEdits, ...removed];
   });

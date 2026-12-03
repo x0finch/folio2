@@ -10,6 +10,8 @@ export interface BenchClock {
   readonly advance: (ms: number) => void;
   /** Effect's clock on bench time: a sleep ends only once the bench clock has passed it. */
   readonly effectClock: Clock.Clock;
+  /** When the earliest sleep on bench time ends, if anything sleeps. */
+  readonly nextWake: () => number | undefined;
   /** Gives `Date.now` back. */
   readonly restore: () => void;
 }
@@ -58,6 +60,8 @@ export const installBenchClock = (startAt: number): BenchClock => {
       }
     },
     effectClock,
+    nextWake: () =>
+      sleepers.size === 0 ? undefined : Math.min(...[...sleepers].map((sleeper) => sleeper.until)),
     restore: () => {
       Date.now = realNow;
     },

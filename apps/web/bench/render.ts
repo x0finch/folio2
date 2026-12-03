@@ -197,6 +197,20 @@ export const renderState = (state: BenchState): string => {
     (skill) =>
       `${skill.id} "${skill.name}" v${skill.version} (${skill.enabled ? "enabled" : "disabled"}, written by ${skill.writtenBy}, ${skill.lastUsedAt === null ? "never used" : `used ${when(skill.lastUsedAt)}`}; tools ${skill.tools.join(", ") || "none"}): ${skill.description}\n${indent(skill.body, 2)}`,
   );
+  const tasks = state.tasks.map((task) => {
+    const next = task.nextAt === null ? "paused" : `next ${when(task.nextAt)}`;
+    const memory = task.memoryText === null ? "" : `\n  serves ${task.memory}: ${task.memoryText}`;
+    const skill =
+      task.skill === null ? "" : `\n  follows skill ${task.skill}: ${task.skillName ?? "(gone)"}`;
+    const history = task.history.map((run) => {
+      const by = run.byOwner ? ", run by the owner" : "";
+      const sent = run.sent.map((text) => `\n      ${text.split("\n").join("\n      ")}`).join("");
+      const why = run.why === null || run.why === "" ? "" : ` (${run.why})`;
+      return `\n    [${when(run.at)}] ${run.outcome}${by}${why}${sent}`;
+    });
+    const repeats = task.repeats === null ? "once" : JSON.stringify(task.repeats);
+    return `${task.id}${task.routine ? " (the system's look around)" : ""}: ${next}, repeats ${repeats}: ${task.note.split("\n")[0]}${memory}${skill}${history.length === 0 ? "\n  not run yet" : `\n  history:${history.join("")}`}`;
+  });
   const outbox = state.outbox.map(
     (message) =>
       `${message.id} to ${message.to} (${message.status}, due ${when(message.dueAt)}): ${message.text}`,
@@ -210,7 +224,9 @@ export const renderState = (state: BenchState): string => {
     section("SKILLS (skill edit / enable / disable / delete / restore <id>)", skills),
     section("WHAT THE ASSISTANT KEEPS (documents by namespace/key)", docs),
     section("JOURNAL (newest first)", journal),
+    section("TASKS (as the Tasks tab lists them; task run / pause / resume / remove <id>)", tasks),
     section("SCHEDULED AND PENDING EVENTS (wake-ups, repeating ones included)", scheduled),
+    section("SYNCED ACCOUNTS (newest snapshot)", state.accounts),
     section("OUTBOX (not yet delivered)", outbox),
   ].join("\n\n");
 };
@@ -264,6 +280,15 @@ export const renderTranscript = (log: ReadonlyArray<LogEntry>, state: BenchState
             )
             .join(", "),
         );
+        break;
+      case "balance":
+        out.push(`## ${entry.account} now holds ${entry.amount} ${entry.symbol}, ${at}`);
+        break;
+      case "task":
+        out.push(`## Owner presses ${entry.action} on task ${entry.id}, ${at}`);
+        break;
+      case "sweep":
+        out.push(`## Hourly sweep synced, ${at}`, "", ...entry.accounts.map((line) => `- ${line}`));
         break;
       case "memory":
         out.push(

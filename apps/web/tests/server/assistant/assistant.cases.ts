@@ -62,6 +62,13 @@ import {
   handleSetSkillEnabled,
 } from "@/lib/server/assistant/skills";
 import { postgresBotStore } from "@/lib/server/assistant/store";
+import {
+  handleGetTasks,
+  handlePauseTask,
+  handleRemoveTask,
+  handleResumeTask,
+  handleRunTask,
+} from "@/lib/server/assistant/tasks";
 import { HTTP_GET } from "@/lib/server/assistant/web";
 import {
   assistantHost,
@@ -73,7 +80,9 @@ import { handleUpdateValuationSettings } from "@/lib/server/settings/valuation";
 import { sql } from "../_kit/database";
 import { db } from "../_kit/db";
 import { dbFor } from "../_kit/db-effect";
+import { clearJobs } from "../_kit/ledger";
 import { json, stubOutbound } from "../_kit/outbound";
+import { consumeJob, takeRoundJobs } from "../_kit/queue";
 import { call, callExit, failureOf } from "../_kit/run";
 import { seedManualAccount } from "../_kit/seed";
 import { freshUser } from "../_kit/user";
@@ -1030,7 +1039,7 @@ describe("assistant/assistant", () => {
       expect(history).toMatchObject({ range: "7d", end_usd: 50_000 });
     });
 
-    it("starts a sync of the owner's accounts when its data is old, and returns at once", async () => {
+    it("starts a sync of the owner's accounts and, asked not to wait, says only that it has not finished", async () => {
       await setUpAlice();
       const binance = await db(ALICE).accounts.create({
         connectorId: "binance",
@@ -1040,13 +1049,18 @@ describe("assistant/assistant", () => {
       const portfolio = await db(ALICE).portfolios.ensureDefault();
       const outs: Array<unknown> = [];
       const refresh: Script = (input) =>
-        Effect.map(callTool(input, "refresh_holdings"), (out) => {
+        Effect.map(callTool(input, "refresh_holdings", { wait_seconds: 0 }), (out) => {
           outs.push(out);
           return { text: "", usage: { inputTokens: 0, outputTokens: 0 }, summary: "Refreshed." };
         });
       scripted.script(refresh);
       await tick();
-      expect(outs[0]).toMatchObject({ started: true, accounts_syncing: 1 });
+      expect(outs[0]).toMatchObject({
+        finished: false,
+        accounts: [{ account: "Binance", outcome: "still syncing" }],
+        prices_refreshed: false,
+        message: expect.stringContaining("had not finished"),
+      });
       const round = Option.getOrThrow(await db(ALICE).syncRounds.get(portfolio.id));
       expect(round.accounts[binance.id]).toMatchObject({ status: "pending" });
       expect(round.finishedAt).toBeNull();
@@ -1059,6 +1073,52 @@ describe("assistant/assistant", () => {
         round.roundId,
       );
     });
+
+    // Prices never refresh here (no price job runs), so the tool waits out its whole bound.
+    const REFRESH_WAIT_S = 3;
+    it(
+      "waits within the run for the sync to end and reports each account's real outcome",
+      async () => {
+        await setUpAlice();
+        await db(ALICE).accounts.create({
+          connectorId: "binance",
+          label: "Binance",
+          creds: JSON.stringify({ apiKey: "k", secret: "s" }),
+        });
+        await clearJobs();
+        const outs: Array<unknown> = [];
+        scripted.script((input) =>
+          Effect.map(
+            callTool(input, "refresh_holdings", { wait_seconds: REFRESH_WAIT_S }),
+            (out) => {
+              outs.push(out);
+              return {
+                text: "",
+                usage: { inputTokens: 0, outputTokens: 0 },
+                summary: "Refreshed.",
+              };
+            },
+          ),
+        );
+        const running = tick();
+        // The worker's part, played here: the round's job runs while the tool waits. Binance is out
+        // of reach, so the account fails.
+        let jobs = await takeRoundJobs();
+        while (jobs.length === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          jobs = await takeRoundJobs();
+        }
+        for (const job of jobs) await consumeJob(job);
+        await running;
+        expect(outs[0]).toMatchObject({
+          finished: true,
+          accounts: [{ account: "Binance", outcome: "failed" }],
+          prices_refreshed: false,
+          message: expect.stringContaining("Binance: failed"),
+        });
+      },
+      4 * REFRESH_WAIT_S * 1_000,
+    );
   });
 
   describe("memory", () => {
@@ -1516,6 +1576,140 @@ describe("assistant/assistant", () => {
           text,
           secretsRemoved: 0,
         });
+      });
+    });
+
+    describe("tasks", () => {
+      const tasks = async () => (await call(ALICE, handleGetTasks())).tasks;
+      const own = async () => (await tasks()).filter((task) => !task.routine);
+      /** Alice asks for a Sunday summary; the assistant keeps the request and sets task t1 for it. */
+      const weekly = async () => {
+        await introduced();
+        const { id } = await call(
+          ALICE,
+          handleAddMemory({
+            text: "Wants a summary every Sunday.",
+            importance: 4,
+            expiresAt: null,
+          }),
+        );
+        scripted.script(
+          toolsThen(
+            [
+              [
+                "wake_me",
+                {
+                  note: "send the weekly summary",
+                  repeat: { at: "09:00", days: ["sun"] },
+                  memory: id,
+                },
+              ],
+            ],
+            "Every Sunday at 09:00.",
+          ),
+        );
+        await call(ALICE, handleSendMessage({ text: "A weekly summary on Sundays, please." }));
+        await tick();
+        return id;
+      };
+
+      it("lists each pending task by its short id, with its next time, repetition and memory, and the look around last", async () => {
+        const memory = await weekly();
+        const [task, ...rest] = await tasks();
+        expect(task).toMatchObject({
+          id: "t1",
+          note: "send the weekly summary",
+          repeats: { at: 9 * 60, days: ["sun"] },
+          memory,
+          memoryText: "Wants a summary every Sunday.",
+          paused: false,
+          routine: false,
+          history: [],
+        });
+        expect(task?.nextAt).toBeGreaterThan(Date.now());
+        expect(rest).toMatchObject([{ id: "look-around", routine: true }]);
+        expect(await call(BOB, handleGetTasks())).toMatchObject({ tasks: [] });
+      });
+
+      it("removing a task ends it at once, and the next run is told the owner removed it", async () => {
+        await weekly();
+        await call(ALICE, handleRemoveTask({ id: "t1" }));
+        expect(await own()).toEqual([]);
+        expect(
+          await sql(
+            "SELECT reason FROM assistant_events WHERE user_id = ? AND status = 'cancelled' AND text = 'send the weekly summary'",
+            ALICE,
+          ),
+        ).toEqual([{ reason: "removed by the owner" }]);
+        scripted.script(say("Fine."));
+        await call(ALICE, handleSendMessage({ text: "Anything new?" }));
+        await tick();
+        expect(pictureOf(scripted.inputs.at(-1), OWNER_EDITS_SECTION_TITLE)).toContain(
+          "- removed task [t1]: send the weekly summary",
+        );
+        expect(
+          failureOf(await callExit(ALICE, handleRemoveTask({ id: "look-around" }))),
+        ).toMatchObject({ code: "routine" });
+      });
+
+      it("a paused task keeps no time until resumed, then gets back the one it had; the next run hears of both", async () => {
+        await weekly();
+        const [before] = await own();
+        await call(ALICE, handlePauseTask({ id: "t1" }));
+        expect(await own()).toMatchObject([{ id: "t1", paused: true, nextAt: null }]);
+        await call(ALICE, handleResumeTask({ id: "t1" }));
+        expect(await own()).toMatchObject([{ id: "t1", paused: false, nextAt: before?.nextAt }]);
+        scripted.script(say("Fine."));
+        await call(ALICE, handleSendMessage({ text: "Anything new?" }));
+        await tick();
+        const told = pictureOf(scripted.inputs.at(-1), OWNER_EDITS_SECTION_TITLE);
+        expect(told).toContain("- paused task [t1]");
+        expect(told).toContain("- resumed task [t1]");
+      });
+
+      it("run now runs it once at once, keeps its next time, and its history says what was sent or why nothing was", async () => {
+        await weekly();
+        const [before] = await own();
+        scripted.script(say("Your week: up 2%."));
+        await call(ALICE, handleRunTask({ id: "t1" }));
+        await tick();
+        expect(scripted.inputs.at(-1)?.trigger.instruction).toContain(
+          "Wants a summary every Sunday.",
+        );
+        scripted.script((input) =>
+          Effect.succeed({
+            text: "",
+            usage: { inputTokens: 0, outputTokens: 0 },
+            summary: `Nothing moved since the last summary; stayed quiet. ${input.trigger.kind}`,
+          }),
+        );
+        await call(ALICE, handleRunTask({ id: "t1" }));
+        await tick();
+        const [task] = await own();
+        expect(task?.nextAt).toBe(before?.nextAt);
+        expect(task?.history).toMatchObject([
+          {
+            byOwner: true,
+            outcome: "silent",
+            sent: [],
+            why: expect.stringContaining("stayed quiet"),
+          },
+          { byOwner: true, outcome: "sent", sent: ["Your week: up 2%."], why: null },
+        ]);
+      });
+
+      it("deleting the memory a task serves ends the task at once, and the next run is told why", async () => {
+        const memory = await weekly();
+        await call(ALICE, handleDeleteMemory({ id: memory }));
+        expect(await own()).toEqual([]);
+        scripted.script(say("Fine."));
+        await call(ALICE, handleSendMessage({ text: "Anything new?" }));
+        await tick();
+        const told = pictureOf(scripted.inputs.at(-1), OWNER_EDITS_SECTION_TITLE);
+        expect(told).toContain(`- deleted memory [${memory}]`);
+        expect(told).toContain(
+          "- ended, with the memory it served, task [t1]: send the weekly summary",
+        );
       });
     });
   });

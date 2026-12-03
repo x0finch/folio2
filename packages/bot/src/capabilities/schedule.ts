@@ -44,8 +44,8 @@ const MAX_EPOCH_MS = 8.64e15;
 /** `Date.parse` reads a time without an offset as the host's zone, which is nobody's intent. */
 const ENDS_WITH_OFFSET = /T[\d:.]+(?:Z|[+-]\d{2}(?::?\d{2})?)$/i;
 
-const FALLBACK_NOTE =
-  "No wake-up was pending, so the system woke you for a regular look around. Check whether anything needs your owner, then set a wake-up if something should happen at a known time.";
+const lookAroundNote = (hours: number) =>
+  `This is your regular look around, which the system sets every ${hours} h whatever else is planned. Check whether anything needs your owner: data gone stale, a memory to act on, something you promised. Set a wake-up if something should happen at a known time.`;
 
 const SELF_WOKEN = "You woke yourself up. Your notes to self:";
 const ON_REQUEST =
@@ -53,6 +53,12 @@ const ON_REQUEST =
 const TEXT_IS_REQUESTED =
   "Your final text is what your owner asked for: it is sent to them as soon as this run ends, and it does not count as an unprompted message. Send it even when little has changed, unless the request itself is gone.";
 const CANCEL_REASON = "cancelled by the bot";
+export const ENDED_WITH_MEMORY = "its memory was deleted";
+/** Short ids tasks go by: the brain and the owner's screen both use them. */
+const TASK_PREFIX = "t";
+const TASK_ID = /^t(\d+)$/;
+/** Every look around the system sets goes by this one id. */
+export const LOOK_AROUND_ID = "look-around";
 
 const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const;
 type Weekday = (typeof WEEKDAYS)[number];
@@ -98,6 +104,7 @@ const Rule = Schema.Struct({
   until: Schema.optional(Schema.Finite),
 });
 type Rule = typeof Rule.Type;
+export type TaskRepeat = Rule;
 /** `anchor` is the first occurrence: an interval counts from it, however late each one ran. */
 const Repeating = Schema.Struct({ series: Schema.String, anchor: Schema.Finite, repeat: Rule });
 type Repeating = typeof Repeating.Type;
@@ -106,7 +113,11 @@ const Link = Schema.Struct({
   memory: Schema.optional(Schema.String),
   skill: Schema.optional(Schema.String),
   routine: Schema.optional(Schema.Boolean),
+  task: Schema.optional(Schema.String),
+  /** Set while the owner has it paused: the time it was due, kept for the resume. */
+  paused: Schema.optional(Schema.Struct({ dueAt: Schema.Finite })),
 });
+type Link = typeof Link.Type;
 
 const decodeWakeMe = Schema.decodeUnknownOption(WakeMeArgs);
 const decodeCancelWake = Schema.decodeUnknownOption(CancelWakeArgs);
@@ -116,19 +127,36 @@ const decodeLink = Schema.decodeUnknownOption(Link);
 const repeatingOf = (event: BotEvent): Repeating | undefined =>
   event.kind === WAKE ? Option.getOrUndefined(decodeRepeating(event.payload)) : undefined;
 
-const memoryOf = (event: BotEvent): string | undefined =>
-  event.kind === WAKE ? Option.getOrUndefined(decodeLink(event.payload))?.memory : undefined;
+const linkOf = (event: BotEvent): Link | undefined =>
+  event.kind === WAKE ? Option.getOrUndefined(decodeLink(event.payload)) : undefined;
 
-const skillIdOf = (event: BotEvent): string | undefined =>
-  event.kind === WAKE ? Option.getOrUndefined(decodeLink(event.payload))?.skill : undefined;
+/** The memory a wake-up carries out, if it serves one. */
+export const memoryOf = (event: BotEvent): string | undefined => linkOf(event)?.memory;
 
-const isRoutine = (event: BotEvent): boolean =>
-  event.kind === WAKE &&
-  (Option.getOrUndefined(decodeLink(event.payload))?.routine === true ||
-    event.text === FALLBACK_NOTE);
+const skillIdOf = (event: BotEvent): string | undefined => linkOf(event)?.skill;
 
-/** The id the brain knows a wake-up by: a repeating one is named by its series, not by each occurrence. */
-const wakeId = (event: BotEvent): string => repeatingOf(event)?.series ?? event.id;
+export const isRoutine = (event: BotEvent): boolean => linkOf(event)?.routine === true;
+
+const isPaused = (event: BotEvent): boolean => linkOf(event)?.paused !== undefined;
+
+/**
+ * The id the brain and the owner know a wake-up by: its short task id, the same for every
+ * occurrence of a repeating one. One without a task id goes by its series or its own id.
+ */
+export const wakeId = (event: BotEvent): string => {
+  const link = linkOf(event);
+  if (link?.task !== undefined) return link.task;
+  return link?.routine === true ? LOOK_AROUND_ID : (repeatingOf(event)?.series ?? event.id);
+};
+
+/** The next free short task id, counting every wake-up the bot ever had. */
+const nextTaskId = (events: ReadonlyArray<BotEvent>): string => {
+  const used = events.flatMap((event) => {
+    const match = TASK_ID.exec(linkOf(event)?.task ?? "");
+    return match ? [Number(match[1])] : [];
+  });
+  return `${TASK_PREFIX}${Math.max(0, ...used) + 1}`;
+};
 
 const clock = (minutes: number): string =>
   `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
@@ -210,7 +238,7 @@ const describe = (event: BotEvent, local: LocalTime) => {
   const skill = skillIdOf(event);
   return {
     id: wakeId(event),
-    due_at: local.format(event.dueAt),
+    due_at: isPaused(event) ? "paused by your owner" : local.format(event.dueAt),
     note: event.text ?? "",
     ...(repeating !== undefined && { repeats: describeRule(repeating.repeat, local) }),
     ...(memory !== undefined && { serves_memory: memory }),
@@ -237,6 +265,94 @@ const pendingWakes = (ctx: RunContext): Effect.Effect<ReadonlyArray<BotEvent>, S
     const handling = new Set(ctx.trigger.events.map((event) => event.id));
     return events.filter((event) => !handling.has(event.id)).toSorted((a, b) => a.dueAt - b.dueAt);
   });
+
+/** The wake-ups the bot set, without the system's look around. */
+const ownWakes = (ctx: RunContext): Effect.Effect<ReadonlyArray<BotEvent>, StoreError> =>
+  Effect.map(pendingWakes(ctx), (wakes) => wakes.filter((wake) => !isRoutine(wake)));
+
+/** One wake-up as the owner's screen shows it: times in epoch ms, the repetition in words. */
+export interface TaskView {
+  readonly id: string;
+  readonly note: string;
+  /** Null while paused. */
+  readonly nextAt: number | null;
+  /** The stored rule, so each screen words it in its own language. */
+  readonly repeats: TaskRepeat | null;
+  readonly memory: string | null;
+  readonly skill: string | null;
+  /** The system's regular look around, not something the bot set. */
+  readonly routine: boolean;
+  readonly paused: boolean;
+}
+
+export const describeTask = (event: BotEvent): TaskView => ({
+  id: wakeId(event),
+  note: event.text ?? "",
+  nextAt: isPaused(event) ? null : event.dueAt,
+  repeats: repeatingOf(event)?.repeat ?? null,
+  memory: memoryOf(event) ?? null,
+  skill: skillIdOf(event) ?? null,
+  routine: isRoutine(event),
+  paused: isPaused(event),
+});
+
+const payloadOf = (event: BotEvent): Record<string, unknown> =>
+  typeof event.payload === "object" && event.payload !== null
+    ? (event.payload as Record<string, unknown>)
+    : {};
+
+/** The wake-up held until the owner resumes it; it keeps the time it was due. */
+export const pausedWake = (event: BotEvent): BotEvent =>
+  isPaused(event)
+    ? event
+    : {
+        ...event,
+        dueAt: MAX_EPOCH_MS,
+        payload: { ...payloadOf(event), paused: { dueAt: event.dueAt } },
+      };
+
+/**
+ * The wake-up given back its time: the one it was due at while that is still ahead, else a
+ * repeating one's next occurrence, and a one-off at once.
+ */
+export const resumedWake = (event: BotEvent, now: number, timeZone: string): BotEvent => {
+  const held = linkOf(event)?.paused;
+  if (held === undefined) return event;
+  const { paused: _held, ...payload } = payloadOf(event);
+  const repeating = repeatingOf(event);
+  const next =
+    held.dueAt > now
+      ? held.dueAt
+      : repeating === undefined
+        ? now
+        : nextOccurrence(repeating.repeat, makeLocalTime(timeZone), now, repeating.anchor);
+  if (next === undefined)
+    return { ...event, payload, status: "cancelled", reason: "its repetition ended while paused" };
+  return { ...event, payload, dueAt: next };
+};
+
+/**
+ * A one-off copy that runs at once under the same task id, as the owner asked; a repeating
+ * wake-up keeps its own next time.
+ */
+export const wakeNow = (event: BotEvent, now: number): BotEvent => {
+  const link = linkOf(event);
+  return {
+    ...event,
+    id: `${event.id}:now@${now}`,
+    provenance: "owner",
+    dueAt: now,
+    createdAt: now,
+    status: "pending",
+    attempts: 0,
+    claimedAt: undefined,
+    payload: {
+      task: wakeId(event),
+      ...(link?.memory !== undefined && { memory: link.memory }),
+      ...(link?.routine === true && { routine: true }),
+    },
+  };
+};
 
 /**
  * The bot schedules itself, within limits, and the system wakes it when it forgot to. A wake-up
@@ -342,7 +458,7 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
               ? "that repetition never comes due before it ends"
               : "that is not a time I can wake at",
         });
-      const pending = yield* pendingWakes(ctx);
+      const pending = yield* ownWakes(ctx);
       if (pending.length >= maxPending)
         return yield* new ToolError({
           reason: `${pending.length} wake-ups are already pending (limit ${maxPending}); cancel one first`,
@@ -350,23 +466,19 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
       const earliest = ctx.now + minIntervalMs;
       const moved = asked < earliest;
       const dueAt = Math.round(moved ? earliest : asked);
+      const task = nextTaskId(yield* ctx.events({ kind: WAKE }));
       const event = ctx.draft.insertEvent({ kind: WAKE, dueAt, text: note });
-      const link = {
-        ...(served !== undefined && { memory: served.id }),
-        ...(skillDoc !== undefined && { skill: skillDoc.key }),
+      const stored = {
+        ...event,
+        payload: {
+          task,
+          ...(rule !== undefined &&
+            ({ series: event.id, anchor: dueAt, repeat: rule } satisfies Repeating)),
+          ...(served !== undefined && { memory: served.id }),
+          ...(skillDoc !== undefined && { skill: skillDoc.key }),
+        },
       };
-      const stored =
-        rule === undefined && Object.keys(link).length === 0
-          ? event
-          : {
-              ...event,
-              payload: {
-                ...(rule !== undefined &&
-                  ({ series: event.id, anchor: dueAt, repeat: rule } satisfies Repeating)),
-                ...link,
-              },
-            };
-      if (stored !== event) ctx.draft.updateEvent(stored);
+      ctx.draft.updateEvent(stored);
       return {
         ...describe(stored, local),
         moved_to_minimum: moved,
@@ -387,9 +499,10 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
     Effect.gen(function* () {
       const parsed = decodeCancelWake(args);
       if (Option.isNone(parsed)) return yield* new ToolError({ reason: "cancel_wake needs an id" });
-      const { id } = parsed.value;
-      const inSeries = (event: BotEvent) => event.id === id || repeatingOf(event)?.series === id;
-      const wake = (yield* pendingWakes(ctx)).find(inSeries);
+      const id = parsed.value.id.trim();
+      const inSeries = (event: BotEvent) =>
+        wakeId(event) === id || event.id === id || repeatingOf(event)?.series === id;
+      const wake = (yield* ownWakes(ctx)).find(inSeries);
       const running = ctx.trigger.events.find((event) => repeatingOf(event) && inSeries(event));
       const target = wake ?? running;
       if (target === undefined)
@@ -408,12 +521,17 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
       };
     });
 
-  /** The next occurrence of each repeating wake-up this run handled, unless the run ended it. */
-  const continueSeries = (ctx: RunContext) => {
+  /**
+   * The next occurrence of each repeating wake-up this run handled, unless the run ended it or the
+   * memory it serves is gone.
+   */
+  const continueSeries = (ctx: RunContext, kept: ReadonlySet<string>) => {
     const stop = ended.get(ctx.draft) ?? new Set<string>();
     for (const event of ctx.trigger.events) {
       const repeating = repeatingOf(event);
+      const memory = memoryOf(event);
       if (repeating === undefined || stop.has(repeating.series)) continue;
+      if (memory !== undefined && !kept.has(memory)) continue;
       const next = nextOccurrence(repeating.repeat, local, ctx.now, repeating.anchor);
       if (next === undefined) continue;
       // Named by its time, so a retried run sets the same occurrence instead of a second one.
@@ -429,19 +547,26 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
     }
   };
 
-  /** Sets what comes next once a wake-up is handled, so the bot never goes dark. */
+  /**
+   * After every run: repeating wake-ups go on, those whose memory is gone end, and one look around
+   * is always pending. It comes every `fallbackMs` after the last one, whatever else is planned or
+   * runs in between: a week of pending reports must not stop anything from noticing stale data.
+   */
   const keepAwake = (ctx: RunContext): Effect.Effect<void, StoreError> =>
     Effect.gen(function* () {
-      continueSeries(ctx);
+      const kept = new Set((yield* ctx.memories()).map((memory) => memory.id));
+      continueSeries(ctx, kept);
       const pending = yield* pendingWakes(ctx);
-      // Any run is a look around: a routine one still pending moves on instead of piling up late.
-      for (const wake of pending.filter(isRoutine))
-        ctx.draft.updateEvent({ ...wake, dueAt: ctx.now + fallbackMs });
-      if (pending.length > 0) return;
+      for (const wake of pending) {
+        const memory = memoryOf(wake);
+        if (memory !== undefined && !kept.has(memory))
+          ctx.draft.updateEvent({ ...wake, status: "cancelled", reason: ENDED_WITH_MEMORY });
+      }
+      if (pending.some(isRoutine)) return;
       ctx.draft.insertEvent({
         kind: WAKE,
         dueAt: ctx.now + fallbackMs,
-        text: FALLBACK_NOTE,
+        text: lookAroundNote(fallbackMs / MS_PER_MINUTE / 60),
         payload: { routine: true },
         provenance: "self",
         private: false,
@@ -471,18 +596,18 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
         return skill !== undefined && written.get(skill)?.enabled === false;
       });
       const live = events.filter((event) => !missed.includes(event) && !paused.includes(event));
+      // Nobody is told of a skip, so a series whose request or skill is gone ends here.
+      const orphaned = missed.flatMap((event) => {
+        const memory = memoryOf(event);
+        const skill = skillIdOf(event);
+        const series = repeatingOf(event)?.series;
+        const gone =
+          (memory !== undefined && !kept.has(memory)) ||
+          (skill !== undefined && !written.has(skill));
+        return gone && series !== undefined ? [series] : [];
+      });
+      ended.set(ctx.draft, new Set([...(ended.get(ctx.draft) ?? []), ...orphaned]));
       if (live.length === 0) {
-        // Nobody is told of a skip, so a series whose request or skill is gone ends here.
-        const orphaned = missed.flatMap((event) => {
-          const memory = memoryOf(event);
-          const skill = skillIdOf(event);
-          const series = repeatingOf(event)?.series;
-          const gone =
-            (memory !== undefined && !kept.has(memory)) ||
-            (skill !== undefined && !written.has(skill));
-          return gone && series !== undefined ? [series] : [];
-        });
-        ended.set(ctx.draft, new Set([...(ended.get(ctx.draft) ?? []), ...orphaned]));
         yield* keepAwake(ctx);
         return {
           _tag: "Skip",
@@ -505,7 +630,7 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
           const held = kept.get(memory);
           parts.push(
             held === undefined
-              ? `  It carries out memory ${memory}, which no longer exists: your owner deleted it, or you forgot it. Unless something newer says they still want this, cancel_wake ${wakeId(event)} and say nothing about it.`
+              ? `  It carried out memory ${memory}, which no longer exists: your owner deleted it, or you forgot it, so this wake-up [${wakeId(event)}] has ended with it. Unless something newer says they still want this, say nothing about it.`
               : `  Your owner's request (memory ${memory}): ${held.text}`,
           );
         }
@@ -562,36 +687,41 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
   return {
     name: "schedule",
     recall: (ctx) =>
-      Effect.map(pendingWakes(ctx), (wakes) => [
-        {
-          title: WAKES_SECTION_TITLE,
-          body: [
-            ...ctx.trigger.events.flatMap((event) => {
-              const repeating = repeatingOf(event);
-              return repeating === undefined
-                ? []
-                : [
-                    `The wake-up you are running now [${repeating.series}] repeats ${describeRule(repeating.repeat, local)}: its next time is set when this run ends, so do not set it again. To stop it, cancel_wake ${repeating.series}.`,
-                  ];
-            }),
-            ...(wakes.length === 0
-              ? ["None pending."]
-              : wakes.map((wake) => {
-                  const repeating = repeatingOf(wake);
-                  const memory = memoryOf(wake);
-                  const repeats =
-                    repeating === undefined
-                      ? ""
-                      : ` (repeats ${describeRule(repeating.repeat, local)})`;
-                  const serves = memory === undefined ? "" : ` (serves memory ${memory})`;
-                  const skill = skillIdOf(wake);
-                  const follows = skill === undefined ? "" : ` (follows skill ${skill})`;
-                  return `- ${local.format(wake.dueAt)} [${wakeId(wake)}]${repeats}${serves}${follows} ${wake.text ?? ""}`;
-                })),
-            `When none is pending, the system wakes you after ${fallbackMs / MS_PER_MINUTE / 60} h for a look around.`,
-          ].join("\n"),
-        },
-      ]),
+      Effect.map(pendingWakes(ctx), (pending) => {
+        const wakes = pending.filter((wake) => !isRoutine(wake));
+        const lookAround = pending.find(isRoutine);
+        return [
+          {
+            title: WAKES_SECTION_TITLE,
+            body: [
+              ...ctx.trigger.events.flatMap((event) => {
+                const repeating = repeatingOf(event);
+                return repeating === undefined
+                  ? []
+                  : [
+                      `The wake-up you are running now [${wakeId(event)}] repeats ${describeRule(repeating.repeat, local)}: its next time is set when this run ends, so do not set it again. To stop it, cancel_wake ${wakeId(event)}.`,
+                    ];
+              }),
+              ...(wakes.length === 0
+                ? ["None pending."]
+                : wakes.map((wake) => {
+                    const repeating = repeatingOf(wake);
+                    const memory = memoryOf(wake);
+                    const repeats =
+                      repeating === undefined
+                        ? ""
+                        : ` (repeats ${describeRule(repeating.repeat, local)})`;
+                    const serves = memory === undefined ? "" : ` (serves memory ${memory})`;
+                    const skill = skillIdOf(wake);
+                    const follows = skill === undefined ? "" : ` (follows skill ${skill})`;
+                    const when = isPaused(wake) ? "paused by your owner" : local.format(wake.dueAt);
+                    return `- ${when} [${wakeId(wake)}]${repeats}${serves}${follows} ${wake.text ?? ""}`;
+                  })),
+              `Besides these, the system wakes you every ${fallbackMs / MS_PER_MINUTE / 60} h for a look around${lookAround === undefined ? "" : `; the next is ${local.format(lookAround.dueAt)}`}.`,
+            ].join("\n"),
+          },
+        ];
+      }),
     tools: (tools, ctx) => [
       ...tools,
       // A private run keeps nothing, and a wake-up's note would carry what was said into a later run.
@@ -604,7 +734,7 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
 For anything that recurs ("every morning", "on Sundays") pass repeat, with repeat.until when it has a known end: that one wake-up comes back on every occurrence until it is cancelled, so never re-schedule it by hand. An occurrence whose day has passed (the server was down) is skipped, not sent late. A one-off follow-up goes in a separate wake-up.
 A standing job your owner asks for is three pieces, set up in the same turn: the wish in a memory (remember), how to do it in a skill (write_skill), and this wake-up for when, naming both. memory: the id of the memory that holds the request; its report then reaches them as something they asked for. skill: the id of the skill to follow; the woken run is handed its current text, so a correction to the skill changes every later occurrence. When either is gone the run is told so; while your owner has the skill disabled, its occurrences are skipped.
 Write the note for a later you who remembers nothing of this run: a line on what the job is (the skill holds the steps). When your owner gave no time ("every morning"), pick a sensible one after their quiet hours and tell them which.
-Give in_minutes or at for the first time; with a repeat and neither, the first is the rule's next time. The soonest is ${minMinutes} minutes from now. Returns the id, the time, and how it repeats.`,
+Give in_minutes or at for the first time; with a repeat and neither, the first is the rule's next time. The soonest is ${minMinutes} minutes from now. Returns the id (short, such as t3: your owner sees the same id on their Tasks screen, so use it as it is), the time, and how it repeats.`,
               parameters: {
                 type: "object",
                 properties: {
@@ -662,7 +792,7 @@ Give in_minutes or at for the first time; with a repeat and neither, the first i
           "List your pending wake-ups: id, due time, note, how it repeats, the memory it serves and the skill it follows.",
         parameters: { type: "object", properties: {}, additionalProperties: false },
         execute: () =>
-          Effect.map(pendingWakes(ctx), (wakes) => wakes.map((wake) => describe(wake, local))),
+          Effect.map(ownWakes(ctx), (wakes) => wakes.map((wake) => describe(wake, local))),
       },
       ...(ctx.trigger.private
         ? []
@@ -670,7 +800,7 @@ Give in_minutes or at for the first time; with a repeat and neither, the first i
             {
               name: CANCEL_WAKE,
               description:
-                "Cancel a wake-up by its id. For a repeating one this ends the repetition, including from inside the run it woke you for. When your owner withdraws a standing request, forget its memory and cancel the wake-up that serves it.",
+                "Cancel a wake-up by its id. For a repeating one this ends the repetition, including from inside the run it woke you for. When your owner withdraws a standing request, forget its memory: the wake-ups that serve it end with it.",
               parameters: {
                 type: "object",
                 properties: { id: { type: "string" } },

@@ -1028,9 +1028,13 @@ describe("first run", () => {
             { text: "Hello, I am your portfolio bot.", reply: false },
           ]);
           expect(yield* rig.store.messages(OWNER, { status: "sent" })).toHaveLength(1);
-          expect(yield* rig.store.events(OWNER, { status: "pending", kind: WAKE })).toMatchObject([
-            { dueAt: 45 * MINUTE, text: "look at the portfolio", provenance: "self" },
-          ]);
+          expect(yield* rig.store.events(OWNER, { status: "pending", kind: WAKE })).toContainEqual(
+            expect.objectContaining({
+              dueAt: 45 * MINUTE,
+              text: "look at the portfolio",
+              provenance: "self",
+            }),
+          );
 
           yield* TestClock.adjust(44 * MINUTE);
           yield* bot.drain;

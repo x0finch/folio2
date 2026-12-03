@@ -51,6 +51,9 @@ interface Removal {
   readonly memory?: string;
   readonly doc?: string;
   readonly key?: string;
+  /** A task (a wake-up) by its id, with what the owner did to it. */
+  readonly task?: string;
+  readonly change?: "removed" | "paused" | "resumed" | "ended";
 }
 type AssistantEventStatus = "pending" | "done" | "dead" | "cancelled";
 type AssistantMessageStatus = "pending" | "sending" | "sent" | "failed" | "unknown" | "dropped";
@@ -720,8 +723,15 @@ export const makeAssistantStore = (client: DbClient["Service"], userId: string) 
         });
       }),
 
-    /** Forgets one memory, or every one without an id, noting each in `note` when given. */
-    deleteMemories: (id?: string, note?: RemovalNote): Effect.Effect<void> =>
+    /**
+     * Forgets one memory, or every one without an id, noting each in `note` when given. `ending`
+     * are the wake-ups that served them, written ended in the same transaction and noted too.
+     */
+    deleteMemories: (
+      id?: string,
+      note?: RemovalNote,
+      ending: ReadonlyArray<{ readonly event: AssistantEvent; readonly task: string }> = [],
+    ): Effect.Effect<void> =>
       Effect.gen(function* () {
         const at = yield* Clock.currentTimeMillis;
         yield* client.transaction(async (tx) => {
@@ -734,14 +744,31 @@ export const makeAssistantStore = (client: DbClient["Service"], userId: string) 
               ]),
             )
             .returning({ id: assistantMemories.id, text: assistantMemories.text });
+          for (const { event } of ending)
+            await apply(tx, userId, { _tag: "EventUpdate", event: { ...event, owner: userId } });
           if (note === undefined) return;
-          await noteRemovals(
-            tx,
-            userId,
-            note,
-            deleted.map((memory) => ({ at, text: memory.text, memory: memory.id })),
-          );
+          await noteRemovals(tx, userId, note, [
+            ...deleted.map((memory) => ({ at, text: memory.text, memory: memory.id })),
+            ...ending.map(({ event, task }) => ({
+              at,
+              text: event.text ?? "",
+              task,
+              change: "ended" as const,
+            })),
+          ]);
         });
+      }),
+
+    /** The owner's change to their wake-ups, noted in `note` in the same transaction. */
+    putOwnEvents: (
+      events: ReadonlyArray<AssistantEvent>,
+      note: RemovalNote,
+      noted: ReadonlyArray<Removal>,
+    ): Effect.Effect<void> =>
+      client.transaction(async (tx) => {
+        for (const event of events)
+          await apply(tx, userId, { _tag: "EventUpdate", event: { ...event, owner: userId } });
+        await noteRemovals(tx, userId, note, noted);
       }),
 
     /**

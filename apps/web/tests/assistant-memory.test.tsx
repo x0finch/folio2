@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { InputError } from "@/lib/core/input-error";
 import { BalancePrivacyProvider } from "@/lib/hooks/use-balance-privacy";
 import { messages } from "@/lib/i18n/messages";
-import type { MemoryItem, MemoryView } from "@/lib/queries/assistant";
+import type { MemoryItem, MemoryView, TaskItem, TasksView } from "@/lib/queries/assistant";
 import { endOfLocalDay } from "@/routes/_authed/-assistant/memory-view";
 import { readableText } from "./helpers/readable-text";
 
@@ -28,12 +28,17 @@ const server = vi.hoisted(() => ({
   setSkillEnabled: vi.fn(),
   restoreSkill: vi.fn(),
   deleteSkill: vi.fn(),
+  getTasks: vi.fn(),
+  runTask: vi.fn(),
+  pauseTask: vi.fn(),
+  resumeTask: vi.fn(),
+  removeTask: vi.fn(),
 }));
 vi.mock("@/lib/server/assistant", () => server);
 const toastError = vi.hoisted(() => vi.fn());
 vi.mock("@folio/ui", async (orig) => ({
   ...(await orig<object>()),
-  toast: { error: toastError },
+  toast: { error: toastError, success: vi.fn() },
 }));
 
 const { MemoryBody } = await import("@/routes/_authed/-assistant/memory-sheet");
@@ -70,11 +75,67 @@ const view = (over: Partial<MemoryView> = {}): MemoryView => ({
   ...over,
 });
 
-function mount(children: ReactNode = <MemoryBody />) {
+const task = (over: Partial<TaskItem> = {}): TaskItem => ({
+  id: "t1",
+  note: "Send the weekly summary",
+  nextAt: Date.UTC(2026, 11, 6, 8),
+  repeats: { at: 9 * 60, days: ["sun"] },
+  memory: "m1",
+  memoryText: "Wants a summary every Sunday",
+  skill: "s1",
+  skillName: "Weekly review",
+  routine: false,
+  paused: false,
+  history: [],
+  ...over,
+});
+
+const tasks = (over: Partial<TasksView> = {}): TasksView => ({
+  tasks: [
+    task({
+      history: [
+        { at: AT, byOwner: true, outcome: "sent", sent: ["Net value $12,400, up 3%."], why: null },
+        {
+          at: AT - 7 * 86_400_000,
+          byOwner: false,
+          outcome: "silent",
+          sent: [],
+          why: "Nothing had moved since Friday.",
+        },
+      ],
+    }),
+    task({
+      id: "t2",
+      note: "Check the ETH move",
+      nextAt: null,
+      repeats: null,
+      memory: null,
+      memoryText: null,
+      skill: null,
+      skillName: null,
+      paused: true,
+    }),
+    task({
+      id: "look-around",
+      note: "This is your regular look around",
+      nextAt: AT + 6 * 3_600_000,
+      repeats: null,
+      memory: null,
+      memoryText: null,
+      skill: null,
+      skillName: null,
+      routine: true,
+    }),
+  ],
+  timeZone: "Europe/Berlin",
+  ...over,
+});
+
+function mount(children: ReactNode = <MemoryBody />, locale: "en" | "zh" = "en") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <IntlProvider locale="en" messages={messages.en} timeZone="UTC" now={new Date(AT)}>
+      <IntlProvider locale={locale} messages={messages[locale]} timeZone="UTC" now={new Date(AT)}>
         <Suspense fallback={<p>loading</p>}>{children}</Suspense>
       </IntlProvider>
     </QueryClientProvider>,
@@ -87,6 +148,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   document.body.innerHTML = "";
   server.getMemory.mockResolvedValue(view());
+  server.getTasks.mockResolvedValue(tasks());
   for (const write of [
     server.addMemory,
     server.updateMemory,
@@ -98,6 +160,10 @@ beforeEach(() => {
     server.setSkillEnabled,
     server.restoreSkill,
     server.deleteSkill,
+    server.runTask,
+    server.pauseTask,
+    server.resumeTask,
+    server.removeTask,
   ])
     write.mockResolvedValue({});
 });
@@ -348,5 +414,85 @@ describe("the skills tab", () => {
     await waitFor(() =>
       expect(server.restoreSkill).toHaveBeenCalledWith({ data: { id: "s1", version: 1 } }),
     );
+  });
+});
+
+describe("the tasks", () => {
+  const openTasks = async (locale: "en" | "zh" = "en") => {
+    mount(<MemoryBody />, locale);
+    await screen.findByText("Reports in EUR, not USD");
+    fireEvent.click(screen.getByRole("tab", { name: locale === "en" ? "Tasks" : "任务" }));
+    await screen.findByText("Send the weekly summary");
+  };
+
+  it("shows each task's next time in the assistant's zone, how it repeats and the memory it serves", async () => {
+    await openTasks();
+    const weekly = rowOf("Send the weekly summary");
+    // 08:00 UTC is 09:00 in Berlin, the zone the assistant keeps its schedule in.
+    expect(within(weekly).getByText("Next Sun, Dec 6, 09:00 · Every Sun at 09:00")).toBeTruthy();
+    expect(within(weekly).getByText("For: Wants a summary every Sunday")).toBeTruthy();
+    expect(within(weekly).getByText("How: skill Weekly review")).toBeTruthy();
+    expect(within(rowOf("Check the ETH move")).getByText("Paused · Once")).toBeTruthy();
+    expect(screen.getByText("Regular look around")).toBeTruthy();
+    expect(screen.queryByText("This is your regular look around")).toBeNull();
+  });
+
+  it("shows what each past run sent, or why it sent nothing", async () => {
+    await openTasks();
+    const weekly = rowOf("Send the weekly summary");
+    expect(within(weekly).queryByText("Net value $12,400, up 3%.")).toBeNull();
+    fireEvent.click(within(weekly).getByRole("button", { name: "2 past runs" }));
+    expect(within(weekly).getByText("Tue, Dec 1, 10:30 · Sent · run by you")).toBeTruthy();
+    expect(within(weekly).getByText("Net value $12,400, up 3%.")).toBeTruthy();
+    expect(within(weekly).getByText("Tue, Nov 24, 10:30 · Nothing to say")).toBeTruthy();
+    expect(within(weekly).getByText("Nothing had moved since Friday.")).toBeTruthy();
+    expect(within(rowOf("Check the ETH move")).getByText("Not run yet")).toBeTruthy();
+  });
+
+  it("runs, pauses, resumes and removes a task by its id; the look around has no such controls", async () => {
+    await openTasks();
+    const weekly = rowOf("Send the weekly summary");
+    fireEvent.click(within(weekly).getByRole("button", { name: "Run now" }));
+    await waitFor(() => expect(server.runTask).toHaveBeenCalledWith({ data: { id: "t1" } }));
+    fireEvent.click(within(weekly).getByRole("button", { name: "Pause" }));
+    await waitFor(() => expect(server.pauseTask).toHaveBeenCalledWith({ data: { id: "t1" } }));
+    const paused = rowOf("Check the ETH move");
+    expect(within(paused).queryByRole("button", { name: "Pause" })).toBeNull();
+    fireEvent.click(within(paused).getByRole("button", { name: "Resume" }));
+    await waitFor(() => expect(server.resumeTask).toHaveBeenCalledWith({ data: { id: "t2" } }));
+    fireEvent.click(within(paused).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(server.removeTask).toHaveBeenCalledWith({ data: { id: "t2" } }));
+    const lookAround = screen.getByText("Regular look around").parentElement as HTMLElement;
+    expect(within(lookAround).queryAllByRole("button", { name: /Run now|Pause|Remove/ })).toEqual(
+      [],
+    );
+  });
+
+  it("says plainly when a task change fails", async () => {
+    server.removeTask.mockRejectedValue(new Error("gone"));
+    await openTasks();
+    fireEvent.click(
+      within(rowOf("Send the weekly summary")).getByRole("button", { name: "Remove" }),
+    );
+    await waitFor(() =>
+      expect(toastError).toHaveBeenCalledWith("Couldn't change the task. Try again."),
+    );
+  });
+
+  it("words the schedule in Chinese too", async () => {
+    await openTasks("zh");
+    expect(within(rowOf("Send the weekly summary")).getByText(/每周日 09:00/)).toBeTruthy();
+  });
+
+  it("says what a task is when there are none", async () => {
+    server.getTasks.mockResolvedValue(tasks({ tasks: [] }));
+    mount();
+    await screen.findByText("Reports in EUR, not USD");
+    fireEvent.click(screen.getByRole("tab", { name: "Tasks" }));
+    expect(
+      await screen.findByText(
+        "No tasks. Ask your assistant for a reminder or a regular report and it shows here.",
+      ),
+    ).toBeTruthy();
   });
 });

@@ -229,6 +229,9 @@ describe("a wake-up that names a skill", () => {
       repeat: { at: "08:00", days: ["mon"] },
       skill,
     });
+  /** The runs that carried out the review; the system's look around runs besides them. */
+  const reviews = (rig: Rig) =>
+    rig.brain.inputs.filter((input) => input.trigger.instruction.includes("\n- weekly review"));
 
   it("hands the woken run the skill's current text, so an edit changes the next occurrence", () =>
     run(
@@ -278,12 +281,12 @@ describe("a wake-up that names a skill", () => {
         yield* rig.store.commit([skillDoc("rev", { ...REVIEW, enabled: false }, { version: 2 })]);
         yield* TestClock.adjust(FIRST_MONDAY);
         yield* bot.drain;
-        expect(rig.brain.inputs).toHaveLength(1);
+        expect(reviews(rig)).toHaveLength(0);
         yield* rig.store.commit([skillDoc("rev", REVIEW, { version: 3 })]);
         yield* TestClock.adjust(7 * DAY);
         yield* bot.drain;
-        expect(rig.brain.inputs).toHaveLength(2);
-        expect(rig.brain.inputs.at(-1)?.trigger.instruction).toContain("Three bullets");
+        expect(reviews(rig)).toHaveLength(1);
+        expect(reviews(rig).at(-1)?.trigger.instruction).toContain("Three bullets");
       }),
     ));
 
@@ -300,13 +303,13 @@ describe("a wake-up that names a skill", () => {
         ]);
         yield* TestClock.adjust(FIRST_MONDAY);
         yield* bot.drain;
-        expect(rig.brain.inputs.at(-1)?.trigger.instruction).toContain(
+        expect(reviews(rig).at(-1)?.trigger.instruction).toContain(
           "follows skill rev, which no longer exists",
         );
         // That run left the series alone; the next Monday is missed (the server was down).
         yield* TestClock.adjust(8 * DAY);
         yield* bot.drain;
-        expect(rig.brain.inputs).toHaveLength(2);
+        expect(reviews(rig)).toHaveLength(1);
         const pending = yield* rig.store.events(OWNER, { status: "pending", kind: WAKE });
         expect(pending.map((event) => event.payload)).toEqual([{ routine: true }]);
       }),

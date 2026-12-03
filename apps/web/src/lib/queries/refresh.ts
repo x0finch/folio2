@@ -112,17 +112,21 @@ export const REFRESH_MAP = {
 
   /**
    * A message sent or a request answered: the thread, the spend it costs, the timeline it adds to,
-   * and the memory its run may have written.
+   * and the memory and tasks its run may have written.
    */
   "assistant.conversation": [
     assistantKeys.conversation(),
     assistantKeys.status(),
     assistantKeys.timeline(),
     assistantKeys.memory(),
+    assistantKeys.tasks(),
   ],
 
-  /** A memory, the goals or the profile edited by the owner: every view of them. */
-  "assistant.memory": [assistantKeys.memory()],
+  /** A memory, the goals or the profile edited by the owner: every view of them, and the tasks a deleted memory ends. */
+  "assistant.memory": [assistantKeys.memory(), assistantKeys.tasks()],
+
+  /** A task run, paused, resumed or removed by the owner: the tasks, and the thread a run now writes to. */
+  "assistant.tasks": [assistantKeys.tasks(), assistantKeys.conversation(), assistantKeys.status()],
 
   /** Pause / resume: the status, and the conversation the resumed assistant goes on answering. */
   "assistant.state": [

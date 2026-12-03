@@ -53,6 +53,32 @@ const ask = (bot: Effect.Success<ReturnType<Rig["boot"]>>, id: string) =>
   });
 
 describe("it learns what its owner changed while it was not running", () => {
+  it("is told which task its owner removed, paused or resumed, and which ended with its memory", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig([memory(), ownerEdits()]);
+        rig.brain.script(say("Hi."));
+        const bot = yield* rig.boot();
+        yield* bot.drain;
+        yield* TestClock.adjust(HOUR);
+        yield* rig.store.commit([
+          removals(
+            HOUR,
+            { task: "t1", change: "removed", text: "send the weekly summary" },
+            { task: "t2", change: "paused", text: "ETH report" },
+            { task: "t3", change: "ended", text: "check the Aave value" },
+          ),
+        ]);
+        rig.brain.script(say("Noted."));
+        yield* ask(bot, "m1");
+        const seen = edits(rig) ?? "";
+        expect(seen).toContain("- removed task [t1]: send the weekly summary");
+        expect(seen).toContain("- paused task [t2]: ETH report");
+        expect(seen).toContain("- ended, with the memory it served, task [t3]");
+        expect(seen).toContain("set again a task they removed or paused");
+      }),
+    ));
+
   it("is told once of every memory and document its owner edited or removed since its last run", () =>
     run(
       Effect.gen(function* () {

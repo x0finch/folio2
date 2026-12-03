@@ -131,7 +131,7 @@ const staleParts = (stale: ReadonlyArray<AccountSync>, reading: Reading): Readon
 
 /** Why a 24h change is left out, in one sentence whatever the number of causes. */
 const unknownBecause = (causes: ReadonlyArray<string>): string =>
-  `Not given, as ${NO_STALE_CHANGE}: ${causes.join("; ")}. refresh_holdings starts a sync.`;
+  `Not given, as ${NO_STALE_CHANGE}: ${causes.join("; ")}. refresh_holdings syncs and waits for fresh data.`;
 
 const staleReason = (stale: ReadonlyArray<AccountSync>, reading: Reading): string =>
   unknownBecause(staleParts(stale, reading));
@@ -342,7 +342,16 @@ export const historyOutput = (
   const first = sorted.at(0);
   const last = sorted.at(-1);
   const values = daily.filter(observed).map((point) => point.total);
-  const change = first && last ? last.total - first.total : null;
+  // Balances are known only up to the last sync: the change ends there, not at the live total.
+  const lastSync =
+    read.observedAt === undefined || read.observedAt.length === 0
+      ? undefined
+      : Math.max(...read.observedAt);
+  const changeEnd =
+    last === undefined || lastSync === undefined || observed(last)
+      ? last
+      : sorted.filter((point) => point.t <= lastSync).at(-1);
+  const change = first && changeEnd && changeEnd.t > first.t ? changeEnd.total - first.total : null;
   const unobserved = daily.filter((point) => !observed(point)).length;
   return {
     range,
@@ -351,13 +360,20 @@ export const historyOutput = (
     change_usd: change === null ? null : usd(change),
     change_pct:
       change === null || !first || first.total <= 0 ? null : pct((change / first.total) * PERCENT),
+    change_from: change === null || !first ? null : stamp(first.t, reading),
+    change_to:
+      change === null || !changeEnd
+        ? null
+        : changeEnd === last
+          ? "now"
+          : `${stamp(changeEnd.t, reading)} (the last sync)`,
     min_usd: values.length === 0 ? null : usd(Math.min(...values)),
     max_usd: values.length === 0 ? null : usd(Math.max(...values)),
     note: `One point per day in ${reading.timeZone}, the day's closing value; the last is now. Nothing finer than a day exists: no hourly or overnight values.${unobserved > 0 ? ` ${unobserved} day(s) had no sync (synced: false): their value is unknown, not unchanged.` : ""}`,
     ...(last &&
       !observed(last) && {
         end_note:
-          "No account synced today: end_usd is the last synced balances valued at the latest cached prices.",
+          "No account synced today: end_usd is the last synced balances valued at the latest cached prices, and change_usd runs only from change_from to change_to, not over the whole range. Say which span it covers.",
       }),
     points: points.map((point) =>
       observed(point)
@@ -398,5 +414,60 @@ export const tokenPriceOutput = (
           }),
       };
     }),
+  };
+};
+
+const ACCOUNT_OUTCOMES: Record<string, string> = {
+  pending: "still syncing",
+  synced: "synced",
+  failed: "failed",
+  "needs-keys": "needs keys",
+  skipped: "skipped",
+};
+
+export interface RefreshState {
+  /** Null when nothing could be synced. */
+  readonly accounts: ReadonlyArray<{ readonly label: string; readonly status: string }> | null;
+  readonly startedAt: number;
+  readonly pricesAsOf: number | null;
+  readonly waitedMs: number;
+}
+
+/** What a refresh knows when it returns, and nothing more: "started" is never "synced". */
+export const refreshOutput = (state: RefreshState, reading: Reading) => {
+  const prices = state.pricesAsOf === null ? null : stamp(state.pricesAsOf, reading);
+  const pricesRefreshed = state.pricesAsOf !== null && state.pricesAsOf >= state.startedAt;
+  if (state.accounts === null)
+    return {
+      finished: false,
+      accounts: [],
+      prices_as_of: prices,
+      prices_refreshed: false,
+      message:
+        "Nothing could be synced: every account synced in the last few minutes, or none can sync. Report on what you have and say how old it is.",
+    };
+  const accounts = state.accounts.map((account) => ({
+    account: account.label,
+    outcome: ACCOUNT_OUTCOMES[account.status] ?? account.status,
+  }));
+  const finished = accounts.every((account) => account.outcome !== "still syncing");
+  const stale = accounts.filter(
+    (account) => account.outcome !== "synced" && account.outcome !== "skipped",
+  );
+  const waited = Math.round(state.waitedMs / 1000);
+  const priceLine = pricesRefreshed
+    ? "Prices were refreshed."
+    : "Prices were not refreshed yet: they are as old as prices_as_of.";
+  return {
+    finished,
+    waited_seconds: waited,
+    accounts,
+    prices_as_of: prices,
+    prices_refreshed: pricesRefreshed,
+    message: !finished
+      ? `The sync had not finished after ${waited} s; it goes on in the background. ${priceLine} Report on what you have, saying it may be old, and do not promise a second message.`
+      : stale.length === 0
+        ? `The sync finished. ${priceLine} Read the data again before you report.`
+        : `The sync finished, but ${stale.map((account) => `${account.account}: ${account.outcome}`).join(", ")}, so those figures are as old as before. ${priceLine} Read the data again and say which parts are fresh.`,
   };
 };

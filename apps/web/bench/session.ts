@@ -30,21 +30,34 @@ import {
   SaveSkillInput,
 } from "@/lib/server/assistant/skills";
 import { postgresBotStore } from "@/lib/server/assistant/store";
+import {
+  handleGetTasks,
+  handlePauseTask,
+  handleRemoveTask,
+  handleResumeTask,
+  handleRunTask,
+  TaskInput,
+} from "@/lib/server/assistant/tasks";
+import { resolveJob } from "@/lib/server/jobs/registry";
+import { runOneDueJob } from "@/lib/server/jobs/runner";
+import { databaseJobStore } from "@/lib/server/jobs/store";
 import { attachAssistant } from "@/lib/server/platform/assistant";
-import { runForUser } from "@/lib/server/runtime";
+import { connectWorker } from "@/lib/server/platform/job-queue";
+import { runBackground, runForUser } from "@/lib/server/runtime";
+import { fanOutAllUsers } from "@/lib/server/sync/round-start";
 import { type BenchClock, installBenchClock } from "./bench-clock";
+import { type CannedMarket, cannedUpstream } from "./canned-upstreams";
 import {
   BENCH_MODEL_ORIGIN,
   BENCH_MODEL_REF,
   type CannedPage,
-  type CannedPrice,
   type DriverReply,
   type ModelGate,
   type ModelRequest,
   makeModelGate,
   type ToolCall,
 } from "./model-gate";
-import { SEED_COINS, SEED_PRICES, seedPortfolio } from "./seed";
+import { SEED_COINS, seedBook, seedPortfolio } from "./seed";
 
 // One bench session: a seeded owner, the production assistant host on the production brain, and
 // the model provider replaced by whoever drives the bench. Each command returns what it did as
@@ -57,7 +70,23 @@ const RECENT_RUNS = 50;
 const JOURNAL_ENTRIES = 20;
 const BENCH_KEY = "sk-ant-bench-driver-0000";
 const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
 const PERCENT = 100;
+/** Production's hourly sweep fires at half past (schedules/list.ts). */
+const SWEEP_MINUTE_MS = 30 * 60_000;
+/**
+ * A sleep on bench time this short (a tool polling a sync, a rate gate) ends by itself once
+ * nothing else is moving; a longer one waits for `clock`. Far below a run's own time limit, which a
+ * jump must never reach.
+ */
+const AUTO_ADVANCE_MAX_MS = 10_000;
+/** Real time with nothing happening before the bench calls the process idle. */
+const IDLE_REAL_MS = 30;
+
+const lastSweepTick = (at: number): number =>
+  Math.floor((at - SWEEP_MINUTE_MS) / HOUR_MS) * HOUR_MS + SWEEP_MINUTE_MS;
+
+const realPause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 type Rows = ReadonlyArray<Record<string, unknown>>;
 
@@ -147,11 +176,36 @@ export type LogEntry =
       readonly contentType: string;
       readonly chars: number;
     }
+  | {
+      readonly type: "balance";
+      readonly at: number;
+      readonly account: string;
+      readonly symbol: string;
+      readonly amount: number;
+    }
+  | {
+      readonly type: "task";
+      readonly at: number;
+      readonly action: TaskAction;
+      readonly id: string;
+    }
+  /** Production's hourly sweep, run once for the ticks the clock passed, and the jobs it queued. */
+  | { readonly type: "sweep"; readonly at: number; readonly accounts: ReadonlyArray<string> }
   | { readonly type: "request"; readonly at: number; readonly request: ModelRequest }
   | { readonly type: "response"; readonly at: number; readonly reply: DriverReply }
   | { readonly type: "run"; readonly at: number; readonly run: RunReport };
 
 export class BenchInputError extends Error {}
+
+const TASK_ACTIONS = {
+  run: handleRunTask,
+  pause: handlePauseTask,
+  resume: handleResumeTask,
+  remove: handleRemoveTask,
+};
+export type TaskAction = keyof typeof TASK_ACTIONS;
+export const isTaskAction = (value: string | undefined): value is TaskAction =>
+  value !== undefined && value in TASK_ACTIONS;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -218,8 +272,7 @@ export const openBench = async (options: BenchOptions) => {
   const clock: BenchClock = installBenchClock(options.startAt);
   const previousFetch = globalThis.fetch;
   const previousBaseUrl = process.env.ANTHROPIC_BASE_URL;
-  // The market as the canned price source answers it; `prices` moves it.
-  const market: Record<string, CannedPrice> = { ...SEED_PRICES };
+  // The market as the canned exchange and price source quote it; `prices` moves it.
   const quotes = new Map(
     Object.entries(SEED_COINS).map(([symbol, coin]) => [
       symbol,
@@ -231,12 +284,25 @@ export const openBench = async (options: BenchOptions) => {
   );
   // Pages the web answers with, by exact URL; `page` sets one.
   const pages = new Map<string, CannedPage>();
+  const quoteNow = (symbol: string, series: ReadonlyArray<{ at: number; usd: number }>) => {
+    const now = clock.now();
+    const usd = series.filter((quote) => quote.at <= now).at(-1)?.usd ?? 0;
+    const before = series.filter((quote) => quote.at <= now - DAY_MS).at(-1) ?? series.at(0);
+    const change24hPct =
+      before !== undefined && before.usd > 0 ? (usd / before.usd - 1) * PERCENT : 0;
+    return [symbol, { usd, change24hPct }] as const;
+  };
+  const market: CannedMarket = {
+    bySymbol: () => new Map([...quotes].map(([symbol, series]) => quoteNow(symbol, series))),
+    coinOf: (symbol) => SEED_COINS[symbol]?.coin,
+  };
+  // What each synced account holds, as its canned upstream answers; `balance` changes it.
+  const book = seedBook();
   const gate: ModelGate = makeModelGate({
     passthrough: previousFetch,
     allowHosts: options.allowHosts ?? [],
-    prices: market,
     pages,
-    now: clock.now,
+    upstream: (url) => cannedUpstream(url, book, market, clock.now()),
   });
   globalThis.fetch = gate.fetch;
   process.env.ANTHROPIC_BASE_URL = BENCH_MODEL_ORIGIN;
@@ -265,6 +331,47 @@ export const openBench = async (options: BenchOptions) => {
   });
   await runForUser(userId, handleSaveModelKey({ provider: "anthropic", key: BENCH_KEY }));
   await runForUser(userId, handleSetDefaultModel({ ref: BENCH_MODEL_REF }));
+
+  // The production job runner, stepped by the bench instead of polling: a queued job runs at once,
+  // so a sync round and the price job after it finish before the command that started them returns.
+  // Jobs keep Effect's own clock, so a rate gate's short wait passes in real time.
+  const jobHandlers = { resolve: resolveJob, execute: runBackground };
+  let jobs: Promise<void> | undefined;
+  let jobsAgain = false;
+  const drainJobs = (): Promise<void> => {
+    if (jobs !== undefined) {
+      jobsAgain = true;
+      return jobs;
+    }
+    jobs = (async () => {
+      do {
+        jobsAgain = false;
+        let step = await runOneDueJob(databaseJobStore(), jobHandlers);
+        while (step.ran !== null) step = await runOneDueJob(databaseJobStore(), jobHandlers);
+      } while (jobsAgain);
+    })().finally(() => {
+      jobs = undefined;
+    });
+    return jobs;
+  };
+  connectWorker(() => void drainJobs());
+  let sweptAt = lastSweepTick(clock.now());
+  /** Each synced account's newest snapshot and the issue its last sync left, one line each. */
+  const syncSummary = async (): Promise<ReadonlyArray<string>> => {
+    const rows = await options.exec(
+      `SELECT a.label, a.sync_issue, s.taken_at, s.total_usd FROM accounts a
+       LEFT JOIN LATERAL (SELECT taken_at, total_usd FROM snapshots WHERE account_id = a.id
+         ORDER BY taken_at DESC, seq DESC LIMIT 1) s ON true
+       WHERE a.user_id = ? AND a.connector_id <> 'manual' ORDER BY a.label`,
+      userId,
+    );
+    return rows.map((row) => {
+      const total = Number(row.total_usd ?? 0).toFixed(2);
+      const taken = row.taken_at === null ? "never" : new Date(Number(row.taken_at)).toISOString();
+      const issue = row.sync_issue === null ? "" : ` · issue ${String(row.sync_issue)}`;
+      return `${String(row.label)}: ${total} USD as of ${taken}${issue}`;
+    });
+  };
 
   const host: AssistantHost = makeAssistantHost();
   attachAssistant(host);
@@ -316,9 +423,35 @@ export const openBench = async (options: BenchOptions) => {
     });
   };
 
+  // While a run goes on without asking the model, the rest of the world keeps moving: queued jobs
+  // run, and a short sleep on bench time (a tool waiting for a sync) passes once all else is still.
+  let pumping = false;
+  const pump = async (running: Promise<void>): Promise<void> => {
+    if (pumping) return;
+    pumping = true;
+    let done = false;
+    void running.finally(() => {
+      done = true;
+    });
+    try {
+      while (!done && gate.pending() === undefined) {
+        await drainJobs();
+        await realPause(IDLE_REAL_MS);
+        if (done || gate.inFlight() > 0 || jobs !== undefined) continue;
+        const wakeAt = clock.nextWake();
+        if (wakeAt === undefined || wakeAt - clock.now() > AUTO_ADVANCE_MAX_MS) continue;
+        clock.advance(wakeAt - clock.now());
+        record({ type: "clock", at: clock.now(), to: clock.now() });
+      }
+    } finally {
+      pumping = false;
+    }
+  };
+
   let lastRequest: ModelRequest | undefined;
   const settle = async (): Promise<Outcome> => {
     const running = draining;
+    if (running !== undefined) void pump(running);
     const waitingFor =
       gate.pending() ??
       (running === undefined
@@ -364,25 +497,40 @@ export const openBench = async (options: BenchOptions) => {
     wake: async () => {
       refuseWhileWaiting("waking");
       record({ type: "wake", at: clock.now() });
+      await drainJobs();
       kick();
       return settle();
     },
 
-    /** Moves bench time; nothing runs until `wake`. */
+    /**
+     * Moves bench time. The background catches up as a restarted server would: the hourly sweep
+     * runs once if a tick was passed, and its sync rounds and the jobs after them run. The
+     * assistant's wake-ups wait for `wake`.
+     */
     clock: async (deltaMs: number) => {
       refuseWhileWaiting("moving the clock");
       if (!(deltaMs > 0)) throw new BenchInputError("the clock only moves forward");
       clock.advance(deltaMs);
       record({ type: "clock", at: clock.now(), to: clock.now() });
+      const tick = lastSweepTick(clock.now());
+      let swept: ReadonlyArray<string> | undefined;
+      if (tick > sweptAt) {
+        sweptAt = tick;
+        await runBackground(fanOutAllUsers([userId]));
+        await drainJobs();
+        swept = await syncSummary();
+        record({ type: "sweep", at: clock.now(), accounts: swept });
+      } else await drainJobs();
       const due = (await Effect.runPromise(store.events(userId, { status: "pending" }))).filter(
         (event) => event.dueAt <= clock.now(),
       );
-      return { at: clock.now(), due };
+      return { at: clock.now(), due, swept };
     },
 
     /**
-     * The market moves: each coin is quoted now at the price given (else at its last one), as the
-     * price job would store it, and its 24h move is taken against its quote a day before.
+     * The market moves: the canned exchange and price source quote each coin given at that price
+     * from now on, its 24h move taken against its quote a day before. Folio sees it only when a
+     * sync and the price job after it ask: the hourly sweep, or a refresh.
      */
     prices: async (moves: Readonly<Record<string, number>>) => {
       const unknown = Object.keys(moves).filter((symbol) => !quotes.has(symbol));
@@ -391,26 +539,45 @@ export const openBench = async (options: BenchOptions) => {
           `unknown coin(s) ${unknown.join(", ")}; the seed has ${[...quotes.keys()].join(", ")}`,
         );
       const now = clock.now();
-      const quoted: Array<{ symbol: string; usd: number; change24hPct: number }> = [];
-      for (const [symbol, series] of quotes) {
-        const usd = moves[symbol] ?? series.at(-1)?.usd ?? 0;
-        series.push({ at: now, usd });
-        const before = series.filter((quote) => quote.at <= now - DAY_MS).at(-1) ??
-          series.at(0) ?? { usd };
-        const change24hPct = before.usd > 0 ? (usd / before.usd - 1) * PERCENT : 0;
-        const coin = SEED_COINS[symbol]?.coin ?? symbol;
-        market[coin] = { usd, change24hPct };
-        await options.exec(
-          "UPDATE tokens SET unit_price = ?, change_24h = ?, price_as_of = ? WHERE symbol = ?",
-          usd,
-          change24hPct,
-          now,
-          symbol,
-        );
-        quoted.push({ symbol, usd, change24hPct });
-      }
+      for (const [symbol, usd] of Object.entries(moves)) quotes.get(symbol)?.push({ at: now, usd });
+      const quoted = [...market.bySymbol()].map(([symbol, quote]) => ({ symbol, ...quote }));
       record({ type: "prices", at: now, quotes: quoted });
       return quoted;
+    },
+
+    /** What one synced account holds from now on, as its upstream will answer the next sync. */
+    balance: (account: string, symbol: string, amount: number) => {
+      const held = book.get(account);
+      if (held === undefined)
+        throw new BenchInputError(
+          `no synced account "${account}"; the seed has ${[...book.keys()].join(", ")}`,
+        );
+      if (!quotes.has(symbol))
+        throw new BenchInputError(
+          `unknown coin ${symbol}; the seed has ${[...quotes.keys()].join(", ")}`,
+        );
+      if (!(amount >= 0)) throw new BenchInputError("an amount is zero or more");
+      held.holdings = [
+        ...held.holdings.filter(
+          (holding) => holding.symbol !== symbol || holding.protocol !== undefined,
+        ),
+        ...(amount > 0 ? [{ symbol, amount }] : []),
+      ];
+      record({ type: "balance", at: clock.now(), account, symbol, amount });
+      return held.holdings;
+    },
+
+    /** The owner's hand on a task, as the Tasks tab's buttons; `run` lets it run at once. */
+    task: async (action: TaskAction, id: string) => {
+      refuseWhileWaiting(`${action}ning a task`);
+      const parsed = TaskInput.safeParse({ id });
+      if (!parsed.success) throw new BenchInputError("task needs an id");
+      clock.advance(STEP_MS);
+      record({ type: "task", at: clock.now(), action, id });
+      await runForUser(userId, TASK_ACTIONS[action](parsed.data));
+      if (action !== "run") return { at: clock.now(), ended: [] };
+      kick();
+      return settle();
     },
 
     /** The model call waiting on the driver, exactly as the production brain sent it. */
@@ -553,17 +720,29 @@ export const openBench = async (options: BenchOptions) => {
 
     /** What the owner could see now, and what the assistant keeps. */
     state: async () => {
-      const [status, conversation, journal, memory, skills, docs, events, messages] =
-        await Promise.all([
-          runForUser(userId, handleGetAssistantStatus()),
-          runForUser(userId, handleGetConversation({ limit: RECENT_RUNS })),
-          runForUser(userId, handleGetTimeline({ limit: JOURNAL_ENTRIES })),
-          runForUser(userId, handleGetMemory({})),
-          runForUser(userId, handleGetSkills()),
-          Effect.runPromise(store.docs(userId)),
-          Effect.runPromise(store.events(userId, { status: "pending" })),
-          Effect.runPromise(store.messages(userId)),
-        ]);
+      const [
+        status,
+        conversation,
+        journal,
+        memory,
+        skills,
+        docs,
+        events,
+        messages,
+        tasks,
+        accounts,
+      ] = await Promise.all([
+        runForUser(userId, handleGetAssistantStatus()),
+        runForUser(userId, handleGetConversation({ limit: RECENT_RUNS })),
+        runForUser(userId, handleGetTimeline({ limit: JOURNAL_ENTRIES })),
+        runForUser(userId, handleGetMemory({})),
+        runForUser(userId, handleGetSkills()),
+        Effect.runPromise(store.docs(userId)),
+        Effect.runPromise(store.events(userId, { status: "pending" })),
+        Effect.runPromise(store.messages(userId)),
+        runForUser(userId, handleGetTasks()),
+        syncSummary(),
+      ]);
       return {
         at: clock.now(),
         status,
@@ -573,6 +752,8 @@ export const openBench = async (options: BenchOptions) => {
         skills,
         // Skills are listed on their own; the rest is what the screens do not show.
         docs: docs.filter((doc) => doc.namespace !== SKILLS_NAMESPACE),
+        tasks: tasks.tasks,
+        accounts,
         scheduled: events,
         outbox: messages.filter((message) => message.status !== "sent"),
         waiting: gate.pending() !== undefined,
@@ -586,6 +767,8 @@ export const openBench = async (options: BenchOptions) => {
     close: async () => {
       if (gate.pending() !== undefined) await Effect.runPromise(bot.stop);
       await draining;
+      connectWorker(() => {});
+      await jobs;
       globalThis.fetch = previousFetch;
       if (previousBaseUrl === undefined) delete process.env.ANTHROPIC_BASE_URL;
       else process.env.ANTHROPIC_BASE_URL = previousBaseUrl;

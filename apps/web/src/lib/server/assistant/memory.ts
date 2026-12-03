@@ -1,15 +1,18 @@
-import { MAX_IMPORTANCE, MIN_IMPORTANCE } from "@folio/bot";
+import { MAX_IMPORTANCE, MIN_IMPORTANCE, WAKE } from "@folio/bot";
 import {
   DEFAULT_GOALS_MAX_CHARS,
   DEFAULT_MEMORY_CONFIG,
+  ENDED_WITH_MEMORY,
   GOALS_KEY,
   GOALS_NAMESPACE,
   MAX_REMOVALS_KEPT,
+  memoryOf,
   OWNER_EDITS_NAMESPACE,
   PROFILE_KEY,
   PROFILE_NAMESPACE,
   REMOVALS_KEY,
   secretProblem,
+  wakeId,
 } from "@folio/bot/capabilities";
 import { Database, InvalidInput } from "@folio/db";
 import { Clock, Effect } from "effect";
@@ -142,15 +145,37 @@ export const handleUpdateMemory = serverFn("updateMemory")(function* (
 
 export const DeleteMemoryInput = z.object({ id: z.string().min(1) });
 
+/**
+ * The wake-ups that carry out the memories about to go, written ended: a repeating one would
+ * otherwise stay scheduled until it next fired. One running right now is left to its run.
+ */
+const wakesServing = (ids: ((memory: string) => boolean) | undefined) =>
+  Effect.gen(function* () {
+    const pending = yield* (yield* Database).assistant.events({ status: "pending", kind: WAKE });
+    return pending.flatMap((event) => {
+      const memory = memoryOf(event);
+      if (memory === undefined || event.claimedAt !== undefined) return [];
+      if (ids !== undefined && !ids(memory)) return [];
+      return [
+        {
+          event: { ...event, status: "cancelled" as const, reason: ENDED_WITH_MEMORY },
+          task: wakeId(event),
+        },
+      ];
+    });
+  });
+
 export const handleDeleteMemory = serverFn("deleteMemory")(function* (
   data: z.infer<typeof DeleteMemoryInput>,
 ) {
-  yield* (yield* Database).assistant.deleteMemories(data.id, REMOVAL_NOTE);
-  return { id: data.id };
+  const ending = yield* wakesServing((memory) => memory === data.id);
+  yield* (yield* Database).assistant.deleteMemories(data.id, REMOVAL_NOTE, ending);
+  return { id: data.id, endedTasks: ending.map(({ task }) => task) };
 });
 
 export const handleClearMemories = serverFn("clearMemories")(function* () {
-  yield* (yield* Database).assistant.deleteMemories(undefined, REMOVAL_NOTE);
+  const ending = yield* wakesServing(undefined);
+  yield* (yield* Database).assistant.deleteMemories(undefined, REMOVAL_NOTE, ending);
   return { cleared: true };
 });
 

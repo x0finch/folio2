@@ -1,17 +1,14 @@
 // The bench's network. The assistant's model provider is the bench driver: the production brain
 // sends its Anthropic Messages request here, and the request waits until the driver answers it.
-// Everything else is refused unless its host was allowed, except a canned price source.
+// Everything else is refused unless its host was allowed, except the canned upstreams.
 
 /** Where the bench points ANTHROPIC_BASE_URL; `.invalid` never resolves, so nothing leaks out. */
 export const BENCH_MODEL_ORIGIN = "http://model.bench.invalid";
 const BENCH_MODEL = "bench-model";
 export const BENCH_MODEL_REF = `anthropic:${BENCH_MODEL}`;
 
-const COINGECKO_HOST = "api.coingecko.com";
-const SIMPLE_PRICE_PATH = "/api/v3/simple/price";
 /** A rough tokens-per-character ratio, so a run's budget moves as it would with a real model. */
 const CHARS_PER_TOKEN = 4;
-const MS_PER_SECOND = 1_000;
 
 export interface ToolCall {
   readonly name: string;
@@ -38,11 +35,6 @@ export interface ModelRequest {
   readonly [key: string]: unknown;
 }
 
-export interface CannedPrice {
-  readonly usd: number;
-  readonly change24hPct: number;
-}
-
 export interface CannedPage {
   readonly body: string;
   readonly contentType: string;
@@ -55,6 +47,8 @@ interface Waiting {
 
 export interface ModelGate {
   readonly fetch: typeof globalThis.fetch;
+  /** Requests not yet answered, the waiting model call included. */
+  readonly inFlight: () => number;
   /** The model call waiting on the driver, if any. */
   readonly pending: () => ModelRequest | undefined;
   /** Resolves when a model call starts waiting (at once if one already is). */
@@ -102,10 +96,10 @@ const anthropicMessage = (
 export const makeModelGate = (options: {
   readonly passthrough: typeof globalThis.fetch;
   readonly allowHosts: ReadonlyArray<string>;
-  readonly prices: Readonly<Record<string, CannedPrice>>;
   /** Pages by exact URL, answered before any host is allowed through. */
   readonly pages: ReadonlyMap<string, CannedPage>;
-  readonly now: () => number;
+  /** The canned answer for a host the bench plays itself (exchanges, chains, the price source). */
+  readonly upstream: (url: URL) => Response | undefined;
 }): ModelGate => {
   let waiting: Waiting | undefined;
   let listeners: Array<(request: ModelRequest) => void> = [];
@@ -141,22 +135,17 @@ export const makeModelGate = (options: {
       }, reject);
     });
 
-  const simplePrice = (url: URL) => {
-    const ids = (url.searchParams.get("ids") ?? "").split(",").filter((id) => id !== "");
-    const at = Math.floor(options.now() / MS_PER_SECOND);
-    return json(
-      Object.fromEntries(
-        ids.flatMap((id) => {
-          const price = options.prices[id];
-          return price === undefined
-            ? []
-            : [[id, { usd: price.usd, usd_24h_change: price.change24hPct, last_updated_at: at }]];
-        }),
-      ),
-    );
+  let inFlight = 0;
+  const fetch: typeof globalThis.fetch = async (input, init) => {
+    inFlight++;
+    try {
+      return await route(input, init);
+    } finally {
+      inFlight--;
+    }
   };
 
-  const fetch: typeof globalThis.fetch = async (input, init) => {
+  const route: typeof globalThis.fetch = async (input, init) => {
     const request = new Request(input, init);
     const url = new URL(request.url);
     if (url.origin === BENCH_MODEL_ORIGIN) {
@@ -171,13 +160,14 @@ export const makeModelGate = (options: {
     if (page !== undefined)
       return new Response(page.body, { headers: { "content-type": page.contentType } });
     if (options.allowHosts.includes(url.hostname)) return options.passthrough(input, init);
-    if (url.hostname === COINGECKO_HOST && url.pathname === SIMPLE_PRICE_PATH)
-      return simplePrice(url);
+    const canned = options.upstream(url);
+    if (canned !== undefined) return canned;
     throw new TypeError(`bench: outbound request to ${url.hostname} refused (allow it at start)`);
   };
 
   return {
     fetch,
+    inFlight: () => inFlight,
     pending: () => waiting?.request,
     nextCall: () =>
       waiting === undefined

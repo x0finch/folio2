@@ -27,6 +27,11 @@ const START = Date.parse("2026-12-03T09:12:00Z");
 const ZONE = "Europe/Berlin";
 const QUESTION = "What is my portfolio worth?";
 const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
+
+/** The wake-ups the assistant set itself, without the system's regular look around. */
+const ownWakes = (events: ReadonlyArray<{ payload?: unknown }>) =>
+  events.filter((event) => (event.payload as { routine?: boolean } | undefined)?.routine !== true);
 
 const readOnly = async (text: string) => {
   await sql("BEGIN TRANSACTION READ ONLY");
@@ -173,13 +178,15 @@ describe("bot bench", () => {
     await bench.respond(JSON.stringify({ calls: [finish("Every morning at 08:00.")] }));
 
     const state = await bench.state();
-    expect(state.scheduled).toEqual([
+    expect(ownWakes(state.scheduled)).toEqual([
       expect.objectContaining({
         kind: "wake",
         dueAt: Date.parse("2026-12-04T07:00:00Z"),
       }),
     ]);
     expect(renderState(state)).toContain("(self), repeats every day at 08:00: Tell the owner");
+    expect(state.tasks.map((task) => task.id)).toEqual(["t1", "look-around"]);
+    expect(renderState(state)).toContain("t1: next Fri 2026-12-04 08:00 Europe/Berlin");
     const [kept, dropped] = state.memories.toSorted((a, b) => a.text.localeCompare(b.text));
     await bench.memoryEdit(kept?.id ?? "", "Holds ETH for ten years.", { importance: 4 });
     await bench.memoryDelete(dropped?.id ?? "");
@@ -192,29 +199,90 @@ describe("bot bench", () => {
     expect((await bench.wake()).waiting?.newRun).toBe(true);
     const ended = await bench.respond(JSON.stringify({ calls: [finish("ETH is up 2%.")] }));
     expect(ended.ended.at(-1)?.messages).toMatchObject([{ text: "ETH is up 2%." }]);
-    expect((await bench.state()).scheduled).toEqual([
+    const after = await bench.state();
+    expect(ownWakes(after.scheduled)).toEqual([
       expect.objectContaining({ dueAt: Date.parse("2026-12-05T07:00:00Z") }),
     ]);
+    expect(after.tasks[0]?.history).toMatchObject([{ outcome: "sent", sent: ["ETH is up 2%."] }]);
   });
 
-  it("moves the market: a quote is taken now, and its 24h move is against the quote a day before", async () => {
+  const ask = async (tool: string, input: object = {}) => {
+    const looked = await bench?.respond(JSON.stringify({ calls: [{ name: tool, input }] }));
+    return JSON.parse(looked?.results[0]?.content ?? "{}");
+  };
+
+  it("moves the market, which Folio reads only when the hourly sweep syncs and prices", async () => {
     bench = await open("bench-market");
-    await bench.clock(DAY_MS);
     // ETH was 3,410 when the session started, a day ago.
+    await bench.clock(DAY_MS);
     expect(await bench.prices({ ETH: 3_751 })).toContainEqual({
       symbol: "ETH",
       usd: 3_751,
       change24hPct: expect.closeTo(10, 6),
     });
     await bench.owner("How is ETH?");
-    const looked = await bench.respond(
-      JSON.stringify({ calls: [{ name: "get_token_price", input: { token: "ETH" } }] }),
-    );
-    expect(JSON.parse(looked.results[0]?.content ?? "{}").matches[0]).toMatchObject({
+    expect((await ask("get_token_price", { token: "ETH" })).matches[0]).toMatchObject({
+      price_usd: 3_410,
+    });
+    await ask("finish", { text: "", summary: "-" });
+
+    // Past half past the hour the sweep syncs every account and the price job runs after it.
+    const { swept } = await bench.clock(HOUR_MS);
+    expect(swept).toHaveLength(3);
+    await bench.owner("And now?");
+    expect((await ask("get_token_price", { token: "ETH" })).matches[0]).toMatchObject({
       price_usd: 3_751,
-      price_change_24h_pct: 10,
+      price_change_24h_pct: expect.closeTo(10, 6),
       price_as_of: expect.stringContaining("just now"),
     });
+  });
+
+  it("syncs what an account holds on its canned upstream, the way the shipped adapters read it", async () => {
+    bench = await open("bench-balance");
+    bench.balance("Binance", "SOL", 200);
+    bench.balance("BTC savings", "BTC", 1);
+    await bench.clock(HOUR_MS);
+    await bench.owner("What do I hold?");
+    const { holdings } = await ask("get_holdings");
+    const amountOf = (symbol: string) =>
+      holdings.find((holding: { symbol: string }) => holding.symbol === symbol)?.amount;
+    // 1 BTC on chain, 0.15 on Binance and 0.5 by hand; the wallet's ETH as before.
+    expect(amountOf("SOL")).toBe(200);
+    expect(amountOf("BTC")).toBeCloseTo(1.65, 8);
+    expect(amountOf("ETH")).toBe(6.5);
+  });
+
+  it("lets a tool's wait for a sync pass on bench time, so refresh_holdings sees the round end", async () => {
+    bench = await open("bench-refresh");
+    // The seed's latest snapshots are a day old, and short of half past no sweep has synced since.
+    await sql(
+      "DELETE FROM snapshots WHERE taken_at = ? AND account_id IN (SELECT id FROM accounts WHERE user_id = ?)",
+      START,
+      "bench-refresh",
+    );
+    expect((await bench.clock(15 * 60_000)).swept).toBeUndefined();
+    await bench.owner("Is my data fresh?");
+    expect(await ask("refresh_holdings")).toMatchObject({
+      finished: true,
+      accounts: expect.arrayContaining([{ account: "Binance", outcome: "synced" }]),
+      prices_refreshed: true,
+    });
+  });
+
+  it("presses a task's buttons as the Tasks tab does, and runs one at once", async () => {
+    bench = await open("bench-tasks");
+    await bench.owner("Remind me tomorrow to check SOL");
+    await ask("wake_me", { note: "Remind the owner to check SOL.", in_minutes: 24 * 60 });
+    await ask("finish", { text: "Tomorrow.", summary: "Set t1." });
+    await bench.task("pause", "t1");
+    expect((await bench.state()).tasks[0]).toMatchObject({ id: "t1", paused: true });
+    await bench.task("resume", "t1");
+    const ran = await bench.task("run", "t1");
+    expect(ran.waiting?.newRun).toBe(true);
+    await ask("finish", { text: "Check SOL.", summary: "Reminded." });
+    await bench.task("remove", "t1");
+    const { tasks } = await bench.state();
+    expect(tasks.map((task) => task.id)).toEqual(["look-around"]);
   });
 
   // The build bundles only what `src` reaches, so this keeps the bench out of the image and off

@@ -1,14 +1,32 @@
 import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 import { describe, expect, it } from "vitest";
-import { type BotMemory, BrainError, type Capability, WAKE } from "../src";
+import { type BotEvent, type BotMemory, BrainError, type Capability, WAKE } from "../src";
+import { memory } from "../src/capabilities/memory";
 import { quietHours } from "../src/capabilities/quiet-hours";
-import { schedule } from "../src/capabilities/schedule";
+import {
+  describeTask,
+  pausedWake,
+  resumedWake,
+  schedule,
+  wakeNow,
+} from "../src/capabilities/schedule";
 import { callTool, SILENT, say } from "../src/testing";
 import { HOUR, MINUTE, makeRig, OWNER, run } from "./rig";
 
+const isLookAround = (event: { readonly payload?: unknown }) =>
+  (event.payload as { routine?: boolean } | undefined)?.routine === true;
+
+/** The wake-ups the bot set; the system's look around is always there besides them. */
 const pendingWakes = (rig: ReturnType<typeof makeRig>) =>
-  rig.store.events(OWNER, { status: "pending", kind: WAKE });
+  Effect.map(rig.store.events(OWNER, { status: "pending", kind: WAKE }), (events) =>
+    events.filter((event) => !isLookAround(event)),
+  );
+
+const lookArounds = (rig: ReturnType<typeof makeRig>) =>
+  Effect.map(rig.store.events(OWNER, { status: "pending", kind: WAKE }), (events) =>
+    events.filter(isLookAround),
+  );
 
 const wakeUps = (rig: ReturnType<typeof makeRig>) =>
   rig.brain.inputs.at(-1)?.picture.find((section) => section.title === "Your pending wake-ups")
@@ -132,7 +150,8 @@ describe("it schedules itself", () => {
           { failed: expect.stringContaining("not a time") },
           { failed: expect.stringContaining("note") },
         ]);
-        expect((yield* pendingWakes(rig)).map((event) => event.provenance)).toEqual(["self"]);
+        expect(yield* pendingWakes(rig)).toEqual([]);
+        expect((yield* lookArounds(rig)).map((event) => event.provenance)).toEqual(["self"]);
       }),
     ));
 
@@ -142,24 +161,39 @@ describe("it schedules itself", () => {
         const rig = makeRig([schedule()]);
         const bot = yield* rig.boot();
         yield* bot.drain;
-        expect(yield* pendingWakes(rig)).toMatchObject([{ dueAt: 6 * HOUR, provenance: "self" }]);
+        expect(yield* lookArounds(rig)).toMatchObject([{ dueAt: 6 * HOUR, provenance: "self" }]);
         yield* TestClock.adjust(6 * HOUR);
         yield* bot.drain;
         expect(rig.brain.inputs.map((input) => input.trigger.kind)).toEqual(["first-run", WAKE]);
-        expect(yield* pendingWakes(rig)).toMatchObject([{ dueAt: 12 * HOUR, provenance: "self" }]);
+        expect(yield* lookArounds(rig)).toMatchObject([{ dueAt: 12 * HOUR, provenance: "self" }]);
       }),
     ));
 
-  it("is not given a fallback when it already has a wake-up", () =>
+  it("still looks around every 6 h while a report days away is pending, and keeps only one look around", () =>
     run(
       Effect.gen(function* () {
         const rig = makeRig([schedule()]);
         const bot = yield* rig.boot();
         rig.brain.script((input) =>
-          Effect.as(callTool(input, "wake_me", { in_minutes: 60, note: "mine" }), SILENT),
+          Effect.as(
+            callTool(input, "wake_me", { in_minutes: 3 * 24 * 60, note: "report" }),
+            SILENT,
+          ),
         );
         yield* bot.drain;
-        expect((yield* pendingWakes(rig)).map((event) => event.text)).toEqual(["mine"]);
+        expect((yield* pendingWakes(rig)).map((event) => event.text)).toEqual(["report"]);
+        expect(yield* lookArounds(rig)).toHaveLength(1);
+        yield* TestClock.adjust(6 * HOUR);
+        yield* bot.drain;
+        yield* TestClock.adjust(6 * HOUR);
+        yield* bot.drain;
+        expect(rig.brain.inputs.map((input) => input.trigger.instruction)).toEqual([
+          expect.any(String),
+          expect.stringContaining("regular look around"),
+          expect.stringContaining("regular look around"),
+        ]);
+        expect((yield* lookArounds(rig)).map((event) => event.dueAt)).toEqual([18 * HOUR]);
+        expect((yield* pendingWakes(rig)).map((event) => event.text)).toEqual(["report"]);
       }),
     ));
 
@@ -418,10 +452,7 @@ describe("it repeats what recurs", () => {
         yield* bot.drain;
         expect(rig.brain.inputs).toHaveLength(3);
         expect(rig.brain.inputs.at(-1)?.trigger.instruction).toContain("how ETH is doing");
-        // Only the system's look-around is left once the series ended.
-        expect((yield* pendingWakes(rig)).map((event) => event.payload)).toEqual([
-          { routine: true },
-        ]);
+        expect(yield* pendingWakes(rig)).toEqual([]);
       }),
     ));
 
@@ -541,43 +572,54 @@ describe("it keeps to the day a standing request names", () => {
         yield* bot.drain;
         expect(yield* dueTimes(rig)).toEqual([FIRST_SUNDAY]);
 
+        const weekly = () =>
+          rig.brain.inputs.filter((input) =>
+            input.trigger.instruction.includes("\n- send the weekly summary"),
+          );
         // The process was down from Saturday to Thursday.
         yield* TestClock.adjust(7 * DAY);
         yield* bot.drain;
-        expect(rig.brain.inputs).toHaveLength(1);
+        expect(weekly()).toHaveLength(0);
         expect(yield* dueTimes(rig)).toEqual([FIRST_SUNDAY + 7 * DAY]);
 
         yield* TestClock.adjust(3 * DAY + 17 * HOUR);
         yield* bot.drain;
-        expect(rig.brain.inputs).toHaveLength(2);
-        expect(rig.brain.inputs.at(-1)?.trigger.instruction).toContain("send the weekly summary");
+        expect(weekly()).toHaveLength(1);
       }),
     ));
 
-  it("names a repeating wake-up by one id, in its tools and in its picture", () =>
+  it("names a task by one short id, from the moment it is set and in every occurrence, and cancels by it", () =>
     run(
       Effect.gen(function* () {
         const rig = makeRig([schedule({ timeZone: "Europe/Berlin" })]);
         const bot = yield* rig.boot();
-        rig.brain.script(setWeekly());
+        const set: Array<unknown> = [];
+        rig.brain.script((input) =>
+          Effect.gen(function* () {
+            set.push(yield* callTool(input, "wake_me", { note: "check later", in_minutes: 60 }));
+            return yield* setWeekly()(input);
+          }),
+        );
         yield* bot.drain;
+        expect(set).toMatchObject([{ id: "t1" }]);
         yield* TestClock.adjust(FIRST_SUNDAY);
         yield* bot.drain;
-        const [next] = yield* pendingWakes(rig);
-        const series = next?.id.split("@")[0] ?? "";
-        expect(next?.id).not.toBe(series);
+        const [next] = (yield* pendingWakes(rig)).filter((event) => event.text !== "check later");
+        expect(next?.id).not.toBe("t2");
         const listed: Array<unknown> = [];
         rig.brain.script((input) =>
-          Effect.as(
-            Effect.map(callTool(input, "list_wakes"), (result) => listed.push(result)),
-            SILENT,
-          ),
+          Effect.gen(function* () {
+            listed.push(yield* callTool(input, "list_wakes"));
+            listed.push(yield* callTool(input, "cancel_wake", { id: "t2" }));
+            return SILENT;
+          }),
         );
         yield* bot.receive({ id: "m1", provenance: "owner", text: "what is planned?" });
         yield* bot.drain;
-        expect(listed).toMatchObject([[{ id: series }]]);
-        expect(wakeUps(rig)).toContain(`[${series}]`);
+        expect(listed).toMatchObject([[{ id: "t2" }], { cancelled: { id: "t2" } }]);
+        expect(wakeUps(rig)).toContain("[t2]");
         expect(wakeUps(rig)).not.toContain(next?.id);
+        expect(yield* pendingWakes(rig)).toEqual([]);
       }),
     ));
 
@@ -642,7 +684,7 @@ describe("it keeps to the day a standing request names", () => {
       }),
     ));
 
-  it("ends a missed series whose request was deleted, and still keeps a look around", () =>
+  it("ends a series as soon as it runs after the memory it serves was deleted, before its day comes", () =>
     run(
       Effect.gen(function* () {
         const rig = makeRig([schedule({ timeZone: "Europe/Berlin" })]);
@@ -651,29 +693,101 @@ describe("it keeps to the day a standing request names", () => {
         rig.brain.script(setWeekly("weekly"));
         yield* bot.drain;
         yield* rig.store.commit([{ _tag: "MemoryDelete", owner: OWNER, id: "weekly" }]);
-        yield* TestClock.adjust(7 * DAY);
+        // The next look around, long before Sunday.
+        yield* TestClock.adjust(6 * HOUR);
         yield* bot.drain;
-        expect(rig.brain.inputs).toHaveLength(1);
-        expect((yield* pendingWakes(rig)).map((event) => event.payload)).toEqual([
-          { routine: true },
+        expect(rig.brain.inputs).toHaveLength(2);
+        expect(yield* pendingWakes(rig)).toEqual([]);
+        expect(yield* rig.store.events(OWNER, { status: "cancelled" })).toMatchObject([
+          { text: "send the weekly summary", reason: "its memory was deleted" },
         ]);
       }),
     ));
 
-  it("moves its routine look around on after any run, so it never runs late on top of one", () =>
+  it("ends a series whose memory it forgets in the same run", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig([schedule({ timeZone: "Europe/Berlin" }), memory()]);
+        yield* rig.store.commit([{ _tag: "MemoryPut", memory: request("weekly") }]);
+        const bot = yield* rig.boot();
+        rig.brain.script(setWeekly("weekly"));
+        yield* bot.drain;
+        rig.brain.script((input) => Effect.as(callTool(input, "forget", { id: "weekly" }), SILENT));
+        yield* bot.receive({ id: "m1", provenance: "owner", text: "drop the weekly summary" });
+        yield* bot.drain;
+        expect(yield* pendingWakes(rig)).toEqual([]);
+      }),
+    ));
+
+  it("looks around on its own clock: talking with its owner neither delays nor repeats it", () =>
     run(
       Effect.gen(function* () {
         const rig = makeRig([schedule()]);
         const bot = yield* rig.boot();
         yield* bot.drain;
-        expect(yield* dueTimes(rig)).toEqual([6 * HOUR]);
         yield* TestClock.adjust(5 * HOUR);
         yield* bot.receive({ id: "m1", provenance: "owner", text: "hi" });
         yield* bot.drain;
-        expect(yield* dueTimes(rig)).toEqual([11 * HOUR]);
-        yield* TestClock.adjust(2 * HOUR);
+        expect((yield* lookArounds(rig)).map((event) => event.dueAt)).toEqual([6 * HOUR]);
+        yield* TestClock.adjust(HOUR);
         yield* bot.drain;
-        expect(rig.brain.inputs).toHaveLength(2);
+        expect(rig.brain.inputs).toHaveLength(3);
+        expect((yield* lookArounds(rig)).map((event) => event.dueAt)).toEqual([12 * HOUR]);
       }),
     ));
+});
+
+describe("its owner holds and starts its tasks", () => {
+  const DAY = 24 * HOUR;
+  const weekly: BotEvent = {
+    id: "series@1",
+    owner: OWNER,
+    kind: WAKE,
+    thread: "main",
+    provenance: "self",
+    // Sunday 4 Jan 1970, 18:00 Berlin.
+    dueAt: 3 * DAY + 17 * HOUR,
+    createdAt: 0,
+    status: "pending",
+    attempts: 0,
+    text: "send the weekly summary",
+    payload: {
+      task: "t4",
+      memory: "weekly",
+      series: "series",
+      anchor: 3 * DAY + 17 * HOUR,
+      repeat: { at: 18 * 60, days: ["sun"] },
+    },
+  };
+
+  it("a paused task never comes due, and keeps the time it was due for its resume", () => {
+    const paused = pausedWake(weekly);
+    expect(paused.dueAt).toBeGreaterThan(1e15);
+    expect(describeTask(paused)).toMatchObject({
+      id: "t4",
+      paused: true,
+      nextAt: null,
+      repeats: { at: 18 * 60, days: ["sun"] },
+      memory: "weekly",
+    });
+    expect(resumedWake(paused, DAY, "Europe/Berlin")).toEqual(weekly);
+  });
+
+  it("a task resumed after its time goes on from its next occurrence; a one-off runs at once", () => {
+    const paused = pausedWake(weekly);
+    expect(resumedWake(paused, 4 * DAY, "Europe/Berlin").dueAt).toBe(10 * DAY + 17 * HOUR);
+    const once = pausedWake({ ...weekly, payload: { task: "t5" } });
+    expect(resumedWake(once, 4 * DAY, "Europe/Berlin")).toMatchObject({
+      dueAt: 4 * DAY,
+      payload: { task: "t5" },
+    });
+  });
+
+  it("run now is a one-off under the same task id; the series keeps its own time", () => {
+    const now = wakeNow(weekly, DAY);
+    expect(now).toMatchObject({ dueAt: DAY, provenance: "owner", status: "pending" });
+    expect(now.id).not.toBe(weekly.id);
+    expect(now.payload).toEqual({ task: "t4", memory: "weekly" });
+    expect(describeTask(now).repeats).toBeNull();
+  });
 });

@@ -44,6 +44,7 @@ import {
 import { dateInputValue, defaultEndDate, endOfLocalDay } from "./memory-view";
 import { ICON_BUTTON, TEXTAREA_CLASS } from "./sheet-styles";
 import { SkillsTab } from "./skills-tab";
+import { TasksTab } from "./tasks-tab";
 
 // What the assistant keeps about its owner, and the owner's hand on it: every memory, searchable and
 // editable, plus the goals and the assistant's picture of them as plain text.
@@ -54,7 +55,7 @@ const DEFAULT_IMPORTANCE = "3";
 const SOURCES: ReadonlyArray<MemorySource> = ["owner", "bot", "manual"];
 const ALL_FILTER: MemoryFilter = { query: "", source: "all", durability: "all" };
 
-type Tab = "memories" | "goals" | "profile" | "skills";
+type Tab = "memories" | "goals" | "profile" | "skills" | "tasks";
 
 export function MemorySheet({
   open,
@@ -117,6 +118,7 @@ export function MemoryBody({ heading = true }: { heading?: boolean }) {
           <TabsTrigger value="goals">{t("memoryTabs.goals")}</TabsTrigger>
           <TabsTrigger value="profile">{t("memoryTabs.profile")}</TabsTrigger>
           <TabsTrigger value="skills">{t("skillsTab")}</TabsTrigger>
+          <TabsTrigger value="tasks">{t("tasks.tab")}</TabsTrigger>
         </TabsList>
         <TabsContent value="memories">
           <Memories
@@ -146,6 +148,14 @@ export function MemoryBody({ heading = true }: { heading?: boolean }) {
           {tab === "skills" ? (
             <Suspense fallback={<MemorySkeleton />}>
               <SkillsTab />
+            </Suspense>
+          ) : null}
+        </TabsContent>
+        <TabsContent value="tasks">
+          {/* Fetched once opened: most visits to the sheet are for the memories. */}
+          {tab === "tasks" ? (
+            <Suspense fallback={<MemorySkeleton />}>
+              <TasksTab />
             </Suspense>
           ) : null}
         </TabsContent>

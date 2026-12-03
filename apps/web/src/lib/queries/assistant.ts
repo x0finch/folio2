@@ -7,6 +7,7 @@ import {
   getModelKeys,
   getSkills,
   getSkillVersions,
+  getTasks,
   listModels,
   setAssistantCurrency,
   setTimeZone,
@@ -65,6 +66,19 @@ export const skillVersionsQuery = (id: string) =>
     queryKey: assistantKeys.skillVersions(id),
     queryFn: () => getSkillVersions({ data: { id } }),
     staleTime: STALE_TIME.assistant,
+  });
+
+export type TasksView = Awaited<ReturnType<typeof getTasks>>;
+export type TaskItem = TasksView["tasks"][number];
+export type TaskRun = TaskItem["history"][number];
+
+/** Polled until `pollUntil` after a "run now", whose run ends after the write that queued it. */
+export const tasksQuery = (pollUntil = 0) =>
+  queryOptions({
+    queryKey: assistantKeys.tasks(),
+    queryFn: () => getTasks(),
+    staleTime: STALE_TIME.assistant,
+    refetchInterval: () => (Date.now() < pollUntil ? POLL_INTERVAL.assistant : false),
   });
 
 export const assistantStatusQuery = () =>

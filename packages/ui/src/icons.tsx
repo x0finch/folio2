@@ -31,7 +31,10 @@ import {
   More as MoreGlyph,
   MoreH as MoreHGlyph,
   Notebook as NotebookGlyph,
+  Pause as PauseGlyph,
   Pin as PinGlyph,
+  PlayCircle as PlayCircleGlyph,
+  Play as PlayGlyph,
   Plus as PlusGlyph,
   Receipt as ReceiptGlyph,
   Record as RecordGlyph,
@@ -116,8 +119,11 @@ export const Monitor = boxed(MonitorGlyph);
 export const Moon = boxed(MoonGlyph);
 export const MoreVertical = boxed(MoreGlyph);
 export const Notebook = boxed(NotebookGlyph);
+export const Pause = boxed(PauseGlyph);
 export const Pencil = boxed(EditGlyph);
 export const Pin = boxed(PinGlyph);
+export const Play = boxed(PlayGlyph);
+export const PlayCircle = boxed(PlayCircleGlyph);
 export const Plus = boxed(PlusGlyph);
 export const Receipt = boxed(ReceiptGlyph);
 export const RefreshCw = boxed(RefreshGlyph);

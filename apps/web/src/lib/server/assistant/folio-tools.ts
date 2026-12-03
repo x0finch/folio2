@@ -1,6 +1,6 @@
 import { type BotTool, type Capability, ToolError } from "@folio/bot";
 import { Database } from "@folio/db";
-import { Cause, Effect, Schema } from "effect";
+import { Cause, Clock, Effect, Option, Schema } from "effect";
 import type { AppError } from "@/lib/server/errors";
 import { resolveCurrency } from "@/lib/server/preferences/currency-detect";
 import { displayRate } from "@/lib/server/preferences/fx";
@@ -16,6 +16,7 @@ import {
   inCurrency,
   overviewOutput,
   type Reading,
+  refreshOutput,
   tokenPriceOutput,
 } from "./tool-output";
 
@@ -63,6 +64,65 @@ const STALE_NOTE =
   "A 24h figure is null, with change_24h_unknown saying why, when the data behind it is older than a day.";
 
 const REFRESH_HOLDINGS = "refresh_holdings";
+const REFRESH_WAIT_DEFAULT_S = 60;
+/** Leaves room in a run's time limit for reading the data and reporting after the wait. */
+const REFRESH_WAIT_MAX_S = 90;
+const REFRESH_POLL_MS = 3_000;
+const MS_PER_SECOND = 1_000;
+
+const RefreshArgs = Schema.Struct({
+  wait_seconds: Schema.optional(
+    Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: REFRESH_WAIT_MAX_S })),
+  ),
+});
+
+/** The newest price among the tokens the owner holds or held. */
+const newestPrice = Effect.map(readTokens, (tokens) =>
+  tokens.reduce<number | null>(
+    (newest, token) =>
+      token.price === undefined ? newest : Math.max(newest ?? 0, token.price.asOf),
+    null,
+  ),
+);
+
+/**
+ * Starts a sync round and waits, within `waitMs`, for it to end and for the prices it refreshes
+ * after it; returns what is known at that point.
+ */
+const refreshHoldings = (waitMs: number) =>
+  Effect.gen(function* () {
+    const startedAt = yield* Clock.currentTimeMillis;
+    const reading = yield* readReading(undefined);
+    const out = yield* startSyncRound({ auto: true });
+    const round = out.round;
+    const pending = (accounts: Record<string, { status: string }>) =>
+      Object.values(accounts).some((account) => account.status === "pending");
+    if (round === null || !pending(round.accounts))
+      return refreshOutput(
+        { accounts: null, startedAt, pricesAsOf: yield* newestPrice, waitedMs: 0 },
+        reading,
+      );
+    const db = yield* Database;
+    let accounts = Object.values(round.accounts);
+    let pricesAsOf = yield* newestPrice;
+    // Prices are taken by a job queued as the round ends, so both are waited for.
+    const done = () =>
+      !accounts.some((account) => account.status === "pending") &&
+      pricesAsOf !== null &&
+      pricesAsOf >= startedAt;
+    while (!done() && (yield* Clock.currentTimeMillis) - startedAt < waitMs) {
+      yield* Effect.sleep(REFRESH_POLL_MS);
+      const now = yield* db.syncRounds.get(round.portfolioId);
+      if (Option.isSome(now) && now.value.roundId === round.roundId)
+        accounts = Object.values(now.value.accounts);
+      pricesAsOf = yield* newestPrice;
+    }
+    const endedAt = yield* Clock.currentTimeMillis;
+    return refreshOutput(
+      { accounts, startedAt, pricesAsOf, waitedMs: endedAt - startedAt },
+      { ...reading, now: endedAt },
+    );
+  });
 
 const decode =
   <A>(schema: Schema.Decoder<A>) =>
@@ -136,7 +196,7 @@ export const folioTools = (): Capability => ({
       },
       {
         name: "get_holdings",
-        description: `Your owner's holdings, largest first: per token the amount, value, share of net worth, what the holding's value did in 24h and the market price's own 24h move (a token with no price has priced: false and null values: unknown, not zero); perp positions (entry, mark and liquidation price, distance to liquidation); and DeFi positions per protocol, of which only the net value is known: no health factor, collateral, debt or liquidation risk, so you cannot watch those for your owner. DeFi and perp count in net worth but in no token's amount. ${STALE_NOTE} ${MONEY_NOTE}`,
+        description: `Your owner's holdings, largest first: per token the amount, value, share of net worth, what the holding's value did in 24h and the market price's own 24h move (a token with no price has priced: false and null values: unknown, not zero); perp positions (entry, mark and liquidation price, distance to liquidation); and DeFi positions per protocol, of which only the net value is known: no health factor, collateral, debt or liquidation risk. When your owner asks you to watch something here you can only partly see, keep the request as it is, tell them plainly what you can check (the net value and its moves) and what you cannot, and never imply you are watching the rest. DeFi and perp count in net worth but in no token's amount. ${STALE_NOTE} ${MONEY_NOTE}`,
         parameters: {
           type: "object",
           properties: {
@@ -161,7 +221,7 @@ export const folioTools = (): Capability => ({
       },
       {
         name: "get_history",
-        description: `Your owner's net worth over a range ending now: start, end, change, low and high, and one closing point per day in their zone. A day with no sync has no value (synced: false), not the day before's. Nothing finer than a day exists: no hourly, intraday or overnight values. ${MONEY_NOTE}`,
+        description: `Your owner's net worth over a range: start, end, change, low and high, and one closing point per day in their zone. The change covers change_from to change_to, which is "now" only when an account synced today; otherwise it ends at the last sync, so name that span when you report it. A day with no sync has no value (synced: false), not the day before's. Nothing finer than a day exists: no hourly, intraday or overnight values. ${MONEY_NOTE}`,
         parameters: {
           type: "object",
           properties: {
@@ -202,26 +262,22 @@ export const folioTools = (): Capability => ({
       },
       {
         name: REFRESH_HOLDINGS,
-        description: `Start a sync of your owner's accounts and prices, as the Sync button does. It runs in the background and returns at once; accounts synced in the last few minutes are skipped. Use it when the data you need is older than you can report on (a 24h figure is null, or a sync time is old). It takes a few minutes: to report on fresh data, set a wake_me about 10 minutes out and look again then, instead of waiting in this run.`,
-        parameters: { type: "object", properties: {}, additionalProperties: false },
-        execute: () =>
-          asOwner(
-            Effect.map(startSyncRound({ auto: true }), (out) => {
-              const syncing =
-                out.round === null
-                  ? 0
-                  : Object.values(out.round.accounts).filter(
-                      (account) => account.status === "pending",
-                    ).length;
-              return {
-                started: syncing > 0,
-                accounts_syncing: syncing,
-                message:
-                  syncing > 0
-                    ? `A sync of ${syncing} account(s) started; prices refresh when it ends. Look again in about 10 minutes (get_overview shows each account's sync time).`
-                    : "Nothing to sync: every account synced in the last few minutes, or none can sync. Fresh data cannot be had now.",
-              };
-            }),
+        description: `Sync your owner's accounts and prices, as the Sync button does, and wait for it to finish, up to wait_seconds (default ${REFRESH_WAIT_DEFAULT_S}). Use it before you report on data that is older than you can report on (a 24h figure is null, or an account's sync time or a price is hours old): refresh first, then read again and report once in this same run, saying how fresh the data is. Accounts synced in the last few minutes are skipped. Returns what it knows and nothing more: finished or not, each account's outcome (synced, failed, needs keys, skipped, still syncing) and when the prices were last taken. If it has not finished, report on what you have and say it is not fresh; do not promise a second message.`,
+        parameters: {
+          type: "object",
+          properties: {
+            wait_seconds: {
+              type: "integer",
+              minimum: 0,
+              maximum: REFRESH_WAIT_MAX_S,
+              description: `How long to wait for the sync to finish; 0 starts it and returns at once. Default ${REFRESH_WAIT_DEFAULT_S}.`,
+            },
+          },
+          additionalProperties: false,
+        },
+        execute: (args) =>
+          Effect.flatMap(decode(RefreshArgs)(args), ({ wait_seconds: wait }) =>
+            asOwner(refreshHoldings((wait ?? REFRESH_WAIT_DEFAULT_S) * MS_PER_SECOND)),
           ),
       },
     ];

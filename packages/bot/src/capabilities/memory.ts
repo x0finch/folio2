@@ -423,7 +423,7 @@ const memoryTools = (
     {
       name: FORGET,
       description:
-        'Delete one memory for good: when your owner withdraws a wish or a fact ("forget the tax thing") and nothing takes its place, or when it is wrong; cancel any wake-up that serves it too. When they state a new view on the same subject, use remember with replaces instead. Tell your owner what you forgot.',
+        'Delete one memory for good: when your owner withdraws a wish or a fact ("forget the tax thing") and nothing takes its place, or when it is wrong; any wake-up that serves it ends with it. When they state a new view on the same subject, use remember with replaces instead. Tell your owner what you forgot.',
       parameters: {
         type: "object",
         properties: { id: { type: "string", description: "The memory's id." } },

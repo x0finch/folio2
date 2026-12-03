@@ -20,6 +20,7 @@ import {
   inCurrency,
   overviewOutput,
   type Reading,
+  refreshOutput,
   tokenPriceOutput,
 } from "@/lib/server/assistant/tool-output";
 import {
@@ -571,6 +572,64 @@ describe("tool output", () => {
       end_note: expect.stringContaining("No account synced today"),
     });
     expect(out.note).toContain("no hourly or overnight values");
+  });
+
+  it("ends a range's change at the last sync, and says so, when nothing synced since", () => {
+    const series = [
+      { t: Date.UTC(2026, 10, 29, 6), total: 90 },
+      { t: Date.UTC(2026, 11, 1, 6), total: 100 },
+      // Balances of 1 Dec valued at today's prices: not a change that happened by now.
+      { t: NOW, total: 130 },
+    ];
+    const out = historyOutput(
+      "7d",
+      { series, observedAt: [Date.UTC(2026, 10, 29, 6), Date.UTC(2026, 11, 1, 6)] },
+      reading(),
+    );
+    expect(out).toMatchObject({ start_usd: 90, end_usd: 130, change_usd: 10 });
+    expect(out.change_from).toContain("29 Nov");
+    expect(out.change_to).toMatch(/1 Dec.*\(the last sync\)$/);
+    const synced = historyOutput("7d", { series, observedAt: [NOW] }, reading());
+    expect(synced).toMatchObject({ change_usd: 40, change_to: "now" });
+    const never = historyOutput("7d", { series, observedAt: [Date.UTC(2026, 10, 1)] }, reading());
+    expect(never).toMatchObject({ change_usd: null, change_from: null, change_to: null });
+  });
+
+  it("a refresh reports what it knows: still syncing is not synced, and old prices are named old", () => {
+    const at = NOW - 60_000;
+    const out = refreshOutput(
+      {
+        accounts: [
+          { label: "Main wallet", status: "synced" },
+          { label: "Binance", status: "pending" },
+        ],
+        startedAt: at,
+        pricesAsOf: NOW - 2 * 24 * HOUR,
+        waitedMs: 60_000,
+      },
+      reading(),
+    );
+    expect(out).toMatchObject({
+      finished: false,
+      accounts: [
+        { account: "Main wallet", outcome: "synced" },
+        { account: "Binance", outcome: "still syncing" },
+      ],
+      prices_refreshed: false,
+      prices_as_of: expect.stringContaining("2 d ago"),
+      message: expect.stringContaining("had not finished after 60 s"),
+    });
+    const done = refreshOutput(
+      {
+        accounts: [{ label: "Main wallet", status: "synced" }],
+        startedAt: at,
+        pricesAsOf: NOW,
+        waitedMs: 9_000,
+      },
+      reading(),
+    );
+    expect(done).toMatchObject({ finished: true, prices_refreshed: true });
+    expect(done.message).toMatch(/^The sync finished\. Prices were refreshed\./);
   });
 
   it("finds a token by id first, else by symbol in any case, with when its price was taken", () => {

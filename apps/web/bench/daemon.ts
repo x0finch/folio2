@@ -13,7 +13,7 @@ import {
   renderState,
   renderTranscript,
 } from "./render";
-import { type Bench, BenchInputError, type LogEntry, openBench } from "./session";
+import { type Bench, BenchInputError, isTaskAction, type LogEntry, openBench } from "./session";
 
 // The long-lived bench process: one session's database, host and pending model call, held between
 // the driver's shell commands, which reach it over HTTP on localhost (see cli.mjs).
@@ -72,9 +72,12 @@ const run = async (bench: Bench, body: CommandBody, dir: string): Promise<string
     case "wake":
       return renderOutcome(await bench.wake());
     case "clock": {
-      const { at, due } = await bench.clock(parseDelta(body.args[0], bench.now()));
+      const { at, due, swept } = await bench.clock(parseDelta(body.args[0], bench.now()));
       return [
         `Clock is now ${new Date(at).toISOString()}.`,
+        ...(swept === undefined
+          ? []
+          : ["The hourly sweep ran and synced:", ...swept.map((line) => `  ${line}`)]),
         due.length === 0
           ? "Nothing is due."
           : `${due.length} event(s) due (${due.map((event) => event.kind).join(", ")}); run \`wake\` to let them fire.`,
@@ -171,6 +174,33 @@ const run = async (bench: Bench, body: CommandBody, dir: string): Promise<string
         ),
       ].join("\n");
     }
+    case "balance": {
+      const [account, ...moves] = body.args;
+      if (account === undefined || moves.length === 0)
+        throw new BenchInputError('balance needs "<account>" and <coin>=<amount>');
+      let holdings: ReadonlyArray<{ symbol: string; amount: number; protocol?: string }> = [];
+      for (const move of moves) {
+        const [symbol, value] = move.split("=");
+        const amount = Number(value);
+        if (symbol === undefined || symbol === "" || value === undefined || Number.isNaN(amount))
+          throw new BenchInputError(`not <coin>=<amount>: ${move}`);
+        holdings = bench.balance(account, symbol.toUpperCase(), amount);
+      }
+      return [
+        `${account} now holds (its next sync reads this):`,
+        ...holdings.map(
+          (holding) =>
+            `  ${holding.amount} ${holding.symbol}${holding.protocol ? ` in ${holding.protocol}` : ""}`,
+        ),
+      ].join("\n");
+    }
+    case "task": {
+      const [action, id] = body.args;
+      if (!isTaskAction(action) || id === undefined)
+        throw new BenchInputError("task needs run, pause, resume or remove, and a task id");
+      const outcome = await bench.task(action, id);
+      return [`Task ${id}: ${action} done.`, renderOutcome(outcome)].join("\n\n");
+    }
     case "state": {
       const state = await bench.state();
       return flags.json === true ? JSON.stringify(state, null, 2) : renderState(state);
@@ -206,6 +236,9 @@ export const serve = async (options: DaemonOptions): Promise<void> => {
   process.env.BETTER_AUTH_SECRET = randomBytes(32).toString("hex");
   process.env.SECRETS_KEY = randomBytes(32).toString("base64");
   process.env.LOG_LEVEL ??= "warning";
+  // The pro tier's rate gate: keyless spaces calls seconds apart in real time. The canned price
+  // source answers the pro host and ignores the key.
+  process.env.COINGECKO_PRO_API_KEY = "bench-fake-coingecko-key";
   validateConfig();
 
   const pg = new PGlite(join(options.dir, "pg"));

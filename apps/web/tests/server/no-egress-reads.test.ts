@@ -12,6 +12,7 @@ import {
   handleGetAssistantStatus,
 } from "@/lib/server/assistant/settings";
 import { handleGetSkills, handleGetSkillVersions } from "@/lib/server/assistant/skills";
+import { handleGetTasks } from "@/lib/server/assistant/tasks";
 import {
   handleGetConnectorCredentialSpecs,
   handleListConnectors,
@@ -256,6 +257,7 @@ const cases = (f: Fixture): Case[] => [
     fn: "getSkillVersions",
     run: () => handleGetSkillVersions({ id: "s1" }),
   },
+  { name: "getTasks", fn: "getTasks", run: () => handleGetTasks() },
 ];
 
 // getProviderKeyStatus reads only env (not Effect): called directly, also under the offline fetch.

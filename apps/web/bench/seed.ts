@@ -8,7 +8,7 @@ import { createManualAccount } from "@/lib/server/manual/store";
 import { NAMER } from "@/lib/server/oracle";
 import { config } from "@/lib/server/platform/config";
 import { runForUser } from "@/lib/server/runtime";
-import type { CannedPrice } from "./model-gate";
+import { type CannedAccount, USDC_ON_ETHEREUM } from "./canned-upstreams";
 
 // A believable portfolio, written through the same `@folio/db` ops the server test kits wrap
 // (the kits pin themselves to a test database at import, so the bench cannot load them): an EVM
@@ -108,13 +108,29 @@ export const SEED_COINS: Readonly<
   ]),
 );
 
-/** What the canned price source answers, by CoinGecko id. */
-export const SEED_PRICES: Readonly<Record<string, CannedPrice>> = Object.fromEntries(
-  Object.values(TOKENS).map((token) => [
-    token.coin,
-    { usd: token.usd, change24hPct: token.change24hPct },
-  ]),
-);
+/** The refs the canned exchange and chains build for each coin, as their adapters do. */
+const UPSTREAM_REFS: Record<TokenKey, ReadonlyArray<string>> = {
+  btc: [tokenRef.issued("binance", "BTC"), tokenRef.native("bitcoin")],
+  eth: [tokenRef.issued("binance", "ETH"), tokenRef.native("evm:1")],
+  sol: [tokenRef.issued("binance", "SOL")],
+  usdc: [tokenRef.issued("binance", "USDC"), tokenRef.contract("evm:1", USDC_ON_ETHEREUM)],
+};
+
+/** What each synced account holds at the start, as the canned upstreams answer it; `balance` changes it. */
+export const seedBook = (): Map<string, CannedAccount> =>
+  new Map(
+    SYNCED.map((account) => [
+      account.label,
+      {
+        connectorId: account.connectorId,
+        holdings: account.balances.map((balance) => ({
+          symbol: TOKENS[balance.token].symbol,
+          amount: balance.amount,
+          ...(balance.protocol !== undefined && { protocol: balance.protocol }),
+        })),
+      },
+    ]),
+  );
 
 /** USD per unit of the fiat currencies an owner may pick. */
 const FX_USD_PER_UNIT: Record<string, number> = { EUR: 1.08, GBP: 1.27, JPY: 0.0067, CNY: 0.14 };
@@ -127,12 +143,15 @@ export const seedPortfolio = async (
 ): Promise<Record<string, string>> => {
   const tokenIds = new Map<TokenKey, string>();
   for (const [key, token] of Object.entries(TOKENS) as Array<[TokenKey, SeedToken]>) {
+    // Every ref a canned upstream names this coin by, so a sync lands on the seeded token.
+    const refs = [tokenRef.issued(NAMER, token.coin), ...UPSTREAM_REFS[key]].map((ref) => {
+      const cut = ref.indexOf("/");
+      return { namer: ref.slice(0, cut), localName: ref.slice(cut + 1) };
+    });
     const id = await runForUser(
       userId,
       Effect.flatMap(Database, (db) =>
-        db.transfer.importToken({ symbol: token.symbol, name: token.name }, [
-          { namer: "coingecko", localName: `issued:${token.coin}` },
-        ]),
+        db.transfer.importToken({ symbol: token.symbol, name: token.name }, refs),
       ),
     );
     await exec(
