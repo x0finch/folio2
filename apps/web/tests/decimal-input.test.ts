@@ -15,13 +15,15 @@ describe("readDecimal", () => {
     expect(readDecimal("  ", dot)).toEqual({ kind: "empty" });
   });
 
-  it("each refusal says why: comma, not a number, negative, zero where more is needed", () => {
+  it("each refusal says why: comma, not a number, negative, zero where more is needed, absurdly large", () => {
     expect(readDecimal("0,5", dot)).toEqual({ kind: "issue", issue: "comma" });
     expect(readDecimal("abc", dot)).toEqual({ kind: "issue", issue: "notNumber" });
     expect(readDecimal("1e5", dot)).toEqual({ kind: "issue", issue: "notNumber" });
     expect(readDecimal("-1", dot)).toEqual({ kind: "issue", issue: "negative" });
     expect(readDecimal("0", dot)).toEqual({ kind: "issue", issue: "notPositive" });
     expect(readDecimal("0", { ...dot, allowZero: true })).toEqual({ kind: "ok", value: 0 });
+    expect(readDecimal("1000000000000000", dot)).toEqual({ kind: "ok", value: 1e15 });
+    expect(readDecimal("1000000000000001", dot)).toEqual({ kind: "issue", issue: "tooLarge" });
   });
 
   it("where the locale writes a decimal comma, one comma is the decimal mark", () => {

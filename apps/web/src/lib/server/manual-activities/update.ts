@@ -1,6 +1,7 @@
 import { Database } from "@folio/db";
 import { Effect } from "effect";
 import { z } from "zod";
+import { DecimalNumber, NOT_POSITIVE_AMOUNT } from "@/lib/server/decimal-input";
 import { editManualActivity } from "@/lib/server/manual/store";
 import { refillManualPrices } from "@/lib/server/prices/daily";
 import { serverFn } from "@/lib/server/server-fn";
@@ -9,14 +10,19 @@ import { OccurredAt } from "./occurred-at";
 
 export const UpdateActivityInput = z.object({
   activityId: z.string().min(1),
-  patch: z.object({
-    kind: ActivityKind.optional(),
-    amount: z.number().nonnegative().optional(),
-    price: z.number().nonnegative().nullish(),
-    fee: z.number().nonnegative().nullish(),
-    occurredAt: OccurredAt.optional(),
-    memo: z.string().trim().nullish(),
-  }),
+  // A zero amount needs the patch to say it is an Adjust: the form always sends the kind.
+  patch: z
+    .object({
+      kind: ActivityKind.optional(),
+      amount: DecimalNumber.optional(),
+      price: DecimalNumber.nullish(),
+      fee: DecimalNumber.nullish(),
+      occurredAt: OccurredAt.optional(),
+      memo: z.string().trim().nullish(),
+    })
+    .superRefine((p, ctx) => {
+      if (p.amount === 0 && p.kind !== "set") ctx.addIssue(NOT_POSITIVE_AMOUNT);
+    }),
 });
 
 export const handleUpdateManualActivity = Effect.fn("updateManualActivity")(function* (data: {

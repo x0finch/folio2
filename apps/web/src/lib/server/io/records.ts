@@ -56,6 +56,8 @@ export const AccountRecord = Schema.Struct({
   label: Schema.String,
   archivedAt: Schema.optional(Schema.Number),
   creds: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  // Kept on import, so a manual account (whose creds say nothing about it) is still itself after a rename.
+  createdAt: Schema.optional(Schema.Number),
 });
 
 export const PortfolioMemberRecord = Schema.Struct({
@@ -183,6 +185,7 @@ export const accountRecord = (
     platform: string | null;
     label: string;
     archivedAt: number | null;
+    createdAt: number;
   },
   safeCreds: Record<string, string>,
 ): typeof AccountRecord.Type => ({
@@ -193,6 +196,7 @@ export const accountRecord = (
   label: a.label,
   archivedAt: a.archivedAt ?? undefined,
   creds: safeCreds,
+  createdAt: a.createdAt,
 });
 
 export const snapshotRecord = (
@@ -272,11 +276,39 @@ export function parseImportLine(line: string): ImportLine {
   }
 }
 
-/** Paths and issue kinds only, never values: a backup holds addresses and balances. */
-export const describeIssue = (issue: SchemaIssue.Issue): string =>
-  issuesOf(issue, [])
-    .map(({ path, tag }) => `${path.map(String).join(".") || "<root>"}: ${tag}`)
-    .join("; ");
+const RECORD_NAMES: Readonly<Record<string, string>> = {
+  meta: "header",
+  end: "end",
+  token: "token",
+  portfolio: "portfolio",
+  account: "account",
+  portfolioMember: "portfolio membership",
+  tag: "tag",
+  accountTag: "tag assignment",
+  snapshot: "snapshot",
+  manualActivity: "manual entry",
+  tabPin: "pinned tab",
+  settings: "settings",
+};
+
+const WHAT_IS_WRONG: Readonly<Record<string, string>> = {
+  MissingKey: "is missing a required field",
+  InvalidType: "has a field of the wrong kind",
+  InvalidValue: "has a field with a value that isn't allowed",
+};
+
+/** A damaged line, worded for the user; never a value from the file. */
+export const damagedLine = (line: number, why: string): string => `line ${line} is damaged: ${why}`;
+
+/** Why a record of `type` failed to decode: its first issue in plain words, naming the field but never its value. */
+export const describeIssue = (type: string, issue: SchemaIssue.Issue): string => {
+  const name = RECORD_NAMES[type] ?? "record";
+  const article = /^[aeiou]/.test(name) ? "an" : "a";
+  const [first] = issuesOf(issue, []);
+  const field = first?.path.map(String).join(".");
+  const what = WHAT_IS_WRONG[first?.tag ?? ""] ?? "can't be read";
+  return `${article} ${name} record ${what}${field ? ` (${field})` : ""}`;
+};
 
 const issuesOf = (
   issue: SchemaIssue.Issue,

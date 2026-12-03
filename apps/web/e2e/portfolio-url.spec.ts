@@ -7,7 +7,7 @@ import { addManualAccount, dismissPasskeyPrompt, signUpAndLogin } from "./fixtur
 // Why e2e: each needs address + history stack + search middleware + route loader all present, and they fail silently (forgetting to retain it across pages just flips the portfolio
 // after a settings change; forgetting push makes Back skip the switch; forgetting to clear the old param carries the old portfolio's view into the new one).
 // A second portfolio can only be made through the real UI: the create entry lives in the account drawer's "move to portfolio" (the selector appears only with >=2 portfolios, a chicken-and-egg),
-// so make a manual account first; this also makes the two portfolios look different (default has one account, the new one is empty) so "the screen follows the address" can be asserted.
+// so make a manual account first and move it into a new portfolio; this also makes the two portfolios look different (the new one holds the account, the default is empty) so "the screen follows the address" can be asserted.
 // Refresh and Back are verified separately: pressing Back in the few hundred ms right after load makes the router miss that popstate (its subscription is attached in `Transitioner`'s
 // effect, so a popstate before hydration has no listener and history doesn't replay it), leaving the address back but the UI on the old portfolio. A real user can't hit that window,
 // Playwright can, so this doesn't manufacture the race rather than assert it as correct.
@@ -38,9 +38,10 @@ test.describe("portfolio selection in the URL", () => {
     // The default portfolio's address is clean: default isn't written to the URL.
     await expect(page).toHaveURL(/\/accounts$/);
     const row = page.getByRole("button").filter({ hasText: ACCOUNT }).first();
-    await expect(row).toBeVisible();
-    // Header summary baseline: the one manual account in the default portfolio.
-    await expect(sourceCount(page)).toHaveText("1");
+    // The account moved into the new portfolio with it: the default is empty.
+    await expect(emptyList(page)).toBeVisible();
+    // Header summary baseline: no source in the default portfolio.
+    await expect(sourceCount(page)).toHaveText("0");
 
     // -- 1: switch to a non-default portfolio: the address gains a param, the screen follows --
     await switchTo(page, SECOND);
@@ -51,25 +52,23 @@ test.describe("portfolio selection in the URL", () => {
     // stretch: a hidden element can't be measured so the old name can't exit and both names sit side by side until the next switch (seen on a production build; `toHaveText`
     // matches the full text, so one extra word fails). The node isn't removed, only hidden, so "node still connected" assertions miss it; assert the line the user sees.
     await expect(page.getByRole("button", { name: "Portfolio", exact: true })).toHaveText(SECOND);
-    // No accounts in the new portfolio yet. Filter by visibility first, then assert: while data swaps, two copies of the list exist in the DOM (React keeps the old one with `hidden`
-    // until the new data is ready, which is the "no skeleton flash" mechanism). `toBeVisible()` alone doesn't help: strict mode counts matches first and errors on two, and `getByText`
-    // also matches hidden ones (seen on CI, not reproducible locally).
-    await expect(emptyList(page)).toBeVisible();
+    // The moved account is listed here.
+    await expect(row).toBeVisible();
     // The header sync summary changed too: it's fetched per selected portfolio, not the global one.
-    await expect(sourceCount(page)).toHaveText("0");
+    await expect(sourceCount(page)).toHaveText("1");
 
     // -- 2: Back undoes this switch (so switching portfolio uses `push`, not `replace`) --
     await page.goBack();
     await expect(page).toHaveURL(/\/accounts$/);
-    await expect(row).toBeVisible();
-    await expect(sourceCount(page)).toHaveText("1");
+    await expect(emptyList(page)).toBeVisible();
+    await expect(sourceCount(page)).toHaveText("0");
 
     // -- 3: refresh: still on this portfolio --
     await switchTo(page, SECOND);
     await expect(page).toHaveURL(watchUrl);
     await page.reload();
     await expect(page).toHaveURL(watchUrl);
-    await expect(emptyList(page)).toBeVisible();
+    await expect(row).toBeVisible();
 
     // -- 4: a trip through settings and back, the param is still there --
     // Use the sidebar link (client navigation) rather than `goto`: what's verified is that links automatically carry the param, done by the layout layer's `retainSearchParams`,
@@ -100,11 +99,14 @@ test.describe("portfolio selection in the URL", () => {
     // Needs the router: a rewrite that `retainSearchParams` undoes redirects forever and the shell never paints.
     await page.goto("/accounts?portfolio=no-such-portfolio");
     await expect(page).toHaveURL(/\/accounts$/);
-    await expect(row).toBeVisible();
+    await expect(emptyList(page)).toBeVisible();
   });
 });
 
-/** The "no accounts yet" line: only the **visible** copy counts (see the comment at step 1 above). */
+/**
+ * The "no accounts yet" line. Only the **visible** copy counts: while data swaps, two copies of the list exist in the DOM (React keeps the old one with `hidden` until the new
+ * data is ready, which is the "no skeleton flash" mechanism), and `getByText` also matches hidden ones (seen on CI, not reproducible locally).
+ */
 const emptyList = (page: Page) => page.getByText("No accounts yet.").filter({ visible: true });
 
 /**
@@ -127,8 +129,8 @@ async function switchTo(page: Page, name: string) {
 }
 
 /**
- * Creates another portfolio. The only entry: account drawer -> more actions -> move to portfolio -> "New portfolio" at bottom left. After creating, don't select it (no account move);
- * just **reload the whole page**, which is steadier than closing the drawer and dialog layer by layer and gives every later step a clean accounts page.
+ * Creates another portfolio with the account in it. The only entry: account drawer -> more actions -> move to portfolio -> "New portfolio" at bottom left. Then
+ * **reload the whole page**, which is steadier than closing the drawer layer by layer and gives every later step a clean accounts page.
  */
 async function addPortfolio(page: Page, name: string) {
   await page.getByRole("button").filter({ hasText: ACCOUNT }).first().click();
@@ -138,9 +140,7 @@ async function addPortfolio(page: Page, name: string) {
   await page.getByRole("button", { name: /new portfolio|click to create/i }).click();
   await page.getByPlaceholder("New portfolio name").fill(name);
   await page.getByRole("button", { name: "Create", exact: true }).click();
-  // Back in the "move to portfolio" list the new portfolio appears, confirming the creation really succeeded.
-  await expect(page.getByRole("button", { name, exact: true }).first()).toBeVisible({
-    timeout: 30_000,
-  });
+  // The modal closes with "Account moved.", confirming the portfolio was created with the account in it.
+  await expect(page.getByText("Account moved.")).toBeVisible({ timeout: 30_000 });
   await page.goto("/accounts");
 }

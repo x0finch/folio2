@@ -179,6 +179,27 @@ describe("accounts/create", () => {
       });
     });
 
+    it("manual: a quantity of 0, below 0, not a number or absurd, or a negative price → refused naming the field, nothing written", async () => {
+      const create = (amount: string, unitPrice = "60000") =>
+        call(
+          USER,
+          handleCreateAccount({
+            connectorId: "manual",
+            label: "Amt",
+            values: { tokens: JSON.stringify([{ symbol: "BTC", amount, unitPrice }]) },
+          }),
+        ).catch((error: unknown) => inputFailureOf(error));
+
+      expect(await create("-1")).toEqual({ code: "negative", field: "amount" });
+      expect(await create("0")).toEqual({ code: "notPositive", field: "amount" });
+      expect(await create("0,5")).toEqual({ code: "comma", field: "amount" });
+      expect(await create("abc")).toEqual({ code: "notNumber", field: "amount" });
+      expect(await create("")).toEqual({ code: "required", field: "amount" });
+      expect(await create("2000000000000000")).toEqual({ code: "tooLarge", field: "amount" });
+      expect(await create("1", "-5")).toEqual({ code: "negative", field: "unitPrice" });
+      expect(await countRows("accounts", USER)).toBe(0);
+    });
+
     it("the same EVM address in another letter case, same portfolio → refused naming the account; another portfolio → allowed", async () => {
       const { registry } = await fakeRegistry();
       const address = "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045";
@@ -256,22 +277,23 @@ describe("accounts/create", () => {
       expect(validated[0]).not.toHaveProperty("passphrase");
     });
 
-    it("someone else's portfolioId → rejected, no account written anywhere", async () => {
+    it("someone else's portfolioId → not found, no account written anywhere, on-chain or manual", async () => {
       const { registry } = await fakeRegistry();
       const theirPf = await db(otherUser(USER)).portfolios.ensureDefault();
+      const manualTokens = JSON.stringify([{ symbol: "BTC", amount: "1", unitPrice: "100" }]);
 
-      const exit = await callWithRegistryExit(
-        USER,
-        registry,
-        handleCreateAccount({
-          connectorId: "bitcoin",
-          label: "冷钱包",
-          values: { addressOrXpub: "bc1-x" },
-          portfolioId: theirPf.id,
-        }),
-      );
+      for (const [connectorId, values] of [
+        ["bitcoin", { addressOrXpub: "bc1-x" }],
+        ["manual", { tokens: manualTokens }],
+      ] as const) {
+        const exit = await callWithRegistryExit(
+          USER,
+          registry,
+          handleCreateAccount({ connectorId, label: "冷钱包", values, portfolioId: theirPf.id }),
+        );
+        expect(exit._tag === "Failure" && JSON.stringify(exit.cause)).toContain("db/NotFound");
+      }
 
-      expect(exit._tag).toBe("Failure");
       expect(await db(otherUser(USER)).portfolios.listMemberships()).toEqual([]);
       expect(await countRows("accounts", USER)).toBe(0);
     });

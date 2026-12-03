@@ -121,7 +121,7 @@ export function AccountDetailSheet({
 }
 
 // Seal date format: year, month, day, no time (archiving is day-granular).
-const SEALED_DATE = { year: "2-digit", month: "short", day: "numeric" } as const;
+const SEALED_DATE = { year: "numeric", month: "short", day: "numeric" } as const;
 
 const menuItemClass =
   "flex w-full items-center gap-3 rounded-md px-3 py-2 text-left text-sm transition-colors hover:bg-muted disabled:opacity-50";
@@ -234,9 +234,9 @@ function DetailBody({
             className="pr-10"
             tooltipSide="right"
           >
-            <ConnectorBadge connectorId={account.connectorId} />
+            <ConnectorBadge connectorId={account.connectorId} className="shrink-0" />
             {archived && (
-              <span className="rounded-md bg-muted px-2 py-1 text-muted-foreground text-xs">
+              <span className="shrink-0 rounded-md bg-muted px-2 py-1 text-muted-foreground text-xs">
                 {t("archivedBadge")}
               </span>
             )}

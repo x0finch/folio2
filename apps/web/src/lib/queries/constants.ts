@@ -1,4 +1,5 @@
 import { isNotFound, isRedirect } from "@tanstack/react-router";
+import { isSignedOut } from "@/lib/core/signed-out";
 
 // Never a QueryClient-wide default: staleness is a property of each kind of data, and a global
 // number silently applies to every future query. Targeted invalidation works regardless; staleTime
@@ -141,7 +142,7 @@ export function shouldRetry(
   attempts: number = RETRY.attempts,
 ) {
   if (typeof window === "undefined") return false;
-  if (isRedirect(error) || isNotFound(error)) return false;
+  if (isRedirect(error) || isNotFound(error) || isSignedOut(error)) return false;
   return failureCount < attempts;
 }
 

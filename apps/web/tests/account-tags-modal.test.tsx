@@ -152,6 +152,10 @@ describe("tag modal optimistic layer", () => {
     expect(renameTag).not.toHaveBeenCalled();
     expect(field.value).toBe("longterm");
     expect(document.body.textContent).toContain('"COLD" is already a tag here.');
+
+    // Typing again ends the refusal: it no longer describes the field.
+    fireEvent.change(field, { target: { value: "long term" } });
+    expect(document.body.textContent).not.toContain("is already a tag here");
   });
 
   it("a server refusal on create → the toast says why in words, not the raw message", async () => {

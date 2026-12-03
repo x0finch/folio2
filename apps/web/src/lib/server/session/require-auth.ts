@@ -1,6 +1,7 @@
 import { getLogger, withContext } from "@logtape/logtape";
 import { createMiddleware } from "@tanstack/react-start";
-import { getRequestHeaders } from "@tanstack/react-start/server";
+import { getRequestHeaders, setResponseStatus } from "@tanstack/react-start/server";
+import { SignedOutError } from "@/lib/core/signed-out";
 import { fromValidatorFailure, isUserInputError, prettyCauseOf } from "../errors";
 import { getAuth } from "./auth";
 import { resolveAuth } from "./auth-session";
@@ -12,7 +13,14 @@ const log = getLogger(["folio", "web", "server-fn"]);
 // `withContext({userId})` tags all downstream logs with userId; uncaught handler errors are logged here with it,
 // since TanStack otherwise only serializes them to the client.
 export const requireAuth = createMiddleware({ type: "function" }).server(async ({ next }) => {
-  const auth = resolveAuth(await getAuth().api.getSession({ headers: getRequestHeaders() }));
+  const session = await getAuth().api.getSession({ headers: getRequestHeaders() });
+  // An Error, not a Response: a thrown Response reaches the client as the call's *result*, so a tab
+  // signed out elsewhere would take a Response for its data and retry forever instead of leaving.
+  if (!session) {
+    setResponseStatus(401);
+    throw new SignedOutError();
+  }
+  const auth = resolveAuth(session);
   return withContext({ userId: auth.userId }, async () => {
     try {
       return await next({ context: auth });

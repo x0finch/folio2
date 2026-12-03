@@ -1,4 +1,7 @@
+import { execValidator } from "@tanstack/react-start";
 import { beforeEach, describe, expect, it } from "vitest";
+import { inputFailureOf } from "@/lib/core/input-error";
+import { fromValidatorFailure } from "@/lib/server/errors";
 import { handleCreateManualActivities } from "@/lib/server/manual-activities/create";
 import {
   handleUpdateManualActivity,
@@ -193,6 +196,28 @@ describe("manual-activities/update", () => {
       );
 
       expect(exit._tag).toBe("Failure");
+    });
+
+    it("editing to 0 is refused unless it is an Adjust, naming the quantity", async () => {
+      const refused = async (patch: object) =>
+        inputFailureOf(
+          fromValidatorFailure(
+            await execValidator(UpdateActivityInput, { activityId: "a", patch }).then(
+              () => "accepted",
+              (e: unknown) => e,
+            ),
+          ),
+        );
+
+      expect(await refused({ kind: "add", amount: 0 })).toEqual({
+        code: "notPositive",
+        field: "amount",
+      });
+      expect(await refused({ kind: "set", amount: 0 })).toBeNull();
+      expect(await refused({ kind: "reduce", amount: 2e15 })).toEqual({
+        code: "tooLarge",
+        field: "amount",
+      });
     });
 
     it("negative amount, price or fee / future date / unknown kind / empty activityId → schema rejects", () => {

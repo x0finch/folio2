@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SignedOutError } from "@/lib/core/signed-out";
 import {
   POLL_INTERVAL,
   pollWhilePending,
@@ -104,6 +105,30 @@ describe("shouldRetry", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("signed out elsewhere: a read is not retried, and the tab goes to sign-in once", async () => {
+    vi.useFakeTimers();
+    const router = getRouter();
+    const navigate = vi.spyOn(router, "navigate").mockResolvedValue(undefined);
+    const queryClient = router.options.context.queryClient;
+    const signedOut = vi.fn().mockRejectedValue(new SignedOutError());
+
+    vi.stubGlobal("window", {});
+    try {
+      const reads = ["a", "b"].map((key) =>
+        queryClient
+          .fetchQuery({ queryKey: ["probe-signed-out", key], queryFn: signedOut })
+          .catch((e: unknown) => e),
+      );
+      await vi.runAllTimersAsync();
+      for (const read of reads) expect(await read).toBeInstanceOf(SignedOutError);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(signedOut).toHaveBeenCalledTimes(2);
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(navigate).toHaveBeenCalledWith({ to: "/login" });
   });
 
   it("redirects (expired session must go to the login page) are not retried as failures", () => {

@@ -12,6 +12,7 @@ import { messages } from "@/lib/i18n/messages";
 const fns = vi.hoisted(() => ({
   createPortfolio: vi.fn(),
   deletePortfolio: vi.fn(),
+  planDeletePortfolio: vi.fn(),
   moveAccountToPortfolio: vi.fn(),
   renamePortfolio: vi.fn(),
   setDefaultPortfolio: vi.fn(),
@@ -22,6 +23,7 @@ const fns = vi.hoisted(() => ({
 vi.mock("@/lib/server/portfolios", () => ({
   createPortfolio: fns.createPortfolio,
   deletePortfolio: fns.deletePortfolio,
+  planDeletePortfolio: fns.planDeletePortfolio,
   moveAccountToPortfolio: fns.moveAccountToPortfolio,
   renamePortfolio: fns.renamePortfolio,
   setDefaultPortfolio: fns.setDefaultPortfolio,
@@ -76,8 +78,12 @@ function mount(props: { mode: "manage" | "move"; currentPortfolioId?: string }) 
     buttons().find(
       (b) => b.textContent?.trim() === text && !b.hasAttribute("aria-label"),
     ) as HTMLButtonElement;
+  // A row's own action is labelled "<action>: <portfolio>"; a swiped-to action is "<action>".
   const byLabel = (label: string) =>
-    buttons().filter((b) => b.getAttribute("aria-label") === label) as HTMLButtonElement[];
+    buttons().filter((b) => {
+      const name = b.getAttribute("aria-label") ?? "";
+      return name === label || name.startsWith(`${label}: `);
+    }) as HTMLButtonElement[];
   const heading = () => [...document.body.querySelectorAll("h2")].map((h) => h.textContent);
   const text = () => document.body.textContent ?? "";
   return { ...utils, onClose, byText, byLabel, heading, text };
@@ -85,6 +91,7 @@ function mount(props: { mode: "manage" | "move"; currentPortfolioId?: string }) 
 
 beforeEach(() => {
   vi.clearAllMocks();
+  fns.planDeletePortfolio.mockResolvedValue({ defaultName: "Main", twins: [] });
 });
 
 describe("PortfolioPickerModal — manage", () => {
@@ -104,6 +111,46 @@ describe("PortfolioPickerModal — manage", () => {
     await waitFor(() =>
       expect(fns.setDefaultPortfolio).toHaveBeenCalledWith({ data: { portfolioId: "p2" } }),
     );
+  });
+
+  it("without swiping (a mouse): each non-default row's own buttons set it as default or open its delete page", async () => {
+    fns.setDefaultPortfolio.mockResolvedValue(undefined);
+    const { byLabel, heading } = mount({ mode: "manage" });
+    expect(byLabel(`${tp.setDefault}: Main`)).toEqual([]);
+
+    fireEvent.click(byLabel(`${tp.setDefault}: Degen`)[0] as HTMLButtonElement);
+    await waitFor(() =>
+      expect(fns.setDefaultPortfolio).toHaveBeenCalledWith({ data: { portfolioId: "p2" } }),
+    );
+    fireEvent.click(byLabel(`${tc.delete}: Cold`)[0] as HTMLButtonElement);
+    await waitFor(() => expect(heading()).toEqual([tp.deleteTitle]));
+  });
+
+  it("on touch the actions are swiped to instead, not shown on the row", async () => {
+    const matchMedia = vi.spyOn(window, "matchMedia").mockImplementation(
+      (query: string) =>
+        ({
+          matches: query === "(pointer: coarse)",
+          media: query,
+          addEventListener: () => {},
+          removeEventListener: () => {},
+          addListener: () => {},
+          removeListener: () => {},
+          onchange: null,
+          dispatchEvent: () => false,
+        }) as MediaQueryList,
+    );
+    try {
+      const { byLabel } = mount({ mode: "manage" });
+      await waitFor(() =>
+        expect(byLabel(tc.delete).map((b) => b.getAttribute("aria-label"))).toEqual([
+          tc.delete,
+          tc.delete,
+        ]),
+      );
+    } finally {
+      matchMedia.mockRestore();
+    }
   });
 
   it("set default fails -> error shown", async () => {
@@ -156,6 +203,7 @@ describe("PortfolioPickerModal — manage", () => {
     const { byLabel, byText, heading, text } = mount({ mode: "manage" });
     fireEvent.click(byLabel(tc.delete)[1]); // p3
     await waitFor(() => expect(heading()).toEqual([tp.deleteTitle]));
+    await waitFor(() => expect(byText(tc.delete)?.disabled).toBe(false));
     expect(text()).toContain(tp.deleteConfirm.replace("{name}", "Cold"));
 
     fireEvent.click(byText(tc.cancel));
@@ -168,6 +216,7 @@ describe("PortfolioPickerModal — manage", () => {
     const { byLabel, byText, heading } = mount({ mode: "manage" });
     fireEvent.click(byLabel(tc.delete)[1]);
     await waitFor(() => expect(heading()).toEqual([tp.deleteTitle]));
+    await waitFor(() => expect(byText(tc.delete)?.disabled).toBe(false));
 
     fireEvent.click(byText(tc.delete));
     await waitFor(() =>
@@ -177,6 +226,30 @@ describe("PortfolioPickerModal — manage", () => {
     await waitFor(() => expect(heading()).toEqual([tp.manageTitle]));
   });
 
+  it("the default already holds one of its wallets -> says which and offers archive or delete, never a silent move", async () => {
+    fns.planDeletePortfolio.mockResolvedValue({
+      defaultName: "Main",
+      twins: [{ id: "a2", label: "Vitalik again", twinOf: "Vitalik" }],
+    });
+    fns.deletePortfolio.mockResolvedValue(undefined);
+    const { byLabel, byText, heading, text } = mount({ mode: "manage" });
+    fireEvent.click(byLabel(tc.delete)[1]);
+    await waitFor(() => expect(heading()).toEqual([tp.deleteTitle]));
+
+    await waitFor(() =>
+      expect(text()).toContain(
+        '1 account is already in Main and will not be moved: "Vitalik again" (same as "Vitalik").',
+      ),
+    );
+    expect(byText(tc.delete)).toBeUndefined();
+    fireEvent.click(byText(tp.deleteTwinsArchive));
+    await waitFor(() =>
+      expect(fns.deletePortfolio).toHaveBeenCalledWith({
+        data: { portfolioId: "p3", twins: "archive" },
+      }),
+    );
+  });
+
   it("deleting the portfolio on screen -> switches to the default (and so off the stale URL)", async () => {
     fns.deletePortfolio.mockResolvedValue(undefined);
     selection.selectedId = "p3";
@@ -184,6 +257,7 @@ describe("PortfolioPickerModal — manage", () => {
       const { byLabel, byText, heading } = mount({ mode: "manage" });
       fireEvent.click(byLabel(tc.delete)[1]);
       await waitFor(() => expect(heading()).toEqual([tp.deleteTitle]));
+      await waitFor(() => expect(byText(tc.delete)?.disabled).toBe(false));
 
       fireEvent.click(byText(tc.delete));
 
@@ -198,6 +272,7 @@ describe("PortfolioPickerModal — manage", () => {
     const { byLabel, byText, heading } = mount({ mode: "manage" });
     fireEvent.click(byLabel(tc.delete)[1]);
     await waitFor(() => expect(heading()).toEqual([tp.deleteTitle]));
+    await waitFor(() => expect(byText(tc.delete)?.disabled).toBe(false));
     fireEvent.click(byText(tc.delete));
     await waitFor(() => expect(fns.toastError).toHaveBeenCalledWith(tp.manageFailed));
     expect(heading()).toEqual([tp.deleteTitle]);
@@ -253,9 +328,9 @@ describe("PortfolioPickerModal — move", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it("new portfolio: cannot submit when empty; filled -> createPortfolio(trimmed name), back to the list", async () => {
-    fns.createPortfolio.mockResolvedValue({ id: "p4", name: "New" });
-    const { byText, heading } = mount({ mode: "move", currentPortfolioId: "p1" });
+  it("new portfolio: cannot submit when empty; filled -> the account moves into it in one call, closes with a toast", async () => {
+    fns.moveAccountToPortfolio.mockResolvedValue({ portfolioId: "p4" });
+    const { byText, heading, onClose } = mount({ mode: "move", currentPortfolioId: "p1" });
     fireEvent.click(byText(tp.createBadge));
     await waitFor(() => expect(heading()).toEqual([tp.createTitle]));
 
@@ -266,13 +341,17 @@ describe("PortfolioPickerModal — move", () => {
     fireEvent.click(byText(tc.create));
 
     await waitFor(() =>
-      expect(fns.createPortfolio).toHaveBeenCalledWith({ data: { name: "New" } }),
+      expect(fns.moveAccountToPortfolio).toHaveBeenCalledWith({
+        data: { accountId: "acc1", newName: "New" },
+      }),
     );
-    await waitFor(() => expect(heading()).toEqual([tp.moveToTitle]));
+    expect(fns.createPortfolio).not.toHaveBeenCalled();
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    await waitFor(() => expect(fns.toastSuccess).toHaveBeenCalledWith(tp.moved));
   });
 
   it("create fails -> error shown, stays on the create page", async () => {
-    fns.createPortfolio.mockRejectedValue(new Error("boom"));
+    fns.moveAccountToPortfolio.mockRejectedValue(new Error("boom"));
     const { byText, heading } = mount({ mode: "move", currentPortfolioId: "p1" });
     fireEvent.click(byText(tp.createBadge));
     await waitFor(() => expect(heading()).toEqual([tp.createTitle]));

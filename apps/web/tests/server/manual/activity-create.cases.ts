@@ -1,4 +1,7 @@
+import { execValidator } from "@tanstack/react-start";
 import { beforeEach, describe, expect, it } from "vitest";
+import { inputFailureOf } from "@/lib/core/input-error";
+import { fromValidatorFailure } from "@/lib/server/errors";
 import {
   CreateActivitiesInput,
   handleCreateManualActivities,
@@ -142,6 +145,47 @@ describe("manual-activities/create", () => {
       expect(CreateActivitiesInput.safeParse({ accountId: "a", drafts: [future] }).success).toBe(
         false,
       );
+    });
+
+    it("the server-fn validator refuses each bad number with a code naming its field; only an Adjust may be 0", async () => {
+      const base = {
+        token: { symbol: "BTC", unitPrice: 1 },
+        kind: "add",
+        amount: 1,
+        occurredAt: Date.UTC(2024, 0, 1),
+      };
+      const refused = async (draft: object) =>
+        inputFailureOf(
+          fromValidatorFailure(
+            await execValidator(CreateActivitiesInput, { accountId: "a", drafts: [draft] }).then(
+              () => "accepted",
+              (e: unknown) => e,
+            ),
+          ),
+        );
+
+      for (const kind of ["add", "reduce"]) {
+        expect(await refused({ ...base, kind, amount: 0 })).toEqual({
+          code: "notPositive",
+          field: "amount",
+        });
+      }
+      expect(await refused({ ...base, kind: "set", amount: 0 })).toBeNull();
+      expect(await refused({ ...base, amount: -1 })).toEqual({ code: "negative", field: "amount" });
+      expect(await refused({ ...base, amount: 2e15 })).toEqual({
+        code: "tooLarge",
+        field: "amount",
+      });
+      expect(await refused({ ...base, amount: "abc" })).toEqual({
+        code: "notNumber",
+        field: "amount",
+      });
+      expect(await refused({ ...base, price: -1 })).toEqual({ code: "negative", field: "price" });
+      expect(await refused({ ...base, fee: 2e15 })).toEqual({ code: "tooLarge", field: "fee" });
+      expect(await refused({ ...base, token: { symbol: "BTC", unitPrice: -1 } })).toEqual({
+        code: "negative",
+        field: "unitPrice",
+      });
     });
 
     it("empty drafts / negative amount, price, fee or unit price / empty symbol → schema rejects", () => {

@@ -55,8 +55,10 @@ export function Accounts() {
     setCompleteTarget({
       accountId: a.id,
       connectorId: a.connectorId,
+      label: a.label,
       credsSafe: a.credsSafe,
       missingCreds: a.missingCreds,
+      completing: a.needsCredentials,
     });
 
   return (
@@ -303,7 +305,7 @@ function AccountsListBody({
   );
 }
 
-const SEALED_DATE = { year: "2-digit", month: "short", day: "numeric" } as const;
+const SEALED_DATE = { year: "numeric", month: "short", day: "numeric" } as const;
 
 function AccountStatusLine({
   status,

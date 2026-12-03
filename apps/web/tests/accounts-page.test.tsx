@@ -208,7 +208,7 @@ describe("list", () => {
     await screen.findByText("Big");
     expect(within(rowButton("Big")).getByText("75.0%")).toBeTruthy();
     // Sync times, the archive date and the section count are not amounts.
-    const notAmounts = ["1 hour ago", "Jan 2, 25", "Archived (1)"];
+    const notAmounts = ["1 hour ago", "Jan 2, 2025", "Archived (1)"];
     expect(readableNumbers(container, notAmounts)).toEqual([]);
   });
 
@@ -223,7 +223,7 @@ describe("list", () => {
     expect(within(archived).getByText("Old one")).toBeTruthy();
     expect(within(archived).queryByText("Live one")).toBeNull();
     // Archived rows show a static date, not relative time.
-    expect(within(archived).getByText("Sealed Jan 2, 25")).toBeTruthy();
+    expect(within(archived).getByText("Sealed Jan 2, 2025")).toBeTruthy();
   });
 
   it("no accounts → empty state, whose 'Add one' opens the add-account modal", async () => {
@@ -259,7 +259,7 @@ describe("list", () => {
     await screen.findByText("My CEX");
     expect(within(rowButton("My CEX")).getByText("Click to add credentials")).toBeTruthy();
     expect(within(rowButton("Cash")).getByText("Live")).toBeTruthy();
-    expect(within(rowButton("Old one")).getByText("Sealed Jan 2, 25")).toBeTruthy();
+    expect(within(rowButton("Old one")).getByText("Sealed Jan 2, 2025")).toBeTruthy();
   });
 });
 
@@ -318,7 +318,7 @@ describe("row status line", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Click to add credentials" }));
 
     expect(screen.getByTestId("add-modal").textContent).toContain(
-      `complete:${JSON.stringify({ accountId: "x", connectorId: "binance", credsSafe: { apiKey: "ab…yz" } })}`,
+      `complete:${JSON.stringify({ accountId: "x", connectorId: "binance", label: "Binance", credsSafe: { apiKey: "ab…yz" }, completing: true })}`,
     );
     expect(screen.queryByTestId("sheet")).toBeNull();
   });

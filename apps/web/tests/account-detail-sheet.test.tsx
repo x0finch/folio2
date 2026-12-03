@@ -184,7 +184,7 @@ describe("header", () => {
   it("archived: shows the archived badge and date, no 24h or share", () => {
     mount(row({ archivedAt: SEALED }));
     expect(screen.getByText("Archived")).toBeTruthy();
-    expect(screen.getByText(/Sealed Jan 2, 25/)).toBeTruthy();
+    expect(screen.getByText(/Sealed Jan 2, 2025/)).toBeTruthy();
     expect(screen.queryByText(/of total/)).toBeNull();
     expect(screen.queryByText(/1\.50%/)).toBeNull();
   });
@@ -197,7 +197,7 @@ describe("header", () => {
 
   it("archived manual account → shows the archive date, not 'live'", () => {
     mount(row({ connectorId: "manual", archivedAt: SEALED }));
-    expect(screen.getByText(/Sealed Jan 2, 25/)).toBeTruthy();
+    expect(screen.getByText(/Sealed Jan 2, 2025/)).toBeTruthy();
     expect(screen.queryByText(/Live/)).toBeNull();
   });
 

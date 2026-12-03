@@ -10,7 +10,8 @@ import {
   StatefulButton,
 } from "@folio/ui";
 import { useEffect, useState } from "react";
-import { useTranslations } from "use-intl";
+import { useLocale, useTranslations } from "use-intl";
+import { type DecimalReading, decimalMarkOf, readDecimal } from "@/lib/core/decimal-input";
 import { isManual } from "@/lib/core/manual";
 import { NAME_MAX_LENGTH } from "@/lib/core/names";
 import type { TokenOption } from "@/lib/core/token-model";
@@ -63,6 +64,8 @@ function ManualFields({
   setValues: (fn: (v: Record<string, string>) => Record<string, string>) => void;
 }) {
   const t = useTranslations("Accounts");
+  const tIssue = useTranslations("Activity.issue");
+  const decimalMark = decimalMarkOf(useLocale());
   const [picked, setPicked] = useState<TokenOption | null>(null);
   const [manualMode, setManualMode] = useState(false);
   // Shared hook owns price fetching, the race guard and busy state.
@@ -71,10 +74,23 @@ function ManualFields({
   const [tok, setTok] = useState({ symbol: "", amount: "", unitPrice: "", ticket: "" });
   const patch = (p: Partial<typeof tok>) => setTok((prev) => ({ ...prev, ...p }));
 
+  // The same reading as the activity form: a holding opens with more than 0, a price of 0 means none.
+  const amountRead = readDecimal(tok.amount, { decimalMark, allowZero: false });
+  const priceRead = readDecimal(tok.unitPrice, { decimalMark, allowZero: true });
+  const issueText = (read: DecimalReading): string | undefined =>
+    read.kind === "issue" ? tIssue(read.issue) : undefined;
+  // What the server reads with a dot: a value typed with this locale's decimal comma is sent as read.
+  const asSent = (raw: string, read: DecimalReading) =>
+    read.kind === "ok" ? String(read.value) : raw;
+  const sentAmount = asSent(tok.amount, amountRead);
+  const sentPrice = asSent(tok.unitPrice, priceRead);
+
   // Side effect lives in an effect, not in a setState updater.
   useEffect(() => {
-    setValues(() => ({ tokens: manualTokensJson(tok) }));
-  }, [tok, setValues]);
+    setValues(() => ({
+      tokens: manualTokensJson({ ...tok, amount: sentAmount, unitPrice: sentPrice }),
+    }));
+  }, [tok, sentAmount, sentPrice, setValues]);
 
   // The ticket is passed through opaquely and returned to the server inside the `tokens` JSON.
   async function onPick(token: TokenOption | null) {
@@ -154,6 +170,7 @@ function ManualFields({
           value={tok.amount}
           onChange={(v) => patch({ amount: v })}
           placeholder="0.0"
+          error={issueText(amountRead)}
         />
       </div>
       <div className="flex flex-col gap-2">
@@ -165,6 +182,7 @@ function ManualFields({
           value={tok.unitPrice}
           onChange={(v) => patch({ unitPrice: v })}
           placeholder="0.0"
+          error={issueText(priceRead)}
         />
         {priceBusy && <p className="text-muted-foreground text-xs">{t("fetchingPrice")}</p>}
       </div>
@@ -318,6 +336,8 @@ export function AccountForm({
       className="flex flex-col gap-4"
       onSubmit={(e) => {
         e.preventDefault();
+        // A field already saying what is wrong with it is not sent.
+        if (e.currentTarget.querySelector("[aria-invalid=true]")) return;
         mutation.mutate();
       }}
     >

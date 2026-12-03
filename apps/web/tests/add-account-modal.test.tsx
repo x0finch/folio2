@@ -248,15 +248,17 @@ describe("add credentials", () => {
   const target = {
     accountId: "acc_9",
     connectorId: "binance" as const,
+    label: "Main Binance",
     credsSafe: { apiKey: "ab…yz" },
     missingCreds: ["secret"],
+    completing: true,
   };
 
-  it("opens straight into the creds view: titled with the connector, form gets the account + masked hints", async () => {
+  it("opens straight into the creds view: titled with the account's name, form gets the account + masked hints", async () => {
     const { ui } = wrap(<AddAccountModal completeFor={target} onCompleteClose={vi.fn()} />);
     render(ui);
 
-    await screen.findByRole("heading", { name: "Binance" });
+    await screen.findByRole("heading", { name: "Main Binance" });
     await waitFor(() =>
       expect(screen.getByTestId("cred-form").textContent).toContain(
         'cred:acc_9 specs:apiKey,apiSecret hint:{"apiKey":"ab…yz"}',
@@ -265,13 +267,14 @@ describe("add credentials", () => {
     expect(screen.queryByRole("button", { name: "Back to connectors" })).toBeNull();
   });
 
-  it("creds view title uses the connector's catalog name", async () => {
+  it("creds view is titled with the account, not the exchange, so two Binance accounts can't be confused", async () => {
     const { ui } = wrap(<AddAccountModal completeFor={target} onCompleteClose={vi.fn()} />, {
       binance: { label: "Binance Global" },
     });
     render(ui);
 
-    expect(await screen.findByRole("heading", { name: "Binance Global" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Main Binance" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Binance Global" })).toBeNull();
   });
 
   it("saved → toasts syncing, closes the creds view, syncs that account in the background", async () => {

@@ -9,19 +9,22 @@ import type { InputSpec } from "@/lib/server/creds";
 import { GenericFields } from "./account-fields";
 import { incompleteSpecs } from "./incomplete-specs";
 
-// Re-entry form for incomplete credentials. A semi field whose first/last characters don't match
-// the masked hint is blocked until the user confirms (key rotation is legitimate).
+// Re-entry form for credentials. Completing an imported account, a semi field whose first/last
+// characters don't match the exported hint is blocked until the user confirms (key rotation is
+// legitimate); replacing working credentials saves in one step.
 export function CredentialForm({
   accountId,
   specs,
   hint,
   missing,
+  warnOnMismatch = false,
   onDone,
 }: {
   accountId: string;
   specs: InputSpec[];
   hint?: Record<string, string>; // credsSafe: public as-is, semi masked
   missing?: readonly string[]; // required fields the account lacks
+  warnOnMismatch?: boolean;
   onDone: () => void;
 }) {
   const ta = useTranslations("Accounts");
@@ -38,6 +41,7 @@ export function CredentialForm({
 
   // Semi fields whose first/last characters don't match the hint; empty = consistent or no hint.
   function mismatchedSemiKeys(): string[] {
+    if (!warnOnMismatch) return [];
     return fields
       .filter((s) => s.type === "semi" && hint?.[s.key] != null)
       .filter((s) => maskCredential(values[s.key] ?? "") !== String(hint?.[s.key]))

@@ -16,6 +16,37 @@ import {
   shouldPromptForPasskey,
 } from "./passkey-prompt";
 
+type LoginErrorKey =
+  | "authFailed"
+  | "passkeyRefused"
+  | "invalidCredentials"
+  | "userExists"
+  | "invalidEmail"
+  | "passwordTooShort"
+  | "passwordTooLong"
+  | "tooManyAttempts";
+
+// better-auth's codes for what the person can fix; its English message would show untranslated.
+const AUTH_ERROR_KEYS: Readonly<Record<string, LoginErrorKey>> = {
+  INVALID_EMAIL_OR_PASSWORD: "invalidCredentials",
+  USER_ALREADY_EXISTS: "userExists",
+  USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL: "userExists",
+  INVALID_EMAIL: "invalidEmail",
+  PASSWORD_TOO_SHORT: "passwordTooShort",
+  PASSWORD_TOO_LONG: "passwordTooLong",
+};
+
+const authFailure = (error: {
+  code?: string;
+  status?: number;
+  message?: string;
+}): { text: string } | { key: LoginErrorKey } => {
+  const known = error.code ? AUTH_ERROR_KEYS[error.code] : undefined;
+  if (known) return { key: known };
+  if (error.status === 429) return { key: "tooManyAttempts" };
+  return error.message ? { text: error.message } : { key: "authFailed" };
+};
+
 export function LoginPage() {
   return (
     <AuthShell>
@@ -38,11 +69,9 @@ function AuthPanel() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  // A server's own sentence (wrong password) is kept as text; our own failures as a key, so a
-  // language switch rewords them.
-  const [error, setError] = useState<
-    { text: string } | { key: "authFailed" | "passkeyRefused" } | null
-  >(null);
+  // Failures Folio can name are kept as a key, so they read in the user's language and a switch
+  // rewords them; a server sentence it has no words for is kept as text.
+  const [error, setError] = useState<{ text: string } | { key: LoginErrorKey } | null>(null);
   const [busy, setBusy] = useState(false);
   const [supportsPasskey, setSupportsPasskey] = useState(false);
   const [promptOpen, setPromptOpen] = useState(false);
@@ -126,13 +155,7 @@ function AuthPanel() {
     try {
       const res = await signIn.passkey();
       if (res?.error) {
-        setError(
-          isPasskeyRefused(res.error)
-            ? { key: "passkeyRefused" }
-            : res.error.message
-              ? { text: res.error.message }
-              : { key: "authFailed" },
-        );
+        setError(isPasskeyRefused(res.error) ? { key: "passkeyRefused" } : authFailure(res.error));
         return;
       }
       leaveToHome();
@@ -151,7 +174,7 @@ function AuthPanel() {
         ? await signUp.email({ email, password, name: name.trim() || deriveDefaultName(email) })
         : await signIn.email({ email, password });
       if (res.error) {
-        setError(res.error.message ? { text: res.error.message } : { key: "authFailed" });
+        setError(authFailure(res.error));
         return;
       }
       await afterEmailAuth();

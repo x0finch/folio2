@@ -45,11 +45,11 @@ const { LoginPage } = await import("@/routes/-login");
 const DISMISSED_KEY = "folio_passkey_prompt_dismissed";
 const DEVICE_KEY = "folio_lock_device_passkey";
 
-function mount() {
+function mount(locale: "en" | "zh" = "en") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const utils = render(
     <QueryClientProvider client={client}>
-      <IntlProvider locale="en" messages={messages.en} timeZone="UTC" now={new Date(0)}>
+      <IntlProvider locale={locale} messages={messages[locale]} timeZone="UTC" now={new Date(0)}>
         <LoginPage />
       </IntlProvider>
     </QueryClientProvider>,
@@ -101,15 +101,32 @@ describe("email and password sign-in", () => {
     expect(signUpEmail).not.toHaveBeenCalled();
   });
 
-  it("server returns an error: shows it, does not navigate", async () => {
-    signInEmail.mockResolvedValue({ error: { message: "Invalid email or password" } });
+  it("server returns an error it has no words for: shows its sentence, does not navigate", async () => {
+    signInEmail.mockResolvedValue({ error: { message: "Account locked by the operator" } });
     const { type, submit } = mount();
     type("email", "alice@example.com");
     type("password", "wrongwrong");
     submit();
 
-    await screen.findByText("Invalid email or password");
+    await screen.findByText("Account locked by the operator");
     expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("wrong password in the Chinese UI: says so in Chinese, not better-auth's English", async () => {
+    signInEmail.mockResolvedValue({
+      error: {
+        code: "INVALID_EMAIL_OR_PASSWORD",
+        status: 401,
+        message: "Invalid email or password",
+      },
+    });
+    const { type, submit } = mount("zh");
+    type("email", "alice@example.com");
+    type("password", "wrongwrong");
+    submit();
+
+    await screen.findByText(messages.zh.Login.invalidCredentials);
+    expect(screen.queryByText("Invalid email or password")).toBeNull();
   });
 
   it("request throws (offline): shows the generic failure copy, button is clickable again", async () => {

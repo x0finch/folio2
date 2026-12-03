@@ -10,7 +10,12 @@ type ErrorCode =
   | "duplicateAccount"
   | "futureDate"
   | "tooEarly"
-  | "neededByConfig";
+  | "neededByConfig"
+  | "comma"
+  | "notNumber"
+  | "negative"
+  | "notPositive"
+  | "tooLarge";
 
 const CODES: ReadonlySet<string> = new Set<ErrorCode>([
   "required",
@@ -22,6 +27,11 @@ const CODES: ReadonlySet<string> = new Set<ErrorCode>([
   "futureDate",
   "tooEarly",
   "neededByConfig",
+  "comma",
+  "notNumber",
+  "negative",
+  "notPositive",
+  "tooLarge",
 ]);
 
 const isCode = (code: string): code is ErrorCode => CODES.has(code);

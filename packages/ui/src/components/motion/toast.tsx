@@ -53,9 +53,12 @@ function renderToast(t: AnimatedToast) {
       </span>
 
       <div className="min-w-0 flex-1">
-        <p className="truncate text-sm font-medium leading-5 text-foreground">{t.title}</p>
+        {/* Wraps instead of truncating: a refusal that says why is useless cut off mid-sentence. */}
+        <p className="text-sm font-medium leading-5 text-foreground wrap-break-word">
+          {t.title}
+        </p>
         {t.description ? (
-          <p className="mt-0.5 line-clamp-2 text-xs leading-4 text-muted-foreground">
+          <p className="mt-0.5 text-xs leading-4 text-muted-foreground wrap-break-word">
             {t.description}
           </p>
         ) : null}

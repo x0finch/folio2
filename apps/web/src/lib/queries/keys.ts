@@ -21,6 +21,7 @@ export interface PinScopeKey {
 export const portfolioKeys = {
   all: ["portfolio"] as const,
   list: () => [...portfolioKeys.all, "list"] as const,
+  deletePlan: (portfolioId: string) => [...portfolioKeys.all, "delete-plan", portfolioId] as const,
   tabs: () => [...portfolioKeys.all, "tabs"] as const,
   /** Separate from the overview so a pin change refreshes only this. */
   tabPins: (portfolioId: string) => [...portfolioKeys.tabs(), "pins", portfolioId] as const,

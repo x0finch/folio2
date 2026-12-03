@@ -55,9 +55,9 @@ test.describe("Passkeys card", () => {
     expect((await readLockState(page)).enabled).toBeNull();
   });
 
-  // Case 16: I delete this machine's entry; the marker is cleared but the lock stays on: I switched it on myself, the system doesn't revoke
-  // it for me, and if it can't be unlocked there's still the sign-out on the lock screen.
-  test("delete this machine's entry -> marker cleared and re-registration prompted, lock and timeout untouched", async ({
+  // Case 16: I delete this machine's entry, my only passkey; the marker is cleared and auto-lock turns off, saying why: with no passkey
+  // left the lock screen could only offer signing out. The timeout is a preference and stays.
+  test("delete this machine's entry, the only passkey -> marker cleared, auto-lock off with a notice, timeout kept", async ({
     page,
     addAuth,
   }) => {
@@ -76,11 +76,11 @@ test.describe("Passkeys card", () => {
     await expect.poll(async () => (await readLockState(page)).deviceCredential).toBeNull();
     await expect(page.getByRole("switch", { name: autoLockToggle })).toHaveAttribute(
       "aria-checked",
-      "true",
+      "false",
     );
-    await expect(page.getByText(/no passkey is registered for this device/i)).toBeVisible();
+    await expect(page.getByText(/auto-lock is now off/i)).toBeVisible();
     const state = await readLockState(page);
-    expect(state.enabled).not.toBeNull(); // the lock doesn't switch off with it
+    expect(state.enabled).toBeNull();
     expect(state.timeout).toBe("5"); // timeout is a preference and mustn't be cleared along with it
   });
 

@@ -73,6 +73,23 @@ describe("portfolios/move-account", () => {
       expect(await whereIs(otherUser(USER), theirs.account.id)).toBe(theirs.def.id);
     });
 
+    it("into a portfolio that already holds the same wallet → refused naming it, account stays", async () => {
+      const { def, target } = await seed(USER);
+      const wallet = (label: string, address: string) =>
+        db(USER).accounts.create({ connectorId: "evm", label, creds: JSON.stringify({ address }) });
+      const there = await wallet("There", "0xabc0000000000000000000000000000000000001");
+      await db(USER).portfolios.assignAccount(there.id, target.id);
+      const here = await wallet("Here", "0xABC0000000000000000000000000000000000001");
+
+      const exit = await callExit(
+        USER,
+        handleMoveAccountToPortfolio({ accountId: here.id, portfolioId: target.id }),
+      );
+
+      expect(failureOf(exit)).toMatchObject({ _tag: "db/InvalidInput", code: "duplicateAccount" });
+      expect(await whereIs(USER, here.id)).toBe(def.id);
+    });
+
     it("move to its current portfolio → idempotent, not an error", async () => {
       const { def, account } = await seed(USER);
 

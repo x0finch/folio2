@@ -258,7 +258,7 @@ export const makeTransferStore = (client: DbClient["Service"], userId: string) =
 
     /** Natural key: (connectorId, platform, label, creds). Archive state is mutable, not part of it. */
     importAccount: (
-      input: CreateAccountInput & { archivedAt?: number | null },
+      input: CreateAccountInput & { archivedAt?: number | null; createdAt?: number },
     ): Effect.Effect<{ id: string; created: boolean }> =>
       Effect.gen(function* () {
         const platform = input.platform ?? null;
@@ -301,7 +301,7 @@ export const makeTransferStore = (client: DbClient["Service"], userId: string) =
             platform,
             label: input.label,
             creds,
-            createdAt: Date.now(),
+            createdAt: input.createdAt ?? Date.now(),
             archivedAt: input.archivedAt ?? null,
           });
           await tx.insert(portfolioAccounts).values({ portfolioId: pf.id, accountId: id });

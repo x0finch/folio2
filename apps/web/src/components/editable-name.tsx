@@ -94,8 +94,7 @@ export function EditableName({
       type="button"
       onClick={() => onEditingChange(true)}
       className={cn(
-        // min-w-0: the name gives way to the badges beside it, truncating instead of pushing them
-        // out of the row.
+        // min-w-0: a long name truncates instead of pushing the badges after it out of the row.
         "relative block min-w-0 max-w-full rounded-md text-left outline-none",
         // Reserve room for the pencil: always without a tooltip, otherwise only on touch.
         tooltip ? "pointer-coarse:pr-6" : "pr-6",

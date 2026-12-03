@@ -75,7 +75,7 @@ describe("io/import-records", () => {
       );
       expect(out).toEqual({
         kind: "rejected",
-        message: "line 3 (snapshot): takenAt: InvalidType; balances.0.kind: InvalidValue",
+        message: "line 3 is damaged: a snapshot record has a field of the wrong kind (takenAt)",
       });
       // The file is checked whole before anything is written: the valid account before the bad line isn't stored.
       expect(await dbFor(USER).accounts.list()).toEqual([]);
@@ -87,7 +87,7 @@ describe("io/import-records", () => {
         const file = `${ndjson(META, account)}\n${bad}\n${ndjson(account)}\n`;
         expect(await importText(USER, file)).toEqual({
           kind: "rejected",
-          message: "line 3: not a valid record (not JSON)",
+          message: "line 3 is damaged: it isn't a record Folio can read",
         });
       }
       expect(await dbFor(USER).accounts.list()).toEqual([]);

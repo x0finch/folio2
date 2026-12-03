@@ -1,5 +1,11 @@
 /** Why a typed quantity or price is not taken, so the field can say so. */
-type DecimalIssue = "comma" | "notNumber" | "negative" | "notPositive";
+export type DecimalIssue = "comma" | "notNumber" | "negative" | "notPositive" | "tooLarge";
+
+/**
+ * The largest quantity, price or fee taken. Far above any real holding or price (a quadrillion), low
+ * enough that amount × price stays an exact-enough double and fits every column.
+ */
+export const DECIMAL_MAX = 1e15;
 
 export type DecimalReading =
   | { readonly kind: "empty" }
@@ -35,5 +41,6 @@ export function readDecimal(
   const value = Number(text);
   if (value < 0) return { kind: "issue", issue: "negative" };
   if (value === 0 && !allowZero) return { kind: "issue", issue: "notPositive" };
+  if (value > DECIMAL_MAX) return { kind: "issue", issue: "tooLarge" };
   return { kind: "ok", value };
 }

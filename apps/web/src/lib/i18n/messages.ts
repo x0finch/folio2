@@ -108,6 +108,12 @@ const en = {
     passkeyRefused:
       "Passkey sign-in was cancelled or timed out, or the key has no PIN or fingerprint set. Folio needs one.",
     authFailed: "Authentication failed",
+    invalidCredentials: "Wrong email or password.",
+    userExists: "There is already an account with this email. Sign in instead.",
+    invalidEmail: "That email address isn't valid.",
+    passwordTooShort: "The password is too short.",
+    passwordTooLong: "The password is too long.",
+    tooManyAttempts: "Too many attempts. Wait a minute, then try again.",
   },
   Lock: {
     title: "Locked",
@@ -298,6 +304,7 @@ const en = {
       notNumber: "Enter a number, e.g. 0.5.",
       negative: "Enter a positive number.",
       notPositive: "Enter more than 0.",
+      tooLarge: "That's too large: at most 1,000,000,000,000,000.",
     },
     overriddenNotice:
       "A later Adjust sets this token's quantity, so this entry won't change the current holding.",
@@ -336,6 +343,8 @@ const en = {
     autoLock: "Auto-lock",
     autoLockAfter: "Idle",
     autoLockEnabled: "Auto-lock is on for this device.",
+    autoLockOffNoPasskey:
+      "Auto-lock is now off: with no passkey left there would be nothing to unlock with. Add a passkey to turn it back on.",
     autoLockEnableFailed: "Couldn't set up a passkey on this device.",
     autoLockNoBiometrics:
       "This device has no fingerprint or face unlock, so there's nothing to unlock with.",
@@ -485,6 +494,11 @@ const en = {
     deleted: "Portfolio deleted.",
     deleteTitle: "Delete portfolio",
     deleteConfirm: 'Delete "{name}"? Its accounts move back to the default portfolio.',
+    deleteTwins:
+      "{count, plural, one {# account is} other {# accounts are}} already in {defaultName} and will not be moved: {names}. Archive or delete {count, plural, one {it} other {them}} with this portfolio, or cancel.",
+    deleteTwinName: '"{label}" (same as "{twinOf}")',
+    deleteTwinsArchive: "Archive and delete",
+    deleteTwinsDelete: "Delete all",
   },
   Tags: {
     title: "Tags",
@@ -573,6 +587,11 @@ const en = {
     futureDate: "The date can't be in the future.",
     tooEarly: "The date can't be before {date}.",
     neededByConfig: "{field} is needed for this setup.",
+    comma: "{field}: use a dot for decimals, e.g. 0.5.",
+    notNumber: "{field} must be a number, e.g. 0.5.",
+    negative: "{field} can't be negative.",
+    notPositive: "{field} must be more than 0.",
+    tooLarge: "{field} is too large: at most 1,000,000,000,000,000.",
     generic: "Something went wrong. Try again.",
     fields: {
       label: "Name",
@@ -698,6 +717,12 @@ const zh: Messages = {
     passkeyRefused:
       "passkey 登录已取消或超时,或者这把密钥没有设置 PIN 或指纹。Folio 需要其中之一。",
     authFailed: "认证失败",
+    invalidCredentials: "邮箱或密码不对。",
+    userExists: "这个邮箱已经注册过了,请直接登录。",
+    invalidEmail: "邮箱地址无效。",
+    passwordTooShort: "密码太短了。",
+    passwordTooLong: "密码太长了。",
+    tooManyAttempts: "尝试次数太多,请等一分钟再试。",
   },
   Lock: {
     title: "已锁定",
@@ -881,6 +906,7 @@ const zh: Messages = {
       notNumber: "请输入数字,例如 0.5。",
       negative: "请输入正数。",
       notPositive: "请输入大于 0 的数。",
+      tooLarge: "数值太大了,最多 1,000,000,000,000,000。",
     },
     overriddenNotice: "之后有一笔「校准」会重设这个代币的数量,所以这一笔不会改变当前持有量。",
     overriddenBadge: "在之后的校准之前",
@@ -918,6 +944,8 @@ const zh: Messages = {
     autoLock: "自动锁定",
     autoLockAfter: "闲置",
     autoLockEnabled: "这台设备的自动锁定已开启。",
+    autoLockOffNoPasskey:
+      "自动锁定已关闭:没有 passkey 就无法解锁。添加一个 passkey 后可以重新开启。",
     autoLockEnableFailed: "没能在这台设备上建立 passkey。",
     autoLockNoBiometrics: "这台设备没有指纹或面容解锁,没有可用来解锁的方式。",
     autoLockNoDeviceCredential:
@@ -1067,6 +1095,11 @@ const zh: Messages = {
     deleted: "已删除投资组合。",
     deleteTitle: "删除投资组合",
     deleteConfirm: "删除「{name}」?它的账户会退回默认投资组合。",
+    deleteTwins:
+      "有 {count} 个账户已经在「{defaultName}」里,不会被移过去:{names}。可以把{count, plural, other {它们}}随这个组合一起归档或删除,或者取消。",
+    deleteTwinName: "「{label}」(与「{twinOf}」相同)",
+    deleteTwinsArchive: "归档并删除",
+    deleteTwinsDelete: "全部删除",
   },
   Tags: {
     title: "标签",
@@ -1146,6 +1179,11 @@ const zh: Messages = {
     futureDate: "日期不能晚于现在。",
     tooEarly: "日期不能早于 {date}。",
     neededByConfig: "这个配置需要填写{field}。",
+    comma: "{field}请用小数点表示小数,例如 0.5。",
+    notNumber: "{field}必须是数字,例如 0.5。",
+    negative: "{field}不能是负数。",
+    notPositive: "{field}必须大于 0。",
+    tooLarge: "{field}太大了,最多 1,000,000,000,000,000。",
     generic: "出错了,请重试。",
     fields: {
       label: "名称",
