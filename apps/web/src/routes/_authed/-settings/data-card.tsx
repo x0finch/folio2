@@ -16,6 +16,8 @@ export function DataCard() {
   const statsQuery = useQuery(dataStatsQuery());
   // Importing into a non-empty library merges, so confirm first; unknown stats count as non-empty.
   const [pendingFile, setPendingFile] = useState<File | null>(null);
+  // A big file takes a while on the server; saying how many records it holds says what the wait is.
+  const [records, setRecords] = useState<number | null>(null);
 
   function clearInput() {
     if (inputRef.current) inputRef.current.value = "";
@@ -40,6 +42,8 @@ export function DataCard() {
   function onImportFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
+    setRecords(null);
+    void file.text().then((text) => setRecords(countRecords(text)));
     importMutation.reset();
     if (statsQuery.data?.hasData === false) {
       importMutation.mutate(file);
@@ -91,6 +95,11 @@ export function DataCard() {
         </div>
       }
     >
+      {busy && records != null && (
+        <p className="text-muted-foreground text-sm">
+          {t(importMutation.isPending ? "importRunning" : "importChecking", { count: records })}
+        </p>
+      )}
       {importMutation.isSuccess && <ImportOutcome result={importMutation.data} />}
       {error && <p className="text-sm text-destructive">{error.message}</p>}
       <MorphingModal viewId={pendingFile ? "import-merge" : null} onClose={cancelImport}>
@@ -151,6 +160,10 @@ function ImportOutcome({ result }: { result: ImportResult }) {
     </p>
   );
 }
+
+// One record per non-empty line of the NDJSON export.
+const countRecords = (text: string): number =>
+  text.split("\n").filter((line) => line.trim() !== "").length;
 
 // A route, not a server fn: a server fn would need the file base64-encoded.
 async function importData(file: File): Promise<ImportResult> {

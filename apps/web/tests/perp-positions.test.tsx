@@ -1,5 +1,5 @@
 import { type Currency, SUPPORTED_CURRENCIES } from "@folio/oracle-basic";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { IntlProvider } from "use-intl";
 import { afterEach, describe, expect, it } from "vitest";
@@ -12,7 +12,7 @@ import {
   PerpPositionsList,
   type PerpSectionItem,
 } from "@/routes/_authed/-home/holdings/perp";
-import { readableNumbers } from "./helpers/readable-text";
+import { readableNumbers, revealMasked } from "./helpers/readable-text";
 
 // The beUI hover Popover keeps details in the DOM when closed, so they are assertable.
 
@@ -225,9 +225,7 @@ describe("Multi-account list (home Perps tab)", () => {
 describe("Privacy", () => {
   it("on -> money is masked; margin usage, leverage, side, entry price are not", () => {
     const { container } = wrap(<PerpPositions view={view()} hideHeader />, true);
-    const masked = screen
-      .getAllByRole("button", { name: /balance hidden/i })
-      .map((m) => m.textContent);
+    const masked = revealMasked(container);
     expect(masked).toEqual(
       expect.arrayContaining(["$1,000.00", "+$950.00", "$400.00", "$3,000.00", "0.1", "$200.00"]),
     );
@@ -235,9 +233,7 @@ describe("Privacy", () => {
     expect(stat("Acct. leverage")).toBe("3.00x");
     expect(container.textContent).toContain("Entry $2,000.00");
     // The unmasked 'Entry $x' is not inside any mask.
-    for (const m of screen.getAllByRole("button", { name: /balance hidden/i })) {
-      expect(within(m).queryByText(/Entry/)).toBeNull();
-    }
+    expect(masked.filter((m) => m.includes("Entry"))).toEqual([]);
     // Market prices and leverage describe the market and the position's shape, not the balance.
     const notBalances = ["3.00x", "3x", "$2,000.00", "$50,000.00", "$60,000.00", "$40,000.00"];
     expect(readableNumbers(container, notBalances)).toEqual([]);

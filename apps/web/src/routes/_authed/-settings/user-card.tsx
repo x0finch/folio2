@@ -70,7 +70,12 @@ export function UserCard({ user }: { user: { name?: string | null; email?: strin
             <div className="truncate text-muted-foreground text-sm">{secondary}</div>
           </div>
         </div>
-        <Button variant="outline" onClick={() => setConfirmOpen(true)}>
+        {/* The name and email truncate; the button keeps its one line. */}
+        <Button
+          variant="outline"
+          className="shrink-0 whitespace-nowrap"
+          onClick={() => setConfirmOpen(true)}
+        >
           <LogOut />
           {t("signOut")}
         </Button>

@@ -359,6 +359,20 @@ describe("PasskeysCard and idle lock interplay", () => {
     expect(getAllByText(/this device/i)).toHaveLength(1);
   });
 
+  it('a device-bound passkey of this device says "this device" once; one of another device does not claim to be this one', async () => {
+    localStorage.setItem(DEVICE_KEY, "cred_local");
+    listUserPasskeys.mockResolvedValue({
+      data: [
+        { ...row("cred_local", "Mac"), backedUp: false },
+        { ...row("cred_other", "PC"), backedUp: false },
+      ],
+    });
+    const { findAllByText, getAllByText } = mount(<PasskeysCard />);
+    await findAllByText("Mac");
+    expect(getAllByText(/this device/i)).toHaveLength(1);
+    expect(getAllByText(/stored on one device/i)).toHaveLength(2);
+  });
+
   it("renaming a passkey saves the name on that row and the list shows it", async () => {
     listUserPasskeys
       .mockResolvedValueOnce({ data: [row("cred_other", "别的")] })

@@ -151,7 +151,10 @@ export function buildPortfolioHistory(
     points.push({ t: row.takenAt, total });
   }
 
-  return points;
+  // A $0 before the first value is a sync that ran before anything was priced, not money that
+  // arrived: drawn, it is a ramp from zero the user never had. All-zero stays, for "nothing yet".
+  const first = points.findIndex((p) => p.total !== 0);
+  return first > 0 ? points.slice(first) : points;
 }
 
 // Archive map as pairs, not a Map: it goes through JSON.

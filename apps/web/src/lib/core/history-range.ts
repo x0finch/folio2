@@ -13,6 +13,11 @@ export function rangeSince(range: HistoryRange, nowMs: number): number | undefin
   return range === "all" ? undefined : nowMs - RANGE_DAYS[range] * DAY_MS;
 }
 
+/** A chart date from a year other than `nowMs`'s must say which year: "Jun 11" reads as this one. */
+export function inEarlierYear(ms: number, nowMs: number): boolean {
+  return new Date(ms).getFullYear() < new Date(nowMs).getFullYear();
+}
+
 const isLongHistoryRange = (range: HistoryRange): boolean => range === "1y" || range === "all";
 
 function shouldSampleHistory(opts: {

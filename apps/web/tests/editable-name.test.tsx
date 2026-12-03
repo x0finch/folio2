@@ -1,4 +1,4 @@
-import { fireEvent, render, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, waitFor } from "@testing-library/react";
 import { useState } from "react";
 import { IntlProvider } from "use-intl";
 import { describe, expect, it, vi } from "vitest";
@@ -67,6 +67,28 @@ describe("EditableName", () => {
     fireEvent.click(button(tc.save));
     expect(onSave).toHaveBeenCalledWith("New name");
     await waitFor(() => expect(input()).toBeNull());
+  });
+
+  it('after a rename by Enter, focus landing back on the name does not raise "Click to edit" over the controls beside it', async () => {
+    const onSave = vi.fn().mockResolvedValue(undefined);
+    const { input, getByText, queryByText } = mount({
+      onSave,
+      initialEditing: true,
+      tooltip: true,
+    });
+    const field = input() as HTMLInputElement;
+    fireEvent.change(field, { target: { value: "New name" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    fireEvent.submit(field.form as HTMLFormElement);
+    await waitFor(() => expect(input()).toBeNull());
+    // A sheet's focus trap moves focus to its first control, which is the name again.
+    act(() => (getByText("Old name").closest("button") as HTMLButtonElement).focus());
+    expect(queryByText(tc.clickToEdit)).toBeNull();
+    // Once the user moves on, a keyboard focus shows it again.
+    act(() => (getByText("Old name").closest("button") as HTMLButtonElement).blur());
+    fireEvent.keyDown(document.body, { key: "Tab" });
+    act(() => (getByText("Old name").closest("button") as HTMLButtonElement).focus());
+    expect(queryByText(tc.clickToEdit)).toBeTruthy();
   });
 
   it("save unchanged (or whitespace only) → no write, just exits", async () => {

@@ -129,6 +129,26 @@ describe("email and password sign-in", () => {
     expect(screen.queryByText("Invalid email or password")).toBeNull();
   });
 
+  it("a field left empty or too short in the Chinese UI: said under the field in Chinese, never by the browser", async () => {
+    const { type, submit, field, container } = mount("zh");
+    expect(container.querySelector("form")?.noValidate).toBe(true);
+    submit();
+    expect(await screen.findAllByText(messages.zh.Common.fieldRequired)).toHaveLength(2);
+    expect(signInEmail).not.toHaveBeenCalled();
+
+    type("email", "alice");
+    type("password", "short");
+    submit();
+    expect(await screen.findByText(messages.zh.Common.fieldInvalidEmail)).toBeTruthy();
+    expect(screen.getByText("至少 8 个字符")).toBeTruthy();
+    expect(field("password").getAttribute("aria-invalid")).toBe("true");
+    expect(signInEmail).not.toHaveBeenCalled();
+
+    // Typing in a field takes its message away.
+    fireEvent.input(field("password"), { target: { value: "longenough" } });
+    await waitFor(() => expect(screen.queryByText("至少 8 个字符")).toBeNull());
+  });
+
   it("request throws (offline): shows the generic failure copy, button is clickable again", async () => {
     signInEmail.mockRejectedValue(new Error("network"));
     const { type, submit, container } = mount();

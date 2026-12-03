@@ -29,9 +29,18 @@ export function AmountTicker({
   const formattingKey = useFormattingKey();
   // Static blurred value when hidden: a rolling ticker would re-rasterize the blur every frame.
   if (hidden) {
-    return <Sensitive className={className}>{usd(value, { compact })}</Sensitive>;
+    return (
+      <Sensitive className={className}>
+        {compact ? usd(value, { compact: true }) : usd(value)}
+      </Sensitive>
+    );
   }
-  if (compact) {
+  const formatted = usd(value);
+  const dot = formatted.lastIndexOf(".");
+  const fraction = dot >= 0 ? formatted.slice(dot + 1) : null;
+  // Past 1e8 the formatter shortens on its own ("¥1.17B", "$5.93e19"): what follows the point is
+  // then part of one figure, not cents to set apart.
+  if (compact || (fraction != null && !/^\d+$/.test(fraction))) {
     return (
       <NumberTicker
         key={formattingKey}
@@ -39,14 +48,11 @@ export function AmountTicker({
         startOnView={false}
         duration={scrubbing ? SCRUB_ROLL_SECONDS : undefined}
         stagger={scrubbing ? 0 : undefined}
-        format={(n) => usd(n, { compact: true })}
+        format={(n) => (compact ? usd(n, { compact: true }) : usd(n))}
         className={className}
       />
     );
   }
-  const formatted = usd(value);
-  const dot = formatted.lastIndexOf(".");
-  const fraction = dot >= 0 ? formatted.slice(dot + 1) : null;
   // The rolling part is the integer of the formatted display-currency figure, so both halves come
   // from one conversion and one rounding; truncating the USD value first drops a whole unit
   // whenever the conversion crosses an integer.

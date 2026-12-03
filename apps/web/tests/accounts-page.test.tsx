@@ -13,10 +13,11 @@ import { readableNumbers } from "./helpers/readable-text";
 
 // Accounts page list. The sheet and add-account modal have their own tests and are stubbed here;
 // we check what the page hands them.
-const { navigate, routeSearch, holdingsView } = vi.hoisted(() => ({
+const { navigate, routeSearch, holdingsView, portfolio } = vi.hoisted(() => ({
   navigate: vi.fn(),
   routeSearch: { current: {} as { focus?: string } },
   holdingsView: { current: (): unknown => undefined },
+  portfolio: { current: "p1" },
 }));
 
 vi.mock("@tanstack/react-router", async (orig) => ({
@@ -26,7 +27,9 @@ vi.mock("@tanstack/react-router", async (orig) => ({
     useNavigate: () => navigate,
   }),
 }));
-vi.mock("@/lib/hooks/use-portfolio", () => ({ usePortfolio: () => ({ selectedId: "p1" }) }));
+vi.mock("@/lib/hooks/use-portfolio", () => ({
+  usePortfolio: () => ({ selectedId: portfolio.current }),
+}));
 // Values layer: each test decides "arrived" (returns a view) or "in flight" (suspends).
 vi.mock("@/lib/queries/account-holdings-compose", () => ({
   useAccountHoldingsView: () => holdingsView.current(),
@@ -150,6 +153,7 @@ beforeEach(() => {
     scrolled.push(this.id);
   };
   routeSearch.current = {};
+  portfolio.current = "p1";
   holdingsView.current = () => ({ rows: [] }) satisfies AccountHoldings;
 });
 
@@ -484,6 +488,41 @@ describe("opening the sheet and modals", () => {
     expect(within(screen.getByTestId("sheet")).getByText("Beta")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "close-sheet" }));
+    expect(screen.queryByTestId("sheet")).toBeNull();
+  });
+
+  it("an account moved to another portfolio does not reopen its sheet when that portfolio is opened", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(accountKeys.list("p1"), [
+      acct({ id: "a", label: "Alpha" }),
+      acct({ id: "b", label: "Beta" }),
+    ]);
+    for (const p of ["p1", "p2"]) {
+      client.setQueryData(tagKeys.list(p), []);
+      client.setQueryData(tagKeys.accountLinks(p), []);
+    }
+    const tree = () => (
+      <QueryClientProvider client={client}>
+        <IntlProvider locale="en" messages={messages.en} timeZone="UTC" now={new Date(NOW)}>
+          <Accounts />
+        </IntlProvider>
+      </QueryClientProvider>
+    );
+    const r = render(tree());
+    await screen.findByText("Alpha");
+    fireEvent.click(rowButton("Alpha"));
+    expect(screen.getByTestId("sheet")).toBeTruthy();
+
+    // Moved to p2: it leaves this list, then the user switches to p2, where it is.
+    act(() => {
+      client.setQueryData(accountKeys.list("p1"), [acct({ id: "b", label: "Beta" })]);
+      client.setQueryData(accountKeys.list("p2"), [
+        acct({ id: "a", label: "Alpha", portfolioId: "p2" }),
+      ]);
+    });
+    portfolio.current = "p2";
+    r.rerender(tree());
+    await screen.findAllByText("Alpha");
     expect(screen.queryByTestId("sheet")).toBeNull();
   });
 

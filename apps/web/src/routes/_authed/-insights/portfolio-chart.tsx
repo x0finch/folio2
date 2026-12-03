@@ -1,8 +1,9 @@
 import { LineChart, LineChartPlot, LineChartTooltip } from "@folio/ui";
-import { useFormatter, useLocale, useTranslations } from "use-intl";
+import { useFormatter, useLocale, useNow, useTranslations } from "use-intl";
 import { Sensitive } from "@/components/sensitive";
 import { formatMoney, toDisplayAmount } from "@/lib/core/format-number";
 import { type HistoryPoint, onTimeGrid } from "@/lib/core/history";
+import { inEarlierYear } from "@/lib/core/history-range";
 import { useBalancePrivacy } from "@/lib/hooks/use-balance-privacy";
 import { useFormattingKey } from "@/lib/hooks/use-display-value";
 import { usePreferCurrency } from "@/lib/hooks/use-prefer-currency";
@@ -17,6 +18,7 @@ export function PortfolioChart({ series }: { series: HistoryPoint[] }) {
   const t = useTranslations("Overview");
   const ti = useTranslations("Insights");
   const format = useFormatter();
+  const now = useNow().getTime();
   const { currency, rate } = usePreferCurrency();
   const locale = useLocale();
   const { hidden } = useBalancePrivacy();
@@ -30,12 +32,14 @@ export function PortfolioChart({ series }: { series: HistoryPoint[] }) {
   const grid = onTimeGrid(series);
   const spanMs = grid.length > 1 ? grid[grid.length - 1].t - grid[0].t : 0;
   // Labels double as axis ticks, spaced for about 64px each: a day or longer reads by date
-  // (one point per day), a shorter span by clock time, which is unique within it. Past a year the
-  // date goes numeric: "26年3月29日" ran into its neighbour.
+  // (one point per day), a shorter span by clock time, which is unique within it. A date that needs
+  // its year (past a year, or reaching into last year) goes numeric: "26年3月29日" ran into its
+  // neighbour.
+  const withYear = spanMs > YEAR_MS || (grid.length > 0 && inEarlierYear(grid[0].t, now));
   const labelOf = (ms: number) =>
     format.dateTime(
       new Date(ms),
-      spanMs > YEAR_MS
+      withYear && spanMs >= DAY_MS
         ? { year: "2-digit", month: "numeric", day: "numeric" }
         : spanMs >= DAY_MS
           ? { month: "short", day: "numeric" }

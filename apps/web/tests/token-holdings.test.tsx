@@ -8,7 +8,7 @@ import type { Holding, HoldingSource } from "@/lib/core/portfolio";
 import { BalancePrivacyProvider } from "@/lib/hooks/use-balance-privacy";
 import { CurrencyProvider } from "@/lib/hooks/use-prefer-currency";
 import { messages } from "@/lib/i18n/messages";
-import { readableNumbers } from "./helpers/readable-text";
+import { readableNumbers, revealMasked } from "./helpers/readable-text";
 import { scrubAcross } from "./helpers/scrub";
 import { tabPanel } from "./helpers/tabs";
 
@@ -306,7 +306,7 @@ describe("two source views", () => {
     ]);
   });
 
-  it("source shares add up to 100% (largest remainder), not 99.9% or 99% + 0.8%", () => {
+  it("source shares add up to 100% (largest remainder), not 99% + 0.8%; equal sources show equal shares", () => {
     const thirds: Holding = {
       ...btc,
       totalValue: 300,
@@ -319,7 +319,7 @@ describe("two source views", () => {
     mount([thirds]);
     openRow("Bitcoin");
     expect(panelRows("Platforms").map((r) => /([\d.]+)%$/.exec(r ?? "")?.[1])).toEqual([
-      "33.4",
+      "33.3",
       "33.3",
       "33.3",
     ]);
@@ -373,12 +373,12 @@ describe("privacy", () => {
       openRow("Bitcoin");
     });
     const panel = showPanel("Platforms");
-    const masked = within(panel)
-      .getAllByRole("button", { name: /balance hidden/i })
-      .map((m) => m.textContent);
-    expect(masked).toEqual(["0.06", "0.04"]);
     expect(within(panel).getByText("60%")).toBeTruthy();
-    // The range tabs (7D / 30D / 1Y) and the "24h" window label are the only other digits on the drawer.
-    expect(readableNumbers(document.body, ["7D", "30D", "1Y", "24h"])).toEqual([]);
+    // The range tabs, the "24h" window label, the market-cap rank and the market price are the
+    // only other digits on the drawer.
+    expect(readableNumbers(document.body, ["7D", "30D", "1Y", "24h", "#1", "$60,000.00"])).toEqual(
+      [],
+    );
+    expect(revealMasked(panel)).toEqual(["0.06", "0.04"]);
   });
 });

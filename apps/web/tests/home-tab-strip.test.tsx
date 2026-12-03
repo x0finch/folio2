@@ -1,6 +1,6 @@
 import { toast } from "@folio/ui";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { IntlProvider } from "use-intl";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { HomeTabStripView } from "@/lib/core/portfolio";
@@ -9,7 +9,7 @@ import { messages } from "@/lib/i18n/messages";
 import type { PinScopeKey } from "@/lib/queries/keys";
 import type { PortfolioOverview } from "@/lib/queries/portfolio";
 import { useHomeTabSelection } from "@/routes/_authed/-home/tab/selection";
-import { readableNumbers } from "./helpers/readable-text";
+import { readableNumbers, revealMasked } from "./helpers/readable-text";
 import { tabLabel } from "./helpers/tabs";
 
 const h = vi.hoisted(() => ({
@@ -212,10 +212,8 @@ describe("right-hand total", () => {
 
   it("privacy on: total is masked", () => {
     const { container } = mount({ hide: true });
-    expect(
-      within(total(container)).getByRole("button", { name: /balance hidden/i }).textContent,
-    ).toBe("$1,500.00");
     expect(readableNumbers(container)).toEqual([]);
+    expect(revealMasked(total(container))).toEqual(["$1,500.00"]);
   });
 });
 

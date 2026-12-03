@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { IntlProvider } from "use-intl";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { messages } from "@/lib/i18n/messages";
@@ -185,5 +185,18 @@ describe("import", () => {
 
     const busy = (await screen.findByRole("button", { name: "Verifying…" })) as HTMLButtonElement;
     expect(busy.disabled).toBe(true);
+  });
+
+  it("a long import says what it is doing: how many records it is checking, then importing", async () => {
+    fetchMock.mockImplementation(() => new Promise(() => {}));
+    const three = new File(['{"kind":"a"}\n{"kind":"b"}\n\n{"kind":"c"}\n'], "big.ndjson");
+    const { pick } = mount({ hasData: true });
+    pick(three);
+    expect(await screen.findByText("Checking 3 records…")).toBeTruthy();
+    cleanup();
+
+    const fresh = mount({ hasData: false }, "zh");
+    fresh.pick(three);
+    expect(await screen.findByText("正在导入 3 条记录…大文件需要一会儿。")).toBeTruthy();
   });
 });
