@@ -113,12 +113,16 @@ const finish = (account: AccountSafe, fetched: OkOutcome) =>
     yield* Effect.logInfo("account synced").pipe(
       Effect.annotateLogs({ totalUsd, balances: balances.length }),
     );
+    const missed = (fetched.missed ?? []).map(
+      (m): UnreadWalletResult => ({ name: m.name, wallet: m.wallet, failure: failureOf(m.error) }),
+    );
     return {
       accountId: account.id,
       ok: true,
       snapshotId,
       totalUsd,
       ...(unread && unread.length > 0 ? { unread } : {}),
+      ...(missed.length > 0 ? { missed } : {}),
     } satisfies AccountSyncResult;
   });
 

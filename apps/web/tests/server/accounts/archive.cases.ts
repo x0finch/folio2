@@ -54,6 +54,27 @@ describe("accounts/archive", () => {
       expect((await db(USER).accounts.getById(acc.id))?.archivedAt).toBeNull();
     });
 
+    it("unarchive while its portfolio has since taken the same wallet → refused naming it, stays archived", async () => {
+      // Two active accounts on one wallet would count its money twice.
+      const wallet = (label: string, address: string) =>
+        db(USER).accounts.create({ connectorId: "evm", label, creds: JSON.stringify({ address }) });
+      const old = await wallet("Old", "0xabc0000000000000000000000000000000000001");
+      await call(USER, handleArchiveAccount({ accountId: old.id, archived: true }));
+      await wallet("New", "0xABC0000000000000000000000000000000000001");
+
+      const exit = await callExit(
+        USER,
+        handleArchiveAccount({ accountId: old.id, archived: false }),
+      );
+
+      expect(failureOf(exit)).toMatchObject({
+        _tag: "db/InvalidInput",
+        code: "duplicateAccount",
+        params: { name: "New" },
+      });
+      expect((await db(USER).accounts.getById(old.id))?.archivedAt).not.toBeNull();
+    });
+
     it("archiving an already-archived account → no second sealing snapshot", async () => {
       // Two would add a duplicate point to the curve at the archive moment.
       const acc = await seedManualAccount(USER, "手记", {

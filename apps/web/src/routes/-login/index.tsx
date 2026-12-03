@@ -5,6 +5,7 @@ import { useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useTranslations } from "use-intl";
 import { authClient, signIn, signUp } from "@/lib/core/auth-client";
+import { useFieldErrors } from "@/lib/hooks/use-field-errors";
 import { useLockDevice } from "@/lib/hooks/use-lock-device";
 import { isPasskeyRefused } from "@/routes/_authed/-settings/passkey/passkey";
 import { registerPasskey } from "@/routes/_authed/-settings/passkey/register-passkey";
@@ -186,10 +187,7 @@ function AuthPanel() {
     }
   }
 
-  function onSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    void submitEmailAuth();
-  }
+  const fields = useFieldErrors();
 
   // Auto-submit only on the autofill signal, never on typing, and only once (no retry loop on a
   // wrong password).
@@ -235,7 +233,7 @@ function AuthPanel() {
         </TabsList>
       </Tabs>
 
-      <form onSubmit={onSubmit} className="flex flex-col gap-6">
+      <form {...fields.form(() => void submitEmailAuth())} className="flex flex-col gap-6">
         <div className="flex flex-col gap-2">
           <Label htmlFor="email">{t("email")}</Label>
           {/* `webauthn` must be the last autocomplete token to enable conditional-UI autofill. */}
@@ -245,6 +243,7 @@ function AuthPanel() {
             required
             autoComplete="username webauthn"
             value={email}
+            error={fields.errorOf("email")}
             onChange={(v) => setEmail(v)}
             onAnimationStart={onFieldAutofill("email")}
           />
@@ -280,6 +279,7 @@ function AuthPanel() {
             minLength={8}
             autoComplete={isSignup ? "new-password" : "current-password"}
             value={password}
+            error={fields.errorOf("password")}
             onChange={(v) => setPassword(v)}
             onAnimationStart={onFieldAutofill("password")}
           />

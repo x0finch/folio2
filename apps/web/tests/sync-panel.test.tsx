@@ -80,10 +80,10 @@ function mount(props: {
 }
 
 describe("three-segment counts", () => {
-  it("all succeeded: the this-round row has only the synced segment, counting sources that do not sync", () => {
+  it("all succeeded: the this-round row has only the synced segment, counting only accounts that sync", () => {
     const text = mount({ summary: summary(), round: round() });
     expect(text).toContain("This round");
-    expect(text).toContain("13 synced");
+    expect(text).toContain("9 synced");
     expect(text).toContain("All synced");
     expect(text).not.toContain("failed");
     expect(text).not.toContain("need keys");
@@ -99,14 +99,14 @@ describe("three-segment counts", () => {
         failed: [{ accountId: "a1", label: "OKX main", failure: { tier: "internal" } }],
       }),
     });
-    expect(text).toContain("10 synced");
+    expect(text).toContain("6 synced");
     expect(text).toContain("1 failed");
     expect(text).toContain("2 need keys");
   });
 
   it('accounts skipped by the automatic round get their own "N skipped" segment', () => {
     const text = mount({ summary: summary(), round: round({ synced: 5, skipped: 4 }) });
-    expect(text).toContain("9 synced");
+    expect(text).toContain("5 synced");
     expect(text).toContain("4 skipped");
   });
 
@@ -120,14 +120,36 @@ describe("three-segment counts", () => {
     expect(text).toContain("13");
   });
 
-  it("archived mid-round: the synced segment is clamped by the source total, never 13 synced / 12 sources", () => {
+  it("archived mid-round: the synced segment is clamped by the accounts that sync, never 9 synced / 8 sources", () => {
     const s = summary({
       accounts: Array.from({ length: 8 }, (_, i) => ({ id: `a${i}`, label: `Acc ${i}` })),
       total: 12,
     });
     const text = mount({ summary: s, round: round({ synced: 9, settled: 9 }) });
-    expect(text).toContain("12 synced");
-    expect(text).not.toContain("13 synced");
+    expect(text).toContain("8 synced");
+    expect(text).not.toContain("9 synced");
+  });
+
+  it("every account that syncs failed: the outcome adds up to the progress it followed, and a manual account is not one of them", () => {
+    // Five that sync next to a manual one: "0 / 5" while running, so never "1 synced · 5 failed" after.
+    const five = Array.from({ length: 5 }, (_, i) => ({ id: `a${i}`, label: `Acc ${i}` }));
+    const failed = five.map((a) => ({
+      accountId: a.id,
+      label: a.label,
+      failure: { tier: "unavailable" as const, upstream: "Binance" },
+    }));
+    const running = mount({
+      summary: summary({ accounts: five }),
+      round: round({ state: "running", finishedAt: null, total: 5, settled: 0, synced: 0 }),
+    });
+    expect(running).toContain("0 / 5");
+    const done = mount({
+      summary: summary({ accounts: five }),
+      round: round({ total: 5, settled: 5, synced: 0, failed }),
+    });
+    expect(done).toContain("5 failed");
+    expect(done).not.toContain("synced ·");
+    expect(done).not.toMatch(/\d+ synced/);
   });
 
   it("syncing: `x / N` and who is syncing, not the post-finalize row", () => {
@@ -282,7 +304,7 @@ describe("an account the row warns about", () => {
       summary: summary({ attention: [partial] }),
       round: round({ statuses: { a0: "synced", a1: "synced" } }),
     });
-    expect(text).toContain("12 synced");
+    expect(text).toContain("8 synced");
     expect(text).toContain("1 partly updated");
     expect(text).toContain("Perps not updated");
     expect(text).toContain("Needs attention");

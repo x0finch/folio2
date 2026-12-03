@@ -6,6 +6,7 @@ import { useState } from "react";
 import { useFormatter, useTranslations } from "use-intl";
 import { IconButton } from "@/components/icon-button";
 import { usePreferCurrency } from "@/lib/hooks/use-prefer-currency";
+import { useRelativeSyncedAt } from "@/lib/hooks/use-relative-synced-at";
 import {
   type AssistantStatus,
   assistantSettingsQuery,
@@ -193,11 +194,14 @@ function KeyRow({
   onRemove: () => void;
 }) {
   const t = useTranslations("Settings");
+  const ago = useRelativeSyncedAt();
   const state = !modelKey.set
     ? { text: t("keyNotSet"), tone: "text-muted-foreground" }
-    : modelKey.ok === false
-      ? { text: t("keyCheckFailed"), tone: "text-warn" }
-      : { text: t("keySet", { last4: modelKey.last4 ?? "" }), tone: "font-mono text-foreground" };
+    : modelKey.refusedAt !== null
+      ? { text: t("keyRefusedAt", { when: ago(modelKey.refusedAt) }), tone: "text-warn" }
+      : modelKey.ok === false
+        ? { text: t("keyCheckFailed"), tone: "text-warn" }
+        : { text: t("keySet", { last4: modelKey.last4 ?? "" }), tone: "font-mono text-foreground" };
   return (
     <li
       className="group flex min-h-10 items-center justify-between gap-4 text-sm"
@@ -207,7 +211,9 @@ function KeyRow({
       <span className="flex items-center gap-2">
         <span
           className={state.tone}
-          title={modelKey.ok === false ? (modelKey.detail ?? "") : undefined}
+          title={
+            modelKey.refusedBecause ?? (modelKey.ok === false ? (modelKey.detail ?? "") : undefined)
+          }
         >
           {state.text}
         </span>

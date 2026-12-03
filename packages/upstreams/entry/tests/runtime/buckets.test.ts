@@ -80,6 +80,11 @@ describe("fetchBuckets", () => {
     expect(out.unread.map(({ wallet, name }) => ({ wallet, name }))).toEqual([
       { wallet: "funding", name: "Funding" },
     ]);
+    // Not retried or carried, yet still not read: the account must not pass as fully synced.
+    expect(out.missed.map(({ wallet, name }) => ({ wallet, name }))).toEqual([
+      { wallet: "earn", name: "Savings" },
+      { wallet: "earn", name: "Staking" },
+    ]);
   });
 
   it("with a memo, a bucket that succeeded on an earlier try is not run again; a failed one is", async () => {
@@ -163,5 +168,16 @@ describe("failedBucketsNote", () => {
         { wallet: "spot", name: "Spot", reason: "transient" },
       ],
     });
+  });
+
+  it("one bucket of a wallet blinks and another fails for good: the whole wallet shows its last balances, said once", () => {
+    // Its carried rows cover the wallet, so "couldn't be read" for the other bucket would contradict the screen.
+    const failed = [
+      { name: "Savings", wallet: "earn", auth: false, transient: true },
+      { name: "Staking", wallet: "earn", auth: false, transient: false },
+    ];
+    expect(failedBucketsNote("Buckets not synced", failed)?.content).toBe(
+      "Savings / Staking — showing the last balances read",
+    );
   });
 });

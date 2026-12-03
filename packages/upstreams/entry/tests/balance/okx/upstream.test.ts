@@ -191,9 +191,11 @@ describe("fetchBalances", () => {
           json({ code: "0", data: [{ instId: "BTC-USDT-SWAP", pos, upl: "1" }] }),
       });
     const open = await run(withPos("1"), okxBalance.fetchBalances(ctx()));
-    expect(open.note?.some((n) => n.title === "Futures positions detected")).toBe(true);
+    expect(open.note?.find((n) => n.says === "futuresNotCounted")?.content).toBe(
+      "Open futures positions and their unrealized profit or loss are not counted in this balance.",
+    );
     const closed = await run(withPos("0"), okxBalance.fetchBalances(ctx()));
-    expect(closed.note?.some((n) => n.title === "Futures positions detected")).toBeFalsy();
+    expect(closed.note?.some((n) => n.says === "futuresNotCounted")).toBeFalsy();
   });
 
   it("a non-zero classic bucket (not synced) gets a note", async () => {
@@ -238,6 +240,14 @@ describe("failure classification", () => {
     expect((await failWith(() => json({ code: "51000", msg: "boom" })))._tag).toBe(
       "UpstreamUnavailableError",
     );
+  });
+
+  it("a rate-limit code in the body (50011, or 50061 for a sub-account) is a rate limit", async () => {
+    for (const code of ["50011", "50061"]) {
+      expect((await failWith(() => json({ code, msg: "Rate limit reached" })))._tag).toBe(
+        "UpstreamRateLimitError",
+      );
+    }
   });
 
   it("the code and msg go into cause, not posing as an HTTP status", async () => {

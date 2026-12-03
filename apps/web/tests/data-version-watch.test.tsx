@@ -4,6 +4,7 @@ import { POLL_INTERVAL, STALE_TIME } from "@/lib/queries/constants";
 import { type DataVersionOptions, watchDataVersion } from "@/lib/queries/data-version";
 import { accountKeys, dataVersionKeys, portfolioKeys } from "@/lib/queries/keys";
 import { lockQueryCache } from "@/lib/queries/persist";
+import { invalidateFor } from "@/lib/queries/refresh";
 
 // Data-version-driven refresh: focus/interval only asks for the version; a changed version invalidates
 // data queries; the first version read with none cached is just recorded. Uses a real QueryClient since
@@ -109,6 +110,26 @@ describe("data-version-driven refresh", () => {
     expect(dataFetches).toEqual({ accounts: 1, snapshots: 1 });
     // The version query itself isn't invalidated, so it isn't asked again.
     expect(versionFetches).toBe(2);
+  });
+
+  it("an account write → the price work it queued shows within seconds, not at the next minute poll", async () => {
+    queryClient.setQueryData(dataVersionKeys.all, { version: 1 });
+    mountDataQueries();
+    unsubs.push(watchDataVersion(queryClient, versionOptions()));
+    await flush();
+
+    serverVersion = 2; // the write itself
+    await invalidateFor(queryClient, "account.write");
+    await flush();
+    const afterWrite = { ...dataFetches };
+
+    // The background prices job writes the coin's market price a few seconds later.
+    await vi.advanceTimersByTimeAsync(3_000);
+    serverVersion = 3;
+    await vi.advanceTimersByTimeAsync(15_000);
+
+    expect(dataFetches.snapshots).toBeGreaterThan(afterWrite.snapshots);
+    expect(dataFetches.accounts).toBeGreaterThan(afterWrite.accounts);
   });
 
   it("stored version stale on reopen → the mount fetch invalidates data queries", async () => {

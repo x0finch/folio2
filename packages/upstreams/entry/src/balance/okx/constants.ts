@@ -31,6 +31,8 @@ export const AUTH_ERROR_CODES: ReadonlySet<string> = new Set([
   "50111", // invalid OK-ACCESS-KEY
   "50113", // invalid signature
 ]);
+// Rate limit reached, and the sub-account rate limit: a rate limit even when not sent as a 429.
+export const RATE_LIMIT_CODES: ReadonlySet<string> = new Set(["50011", "50061"]);
 
 // Fallback $1 valuation when the trading account lacks the coin.
 export const STABLECOINS: ReadonlySet<string> = new Set(["USDT", "USDC", "DAI", "TUSD", "FDUSD"]);

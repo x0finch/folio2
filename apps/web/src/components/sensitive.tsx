@@ -4,12 +4,14 @@ import { useTranslations } from "use-intl";
 import { PEEK_MS } from "@/lib/hooks/balance-privacy";
 import { useBalancePrivacy } from "@/lib/hooks/use-balance-privacy";
 
-// Blurs the real value while balance privacy is on. A tap peeks at this one figure for PEEK_MS,
-// and leaving the page or the window ends the peek early. Passes children through untouched when
-// privacy is off.
+// Stands in for the real value while balance privacy is on: the value is not rendered at all, so
+// copy, find-in-page and screen readers cannot reach it, and the blurred mask has one width so it
+// does not give the size away either. A tap peeks at this one figure for PEEK_MS, and leaving the
+// page or the window ends the peek early. Passes children through untouched when privacy is off.
 
 // em-relative: amounts range from xs to 5xl, so the blur must scale with font size.
 const BLUR_RADIUS = "0.4em";
+const MASK = "••••";
 // Blur alone leaves large glyph edges legible; the same-color currentColor glow smears them.
 const BLURRED: CSSProperties = {
   filter: `blur(${BLUR_RADIUS})`,
@@ -67,14 +69,13 @@ export function Sensitive({ children, className }: { children: ReactNode; classN
       }}
       className={cn("inline-flex cursor-pointer select-none", className)}
     >
-      {/* The real value is still in the DOM while blurred: hide it from screen readers. */}
-      <span
-        aria-hidden={peeking ? undefined : true}
-        className="inline-block"
-        style={peeking ? undefined : BLURRED}
-      >
-        {children}
-      </span>
+      {peeking ? (
+        children
+      ) : (
+        <span aria-hidden className="inline-block" style={BLURRED}>
+          {MASK}
+        </span>
+      )}
     </span>
   );
 }

@@ -1,7 +1,8 @@
 import { Sparkline, useHoverCapable, XYInspector } from "@folio/ui";
 import { useEffect, useRef, useState } from "react";
-import { useFormatter, useTranslations } from "use-intl";
+import { useFormatter, useNow, useTranslations } from "use-intl";
 import { type HistoryPoint, onTimeGrid } from "@/lib/core/history";
+import { inEarlierYear } from "@/lib/core/history-range";
 import { useBalancePrivacy } from "@/lib/hooks/use-balance-privacy";
 import { useDisplayValue } from "@/lib/hooks/use-display-value";
 
@@ -15,8 +16,11 @@ const MIN_SPAN_SHARE = 0.1;
 const MIN_CURVE_HEIGHT = 8;
 const MINUTE_MS = 60_000;
 
-/** The box a trend is drawn in, below the figures it explains: nothing else is laid over it. */
-export const TREND_BAND = "relative h-32";
+/**
+ * The box a trend is drawn in, below the figures it explains: nothing else is laid over it.
+ * shrink-0: in a drawer's flex column a long list below would otherwise squeeze it to a sliver.
+ */
+export const TREND_BAND = "relative h-32 shrink-0";
 // Sparkline insets its line by this much on each side; the scrub cursor has to match it.
 const SPARKLINE_PAD_PX = 3;
 const HIDDEN_VALUE = "•••";
@@ -24,15 +28,21 @@ const HIDDEN_VALUE = "•••";
 // Empty state when the curve can't be drawn. A flat line would claim "unchanged" when there is
 // only one observation (same rule as 24h PnL showing `—`, not 0); blank space reads as broken. A
 // new account's first sync lands here.
-function TrendEmpty() {
+function TrendEmpty({
+  waitingFor = "trendNeedsSecondSync",
+}: {
+  waitingFor?: "trendNeedsSecondSync" | "trendNeedsLongerHistory";
+}) {
   const t = useTranslations("Overview");
   // Bottom-left, where a curve would start.
   return (
     <div className="absolute inset-0 flex items-end pb-2">
-      <p className="text-muted-foreground text-xs">{t("trendNeedsSecondSync")}</p>
+      <p className="text-muted-foreground text-xs">{t(waitingFor)}</p>
     </div>
   );
 }
+
+const HOUR_MS = 3_600_000;
 
 type Slot = { t: number; total: number | null };
 
@@ -70,6 +80,7 @@ function ValueTrend({
 }) {
   const t = useTranslations("Overview");
   const format = useFormatter();
+  const now = useNow().getTime();
   const usd = useDisplayValue();
   const { hidden } = useBalancePrivacy();
   // The accessible name and the slider's value text carry amounts too.
@@ -102,7 +113,12 @@ function ValueTrend({
   // window mid-scrub can unmount the chart with too few points, so "leave" never fires).
   useEffect(() => () => onActive?.(null), [onActive]);
   const label = t("portfolioValue");
-  const when = (p: Slot) => format.dateTime(new Date(p.t), { month: "short", day: "numeric" });
+  const when = (p: Slot) =>
+    format.dateTime(new Date(p.t), {
+      ...(inEarlierYear(p.t, now) ? { year: "numeric" } : {}),
+      month: "short",
+      day: "numeric",
+    });
   const values = slots.flatMap((p) => (p.total == null ? [] : [p.total]));
   const height = curveHeight(values);
   return (
@@ -183,8 +199,14 @@ export function TrendPanel({
 }) {
   const t = useTranslations("Overview");
   if (loading) return null;
-  // One point can't make a line; the threshold lives only here.
-  if (series.length >= 2) return <ValueTrend series={series} since={since} onActive={onActive} />;
+  // One point can't make a line, nor can samples that all land in one slot of the window (a first
+  // day in a 30-day window would be a lone dot at the right edge); the threshold lives only here.
+  if (series.length >= 2) {
+    const drawn = timeSlots(series, since).filter((p) => p.total != null).length;
+    if (drawn >= 2) return <ValueTrend series={series} since={since} onActive={onActive} />;
+    const hours = new Set(series.map((p) => Math.floor(p.t / HOUR_MS))).size;
+    return <TrendEmpty waitingFor={hours >= 2 ? "trendNeedsLongerHistory" : undefined} />;
+  }
   if (decorate) {
     return (
       <Sparkline

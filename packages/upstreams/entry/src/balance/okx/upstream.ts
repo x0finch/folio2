@@ -55,7 +55,7 @@ export const okxBalance = balanceUpstream(okx, {
         ],
         { concurrency: "unbounded" },
       );
-      const { ok, failed, unread, kept } = buckets;
+      const { ok, failed, unread, missed, kept } = buckets;
 
       const details = ok.Trading?.data?.[0]?.details ?? [];
       // Trading prices value funding / earn rows; without them those wait for the oracle.
@@ -84,7 +84,7 @@ export const okxBalance = balanceUpstream(okx, {
       if (open._tag === "Success") notes.push(perpNote(open.success));
 
       const note = notes.filter((n) => n !== undefined);
-      return { balances, note: note.length ? note : undefined, unread, kept };
+      return { balances, note: note.length ? note : undefined, unread, missed, kept };
     }),
 
   // Bad credentials come back as HTTP 200 + a 50xxx code, which `api.ts` maps to auth.

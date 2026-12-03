@@ -1,17 +1,20 @@
-import { checkKey, PROVIDERS } from "@folio/bot-effect-ai";
+import { KERNEL_NAMESPACE, STATE_KEY } from "@folio/bot";
+import { checkKey, PROVIDERS, parseModelRef } from "@folio/bot-effect-ai";
 import { Database } from "@folio/db";
-import { Redacted } from "effect";
+import { Effect, Option, Redacted } from "effect";
 import { z } from "zod";
 import { serverFn } from "@/lib/server/server-fn";
 import { modelBaseUrls, withProviderHttp } from "./http";
 import { lastCharsOf, sealModelKey } from "./model-keys";
-import { PROVIDER_LABELS } from "./readiness";
+import { PROVIDER_LABELS, parseKernelState } from "./readiness";
 import { asHandlerFailure, resumeIfStalled } from "./state";
 
 // The owner's model keys. A key is checked with its provider before it is stored, stored sealed,
 // and shown back only as whether it is set and its last four characters.
 
 const KEY_MIN_CHARS = 8;
+// How the provider brain words a 401 / 403 (`authentication failed (HTTP 401)`).
+const KEY_REFUSED = "authentication failed";
 const KEY_MAX_CHARS = 512;
 
 const Provider = z.enum(PROVIDERS);
@@ -24,9 +27,22 @@ export const SaveModelKeyInput = z.object({
 export const RemoveModelKeyInput = z.object({ provider: Provider });
 
 export const handleGetModelKeys = serverFn("getModelKeys")(function* () {
-  const rows = yield* (yield* Database).assistant.keys();
+  const store = (yield* Database).assistant;
+  const [rows, settings, state] = yield* Effect.all([
+    store.keys(),
+    store.settings(),
+    store.doc(KERNEL_NAMESPACE, STATE_KEY),
+  ]);
+  // The kernel pauses when the provider refuses the key, and lifts it on a key change or once a call
+  // goes through again: while it holds, the key in use is shown as refused, from when it was.
+  const kernel = parseKernelState(state?.body);
+  const refusedBy =
+    kernel.paused && kernel.reason?.startsWith(KEY_REFUSED) === true
+      ? Option.getOrUndefined(parseModelRef(settings.defaultModel ?? ""))?.provider
+      : undefined;
   return PROVIDERS.map((provider) => {
     const row = rows.find((candidate) => candidate.provider === provider);
+    const refused = row !== undefined && provider === refusedBy;
     return {
       provider,
       label: PROVIDER_LABELS[provider],
@@ -35,6 +51,8 @@ export const handleGetModelKeys = serverFn("getModelKeys")(function* () {
       checkedAt: row?.checkedAt ?? null,
       ok: row?.checkOk ?? null,
       detail: row?.checkDetail ?? null,
+      refusedAt: refused ? (state?.updatedAt ?? null) : null,
+      refusedBecause: refused ? (kernel.reason ?? null) : null,
     };
   });
 });

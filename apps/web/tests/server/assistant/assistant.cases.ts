@@ -584,6 +584,31 @@ describe("assistant/assistant", () => {
       });
     });
 
+    it("the provider refuses the key mid-use: Settings shows that key refused and since when, until a new key is saved", async () => {
+      await setUpAlice();
+      const refused: Script = () =>
+        Effect.fail(
+          new BrainError({ failure: "budget", detail: "authentication failed (HTTP 401)" }),
+        );
+      scripted.script(refused);
+      const before = Date.now();
+      await tick();
+      expect((await statusOf(ALICE)).pausedBecause).toBe("authentication failed (HTTP 401)");
+
+      const anthropic = async () =>
+        (await call(ALICE, handleGetModelKeys())).find((k) => k.provider === "anthropic");
+      const shown = await anthropic();
+      expect(shown).toMatchObject({ refusedBecause: "authentication failed (HTTP 401)" });
+      expect(shown?.refusedAt ?? 0).toBeGreaterThanOrEqual(before);
+      // Only the key in use was refused.
+      expect(
+        (await call(ALICE, handleGetModelKeys())).filter((k) => k.refusedAt !== null),
+      ).toHaveLength(1);
+
+      await call(ALICE, handleSaveModelKey({ provider: "anthropic", key: ANTHROPIC_KEY }));
+      expect(await anthropic()).toMatchObject({ refusedAt: null, refusedBecause: null });
+    });
+
     it("a stored key that no longer opens counts as no key: no models listed, and it pauses", async () => {
       await setUpAlice();
       await sql(

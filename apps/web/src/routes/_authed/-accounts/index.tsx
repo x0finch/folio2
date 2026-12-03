@@ -212,9 +212,12 @@ function AccountsListBody({
   // once then cleared. The selected account is plain state.
   const { focus } = accountsRoute.useSearch();
   const navigate = accountsRoute.useNavigate();
-  const [selectedId, setSelectedId] = useState<string | undefined>(undefined);
+  // A selection belongs to the portfolio it was made in: an account moved to another portfolio
+  // must not reopen its sheet when the user follows it there.
+  const [selection, setSelection] = useState<{ id: string; portfolioId: string } | undefined>();
+  const selectedId = selection?.portfolioId === portfolioId ? selection.id : undefined;
   const selected = selectedId ? (rows.find((r) => r.id === selectedId) ?? null) : null;
-  const openRow = (r: AccountRow) => setSelectedId(r.id);
+  const openRow = (r: AccountRow) => setSelection({ id: r.id, portfolioId });
 
   // Scroll a row from the header sync panel into view and flash it (without selecting it). Wait
   // until rows exist, or "still loading" would read as "not in this view".
@@ -297,7 +300,7 @@ function AccountsListBody({
         tagLinks={tagLinks}
         open={selected != null}
         onOpenChange={(o) => {
-          if (!o) setSelectedId(undefined);
+          if (!o) setSelection(undefined);
         }}
         onComplete={onComplete}
       />

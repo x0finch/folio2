@@ -44,16 +44,15 @@ function useIsNarrow() {
   return narrow;
 }
 
-// 24h PnL pill at the top right of the number; it arrives with the overview, so only two states: a value or `—`.
-// The pill is narrow on a phone, so a missing change explains itself on hover only.
+// 24h PnL pill at the top right of the number; it arrives with the overview, so only two states: a
+// value or `—`, which says why as the sheets' does.
 function GainBadge({ gain, compact = false }: { gain: Gain | null; compact?: boolean }) {
-  const t = useTranslations("Overview");
   const usd = useDisplayValue();
   if (gain == null) {
     return (
-      <span className={cn(GAIN_BADGE, GAIN_TONE.flat)} title={t("no24hBaseline")}>
+      <span className={cn(GAIN_BADGE, GAIN_TONE.flat)}>
         {NO_VALUE}
-        <DayWindowNote known />
+        <DayWindowNote known={false} />
       </span>
     );
   }
@@ -211,8 +210,8 @@ export function PortfolioHero({
         />
       </div>
       {spanDays >= 1 && (
-        <p className="mt-2 text-right font-mono text-muted-foreground text-xs tracking-wide">
-          {spanDays}D
+        <p className="mt-2 text-right text-muted-foreground text-xs">
+          {t("lastNDays", { n: spanDays })}
         </p>
       )}
     </div>

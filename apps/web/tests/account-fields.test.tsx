@@ -112,6 +112,8 @@ describe("AccountForm — generic fields", () => {
     s.portfolio.selectedId = "p2";
     const { set, submit, sent } = mount("binance", EXCHANGE_SPECS);
     set("add-label", "x");
+    set("add-apiKey", "k123");
+    set("add-apiSecret", "s456");
     submit();
     await waitFor(() => expect(s.createAccount).toHaveBeenCalled());
     expect(sent().portfolioId).toBe("p2");
@@ -121,6 +123,8 @@ describe("AccountForm — generic fields", () => {
     s.createAccount.mockRejectedValue(new Error("Invalid API key"));
     const { set, submit, text, onDone } = mount("binance", EXCHANGE_SPECS);
     set("add-label", "x");
+    set("add-apiKey", "k123");
+    set("add-apiSecret", "s456");
     submit();
     await waitFor(() => expect(text()).toContain("Invalid API key"));
     expect(onDone).not.toHaveBeenCalled();
@@ -130,6 +134,8 @@ describe("AccountForm — generic fields", () => {
     s.createAccount.mockImplementation(() => new Promise(() => {}));
     const { set, submit, submitBtn } = mount("binance", EXCHANGE_SPECS);
     set("add-label", "x");
+    set("add-apiKey", "k123");
+    set("add-apiSecret", "s456");
     expect(submitBtn().disabled).toBe(false);
     submit();
     await waitFor(() => expect(submitBtn().disabled).toBe(true));
@@ -139,6 +145,8 @@ describe("AccountForm — generic fields", () => {
     s.createAccount.mockImplementation(() => new Promise(() => {}));
     const { set, submit } = mount("binance", EXCHANGE_SPECS);
     set("add-label", "x");
+    set("add-apiKey", "k123");
+    set("add-apiSecret", "s456");
     submit();
     submit();
     await waitFor(() => expect(s.createAccount).toHaveBeenCalled());
@@ -155,6 +163,8 @@ describe("AccountForm — generic fields", () => {
     );
     const { set, submit, text } = mount("binance", EXCHANGE_SPECS);
     set("add-label", "x");
+    set("add-apiKey", "k123");
+    set("add-apiSecret", "s456");
     submit();
     await waitFor(() => expect(text()).toContain("That API Key isn't valid."));
     expect(text()).not.toContain("credentials:");
@@ -353,10 +363,38 @@ describe("AccountForm — manual", () => {
     expect(m.field("m-price").value).toBe("");
 
     m.set("m-amount", "1");
+    m.set("m-price", "0");
     m.set("add-label", "x");
     m.submit();
     await waitFor(() => expect(s.createAccount).toHaveBeenCalled());
-    expect(tokensSent(m)).toEqual([{ symbol: "", unitPrice: "", amount: "1" }]);
+    expect(tokensSent(m)).toEqual([{ symbol: "", unitPrice: "0", amount: "1" }]);
+  });
+
+  it("a required field left empty says so under it in the UI language, never in a browser bubble, and nothing is sent", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const utils = render(
+      <QueryClientProvider client={client}>
+        <IntlProvider locale="zh" messages={messages.zh} timeZone="UTC">
+          <AccountForm connectorId={"manual" as ConnectorId} specs={[]} onDone={vi.fn()} />
+        </IntlProvider>
+      </QueryClientProvider>,
+    );
+    const form = utils.container.querySelector("form") as HTMLFormElement;
+    expect(form.noValidate).toBe(true);
+    fireEvent.click(
+      [...utils.container.querySelectorAll("button")].find(
+        (b) => b.textContent?.trim() === messages.zh.Accounts.enterManually,
+      ) as HTMLElement,
+    );
+    const field = (id: string) => utils.container.querySelector(`#${id}`) as HTMLInputElement;
+    fireEvent.change(field("add-label"), { target: { value: "stash" } });
+    fireEvent.change(field("m-token"), { target: { value: "MYCOIN" } });
+    fireEvent.change(field("m-amount"), { target: { value: "10" } });
+    fireEvent.submit(form);
+    expect(field("m-price").getAttribute("aria-invalid")).toBe("true");
+    expect(utils.container.textContent).toContain(messages.zh.Common.fieldRequired);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(s.createAccount).not.toHaveBeenCalled();
   });
 
   it("a quantity or price the activity form would refuse says why under the field, and nothing is sent", async () => {

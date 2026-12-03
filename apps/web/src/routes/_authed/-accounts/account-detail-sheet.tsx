@@ -414,7 +414,7 @@ function useAccountSheetWrites(account: AccountRow, onClose: () => void) {
   const archiveMut = useMutation({
     mutationFn: () => archiveAccount({ data: { accountId: account.id, archived: !archived } }),
     onSuccess: refreshArchive,
-    onError: () => toast.error(t("actionFailed")),
+    onError: (error) => toast.error(errorText(error, t("actionFailed"))),
   });
   const deleteMut = useMutation({
     mutationFn: () => removeAccount({ data: { accountId: account.id } }),

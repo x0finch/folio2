@@ -171,8 +171,10 @@ export function createImporter() {
     });
 
   const summary = (): ImportSummary => ({ counts, added, unknown });
+  /** The accounts here the file's accounts landed on, and whether this import created each. */
+  const accounts = () => [...state.accounts.values()];
 
-  return { check, finish, apply, summary };
+  return { check, finish, apply, summary, accounts };
 }
 
 export type { ImportCounts };

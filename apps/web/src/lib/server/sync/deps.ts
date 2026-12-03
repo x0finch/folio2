@@ -69,10 +69,18 @@ const fetchViaConnector = (
       creds: providerCreds,
     };
     // No cast: it would hide a change to the `fetchBalances` contract from the compiler.
-    const { balances: rows, note, unread, kept } = yield* provider.fetchBalances(ctx);
+    const { balances: rows, note, unread, missed, kept } = yield* provider.fetchBalances(ctx);
     const totalUsd = rows.reduce((sum, b) => sum + b.value, 0);
     seeds.collect(rows);
-    return { status: "ok", balances: rows, totalUsd, note, unread, kept } satisfies FetchOutcome;
+    return {
+      status: "ok",
+      balances: rows,
+      totalUsd,
+      note,
+      unread,
+      missed,
+      kept,
+    } satisfies FetchOutcome;
   });
 
 // Snapshots don't keep provider name/logo, but mint needs them for new tokens. Collect them when

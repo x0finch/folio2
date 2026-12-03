@@ -1,6 +1,7 @@
 import {
   UpstreamAuthError,
   type UpstreamError,
+  UpstreamRateLimitError,
   UpstreamUnavailableError,
 } from "@folio/upstream-basic";
 import { Clock, Effect, Schema } from "effect";
@@ -19,6 +20,7 @@ import {
   HEADER_TIMESTAMP,
   ID,
   POSITIONS_PATH,
+  RATE_LIMIT_CODES,
   SAVINGS_BALANCE_PATH,
   STAKING_ORDERS_ACTIVE_PATH,
   VALUATION_QUERY,
@@ -144,9 +146,9 @@ const codeError = (body: OkxEnvelope, where: string): UpstreamError | undefined 
   const code = body.code ?? "?";
   // Not `status`: that is the HTTP status.
   const cause = `okx code ${code}: ${body.msg || "unknown"}`;
-  return AUTH_ERROR_CODES.has(code)
-    ? new UpstreamAuthError({ upstream: ID, where, cause })
-    : new UpstreamUnavailableError({ upstream: ID, where, cause });
+  if (AUTH_ERROR_CODES.has(code)) return new UpstreamAuthError({ upstream: ID, where, cause });
+  if (RATE_LIMIT_CODES.has(code)) return new UpstreamRateLimitError({ upstream: ID, where, cause });
+  return new UpstreamUnavailableError({ upstream: ID, where, cause });
 };
 
 const get = <A extends OkxEnvelope, I>(

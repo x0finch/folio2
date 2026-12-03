@@ -236,13 +236,16 @@ export function ThreadItem({ item }: { item: ConversationItem }) {
           <MessageFooter className="text-xs" data-failure={item.failure.cause}>
             {item.failure.retryAt === null
               ? t("notAnsweredBecause", { cause: t(`failureCause.${item.failure.cause}`) })
-              : t("retryingBecause", {
-                  cause: t(`failureCause.${item.failure.cause}`),
-                  time: format.dateTime(item.failure.retryAt, {
-                    hour: "numeric",
-                    minute: "2-digit",
-                  }),
-                })}
+              : // Past its time it waits for the next look (or a resume): a time gone by reads as forgotten.
+                item.failure.retryAt <= Date.now()
+                ? t("retryingSoonBecause", { cause: t(`failureCause.${item.failure.cause}`) })
+                : t("retryingBecause", {
+                    cause: t(`failureCause.${item.failure.cause}`),
+                    time: format.dateTime(item.failure.retryAt, {
+                      hour: "numeric",
+                      minute: "2-digit",
+                    }),
+                  })}
           </MessageFooter>
         ) : undelivered(item) ? (
           <MessageFooter className="text-xs">

@@ -2,6 +2,7 @@ import type { QueryClient, QueryKey } from "@tanstack/react-query";
 import {
   accountKeys,
   assistantKeys,
+  dataVersionKeys,
   portfolioKeys,
   preferenceKeys,
   settingsKeys,
@@ -147,11 +148,26 @@ export const invalidateFor = (
   queryClient: QueryClient,
   event: RefreshEvent,
   skip?: (queryKey: QueryKey) => boolean,
-): Promise<void> =>
-  Promise.all(
+): Promise<void> => {
+  if (FINISHED_IN_BACKGROUND.has(event)) void recheckDataVersion(queryClient);
+  return Promise.all(
     REFRESH_MAP[event].map((queryKey) =>
       queryClient.invalidateQueries(
         skip ? { queryKey, predicate: (q) => !skip(q.queryKey) } : { queryKey },
       ),
     ),
   ).then(() => undefined);
+};
+
+// A manual write queues a job that writes the coins' market prices seconds later. Until the page
+// sees that job's version bump, holdings are valued at the old price against a 24h baseline built
+// from the new one, so the minute poll would show a spurious 24h change for up to a minute.
+const FINISHED_IN_BACKGROUND: ReadonlySet<RefreshEvent> = new Set(["account.write"]);
+const RECHECK_AFTER_MS = [1_000, 2_000, 4_000, 8_000] as const;
+
+const recheckDataVersion = async (queryClient: QueryClient): Promise<void> => {
+  for (const ms of RECHECK_AFTER_MS) {
+    await new Promise((resolve) => setTimeout(resolve, ms));
+    await queryClient.refetchQueries({ queryKey: dataVersionKeys.all, type: "active" });
+  }
+};

@@ -46,6 +46,8 @@ export interface FetchedBuckets<B extends Buckets> {
   readonly failed: readonly FailedBucket[];
   // The wallets of transiently failed buckets, for the caller's `unread`.
   readonly unread: readonly UnreadWallet[];
+  // The wallets of permanently failed buckets, for the caller's `missed`.
+  readonly missed: readonly UnreadWallet[];
   // Buckets not asked for (`FetchOnly`), for the caller's `kept`.
   readonly kept: readonly KeptWallet[];
 }
@@ -123,6 +125,12 @@ const runBuckets = <B extends Buckets>(
                 ? [{ wallet: walletOf(o.name), name: o.name, error }]
                 : [];
             }),
+            missed: failed.flatMap((o) => {
+              const error = errorOf(o);
+              return error !== undefined && !isRetryable(error)
+                ? [{ wallet: walletOf(o.name), name: o.name, error }]
+                : [];
+            }),
             kept,
           };
         }),
@@ -142,8 +150,10 @@ export const failedBucketsNote = (
   failed: readonly FailedBucket[],
 ): Note | undefined => {
   if (failed.length === 0) return undefined;
+  // A transient failure carries its whole wallet over, so every bucket of that wallet shows its last balances.
+  const carried = new Set(failed.filter((f) => f.transient).map((f) => f.wallet));
   const reasonOf = (f: FailedBucket): keyof typeof TAIL =>
-    f.transient ? "transient" : f.auth ? "auth" : "other";
+    carried.has(f.wallet) ? "transient" : f.auth ? "auth" : "other";
   const parts = (Object.keys(TAIL) as (keyof typeof TAIL)[]).flatMap((reason) => {
     const names = failed.filter((f) => reasonOf(f) === reason).map((f) => f.name);
     return names.length > 0 ? [`${names.join(" / ")} — ${TAIL[reason]}`] : [];

@@ -16,6 +16,7 @@ import { isManual } from "@/lib/core/manual";
 import { NAME_MAX_LENGTH } from "@/lib/core/names";
 import type { TokenOption } from "@/lib/core/token-model";
 import { useErrorText } from "@/lib/hooks/use-error-text";
+import { useFieldErrors } from "@/lib/hooks/use-field-errors";
 import { usePortfolio } from "@/lib/hooks/use-portfolio";
 import { useSubmitMutation } from "@/lib/hooks/use-submit-mutation";
 import { useTokenPrice } from "@/lib/hooks/use-token-price";
@@ -60,8 +61,11 @@ async function submitAccount(
 // `values.tokens` (numbers stay strings; the manualToken validator coerces).
 function ManualFields({
   setValues,
+  errorOf,
 }: {
   setValues: (fn: (v: Record<string, string>) => Record<string, string>) => void;
+  /** Messages for fields the form found empty or malformed on submit (`useFieldErrors`). */
+  errorOf?: (id: string) => string | undefined;
 }) {
   const t = useTranslations("Accounts");
   const tIssue = useTranslations("Activity.issue");
@@ -137,6 +141,7 @@ function ManualFields({
               required
               autoComplete="off"
               value={tok.symbol}
+              error={errorOf?.("m-token")}
               onChange={(v) => patch({ symbol: v })}
               placeholder="BTC"
             />
@@ -170,7 +175,7 @@ function ManualFields({
           value={tok.amount}
           onChange={(v) => patch({ amount: v })}
           placeholder="0.0"
-          error={issueText(amountRead)}
+          error={issueText(amountRead) ?? errorOf?.("m-amount")}
         />
       </div>
       <div className="flex flex-col gap-2">
@@ -182,7 +187,7 @@ function ManualFields({
           value={tok.unitPrice}
           onChange={(v) => patch({ unitPrice: v })}
           placeholder="0.0"
-          error={issueText(priceRead)}
+          error={issueText(priceRead) ?? errorOf?.("m-price")}
         />
         {priceBusy && <p className="text-muted-foreground text-xs">{t("fetchingPrice")}</p>}
       </div>
@@ -198,12 +203,15 @@ export function GenericFields({
   setValues,
   idPrefix = "add",
   hint,
+  errorOf,
 }: {
   specs: InputSpec[];
   values: Record<string, string>;
   setValues: (fn: (v: Record<string, string>) => Record<string, string>) => void;
   idPrefix?: string;
   hint?: Record<string, string>; // safeView projection: masked semi fragments
+  /** Messages for fields the form found empty or malformed on submit (`useFieldErrors`). */
+  errorOf?: (id: string) => string | undefined;
 }) {
   const ti = useTranslations("Inputs");
   const ta = useTranslations("Accounts");
@@ -228,6 +236,7 @@ export function GenericFields({
               // the site login; this also breaks the username/password pairing so API keys aren't filled.
               autoComplete={s.type === "secret" ? "new-password" : "off"}
               value={values[s.key] ?? ""}
+              error={errorOf?.(`${idPrefix}-${s.key}`)}
               placeholder={s.desc ? ti(s.desc) : undefined}
               onChange={(val) => setValues((v) => ({ ...v, [s.key]: val }))}
             />
@@ -243,10 +252,13 @@ function BitcoinFields({
   specs,
   values,
   setValues,
+  errorOf,
 }: {
   specs: InputSpec[];
   values: Record<string, string>;
   setValues: (fn: (v: Record<string, string>) => Record<string, string>) => void;
+  /** Messages for fields the form found empty or malformed on submit (`useFieldErrors`). */
+  errorOf?: (id: string) => string | undefined;
 }) {
   const ti = useTranslations("Inputs");
   const idSpec = specs.find((s) => s.key === "addressOrXpub");
@@ -262,6 +274,7 @@ function BitcoinFields({
           id="add-addressOrXpub"
           required
           value={id}
+          error={errorOf?.("add-addressOrXpub")}
           placeholder={idSpec?.desc ? ti(idSpec.desc) : undefined}
           onChange={(val) =>
             setValues((v) => {
@@ -324,6 +337,7 @@ export function AccountForm({
   const [label, setLabel] = useState("");
   const [values, setValues] = useState<Record<string, string>>({});
   const errorText = useErrorText();
+  const fields = useFieldErrors();
   const mutation = useSubmitMutation({
     // Omit for the default portfolio (the server defaults to it), saving a redundant reassignment.
     mutationFn: () =>
@@ -334,12 +348,11 @@ export function AccountForm({
   return (
     <form
       className="flex flex-col gap-4"
-      onSubmit={(e) => {
-        e.preventDefault();
+      {...fields.form((e) => {
         // A field already saying what is wrong with it is not sent.
         if (e.currentTarget.querySelector("[aria-invalid=true]")) return;
         mutation.mutate();
-      }}
+      })}
     >
       <div className="flex flex-col gap-2">
         <Label htmlFor="add-label">{t("label")}</Label>
@@ -348,6 +361,7 @@ export function AccountForm({
           required
           maxLength={NAME_MAX_LENGTH}
           value={label}
+          error={fields.errorOf("add-label")}
           onChange={(v) => setLabel(v)}
           placeholder={
             isManual(connectorId) ? t("manualLabelPlaceholder") : t("walletLabelPlaceholder")
@@ -355,11 +369,21 @@ export function AccountForm({
         />
       </div>
       {isManual(connectorId) ? (
-        <ManualFields setValues={setValues} />
+        <ManualFields setValues={setValues} errorOf={fields.errorOf} />
       ) : connectorId === "bitcoin" ? (
-        <BitcoinFields specs={specs} values={values} setValues={setValues} />
+        <BitcoinFields
+          specs={specs}
+          values={values}
+          setValues={setValues}
+          errorOf={fields.errorOf}
+        />
       ) : (
-        <GenericFields specs={specs} values={values} setValues={setValues} />
+        <GenericFields
+          specs={specs}
+          values={values}
+          setValues={setValues}
+          errorOf={fields.errorOf}
+        />
       )}
       {mutation.isError && (
         <p role="alert" className="text-destructive text-sm">

@@ -128,6 +128,37 @@ describe("the note naming wallets a sync couldn't read", () => {
     );
   });
 
+  it("two buckets of one wallet failing differently -> that wallet is named once, never with two sentences", () => {
+    const { container } = render(
+      <Localized
+        note={{
+          title: "Buckets not synced",
+          content: "",
+          failedWallets: [
+            { wallet: "earn", name: "Savings", reason: "transient" },
+            { wallet: "earn", name: "Staking", reason: "other" },
+          ],
+        }}
+      />,
+    );
+    expect(container.textContent).toBe(
+      "Wallets not synced" + "Earn — showing the last balances read",
+    );
+  });
+
+  it("the futures note says what is not counted, in the reader's language, with no roadmap talk", () => {
+    const { container } = rtlRender(
+      <IntlProvider locale="zh" messages={messages.zh} timeZone="UTC">
+        <Localized
+          note={{ title: "Futures not included", content: "…", says: "futuresNotCounted" }}
+        />
+      </IntlProvider>,
+    );
+    expect(container.textContent).toBe(
+      "未计入合约" + "未平仓的合约持仓及其未实现盈亏不计入此余额。",
+    );
+  });
+
   it("a note the app can't word stays as its upstream wrote it", () => {
     render(<Localized note={{ title: "Unconfirmed", content: "2 deposits pending" }} />);
     expect(screen.getByText("Unconfirmed")).toBeTruthy();

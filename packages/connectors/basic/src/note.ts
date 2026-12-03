@@ -28,6 +28,8 @@ export const Note = z.object({
       }),
     )
     .optional(),
+  // A note the app words itself in the reader's language; `title` / `content` are its English.
+  says: z.enum(["futuresNotCounted"]).optional(),
 });
 
 export type NoteIcon = z.infer<typeof NoteIcon>;

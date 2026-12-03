@@ -2,6 +2,7 @@ import { registry as connectorRegistry, getConnector } from "@folio/connectors";
 import { Oracle } from "@folio/oracle";
 import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { accountSyncStatus } from "@/lib/core/sync-status";
 import { handleReplaceAccountCredentials } from "@/lib/server/accounts/credentials";
 import { handleListAccounts } from "@/lib/server/accounts/list";
 import { sealCreds, toInputSpec } from "@/lib/server/creds";
@@ -680,6 +681,27 @@ describe("scenario: a Binance account syncs against a failing exchange", () => {
       failure: { tier: "unavailable", upstream: "Binance", status: 500 },
       wallets: [{ name: "USDⓈ-M Futures", since: before }],
     });
+
+    exchange(() => undefined);
+    await syncRound();
+    expect((await listed(account.id))?.syncIssue).toBeNull();
+  });
+
+  it("one wallet's endpoint is gone (404): not retried, and the account reads as partly synced everywhere, not as synced", async () => {
+    const account = await binanceAccount();
+    const hits = exchange((path) =>
+      path.startsWith("/sapi/v1/simple-earn/") ? json({}, 404) : undefined,
+    );
+
+    await syncRound();
+
+    expect(hits.filter((p) => p === "/api/v3/account")).toHaveLength(1);
+    const row = await listed(account.id);
+    expect(row?.syncIssue?.wallets).toEqual([{ name: "Earn", wallet: "earn" }]);
+    // The one judgement the header pill, its popover, the row and the sheet all read.
+    expect(
+      accountSyncStatus({ ...row, needsCredentials: false, takenAt: Date.now() }, Date.now()),
+    ).toBe("partial");
 
     exchange(() => undefined);
     await syncRound();

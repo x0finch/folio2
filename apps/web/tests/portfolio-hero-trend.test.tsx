@@ -6,7 +6,7 @@ import { BalancePrivacyProvider } from "@/lib/hooks/use-balance-privacy";
 import { messages } from "@/lib/i18n/messages";
 import type { HoldingLike } from "@/routes/_authed/-home/hero/hero-stats";
 import { PortfolioHero } from "@/routes/_authed/-home/hero/portfolio-hero";
-import { readableNumbers } from "./helpers/readable-text";
+import { readableNumbers, revealMasked } from "./helpers/readable-text";
 
 const overview = vi.hoisted(() => ({ current: {} as object }));
 vi.mock("@/lib/hooks/use-portfolio", () => ({ usePortfolio: () => ({ selectedId: "p1" }) }));
@@ -36,8 +36,8 @@ function renderHero(series: HistoryPoint[], totalUsd: number, held = holdings) {
 }
 
 const emptyText = () => screen.queryByText(messages.en.Overview.trendNeedsSecondSync);
-// Span badge like `11D`: only when hasHistory and the span is >= 1 day.
-const spanBadge = () => screen.queryByText(/^\d+D$/);
+// Span caption like "Last 11 days": only when hasHistory and the span is >= 1 day.
+const spanBadge = () => screen.queryByText(/^Last \d+ days?$/);
 
 describe("Hero trend area's three states", () => {
   it("(1) has history (>= 2 points) -> real curve, no empty-state sentence", () => {
@@ -49,8 +49,25 @@ describe("Hero trend area's three states", () => {
       110,
     );
 
-    expect(spanBadge()).toBeTruthy(); // 3D
+    expect(spanBadge()?.textContent).toBe("Last 3 days");
     expect(emptyText()).toBeNull();
+  });
+
+  it("the span caption says what it is in Chinese too", () => {
+    render(
+      <IntlProvider locale="zh" messages={messages.zh} timeZone="UTC" now={new Date(T0)}>
+        <PortfolioHero
+          series={[
+            { t: T0 - 29 * DAY, total: 100 },
+            { t: T0, total: 110 },
+          ]}
+          totalUsd={110}
+          gain24h={null}
+          holdings={holdings}
+        />
+      </IntlProvider>,
+    );
+    expect(screen.getByText("近 29 天")).toBeTruthy();
   });
 
   it("(3) nothing yet (no holdings + total 0) -> flat baseline, no 'not enough data'", () => {
@@ -110,6 +127,25 @@ describe("Hero during the first sync", () => {
   });
 });
 
+describe("Hero net worth figure", () => {
+  it("a figure the formatter shortens (B, e19) is one figure, not an integer and a grey fraction", () => {
+    for (const totalUsd of [1_170_000_000, 5.93e19]) {
+      const { container } = renderHero([], totalUsd);
+      const fractions = [...container.querySelectorAll("span")]
+        .map((el) => el.textContent ?? "")
+        .filter((text) => /^\.\d/.test(text));
+      expect(fractions).toEqual([]);
+      cleanup();
+    }
+    // A plain amount keeps its cents apart.
+    const { container } = renderHero([], 1_234.5);
+    const fractions = [...container.querySelectorAll("span")]
+      .map((el) => el.textContent ?? "")
+      .filter((text) => /^\.\d/.test(text));
+    expect(fractions).toEqual([".50"]);
+  });
+});
+
 describe("Hero 24h change", () => {
   it("over part of the total: names that part beside the figure", () => {
     const { container } = render(
@@ -126,6 +162,11 @@ describe("Hero 24h change", () => {
     expect(container.textContent).toContain(
       "Over the $137,249.74 that has a value from 24h ago; accounts without one aren't in the 24h change.",
     );
+  });
+
+  it("not computable: the dash says why, as the sheets do", () => {
+    const { container } = renderHero([], 1_000);
+    expect(container.textContent).toContain("— · 24h change needs a value from 24h ago");
   });
 
   it("over everything: no note", () => {
@@ -162,9 +203,7 @@ describe("Hero with balance privacy on", () => {
       </IntlProvider>,
     );
 
-    const masked = screen
-      .getAllByRole("button", { name: /balance hidden/i })
-      .map((el) => el.textContent);
+    const masked = revealMasked(container);
     expect(masked).toEqual(expect.arrayContaining(["$1,234.50", "+$18.00", "+$30.00"]));
     const outside = container.cloneNode(true) as HTMLElement;
     for (const el of outside.querySelectorAll('[role="button"]')) el.remove();

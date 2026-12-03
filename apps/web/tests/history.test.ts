@@ -307,6 +307,43 @@ describe("buildAccountValueHistory", () => {
   });
 });
 
+describe("a curve starts at its first value", () => {
+  it("a leading $0 snapshot (stored before anything was priced) draws no ramp from zero", () => {
+    // Genesis: first snapshot stored 0 before pricing, then ~$9.3M from the next sync on.
+    const s = buildAccountValueHistory([
+      { takenAt: 1 * DAY, totalUsd: 0 },
+      { takenAt: 2 * DAY, totalUsd: 9_300_000 },
+      { takenAt: 3 * DAY, totalUsd: 9_310_000 },
+    ]);
+    expect(s).toEqual([
+      { t: 2 * DAY, total: 9_300_000 },
+      { t: 3 * DAY, total: 9_310_000 },
+    ]);
+  });
+
+  it("the portfolio curve likewise; a zero after the first value stays, and all-zero stays as is", () => {
+    expect(
+      buildPortfolioHistory([
+        { accountId: "a1", takenAt: 1000, totalUsd: 0 },
+        { accountId: "a1", takenAt: 2000, totalUsd: 50 },
+        { accountId: "a1", takenAt: 3000, totalUsd: 0 },
+      ]),
+    ).toEqual([
+      { t: 2000, total: 50 },
+      { t: 3000, total: 0 },
+    ]);
+    expect(
+      buildPortfolioHistory([
+        { accountId: "a1", takenAt: 1000, totalUsd: 0 },
+        { accountId: "a1", takenAt: 2000, totalUsd: 0 },
+      ]),
+    ).toEqual([
+      { t: 1000, total: 0 },
+      { t: 2000, total: 0 },
+    ]);
+  });
+});
+
 // Only unarchived manual accounts carry a "now" point, valued at current prices like the sheet header.
 describe("buildAccountValueHistory now-point", () => {
   const rows = [

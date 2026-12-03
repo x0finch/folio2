@@ -6,7 +6,9 @@ import { describe, expect, it } from "vitest";
 // an amount must mask it, or hide balances leaks it. The check follows what a formatter produces:
 // a formatter call or reference is fine inside <Sensitive>…</Sensitive>, as the shown branch of
 // `hidden ? … : x`, handed on to a prop named like a formatter (whose receiver this checks too), or
-// on a line marked `sensitive-ok: <why>` (the marker also covers the sibling lines below it). Anywhere else inside a lowercase
+// on a line marked `sensitive-ok: <why>` (the marker also covers the sibling lines below it). A
+// marker only excuses what is not the user's money: its reason must name a price, or say "not
+// money" (a value typed into a form is still money the user holds). Anywhere else inside a lowercase
 // helper (`const text = usd(v)`, `const legText = (r) => …`), the helper becomes a formatter in
 // turn and its own uses are checked; anywhere else it is reported.
 
@@ -20,7 +22,7 @@ const EXEMPT: Record<string, string> = {
   "components/amount-ticker.tsx": "renders a static <Sensitive> whenever balances are hidden",
 };
 
-const MARKER = /sensitive-ok:\s*\S/;
+const MARKER = /sensitive-ok:[^\n]*\b(?:prices?|not money)\b/;
 const FORMATTER_PROP = /\b(?:formatMoney|formatNumber|signedUsd)=\{\s*$/;
 
 interface Definition {
@@ -283,6 +285,15 @@ describe("amounts render through <Sensitive>", () => {
         "}",
       ].join("\n");
       expect(findUnmaskedAmounts(block)).toEqual([{ line: 9, name: "usd" }]);
+    });
+
+    it("a marker that names neither a price nor something that is not money excuses nothing", () => {
+      const preview =
+        "function F() {\n  return (\n    // sensitive-ok: previews the trade being typed into this form\n    <b>{format.number(amount * price)}</b>\n  );\n}";
+      expect(flagged(preview)).toEqual(["format.number"]);
+      const counted =
+        "function F() {\n  // sensitive-ok: model tokens used today, not money\n  return <b>{formatNumber(tokens)}</b>;\n}";
+      expect(flagged(counted)).toEqual([]);
     });
 
     it("a marked line passes; declarations, keys and type members are not uses", () => {

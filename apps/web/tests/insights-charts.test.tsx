@@ -11,7 +11,7 @@ import { messages } from "@/lib/i18n/messages";
 import { OTHERS_KEY } from "@/routes/_authed/-insights/allocation";
 import { AllocationPie } from "@/routes/_authed/-insights/allocation-pie";
 import { PortfolioChart } from "@/routes/_authed/-insights/portfolio-chart";
-import { readableNumbers } from "./helpers/readable-text";
+import { readableNumbers, revealMasked } from "./helpers/readable-text";
 
 //
 
@@ -167,6 +167,21 @@ describe("PortfolioChart: time axis", () => {
     expect(labels[0]).toBe("24/12/6");
   });
 
+  it("a window under a year that reaches into last year names the year on every date", () => {
+    const { container } = wrap(
+      <PortfolioChart
+        series={series([
+          [T0 - 20 * DAY, 100],
+          [T0, 300],
+        ])}
+      />,
+    );
+    const labels = tableRows(container).map(([label]) => label);
+    // 20 days before 2026-01-10.
+    expect(labels[0]).toBe("12/21/25");
+    expect(labels.at(-1)).toBe("1/10/26");
+  });
+
   it("axis ticks are round in the display currency", () => {
     // The plot draws its axis only once it has a measured width.
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
@@ -275,7 +290,7 @@ describe("AllocationPie: legend", () => {
     expect(legendRows(container)).toEqual(["BTC67%$666.00", "ETH23%$234.00", "Others10%$100.00"]);
   });
 
-  it("the legend's percents add to 100 (largest remainder), where rounding each alone gives 101", () => {
+  it('the legend\'s percents never add to 101; every slice under 1% reads "<1%", equal values alike', () => {
     const { container } = wrap(
       <AllocationPie
         slices={[
@@ -288,8 +303,25 @@ describe("AllocationPie: legend", () => {
       />,
     );
     const pcts = legendRows(container).map((row) => /(<?\d+)%/.exec(row)?.[1]);
-    // Manual's 0.67% rounds to 0 in the sum, and reads "<1%" rather than "0%" beside its amount.
-    expect(pcts).toEqual(["81", "16", "2", "<1", "1"]);
+    // 0.67% and 0.82% are under 1%: "<1%", not "0%" beside an amount, and not a whole point.
+    expect(pcts).toEqual(["81", "16", "2", "<1", "<1"]);
+    cleanup();
+
+    // Two accounts of $29,645 in a $7,238,309 total, 0.41% each: the same label for both.
+    const tied = wrap(
+      <AllocationPie
+        slices={[
+          { key: "a", label: "Vitalik", value: 7_179_019 },
+          { key: "b", label: "Long name", value: 29_645 },
+          { key: "c", label: "r3-btc", value: 29_645 },
+        ]}
+      />,
+    );
+    expect(legendRows(tied.container).map((row) => /(<?\d+)%/.exec(row)?.[1])).toEqual([
+      "99",
+      "<1",
+      "<1",
+    ]);
   });
 
   it("holdings without a price have no slice, and the chart says how many it leaves out", () => {
@@ -337,9 +369,8 @@ describe("AllocationPie: legend", () => {
       />,
       { hide: true },
     );
-    const masked = screen.getAllByRole("button", { name: /balance hidden/i });
-    expect(masked.map((m) => m.textContent)).toEqual(["$100.00", "$75.00", "$25.00"]);
     expect(screen.getByText("75%")).toBeTruthy();
     expect(readableNumbers(container)).toEqual([]);
+    expect(revealMasked(container)).toEqual(["$100.00", "$75.00", "$25.00"]);
   });
 });

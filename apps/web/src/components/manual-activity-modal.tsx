@@ -25,6 +25,7 @@ import { useTokenPrice } from "@/lib/hooks/use-token-price";
 import { DateTimeWheel } from "./date-time-wheel";
 import { IconButton } from "./icon-button";
 import { Portal } from "./portal";
+import { Sensitive } from "./sensitive";
 import { TokenCombobox } from "./token-combobox";
 
 // An activity may target a token not yet held; it is created on submit.
@@ -530,14 +531,19 @@ function ActivityForm({
           <p className="text-muted-foreground text-sm">{t("valueUsdPreview")}</p>
           <div className="font-bold text-2xl">
             {hasPrice ? (
-              <NumberTicker
-                value={value}
-                startOnView={false}
-                format={(v) =>
-                  // sensitive-ok: previews the trade being typed into this form
-                  format.number(v, { style: "currency", currency: "USD", maximumFractionDigits: 0 })
-                }
-              />
+              <Sensitive>
+                <NumberTicker
+                  value={value}
+                  startOnView={false}
+                  format={(v) =>
+                    format.number(v, {
+                      style: "currency",
+                      currency: "USD",
+                      maximumFractionDigits: 0,
+                    })
+                  }
+                />
+              </Sensitive>
             ) : (
               <span className="text-muted-foreground">—</span>
             )}

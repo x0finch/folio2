@@ -82,8 +82,10 @@ function AccountNames({
   const { shown, overflow } = collapseToSlots(accounts, ACCOUNT_SLOTS, total);
   return (
     <span className="flex min-w-0 items-center gap-2 text-muted-foreground text-xs">
+      {/* Equal shares of the row, each capped at its own width: a short name keeps all of it and
+          only a long one truncates, instead of every name shrinking by the same fraction. */}
       {shown.map((a) => (
-        <AccountName key={a.id} name={a.label} className="min-w-0" />
+        <AccountName key={a.id} name={a.label} className="min-w-0 max-w-fit flex-1" />
       ))}
       {overflow > 0 && <span className="shrink-0">+{overflow}</span>}
     </span>
@@ -122,7 +124,9 @@ function GroupRow({
         <span className="block text-sm tabular-nums">
           <Sensitive>{formatNumber(group.amount)}</Sensitive> {symbol}
         </span>
-        <span className="block text-muted-foreground text-xs tabular-nums">{share}%</span>
+        <span className="block text-muted-foreground text-xs tabular-nums">
+          {share === 0 && group.value > 0 ? "<0.1" : share}%
+        </span>
       </span>
     </div>
   );

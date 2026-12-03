@@ -6,7 +6,7 @@ import { type DefiGroup, type DefiRow, mergeDefiGroups } from "@/lib/core/accoun
 import { BalancePrivacyProvider } from "@/lib/hooks/use-balance-privacy";
 import { messages } from "@/lib/i18n/messages";
 import { DefiPositions } from "@/routes/_authed/-home/holdings/defi";
-import { readableNumbers } from "./helpers/readable-text";
+import { readableNumbers, revealMasked } from "./helpers/readable-text";
 
 // DeFi positions (home DeFi tab and account sheet). The beUI hover Popover keeps its detail in the DOM
 // while closed (just inert), so tests read that DOM directly.
@@ -90,7 +90,7 @@ describe("composition bar and detail", () => {
   it("bar labels each role; the bar's accessible label is the protocol name", () => {
     const { container } = wrap(<DefiPositions groups={[aave]} />);
     const labels = [...container.querySelectorAll("[data-lab]")].map((e) => e.textContent);
-    expect(labels).toEqual(["deposit", "loan"]);
+    expect(labels).toEqual(["Deposit", "Loan"]);
     expect(screen.getByRole("button", { name: "Aave" })).toBeTruthy();
   });
 
@@ -101,7 +101,7 @@ describe("composition bar and detail", () => {
     expect(text).toContain("0.24 WETH$600.00");
     expect(text).toContain("−219 GHO−$219.00");
     // Role order: deposit first (legs sorted by |usd| desc, first-seen role first).
-    expect(text.indexOf("deposit")).toBeLessThan(text.indexOf("loan"));
+    expect(text.indexOf("Deposit")).toBeLessThan(text.indexOf("Loan"));
   });
 
   it("merged from two accounts → each leg says whose it is; one account → no names", () => {
@@ -123,13 +123,41 @@ describe("composition bar and detail", () => {
   });
 });
 
+describe("role names", () => {
+  it("roles the upstreams name are said in the UI language; one it has no word for stays as sent", () => {
+    const pools: DefiGroup = {
+      protocol: "Uniswap V3",
+      gain24h: null,
+      rows: [
+        row("1", "USDC", 500, 500, "Liquidity Pool"),
+        row("2", "UNI", 10, 80, "Vesting"),
+        row("3", "XYZ", 1, 5, "Moon Farming"),
+      ],
+    };
+    const { container } = render(
+      <IntlProvider locale="zh" messages={messages.zh} timeZone="UTC">
+        <DefiPositions groups={[pools]} />
+      </IntlProvider>,
+    );
+    const roles = [...container.querySelectorAll("[data-lab]")].map((el) => el.textContent);
+    expect(roles).toEqual(["流动性池", "线性解锁", "Moon Farming"]);
+    expect(detail(container).textContent).toContain("流动性池");
+    expect(detail(container).textContent).not.toContain("Liquidity Pool");
+  });
+});
+
 describe("privacy", () => {
   it("on → every leg's amount and value in the detail are masked", () => {
     const { container } = wrap(<DefiPositions groups={[aave]} />, true);
-    const masked = [...detail(container).querySelectorAll("[role=button]")].map(
-      (m) => m.textContent,
-    );
-    expect(masked).toEqual(["843 GHO", "$843.00", "0.24 WETH", "$600.00", "−219 GHO", "−$219.00"]);
+    expect(readableNumbers(container)).toEqual([]);
+    expect(revealMasked(detail(container))).toEqual([
+      "843 GHO",
+      "$843.00",
+      "0.24 WETH",
+      "$600.00",
+      "−219 GHO",
+      "−$219.00",
+    ]);
     expect(readableNumbers(container)).toEqual([]);
   });
 });

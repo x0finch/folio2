@@ -568,15 +568,25 @@ export const makeBotWith =
         Effect.gen(function* () {
           const now = yield* Clock.currentTimeMillis;
           if ((yield* readState).paused) return false;
-          const due = yield* store.events(owner, { status: "pending", dueBefore: now });
+          const pending = yield* store.events(owner, { status: "pending" });
+          const due = pending.filter((event) => event.dueAt <= now);
           const first = due.toSorted(byPriority).at(0);
           if (first === undefined) return false;
-          const batch = due.filter(
-            (event) =>
-              event.kind === first.kind &&
-              event.thread === first.thread &&
-              event.provenance === first.provenance,
-          );
+          const sameGroup = (event: BotEvent) =>
+            event.kind === first.kind &&
+            event.thread === first.thread &&
+            event.provenance === first.provenance;
+          // An owner's message waiting out a retry joins a later one that is due, so replies keep
+          // the order the owner wrote in instead of the later message being answered first.
+          const retrying = (event: BotEvent) =>
+            event.dueAt > now &&
+            event.kind === MESSAGE &&
+            event.provenance === "owner" &&
+            event.attempts > 0 &&
+            event.createdAt < first.createdAt;
+          const batch = pending
+            .filter((event) => sameGroup(event) && (event.dueAt <= now || retrying(event)))
+            .toSorted((a, b) => a.createdAt - b.createdAt);
 
           const admitted: Array<BotEvent> = [];
           const changes: Array<Change> = [];

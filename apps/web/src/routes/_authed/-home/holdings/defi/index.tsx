@@ -25,6 +25,38 @@ function SectionHeader({ title }: { title: string }) {
 const legText = (r: DefiRow) =>
   `${r.usdValue < 0 ? "−" : ""}${formatNumber(Math.abs(r.amount))} ${r.symbol}`;
 
+// The position types Rabby and Zerion send (lowercased) that the UI has its own word for; any other
+// type is shown as the upstream wrote it.
+const ROLE_NAME = {
+  lending: "lending",
+  "liquidity pool": "liquidityPool",
+  staked: "staked",
+  yield: "yield",
+  deposit: "deposit",
+  vesting: "vesting",
+  rewards: "rewards",
+  reward: "rewards",
+  farming: "farming",
+  "leveraged farming": "leveragedFarming",
+  locked: "locked",
+  loan: "loan",
+  airdrop: "airdrop",
+  insurance: "insurance",
+  investment: "investment",
+  governance: "governance",
+  perpetuals: "perpetuals",
+  margin: "margin",
+  wallet: "wallet",
+} as const;
+
+function useRoleName(): (role: string) => string {
+  const t = useTranslations("Overview.defiRole");
+  return (role) => {
+    const key = ROLE_NAME[role.trim().toLowerCase() as keyof typeof ROLE_NAME];
+    return key ? t(key) : role;
+  };
+}
+
 // Role -> chart color. Data-viz is the one exception to design tokens but still uses --chart-* tokens;
 // /50 opacity softens the segments. Debt segments take no color (neutral stripes).
 const CHART_BG = [
@@ -112,6 +144,7 @@ function CompositionBar({ segs, label }: { segs: RoleSeg[]; label: string }) {
   const accounts = new Set(segs.flatMap((s) => s.legs.map((r) => r.accountLabel)));
   const showAccount = accounts.size > 1;
   const usd = useDisplayValue();
+  const roleName = useRoleName();
   const pop = useHoverPopover();
   const labelsRef = useRef<HTMLDivElement>(null);
   // Hide all labels when they overflow; ResizeObserver re-measures on width changes, and `fitKey`
@@ -162,7 +195,7 @@ function CompositionBar({ segs, label }: { segs: RoleSeg[]; label: string }) {
               style={{ flexGrow: weights[i], flexBasis: 0 }}
               className="min-w-0 overflow-hidden whitespace-nowrap font-medium text-xs text-muted-foreground capitalize"
             >
-              {s.role}
+              {s.role && roleName(s.role)}
             </div>
           ))}
         </div>
@@ -206,7 +239,7 @@ function CompositionBar({ segs, label }: { segs: RoleSeg[]; label: string }) {
                         s.colorIdx != null && CHART_BG[s.colorIdx],
                       )}
                     />
-                    {s.role}
+                    {roleName(s.role)}
                   </div>
                 )}
                 {s.legs.map((r) => (

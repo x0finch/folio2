@@ -111,7 +111,7 @@ export function AllocationPie({
           renderValue={(segment) => (
             <span className="flex items-baseline gap-4">
               <span className="text-muted-foreground text-xs">{shareOf.get(segment.id)}%</span>
-              <span className="w-24 text-right font-medium text-sm">
+              <span className="min-w-24 whitespace-nowrap text-right font-medium text-sm">
                 <Sensitive>{usd(segment.value)}</Sensitive>
               </span>
             </span>

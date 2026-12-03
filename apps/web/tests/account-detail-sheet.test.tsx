@@ -224,7 +224,7 @@ describe("header", () => {
     const { onComplete } = mount(account);
     expect(screen.queryByText(/1\.50%/)).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Click to add credentials" }));
+    fireEvent.click(screen.getByRole("button", { name: "Missing credentials · click to add" }));
 
     expect(onComplete).toHaveBeenCalledWith(account);
   });
@@ -237,7 +237,7 @@ describe("header", () => {
     });
     const { onComplete } = mount(account);
     expect(screen.getByText("Binance rejected the API key (401)")).toBeTruthy();
-    expect(screen.queryByText("Click to add credentials")).toBeNull();
+    expect(screen.queryByText("Missing credentials · click to add")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "Update credentials" }));
 

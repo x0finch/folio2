@@ -42,6 +42,8 @@ const keys = (anthropic: Partial<ModelKey> = {}): ModelKey[] => [
     checkedAt: null,
     ok: null,
     detail: null,
+    refusedAt: null,
+    refusedBecause: null,
     ...anthropic,
   },
   {
@@ -52,6 +54,8 @@ const keys = (anthropic: Partial<ModelKey> = {}): ModelKey[] => [
     checkedAt: null,
     ok: null,
     detail: null,
+    refusedAt: null,
+    refusedBecause: null,
   },
   {
     provider: "openrouter",
@@ -61,6 +65,8 @@ const keys = (anthropic: Partial<ModelKey> = {}): ModelKey[] => [
     checkedAt: null,
     ok: null,
     detail: null,
+    refusedAt: null,
+    refusedBecause: null,
   },
 ];
 
@@ -124,6 +130,27 @@ describe("model keys", () => {
     const field = (await screen.findByLabelText("API key")) as HTMLInputElement;
     expect(field.type).toBe("password");
     expect(field.value).toBe("");
+  });
+
+  it("a key the provider refused in use says so and since when, not that it is fine", async () => {
+    vi.useFakeTimers({ now: 10 * 60_000, toFake: ["Date"] });
+    try {
+      mount(
+        keys({
+          set: true,
+          last4: "9f3k",
+          ok: true,
+          refusedAt: 0,
+          refusedBecause: "authentication failed (HTTP 401)",
+        }),
+      );
+      const anthropic = await row("anthropic");
+      const state = within(anthropic).getByText("Refused 10 minutes ago");
+      expect(state.getAttribute("title")).toBe("authentication failed (HTTP 401)");
+      expect(within(anthropic).queryByText("••••9f3k")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("saves through the password field, and the key is gone from the page afterwards", async () => {

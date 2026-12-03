@@ -3,6 +3,7 @@ import { Button } from "@folio/ui";
 import { useState } from "react";
 import { useTranslations } from "use-intl";
 import { useErrorText } from "@/lib/hooks/use-error-text";
+import { useFieldErrors } from "@/lib/hooks/use-field-errors";
 import { useSubmitMutation } from "@/lib/hooks/use-submit-mutation";
 import { replaceAccountCredentials } from "@/lib/server/accounts";
 import type { InputSpec } from "@/lib/server/creds";
@@ -54,8 +55,8 @@ export function CredentialForm({
     setConfirmMismatch(false);
   }
 
-  function onSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  const fieldErrors = useFieldErrors();
+  function onValid() {
     // Mismatch without confirmation: block and ask. Reset so a stale error doesn't sit next to the confirm prompt.
     if (mismatchedSemiKeys().length > 0 && !confirmMismatch) {
       save.reset();
@@ -69,13 +70,14 @@ export function CredentialForm({
   const error = save.error == null ? null : errorText(save.error);
 
   return (
-    <form onSubmit={onSubmit} className="flex flex-col gap-4">
+    <form {...fieldErrors.form(onValid)} className="flex flex-col gap-4">
       <GenericFields
         specs={fields}
         values={values}
         setValues={updateValues}
         idPrefix={`cred-${accountId}`}
         hint={hint}
+        errorOf={fieldErrors.errorOf}
       />
       {confirmMismatch && <p className="text-destructive text-sm">{ta("credMismatch")}</p>}
       {error && <p className="text-destructive text-sm">{error}</p>}

@@ -24,6 +24,11 @@ export interface FetchedBalances<B extends Balance> {
   readonly balances: B[];
   readonly note?: Note[];
   readonly unread?: readonly UnreadWallet[];
+  /**
+   * Wallets that failed for a reason waiting won't fix (permission, refusal, changed shape): not
+   * retried and nothing carried, but the account was still only partly read.
+   */
+  readonly missed?: readonly UnreadWallet[];
   /** Wallets not asked for: the caller keeps their last known rows. */
   readonly kept?: readonly KeptWallet[];
 }

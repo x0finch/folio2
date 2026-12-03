@@ -1,12 +1,11 @@
-// What a person or a screen reader can read in a rendered tree: every text node except those
-// <Sensitive> blurs (an `aria-hidden` chart tick is still on screen), plus the attributes that
-// are announced or shown as tooltips outside `aria-hidden` subtrees. Used to prove that "hide
-// balances" leaves no amount readable.
+import { fireEvent } from "@testing-library/react";
+
+// What a person, a screen reader, copy or find-in-page can read in a rendered tree: every text
+// node, blurred or `aria-hidden` ones included (a blur is only paint, the text is still selectable),
+// plus the attributes that are announced or shown as tooltips outside `aria-hidden` subtrees. Used
+// to prove that "hide balances" leaves no amount readable.
 
 const READ_ATTRIBUTES = ["aria-label", "aria-valuetext", "title", "alt", "placeholder"] as const;
-
-const isBlurred = (el: Element): boolean =>
-  el instanceof HTMLElement && el.style.filter.includes("blur");
 
 export function readableText(root: Element): string {
   const parts: string[] = [];
@@ -15,7 +14,7 @@ export function readableText(root: Element): string {
       parts.push(node.textContent ?? "");
       return;
     }
-    if (!(node instanceof Element) || isBlurred(node)) return;
+    if (!(node instanceof Element)) return;
     const stillAnnounced = announced && node.getAttribute("aria-hidden") !== "true";
     if (stillAnnounced) {
       for (const name of READ_ATTRIBUTES) {
@@ -37,4 +36,15 @@ export function readableNumbers(root: Element, allowed: readonly string[] = []):
   let text = readableText(root);
   for (const literal of allowed) text = text.split(literal).join(" ");
   return text.replace(PERCENT, " ").match(/[^\s]*\d[^\s]*/g) ?? [];
+}
+
+/** What each balance mask under `root` stands in for: each is tapped, read and tapped closed again. */
+export function revealMasked(root: Element): string[] {
+  const masks = [...root.querySelectorAll('[role="button"][aria-pressed="false"]')];
+  return masks.map((mask) => {
+    fireEvent.click(mask);
+    const shown = mask.textContent ?? "";
+    fireEvent.click(mask);
+    return shown;
+  });
 }

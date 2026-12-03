@@ -45,6 +45,42 @@ describe("four states", () => {
     expect(chartWrapper(c)).toBeNull();
   });
 
+  it("a first day in a 30-day window: says what it waits for instead of a lone dot at the right edge", () => {
+    // The first sync and the live value, five minutes apart in one clock hour.
+    const sameHour = renderPanel({
+      series: [
+        { t: T0 - 5 * 60_000, total: 100 },
+        { t: T0, total: 110 },
+      ],
+      since: T0 - 30 * DAY,
+    });
+    expect(note()).toBeTruthy();
+    expect(chartWrapper(sameHour)).toBeNull();
+    cleanup();
+
+    // Two hours apart: real, but both fall in the window's last sixth of a day.
+    const hoursApart = renderPanel({
+      series: [
+        { t: T0 - 2 * 3_600_000, total: 100 },
+        { t: T0, total: 110 },
+      ],
+      since: T0 - 30 * DAY,
+    });
+    expect(screen.getByText(messages.en.Overview.trendNeedsLongerHistory)).toBeTruthy();
+    expect(chartWrapper(hoursApart)).toBeNull();
+    cleanup();
+
+    // The same two samples in a 7-day window are a line.
+    const week = renderPanel({
+      series: [
+        { t: T0 - 2 * 3_600_000, total: 100 },
+        { t: T0, total: 110 },
+      ],
+      since: T0 - 7 * DAY,
+    });
+    expect(chartWrapper(week)).toBeTruthy();
+  });
+
   it("still loading: renders nothing (otherwise copy flashes then is covered by the chart)", () => {
     const c = renderPanel({ loading: true });
     expect(note()).toBeNull();
@@ -188,6 +224,24 @@ describe("useChartScrub", () => {
     expect(result.current.label).toContain("Aug");
     expect(result.current.label).toContain("12");
     expect(result.current.label).toMatch(/03:30|15:30/);
+  });
+
+  it("a point from an earlier year names its year; one from this year does not", () => {
+    const in2026 = ({ children }: { children: ReactNode }) => (
+      <IntlProvider locale="en" messages={{}} timeZone="UTC" now={new Date(AUG_12_1530_UTC)}>
+        {children}
+      </IntlProvider>
+    );
+    const { result } = renderHook(() => useChartScrub(), { wrapper: in2026 });
+    act(() => {
+      result.current.onActive({ t: Date.UTC(2022, 5, 11, 13, 4), total: 168 });
+    });
+    expect(result.current.label).toMatch(/Jun 11, 2022/);
+    act(() => {
+      result.current.onActive({ t: Date.UTC(2026, 5, 11, 13, 4), total: 168 });
+    });
+    expect(result.current.label).toMatch(/^Jun 11, /);
+    expect(result.current.label).not.toContain("2026");
   });
 
   it("not scrubbing, and again after release / leave: no point, no time (caller shows the live value)", () => {

@@ -38,6 +38,14 @@ export function EditableName({
   const tc = useTranslations("Common");
   const [draft, setDraft] = useState(value);
   const [pending, setPending] = useState(false);
+  // Leaving edit mode puts focus back on the name (a sheet's focus trap does it with a keyboard
+  // modality, after Enter): the hint would then sit over the controls beside the name until the
+  // user moved on, so it stays quiet until the pointer or focus leaves.
+  const [quiet, setQuiet] = useState(false);
+  const exit = () => {
+    setQuiet(true);
+    onEditingChange(false);
+  };
 
   // Reseed the draft from the latest value on each entry to edit mode.
   useEffect(() => {
@@ -47,13 +55,13 @@ export function EditableName({
   async function submit() {
     const name = draft.trim();
     if (!name || name === value) {
-      onEditingChange(false); // empty / unchanged: exit without writing
+      exit(); // empty / unchanged: exit without writing
       return;
     }
     setPending(true);
     try {
       await onSave(name);
-      onEditingChange(false); // only on success; a throw keeps edit mode for retry
+      exit(); // only on success; a throw keeps edit mode for retry
     } catch {
       // onSave owns the failure toast; stay in edit mode
     } finally {
@@ -81,7 +89,7 @@ export function EditableName({
         <Button type="submit" size="sm" disabled={pending || !draft.trim()}>
           {pending ? tc("verifying") : tc("save")}
         </Button>
-        <Button type="button" size="sm" variant="ghost" onClick={() => onEditingChange(false)}>
+        <Button type="button" size="sm" variant="ghost" onClick={exit}>
           {tc("cancel")}
         </Button>
       </form>
@@ -93,6 +101,8 @@ export function EditableName({
     <button
       type="button"
       onClick={() => onEditingChange(true)}
+      onBlur={() => setQuiet(false)}
+      onPointerLeave={() => setQuiet(false)}
       className={cn(
         // min-w-0: a long name truncates instead of pushing the badges after it out of the row.
         "relative block min-w-0 max-w-full rounded-md text-left outline-none",
@@ -116,7 +126,7 @@ export function EditableName({
     <div className={cn("flex min-w-0 items-center gap-2", className)}>
       {/* The tooltip is clipped inside overflow-hidden containers, so the parent can disable it. */}
       {tooltip ? (
-        <Tooltip content={tc("clickToEdit")} side={tooltipSide}>
+        <Tooltip content={tc("clickToEdit")} side={tooltipSide} disabled={quiet}>
           {trigger}
         </Tooltip>
       ) : (
