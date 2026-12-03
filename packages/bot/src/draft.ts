@@ -6,6 +6,8 @@ import { byImportance, matchesEvent, matchesMemory } from "./query";
 import type {
   BotDoc,
   BotEvent,
+  BotFile,
+  BotFileInfo,
   BotMemory,
   BotMessage,
   BotSeries,
@@ -15,7 +17,18 @@ import type {
   SeriesSummary,
 } from "./types";
 
-type Reads = Pick<BotContext, "doc" | "docs" | "events" | "memories" | "series" | "points">;
+type Reads = Pick<
+  BotContext,
+  "doc" | "docs" | "events" | "memories" | "series" | "points" | "files" | "file"
+>;
+
+const encoder = new TextEncoder();
+
+/** UTF-8 bytes of a file's content, as the store counts its size. */
+export const byteSize = (content: string): number => encoder.encode(content).length;
+
+/** A file as listed. */
+export const fileInfo = ({ content: _content, ...info }: BotFile): BotFileInfo => info;
 
 /** The points that match a query, oldest first. */
 export const selectPoints = (
@@ -71,6 +84,8 @@ export const storeContext = (
     store.memories(owner, { ...query, now: includeExpired === true ? undefined : now }),
   series: () => store.series(owner),
   points: (series, query) => store.points(owner, series, query),
+  files: () => store.files(owner),
+  file: (path) => store.file(owner, path),
 });
 
 const MEMORY_ID_CHARS = 8;
@@ -228,6 +243,32 @@ export const makeDraft = ({
       return [...byName.values()].toSorted((a, b) => a.name.localeCompare(b.name));
     });
 
+  /** This run's file writes by path, a deleted one as null. */
+  const pendingFiles = (): Map<string, BotFile | null> => {
+    const byPath = new Map<string, BotFile | null>();
+    for (const change of changes) {
+      if (change._tag === "FilePut") byPath.set(change.file.path, change.file);
+      if (change._tag === "FileDelete") byPath.set(change.path, null);
+    }
+    return byPath;
+  };
+
+  const file: Reads["file"] = (path) => {
+    const pending = pendingFiles();
+    if (!pending.has(path)) return base.file(path);
+    return Effect.succeed(pending.get(path) ?? undefined);
+  };
+
+  const files: Reads["files"] = () =>
+    Effect.map(base.files(), (stored) => {
+      const byPath = new Map(stored.map((item) => [item.path, item]));
+      for (const [path, written] of pendingFiles()) {
+        if (written === null) byPath.delete(path);
+        else byPath.set(path, fileInfo(written));
+      }
+      return [...byPath.values()].toSorted((a, b) => a.path.localeCompare(b.path));
+    });
+
   const draft: Draft = {
     changes: () => changes,
     add: (change) => {
@@ -351,7 +392,22 @@ export const makeDraft = ({
       if (added.length > 0)
         changes.push({ _tag: "PointsPut", owner, series: name, points: added, keep });
     },
+    putFile: (path, content) => {
+      const next: BotFile = {
+        owner,
+        path,
+        content,
+        size: byteSize(content),
+        provenance: written,
+        updatedAt: now,
+      };
+      changes.push({ _tag: "FilePut", file: next });
+      return next;
+    },
+    deleteFile: (path) => {
+      changes.push({ _tag: "FileDelete", owner, path });
+    },
   };
 
-  return { draft, reads: { doc, docs, events, memories, series, points } };
+  return { draft, reads: { doc, docs, events, memories, series, points, files, file } };
 };

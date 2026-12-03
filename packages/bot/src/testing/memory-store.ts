@@ -1,10 +1,11 @@
 import { Effect, Layer } from "effect";
-import { mergePoints, selectPoints, summarize } from "../draft";
+import { fileInfo, mergePoints, selectPoints, summarize } from "../draft";
 import { BotStore, StoreError } from "../ports";
 import { matchesEvent, matchesMessage, rankMemories } from "../query";
 import type {
   BotDoc,
   BotEvent,
+  BotFile,
   BotMemory,
   BotMessage,
   BotSeries,
@@ -22,6 +23,7 @@ interface Tables {
   readonly memories: Map<string, BotMemory>;
   readonly series: Map<string, BotSeries>;
   readonly points: Map<string, ReadonlyArray<SeriesPoint>>;
+  readonly files: Map<string, BotFile>;
 }
 
 const docKey = (owner: string, namespace: string, key: string) => `${owner}\n${namespace}\n${key}`;
@@ -41,6 +43,7 @@ export const makeMemoryStore = (): BotStore["Service"] => {
     memories: new Map(),
     series: new Map(),
     points: new Map(),
+    files: new Map(),
   };
 
   const apply = (change: Change, duplicates: Array<string>) => {
@@ -91,6 +94,12 @@ export const makeMemoryStore = (): BotStore["Service"] => {
         );
         return;
       }
+      case "FilePut":
+        tables.files.set(rowKey(change.file.owner, change.file.path), change.file);
+        return;
+      case "FileDelete":
+        tables.files.delete(rowKey(change.owner, change.path));
+        return;
       case "MemoryTouch":
         for (const id of change.ids) {
           const key = rowKey(change.owner, id);
@@ -158,6 +167,13 @@ export const makeMemoryStore = (): BotStore["Service"] => {
       ),
     points: (owner, series, query) =>
       Effect.sync(() => selectPoints(tables.points.get(rowKey(owner, series)) ?? [], query)),
+    files: (owner) =>
+      Effect.sync(() =>
+        ofOwner(tables.files.values(), owner)
+          .map(fileInfo)
+          .toSorted((a, b) => a.path.localeCompare(b.path)),
+      ),
+    file: (owner, path) => Effect.sync(() => tables.files.get(rowKey(owner, path))),
     owners: Effect.sync(() => [
       ...new Set([...tables.events.values()].map((event) => event.owner)),
     ]),
@@ -169,6 +185,7 @@ export const makeMemoryStore = (): BotStore["Service"] => {
           tables.docs,
           tables.memories,
           tables.series,
+          tables.files,
         ]) {
           for (const [key, row] of table) if (row.owner === owner) table.delete(key);
         }

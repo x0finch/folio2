@@ -23,6 +23,8 @@ import {
   assistantDocs,
   assistantDocVersions,
   assistantEvents,
+  assistantFiles,
+  assistantMcpServers,
   assistantMemories,
   assistantMessages,
   assistantRuns,
@@ -61,6 +63,8 @@ interface Removal {
   readonly change?: "removed" | "paused" | "resumed" | "ended";
   /** A series the owner deleted, by its name. */
   readonly series?: string;
+  /** A file the owner deleted, by its path. */
+  readonly file?: string;
 }
 type AssistantEventStatus = "pending" | "done" | "dead" | "cancelled";
 type AssistantMessageStatus = "pending" | "sending" | "sent" | "failed" | "unknown" | "dropped";
@@ -165,6 +169,17 @@ interface AssistantSeries {
   readonly updatedAt: number;
 }
 
+export interface AssistantFile {
+  readonly owner: string;
+  readonly path: string;
+  readonly content: string;
+  readonly size: number;
+  readonly provenance: AssistantProvenance;
+  readonly updatedAt: number;
+}
+
+export type AssistantFileInfo = Omit<AssistantFile, "content">;
+
 export interface AssistantSeriesPoint {
   readonly at: number;
   readonly value: number;
@@ -211,6 +226,8 @@ export type AssistantChange =
   | { readonly _tag: "MemoryDelete"; readonly owner: string; readonly id: string }
   | { readonly _tag: "SeriesPut"; readonly series: AssistantSeries }
   | { readonly _tag: "SeriesDelete"; readonly owner: string; readonly name: string }
+  | { readonly _tag: "FilePut"; readonly file: AssistantFile }
+  | { readonly _tag: "FileDelete"; readonly owner: string; readonly path: string }
   | {
       readonly _tag: "PointsPut";
       readonly owner: string;
@@ -243,6 +260,7 @@ export interface AssistantSettingsView {
   readonly timeZone: string | null;
   readonly currency: string | null;
   readonly name: string | null;
+  readonly choreModel: string | null;
 }
 
 export interface AssistantSettingsPatch {
@@ -250,7 +268,15 @@ export interface AssistantSettingsPatch {
   readonly timeZone?: string | null;
   readonly currency?: string | null;
   readonly name?: string | null;
+  readonly choreModel?: string | null;
 }
+
+/** A connected MCP server as stored; `sealedToken` never leaves the server. */
+export type AssistantMcpServerRow = Omit<typeof assistantMcpServers.$inferSelect, "userId">;
+
+/** A server to write: its name and any fields to change; absent fields keep their value. */
+export type AssistantMcpServerInput = Pick<AssistantMcpServerRow, "name"> &
+  Partial<Omit<AssistantMcpServerRow, "name" | "createdAt" | "updatedAt">>;
 
 /** A stored key as the app opens it; `sealedKey` never leaves the server. */
 export interface ModelKeyRow {
@@ -277,6 +303,7 @@ const NO_SETTINGS: AssistantSettingsView = {
   timeZone: null,
   currency: null,
   name: null,
+  choreModel: null,
 };
 
 const json = (value: unknown): string | null =>
@@ -459,7 +486,10 @@ const ownerOf = (change: AssistantChange): string => {
     case "MemoryTouch":
     case "SeriesDelete":
     case "PointsPut":
+    case "FileDelete":
       return change.owner;
+    case "FilePut":
+      return change.file.owner;
     case "RunPut":
       return change.run.owner;
     case "MemoryPut":
@@ -614,6 +644,20 @@ const apply = async (tx: Drizzle, userId: string, change: AssistantChange): Prom
         .delete(assistantSeries)
         .where(and(eq(assistantSeries.userId, userId), eq(assistantSeries.name, change.name)));
       return false;
+    case "FilePut": {
+      const { path, content, size, provenance, updatedAt } = change.file;
+      const columns = { content, size, provenance, updatedAt };
+      await tx
+        .insert(assistantFiles)
+        .values({ userId, path, ...columns })
+        .onConflictDoUpdate({ target: [assistantFiles.userId, assistantFiles.path], set: columns });
+      return false;
+    }
+    case "FileDelete":
+      await tx
+        .delete(assistantFiles)
+        .where(and(eq(assistantFiles.userId, userId), eq(assistantFiles.path, change.path)));
+      return false;
     case "PointsPut": {
       if (change.points.length === 0) return false;
       // One upsert may not touch a row twice: the last value given for a time wins.
@@ -681,6 +725,7 @@ export const makeAssistantStore = (client: DbClient["Service"], userId: string) 
     );
 
   return {
+    ...mcpServerOps(client, userId),
     /**
      * All changes or none, in order, in one transaction under the user's lock. An event insert whose
      * id exists is skipped and its id returned.
@@ -983,11 +1028,13 @@ export const makeAssistantStore = (client: DbClient["Service"], userId: string) 
           );
       }),
 
-    /** Forgets the assistant's whole store and its channels; settings and keys stay. */
+    /** Forgets the assistant's whole store, its channels and servers; settings and keys stay. */
     deleteAll: (): Effect.Effect<void> =>
       client.transaction(async (tx) => {
         for (const table of [
           assistantChannels,
+          assistantMcpServers,
+          assistantFiles,
           assistantEvents,
           assistantMessages,
           assistantRuns,
@@ -1086,6 +1133,64 @@ export const makeAssistantStore = (client: DbClient["Service"], userId: string) 
         (rows) => rows.map(toPoint).toReversed(),
       ),
 
+    /** Every file without its content, by path. */
+    files: (): Effect.Effect<AssistantFileInfo[]> =>
+      Effect.map(
+        client.query((db) =>
+          db
+            .select({
+              path: assistantFiles.path,
+              size: assistantFiles.size,
+              provenance: assistantFiles.provenance,
+              updatedAt: assistantFiles.updatedAt,
+            })
+            .from(assistantFiles)
+            .where(eq(assistantFiles.userId, userId))
+            .orderBy(asc(assistantFiles.path)),
+        ),
+        (rows) =>
+          rows.map((row) => ({
+            owner: userId,
+            ...row,
+            provenance: row.provenance as AssistantProvenance,
+          })),
+      ),
+
+    file: (path: string): Effect.Effect<AssistantFile | undefined> =>
+      Effect.map(
+        client.query((db) =>
+          db
+            .select()
+            .from(assistantFiles)
+            .where(and(eq(assistantFiles.userId, userId), eq(assistantFiles.path, path))),
+        ),
+        (rows) => {
+          const row = rows[0];
+          if (row === undefined) return undefined;
+          const { userId: owner, ...rest } = row;
+          return { owner, ...rest, provenance: rest.provenance as AssistantProvenance };
+        },
+      ),
+
+    /** The owner deletes a file, noted in `note` for the next run. */
+    deleteOwnFile: (path: string, note: RemovalNote): Effect.Effect<boolean> =>
+      Effect.gen(function* () {
+        const at = yield* Clock.currentTimeMillis;
+        return yield* client.transaction(async (tx) => {
+          const removed = await tx
+            .delete(assistantFiles)
+            .where(and(eq(assistantFiles.userId, userId), eq(assistantFiles.path, path)))
+            .returning({ path: assistantFiles.path });
+          await noteRemovals(
+            tx,
+            userId,
+            note,
+            removed.map((file) => ({ at, text: file.path, file: file.path })),
+          );
+          return removed.length > 0;
+        });
+      }),
+
     /** The owner deletes a series and its points, noted in `note` for the next run. */
     deleteOwnSeries: (name: string, note: RemovalNote): Effect.Effect<boolean> =>
       Effect.gen(function* () {
@@ -1114,6 +1219,7 @@ export const makeAssistantStore = (client: DbClient["Service"], userId: string) 
               timeZone: assistantSettings.timeZone,
               currency: assistantSettings.currency,
               name: assistantSettings.name,
+              choreModel: assistantSettings.choreModel,
             })
             .from(assistantSettings)
             .where(eq(assistantSettings.userId, userId)),
@@ -1241,6 +1347,49 @@ export const makeAssistantStore = (client: DbClient["Service"], userId: string) 
 };
 
 /** When no linked channel is the default, the first linked one by kind becomes it. */
+// MCP servers live beside the channels: both reach outside on the owner's behalf.
+const mcpServerOps = (client: DbClient["Service"], userId: string) => ({
+  /** By name. */
+  mcpServers: (): Effect.Effect<AssistantMcpServerRow[]> =>
+    Effect.map(
+      client.query((db) =>
+        db
+          .select()
+          .from(assistantMcpServers)
+          .where(eq(assistantMcpServers.userId, userId))
+          .orderBy(asc(assistantMcpServers.name)),
+      ),
+      (rows) => rows.map(({ userId: _owner, ...row }) => row),
+    ),
+
+  /** Writes the given fields of one server, creating it when new; a new one needs its `url`. */
+  putMcpServer: (server: AssistantMcpServerInput): Effect.Effect<void> =>
+    Effect.gen(function* () {
+      const updatedAt = yield* Clock.currentTimeMillis;
+      const { name, ...fields } = server;
+      yield* client.query((db) =>
+        db
+          .insert(assistantMcpServers)
+          .values({ url: "", ...fields, name, userId, createdAt: updatedAt, updatedAt })
+          .onConflictDoUpdate({
+            target: [assistantMcpServers.userId, assistantMcpServers.name],
+            set: { ...fields, updatedAt },
+          }),
+      );
+    }),
+
+  removeMcpServer: (name: string): Effect.Effect<boolean> =>
+    Effect.map(
+      client.query((db) =>
+        db
+          .delete(assistantMcpServers)
+          .where(and(eq(assistantMcpServers.userId, userId), eq(assistantMcpServers.name, name)))
+          .returning({ name: assistantMcpServers.name }),
+      ),
+      (rows) => rows.length > 0,
+    ),
+});
+
 const ensureDefaultChannel = async (tx: Drizzle, userId: string): Promise<void> => {
   const rows = await tx
     .select({

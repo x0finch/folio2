@@ -17,6 +17,7 @@ import {
   type Bench,
   BenchInputError,
   isChannelAction,
+  isMcpAction,
   isTaskAction,
   type LogEntry,
   openBench,
@@ -155,6 +156,13 @@ const run = async (bench: Bench, body: CommandBody, dir: string): Promise<string
       await bench.skillAction(action, id, words[0] === undefined ? undefined : Number(words[0]));
       return `Skill ${id}: ${action} done.`;
     }
+    case "search": {
+      const [url, title] = body.args;
+      if (url === undefined || title === undefined)
+        throw new BenchInputError("search needs a URL and a title");
+      bench.search(url, title);
+      return `The web search now finds ${url} ("${title}").`;
+    }
     case "page": {
       const [url, file] = body.args;
       if (url === undefined || file === undefined)
@@ -208,6 +216,14 @@ const run = async (bench: Bench, body: CommandBody, dir: string): Promise<string
       const outcome = await bench.task(action, id);
       return [`Task ${id}: ${action} done.`, renderOutcome(outcome)].join("\n\n");
     }
+    case "file": {
+      const [action, path] = body.args;
+      if ((action !== "read" && action !== "delete") || path === undefined)
+        throw new BenchInputError("file needs read or delete, and a path");
+      if (action === "read") return await bench.fileRead(path);
+      await bench.fileDelete(path);
+      return `File ${path} deleted; the next run is told.`;
+    }
     case "pin": {
       const [action, key] = body.args;
       if (action !== "dismiss" || key === undefined)
@@ -224,6 +240,14 @@ const run = async (bench: Bench, body: CommandBody, dir: string): Promise<string
       const text = (flag: string | boolean | undefined) =>
         typeof flag === "string" ? flag : undefined;
       return bench.channel(action, kind, { url: text(flags.url), secret: text(flags.secret) });
+    }
+    case "mcp": {
+      const [action, name] = body.args;
+      if (!isMcpAction(action) || name === undefined)
+        throw new BenchInputError("mcp needs add, test, on, off or remove, and a name");
+      const text = (flag: string | boolean | undefined) =>
+        typeof flag === "string" ? flag : undefined;
+      return bench.mcpServer(action, name, { url: text(flags.url), token: text(flags.token) });
     }
     case "telegram": {
       const chat = typeof flags.chat === "number" ? flags.chat : undefined;

@@ -78,6 +78,11 @@ const OPTIONAL = {
     schema: HttpUrl,
     expects: "an http(s) URL, e.g. https://openrouter.ai/api/v1",
   },
+  /**
+   * A Brave Search API key, for the assistant's web search on a model whose provider has no search
+   * of its own (OpenRouter).
+   */
+  BRAVE_SEARCH_API_KEY: { schema: Text, expects: "a Brave Search API key" },
   /** Resend's API key; with `EMAIL_FROM`, the assistant may email its owner. */
   RESEND_API_KEY: { schema: Text, expects: "a Resend API key (re_…)" },
   /** The sender of the assistant's email, on a domain verified with Resend. */

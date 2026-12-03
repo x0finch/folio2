@@ -27,12 +27,20 @@ export interface ModelRequest {
   readonly system?: string | ReadonlyArray<{ readonly type: string; readonly text?: string }>;
   readonly tools?: ReadonlyArray<{
     readonly name: string;
+    /** Set on a tool the provider runs itself, e.g. `web_search_20250305`. */
+    readonly type?: string;
     readonly description?: string;
     readonly input_schema?: unknown;
   }>;
   readonly tool_choice?: unknown;
   readonly messages: ReadonlyArray<{ readonly role: string; readonly content: unknown }>;
   readonly [key: string]: unknown;
+}
+
+/** One result of the canned web search the bench plays for the provider. */
+export interface CannedSearchResult {
+  readonly url: string;
+  readonly title: string;
 }
 
 export interface CannedPage {
@@ -55,6 +63,8 @@ export interface ModelGate {
   readonly nextCall: () => Promise<ModelRequest>;
   /** Hands the driver's reply to the waiting call; returns the tool-use ids given to its calls. */
   readonly answer: (reply: DriverReply) => ReadonlyArray<string>;
+  /** What the provider's own search found for a call, by its id; undefined for any other call. */
+  readonly searched: (id: string) => ReadonlyArray<CannedSearchResult> | undefined;
 }
 
 const json = (body: unknown, status = 200): Response =>
@@ -62,18 +72,46 @@ const json = (body: unknown, status = 200): Response =>
 
 const estimateTokens = (text: string): number => Math.ceil(text.length / CHARS_PER_TOKEN);
 
-/** The reply in the shape Anthropic answers a Messages request with. */
+/** Whether the request offers `name` as one of Anthropic's own tools, run on its side. */
+const isServerTool = (request: ModelRequest, name: string): boolean =>
+  (request.tools ?? []).some(
+    (tool) =>
+      tool.name === name && typeof tool.type === "string" && tool.type.startsWith("web_search"),
+  );
+
+/**
+ * The reply in the shape Anthropic answers a Messages request with. A call of Anthropic's own web
+ * search is run here, as Anthropic runs it within the same answer: its call and its results come
+ * first, and the reply goes on after them.
+ */
 const anthropicMessage = (
   reply: DriverReply,
   request: ModelRequest,
   ids: ReadonlyArray<string>,
+  search: (id: string) => ReadonlyArray<CannedSearchResult>,
 ) => {
-  const calls = reply.calls ?? [];
+  const calls = (reply.calls ?? []).map((call, index) => ({ call, id: ids[index] ?? "" }));
+  const served = calls.filter(({ call }) => isServerTool(request, call.name));
+  const client = calls.filter(({ call }) => !isServerTool(request, call.name));
   const content = [
+    ...served.flatMap(({ call, id }) => [
+      { type: "server_tool_use", id, name: call.name, input: call.input },
+      {
+        type: "web_search_tool_result",
+        tool_use_id: id,
+        content: search(id).map((result) => ({
+          type: "web_search_result",
+          url: result.url,
+          title: result.title,
+          encrypted_content: "bench",
+          page_age: null,
+        })),
+      },
+    ]),
     ...(reply.text ? [{ type: "text", text: reply.text }] : []),
-    ...calls.map((call, index) => ({
+    ...client.map(({ call, id }) => ({
       type: "tool_use",
-      id: ids[index],
+      id,
       name: call.name,
       input: call.input,
     })),
@@ -84,7 +122,7 @@ const anthropicMessage = (
     role: "assistant",
     model: request.model ?? BENCH_MODEL,
     content,
-    stop_reason: calls.length > 0 ? "tool_use" : "end_turn",
+    stop_reason: client.length > 0 ? "tool_use" : "end_turn",
     stop_sequence: null,
     usage: {
       input_tokens: estimateTokens(JSON.stringify(request)),
@@ -100,7 +138,10 @@ export const makeModelGate = (options: {
   readonly pages: ReadonlyMap<string, CannedPage>;
   /** The canned answer for a host the bench plays itself (exchanges, chains, the price source, channels). */
   readonly upstream: (url: URL, request: Request) => Promise<Response | undefined>;
+  /** What the provider's own web search finds for a query. */
+  readonly search: (query: string) => ReadonlyArray<CannedSearchResult>;
 }): ModelGate => {
+  const searches = new Map<string, ReadonlyArray<CannedSearchResult>>();
   let waiting: Waiting | undefined;
   let listeners: Array<(request: ModelRequest) => void> = [];
   let callCount = 0;
@@ -177,9 +218,20 @@ export const makeModelGate = (options: {
       const current = waiting;
       if (current === undefined) throw new Error("no model call is waiting for an answer");
       waiting = undefined;
-      const ids = (reply.calls ?? []).map(() => `toolu_bench_${++callCount}`);
-      current.answer(json(anthropicMessage(reply, current.request, ids)));
+      const ids = (reply.calls ?? []).map((call) =>
+        isServerTool(current.request, call.name)
+          ? `srvtoolu_bench_${++callCount}`
+          : `toolu_bench_${++callCount}`,
+      );
+      for (const [index, call] of (reply.calls ?? []).entries()) {
+        const id = ids[index];
+        if (id?.startsWith("srvtoolu_"))
+          searches.set(id, options.search(String(call.input.query ?? "")));
+      }
+      const searched = (id: string) => searches.get(id) ?? [];
+      current.answer(json(anthropicMessage(reply, current.request, ids, searched)));
       return ids;
     },
+    searched: (id) => searches.get(id),
   };
 };

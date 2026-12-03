@@ -1,10 +1,12 @@
 import { type BotTool, type Capability, type RunContext, ToolError } from "@folio/bot";
-import { makeLocalTime } from "@folio/bot/capabilities";
+import { keepFile, makeLocalTime } from "@folio/bot/capabilities";
 import { Effect, Option, Schema } from "effect";
 import { runSandboxed, type SandboxLimits } from "@/lib/server/platform/script-sandbox";
 
 // Calculation the bot does not do in its head: its own JavaScript, run in a WebAssembly sandbox over
-// JSON it passes and the series it keeps, with hard limits on time, memory and size.
+// JSON it passes, the series it keeps and the files it names, with hard limits on time, memory and
+// size. The sandbox has no host functions: files go in as strings, and what the code writes comes
+// back with its result and is kept through the same checks as write_file.
 
 export const COMPUTE = "compute";
 
@@ -17,6 +19,9 @@ const MAX_CODE_CHARS = 10_000;
 const MAX_DATA_CHARS = 200_000;
 const MAX_RESULT_CHARS = 20_000;
 const MAX_SERIES = 10;
+const MAX_FILES_READ = 10;
+const MAX_FILES_READ_CHARS = 2_000_000;
+const MAX_FILES_WRITTEN = 10;
 
 // Each takes numbers or points ({ value }), so a series goes in as it is read.
 const HELPERS = `
@@ -82,6 +87,8 @@ const HELPER_NAMES = [
 // parameter it could not.
 const ownScope = (code: string): string => `return (() => {\n${code}\n})();`;
 
+const PARAMS = ["data", "series", "files", "writeFile", ...HELPER_NAMES];
+
 /** The script around the bot's code: its inputs as literals, its code as a string it compiles. */
 const sandboxSource = (code: string, input: unknown, now: number): string => `"use strict";
 (() => {
@@ -89,15 +96,47 @@ const sandboxSource = (code: string, input: unknown, now: number): string => `"u
   Date.now = () => ${now};
   ${HELPERS}
   const input = ${JSON.stringify(input)};
-  const run = new Function("data", "series", ${HELPER_NAMES.map((name) => JSON.stringify(name)).join(", ")}, ${JSON.stringify(ownScope(code))});
-  const result = run(input.data, input.series, ${HELPER_NAMES.join(", ")});
+  const writes = [];
+  const writeFile = (path, content) => {
+    if (typeof path !== "string" || typeof content !== "string") throw new TypeError("writeFile(path, content) takes two strings");
+    if (writes.length >= ${MAX_FILES_WRITTEN}) throw new RangeError("at most ${MAX_FILES_WRITTEN} files are written per call");
+    writes.push({ path, content });
+  };
+  const run = new Function(${PARAMS.map((name) => JSON.stringify(name)).join(", ")}, ${JSON.stringify(ownScope(code))});
+  const result = run(input.data, input.series, Object.freeze(input.files ?? {}), writeFile, ${HELPER_NAMES.join(", ")});
   if (result === undefined) throw new Error("the code returned nothing: end it with return <value>");
-  return JSON.stringify(result, (_key, value) => {
+  return JSON.stringify({ result, writes }, (_key, value) => {
     if (typeof value === "number" && !Number.isFinite(value))
       throw new RangeError("the result holds " + value + " (a division by zero, or a value missing?)");
     return value;
   });
 })()`;
+
+interface Evaluated {
+  readonly result: unknown;
+  readonly writes: ReadonlyArray<{ readonly path: string; readonly content: string }>;
+}
+
+/** Runs the bot's code in the sandbox: what it returned and the files it wrote, or why it failed. */
+const evaluateWithWrites = (
+  code: string,
+  input: unknown,
+  now: number,
+): Effect.Effect<Evaluated, ToolError> =>
+  Effect.gen(function* () {
+    const outcome = yield* Effect.tryPromise({
+      try: () => runSandboxed(sandboxSource(code, input, now), LIMITS),
+      catch: () => new ToolError({ reason: "the calculator could not start; try again later" }),
+    });
+    if (!outcome.ok) return yield* new ToolError({ reason: `the code failed: ${outcome.error}` });
+    const evaluated = JSON.parse(outcome.json) as Evaluated;
+    const size = JSON.stringify(evaluated.result).length;
+    if (size > MAX_RESULT_CHARS)
+      return yield* new ToolError({
+        reason: `the result is ${size} characters, more than ${MAX_RESULT_CHARS}: return only what you need, or write it to a file`,
+      });
+    return evaluated;
+  });
 
 /** Runs the bot's code in the sandbox: the JSON it returned, or why it failed. */
 export const evaluate = (
@@ -105,35 +144,36 @@ export const evaluate = (
   input: unknown,
   now: number,
 ): Effect.Effect<unknown, ToolError> =>
-  Effect.gen(function* () {
-    const outcome = yield* Effect.tryPromise({
-      try: () => runSandboxed(sandboxSource(code, input, now), LIMITS),
-      catch: () => new ToolError({ reason: "the calculator could not start; try again later" }),
-    });
-    if (!outcome.ok) return yield* new ToolError({ reason: `the code failed: ${outcome.error}` });
-    if (outcome.json.length > MAX_RESULT_CHARS)
-      return yield* new ToolError({
-        reason: `the result is ${outcome.json.length} characters, more than ${MAX_RESULT_CHARS}: return only what you need`,
-      });
-    return JSON.parse(outcome.json) as unknown;
-  });
+  Effect.map(evaluateWithWrites(code, input, now), (evaluated) => evaluated.result);
 
 const Args = Schema.Struct({
-  code: Schema.String,
+  code: Schema.optional(Schema.String),
+  script: Schema.optional(Schema.String),
   data: Schema.optional(Schema.Unknown),
   series: Schema.optional(Schema.Array(Schema.String)),
+  files: Schema.optional(Schema.Array(Schema.String)),
 });
 const decode = Schema.decodeUnknownOption(Args);
 
 const computeTool = (ctx: RunContext, timeZone: () => string): BotTool => ({
   name: COMPUTE,
-  description: `Calculate instead of doing arithmetic in your head: any figure you give that is not read as it is from a tool result (a sum, a difference, an average, a moving average, a percent change, a share, a ratio, a ranking, a min or max over time, a correlation, a statistic) comes from here, in this run. code is the body of a JavaScript function that returns the answer as JSON; it gets data (what you pass: numbers copied exactly from tool results in this run) and series (each series you name, oldest point first, as [{ at, t, value, source }] with t in epoch ms). Helpers in scope: sum, mean, median, min, max, stdev, pctChange(from, to) in percent, movingAverage(list, n), correlation(xs, ys), round(x, digits); each takes numbers or points. It runs in a sandbox: no network, no files, no clock beyond Date.now() fixed at this run's time, no Math.random, at most ${LIMITS.millis} ms. Returns { result } or an error naming what failed. Example: { "code": "const v = series['fear-greed'].slice(-7); return { avg: round(mean(v), 1), days: v.length };", "series": ["fear-greed"] }.`,
+  description: `Calculate instead of doing arithmetic in your head: any figure you give that is not read as it is from a tool result (a sum, a difference, an average, a moving average, a percent change, a share, a ratio, a ranking, a min or max over time, a correlation, a statistic) comes from here, in this run. code is the body of a JavaScript function that returns the answer as JSON; it gets data (what you pass: numbers copied exactly from tool results in this run) and series (each series you name, oldest point first, as [{ at, t, value, source }] with t in epoch ms). Helpers in scope: sum, mean, median, min, max, stdev, pctChange(from, to) in percent, movingAverage(list, n), correlation(xs, ys), round(x, digits); each takes numbers or points. Your files: name them in files and your code reads each as text, files[path]; writeFile(path, text) keeps a file (at most ${MAX_FILES_WRITTEN} a call, the same limits as write_file). A script you run again and again lives in a file: pass its path as script instead of code. It runs in a sandbox: no network, no clock beyond Date.now() fixed at this run's time, no Math.random, at most ${LIMITS.millis} ms. Returns { result } (and written, the files it wrote) or an error naming what failed. Example: { "code": "const v = series['fear-greed'].slice(-7); return { avg: round(mean(v), 1), days: v.length };", "series": ["fear-greed"] }.`,
   parameters: {
     type: "object",
     properties: {
       code: {
         type: "string",
-        description: "The body of a function (data, series) that ends with return <JSON value>.",
+        description:
+          "The body of a function (data, series, files, writeFile) that ends with return <JSON value>.",
+      },
+      script: {
+        type: "string",
+        description: "Instead of code: the path of one of your files holding the code.",
+      },
+      files: {
+        type: "array",
+        items: { type: "string" },
+        description: `Paths of your files the code reads as files[path], at most ${MAX_FILES_READ}.`,
       },
       data: { description: "Any JSON your code reads as data." },
       series: {
@@ -142,7 +182,6 @@ const computeTool = (ctx: RunContext, timeZone: () => string): BotTool => ({
         description: `Names of series you keep, at most ${MAX_SERIES}; your code reads them as series[name].`,
       },
     },
-    required: ["code"],
     additionalProperties: false,
   },
   execute: (args) =>
@@ -150,9 +189,13 @@ const computeTool = (ctx: RunContext, timeZone: () => string): BotTool => ({
       const parsed = decode(args);
       if (Option.isNone(parsed))
         return yield* new ToolError({
-          reason: "expected { code: string, data?: any JSON, series?: string[] }",
+          reason:
+            "expected { code or script: string, data?: any JSON, series?: string[], files?: string[] }",
         });
-      const { code, data, series: names = [] } = parsed.value;
+      const { data, series: names = [], files: paths = [] } = parsed.value;
+      if ((parsed.value.code === undefined) === (parsed.value.script === undefined))
+        return yield* new ToolError({ reason: "give code or script, one of them" });
+      const code = parsed.value.code ?? (yield* readFile(ctx, parsed.value.script ?? "")).content;
       if (code.trim() === "") return yield* new ToolError({ reason: "code is empty" });
       if (code.length > MAX_CODE_CHARS)
         return yield* new ToolError({ reason: `code is at most ${MAX_CODE_CHARS} characters` });
@@ -160,6 +203,15 @@ const computeTool = (ctx: RunContext, timeZone: () => string): BotTool => ({
         return yield* new ToolError({ reason: `data is at most ${MAX_DATA_CHARS} characters` });
       if (names.length > MAX_SERIES)
         return yield* new ToolError({ reason: `at most ${MAX_SERIES} series per call` });
+      if (paths.length > MAX_FILES_READ)
+        return yield* new ToolError({ reason: `at most ${MAX_FILES_READ} files per call` });
+      const files: Record<string, string> = {};
+      for (const path of paths) files[path] = (yield* readFile(ctx, path)).content;
+      const read = Object.values(files).reduce((sum, text) => sum + text.length, 0);
+      if (read > MAX_FILES_READ_CHARS)
+        return yield* new ToolError({
+          reason: `those files hold ${read} characters, more than the ${MAX_FILES_READ_CHARS} one call reads`,
+        });
       const kept = new Set((yield* ctx.series()).map((item) => item.name));
       const local = makeLocalTime(timeZone());
       const series: Record<string, unknown> = {};
@@ -175,9 +227,32 @@ const computeTool = (ctx: RunContext, timeZone: () => string): BotTool => ({
           ...(point.source !== undefined && { source: point.source }),
         }));
       }
-      return { result: yield* evaluate(code, { data: data ?? null, series }, ctx.now) };
+      const { result, writes } = yield* evaluateWithWrites(
+        code,
+        { data: data ?? null, series, files },
+        ctx.now,
+      );
+      const written: Array<string> = [];
+      for (const write of writes) {
+        yield* keepFile(ctx, write.path, write.content).pipe(
+          Effect.mapError((error) =>
+            error._tag === "bot/ToolError"
+              ? new ToolError({ reason: `writeFile("${write.path}") failed: ${error.reason}` })
+              : error,
+          ),
+        );
+        written.push(write.path);
+      }
+      return { result, ...(written.length > 0 && { written }) };
     }),
 });
+
+const readFile = (ctx: RunContext, path: string) =>
+  Effect.flatMap(ctx.file(path), (file) =>
+    file === undefined
+      ? Effect.fail(new ToolError({ reason: `there is no file "${path}"` }))
+      : Effect.succeed(file),
+  );
 
 export const compute = (timeZone: () => string): Capability => ({
   name: "compute",

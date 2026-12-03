@@ -70,7 +70,12 @@ describe("the Chinese messages", () => {
         : [[`${prefix}${key}`, String(value)]],
     );
   // Proper nouns and symbols, the same in both.
-  const SAME_IN_BOTH = new Set(["Settings.keySet", "Inputs.Taproot", "Overview.defiTab"]);
+  const SAME_IN_BOTH = new Set([
+    "Settings.keySet",
+    "Inputs.Taproot",
+    "Overview.defiTab",
+    "Assistant.fileKilobytes",
+  ]);
 
   it("leave no English sentence or word untranslated", () => {
     const zh = new Map(flat(messages.zh));

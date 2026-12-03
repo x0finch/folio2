@@ -47,6 +47,7 @@ import { readTimeline, type TimelineEntry, timelineSection } from "./timeline";
 import {
   type BotDoc,
   type BotEvent,
+  type BotFile,
   type BotMemory,
   type BotMessage,
   type Change,
@@ -57,9 +58,18 @@ import {
   type RunRecord,
   type RunStatus,
   type ToolCallRecord,
+  type Usage,
   WAKE,
   ZERO_USAGE,
 } from "./types";
+
+/** Room a chore gets to answer when its caller names none. */
+const CHORE_MAX_OUTPUT_TOKENS = 2_000;
+
+const addUsage = (a: Usage, b: Usage): Usage => ({
+  inputTokens: a.inputTokens + b.inputTokens,
+  outputTokens: a.outputTokens + b.outputTokens,
+});
 
 export interface BotConfig {
   /** Opaque to the bot; the host decides what an owner is. */
@@ -97,6 +107,7 @@ export interface BotExport {
   readonly runs: ReadonlyArray<RunRecord>;
   readonly docs: ReadonlyArray<BotDoc>;
   readonly memories: ReadonlyArray<BotMemory>;
+  readonly files: ReadonlyArray<BotFile>;
 }
 
 export interface Bot {
@@ -339,6 +350,34 @@ export const makeBotWith =
           });
           const calls: Array<ToolCallRecord> = [];
           let tools: ReadonlyArray<BotTool> = [];
+          // What chores cost in this run; added to the brain's usage when the run is recorded.
+          let choreUsage: Usage = ZERO_USAGE;
+          const chore: RunContext["chore"] = (request) => {
+            if (brain.chore === undefined) return Effect.succeed(undefined);
+            return brain
+              .chore({
+                owner,
+                runId,
+                instruction: request.instruction,
+                text: request.text,
+                maxOutputTokens: request.maxOutputTokens ?? CHORE_MAX_OUTPUT_TOKENS,
+              })
+              .pipe(
+                Effect.tap((done) =>
+                  Effect.sync(() => {
+                    if (done !== undefined) choreUsage = addUsage(choreUsage, done.usage);
+                  }),
+                ),
+                Effect.catch((error) =>
+                  Effect.as(
+                    Effect.logWarning("bot chore failed").pipe(
+                      Effect.annotateLogs({ runId, failure: error.failure }),
+                    ),
+                    undefined,
+                  ),
+                ),
+              );
+          };
           const ctx: RunContext = {
             ...base,
             ...reads,
@@ -346,6 +385,7 @@ export const makeBotWith =
             trigger: pendingTrigger,
             draft,
             allTools: () => tools,
+            chore,
           };
           tools = capabilities.reduce<ReadonlyArray<BotTool>>(
             (gathered, capability) => capability.tools?.(gathered, ctx) ?? gathered,
@@ -368,7 +408,7 @@ export const makeBotWith =
             endedAt: now,
             status,
             error,
-            usage: result?.usage ?? ZERO_USAGE,
+            usage: addUsage(result?.usage ?? ZERO_USAGE, choreUsage),
             toolCalls: calls,
             messageIds: [],
             summary,
@@ -472,15 +512,27 @@ export const makeBotWith =
           yield* signal({ _tag: "RunStarted", runId, kind: first.kind });
           const model = newestOf(events)?.model;
           const fiber = yield* Effect.forkChild(
-            brain.run({ owner, runId, picture, trigger, tools: usable, limits, model, emit }).pipe(
-              Effect.timeout(Duration.millis(limits.maxMillis)),
-              Effect.mapError((error) =>
-                error instanceof BrainError
-                  ? error
-                  : new BrainError({ failure: "retryable", detail: "run timed out" }),
+            brain
+              .run({
+                owner,
+                runId,
+                picture,
+                trigger,
+                tools: usable,
+                limits,
+                model,
+                ...(handling.role !== undefined && { role: handling.role }),
+                emit,
+              })
+              .pipe(
+                Effect.timeout(Duration.millis(limits.maxMillis)),
+                Effect.mapError((error) =>
+                  error instanceof BrainError
+                    ? error
+                    : new BrainError({ failure: "retryable", detail: "run timed out" }),
+                ),
+                Effect.result,
               ),
-              Effect.result,
-            ),
           );
           running = fiber;
           const exit = yield* Fiber.await(fiber);
@@ -510,7 +562,7 @@ export const makeBotWith =
             const failedAt = yield* Clock.currentTimeMillis;
             const failed: RunRecord = {
               ...record("failed", `${first.kind}: ${error.message}`, undefined, error.message),
-              usage: error.usage ?? ZERO_USAGE,
+              usage: addUsage(error.usage ?? ZERO_USAGE, choreUsage),
             };
             // The failed run's own writes are dropped; the hooks get a clean draft so a budget
             // still counts what was spent and a schedule still leaves a wake-up behind.
@@ -785,7 +837,9 @@ export const makeBotWith =
           const pending = yield* store.events(owner, { status: "pending" });
           const docs = yield* store.docs(owner);
           const memories = yield* store.memories(owner);
+          const files = yield* store.files(owner);
           yield* store.commit([
+            ...files.map((file): Change => ({ _tag: "FileDelete", owner, path: file.path })),
             ...settle(pending, { status: "cancelled", reason: "reset by the owner" }),
             ...docs.map(
               (doc): Change => ({
@@ -841,6 +895,11 @@ export const makeBotWith =
           runs: store.runs(owner, EXPORT_RUN_LIMIT),
           docs: store.docs(owner),
           memories: store.memories(owner),
+          files: Effect.flatMap(store.files(owner), (listed) =>
+            Effect.forEach(listed, (info) => store.file(owner, info.path)).pipe(
+              Effect.map((found) => found.filter((file) => file !== undefined)),
+            ),
+          ),
         }),
         remove: store.deleteOwner(owner),
         subscribe: Effect.map(PubSub.subscribe(hub), Stream.fromSubscription),

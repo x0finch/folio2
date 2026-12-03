@@ -13,6 +13,7 @@ import {
   schedule,
   series,
   skills,
+  workspace,
 } from "@folio/bot/capabilities";
 import { Database } from "@folio/db";
 import { Effect } from "effect";
@@ -21,10 +22,12 @@ import { folioChannelPort } from "./channel-port";
 import { compute } from "./compute";
 import { folioTools } from "./folio-tools";
 import { identity } from "./identity";
+import { type McpBook, makeMcpBook, mcpTools } from "./mcp-tools";
 import { persona } from "./persona";
 import { dismissedPinLine, PINS_NAMESPACE, pins } from "./pins";
 import { DEFAULT_TIME_ZONE } from "./readiness";
 import { webReading } from "./web";
+import { webSearch } from "./web-search";
 
 /** Tokens a day before the assistant slows down; past 1.5 times this it stops until midnight. */
 export const ASSISTANT_DAILY_TOKENS = 200_000;
@@ -130,17 +133,24 @@ const nextLocal = (timeZone: string, minutesOfDay: number) => {
  * Folio's assistant: who it is, what it can read, then the shipped capabilities in the owner's zone.
  * Approval comes last: it wraps the tools every capability before it added.
  */
-const assistantCapabilities = (book: ZoneBook, owner: string): ReadonlyArray<Capability> => [
+const assistantCapabilities = (
+  book: ZoneBook,
+  servers: McpBook,
+  owner: string,
+): ReadonlyArray<Capability> => [
   zoneRefresh(book),
   persona(),
   identity(),
   folioTools(),
   pins(),
+  webSearch(),
   webReading(),
+  mcpTools(servers, owner),
   goals(),
   zoned(book, owner, (timeZone) => memory({ timeZone })),
   skills(),
   zoned(book, owner, (timeZone) => series({ timeZone })),
+  zoned(book, owner, (timeZone) => workspace({ timeZone })),
   compute(() => book.get(owner)),
   ownerEdits({ removedDocs: { [PINS_NAMESPACE]: dismissedPinLine } }),
   zoned(book, owner, (timeZone) => conversation({ timeZone, elsewhere: ELSEWHERE })),
@@ -154,6 +164,9 @@ const assistantCapabilities = (book: ZoneBook, owner: string): ReadonlyArray<Cap
   zoned(book, owner, (timeZone) => approval({ timeZone })),
 ];
 
-export const assistantConfig =
-  (book: ZoneBook) =>
-  (owner: string): BotConfig => ({ owner, capabilities: assistantCapabilities(book, owner) });
+export const assistantConfig = (book: ZoneBook, servers: McpBook = makeMcpBook()) => {
+  return (owner: string): BotConfig => ({
+    owner,
+    capabilities: assistantCapabilities(book, servers, owner),
+  });
+};

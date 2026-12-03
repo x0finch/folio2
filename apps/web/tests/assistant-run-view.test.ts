@@ -139,6 +139,25 @@ describe("a call, as the owner reads it", () => {
     ]);
   });
 
+  it("searches and file work read as what they did, writes and appends together", () => {
+    expect(
+      phrasesOf([
+        { name: "web_search" },
+        { name: "web_search" },
+        { name: "read_file" },
+        { name: "search_files" },
+        { name: "write_file" },
+        { name: "append_file" },
+        { name: "delete_file" },
+      ]),
+    ).toEqual([
+      { phrase: "searchedWeb", tool: "web_search", count: 2 },
+      { phrase: "readFiles", tool: "search_files", count: 2 },
+      { phrase: "wroteFiles", tool: "append_file", count: 2 },
+      { phrase: "deletedFiles", tool: "delete_file", count: 1 },
+    ]);
+  });
+
   it("says how a run ended only when it ended otherwise than expected", () => {
     expect(runOutcome({ status: "ok", self: false, said: 0 })).toBeNull();
     expect(runOutcome({ status: "ok", self: true, said: 0 })).toBe("quiet");

@@ -81,6 +81,9 @@ export const handleListModels = serverFn("listModels")(function* (
 
 export const SetDefaultModelInput = z.object({ ref: z.string().min(1) });
 
+/** `null` clears it: chores then run on the default model. */
+export const SetChoreModelInput = z.object({ ref: z.string().min(1).nullable() });
+
 /** Only a model the owner's keys can list may be the default. */
 export const handleSetDefaultModel = serverFn("setDefaultModel")(function* (
   data: z.infer<typeof SetDefaultModelInput>,
@@ -97,4 +100,24 @@ export const handleSetDefaultModel = serverFn("setDefaultModel")(function* (
   yield* (yield* Database).assistant.updateSettings({ defaultModel: data.ref });
   yield* resumeIfStalled;
   return { defaultModel: data.ref };
+}, asHandlerFailure);
+
+/** A cheaper model for the assistant's small jobs; only one the owner's keys can list. */
+export const handleSetChoreModel = serverFn("setChoreModel")(function* (
+  data: z.infer<typeof SetChoreModelInput>,
+) {
+  if (data.ref !== null) {
+    const ref = data.ref;
+    const listed = yield* listedModels(false);
+    const known = listed.some(
+      (entry) => entry._tag === "Listed" && entry.models.some((model) => model.ref === ref),
+    );
+    if (!known)
+      return yield* new InvalidInput({
+        what: "chore model",
+        why: "not among the models your keys can use",
+      });
+  }
+  yield* (yield* Database).assistant.updateSettings({ choreModel: data.ref });
+  return { choreModel: data.ref };
 }, asHandlerFailure);

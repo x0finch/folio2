@@ -20,6 +20,8 @@ export type Reply =
       readonly text?: string;
       readonly calls?: ReadonlyArray<FakeCall>;
       readonly usage?: FakeUsage;
+      /** Content the provider made itself (a search it ran), in its own wire format, before the rest. */
+      readonly extra?: ReadonlyArray<Record<string, unknown>>;
     }
   | { readonly status: number; readonly body: unknown }
   | { readonly hang: true };
@@ -76,7 +78,12 @@ interface Wire {
     body: Record<string, unknown>,
   ) => Omit<Seen, "headers" | "path" | "key" | "raw" | "closedEarly">;
   readonly write: (
-    reply: { text?: string; calls?: ReadonlyArray<FakeCall>; usage?: FakeUsage },
+    reply: {
+      text?: string;
+      calls?: ReadonlyArray<FakeCall>;
+      usage?: FakeUsage;
+      extra?: ReadonlyArray<Json>;
+    },
     model: string,
     index: number,
   ) => unknown;
@@ -144,6 +151,7 @@ const anthropic: Wire = {
       role: "assistant",
       model,
       content: [
+        ...(reply.extra ?? []),
         ...(reply.text === undefined ? [] : [{ type: "text", text: reply.text }]),
         ...calls.map((call, at) => ({
           type: "tool_use",
@@ -208,6 +216,7 @@ const openai: Wire = {
       model,
       created_at: 0,
       output: [
+        ...(reply.extra ?? []),
         ...(reply.text === undefined
           ? []
           : [

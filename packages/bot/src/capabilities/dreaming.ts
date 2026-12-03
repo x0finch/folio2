@@ -473,6 +473,8 @@ const dream = (
       // The ordinary picture quotes memories and summaries written while handling outside data.
       picture: "own",
       tools: "none",
+      // Tidying memory needs no reasoning about the portfolio: the cheaper model does it when set.
+      role: "chore",
       silent: true,
       limits: { maxTokens: config.maxTokens },
       onResult: (result, runCtx) => applyPass(result, runCtx, config, local, newest),

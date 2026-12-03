@@ -37,6 +37,7 @@ import {
   handleSendMessage,
   SendMessageInput,
 } from "./conversation";
+import { FilePathInput, handleDeleteFile, handleGetFile, handleGetFiles } from "./files";
 import {
   handleGetModelKeys,
   handleRemoveModelKey,
@@ -44,6 +45,16 @@ import {
   RemoveModelKeyInput,
   SaveModelKeyInput,
 } from "./keys";
+import {
+  AddMcpServerInput,
+  handleAddMcpServer,
+  handleCheckMcpServer,
+  handleGetMcpServers,
+  handleRemoveMcpServer,
+  handleSetMcpServerEnabled,
+  McpServerNameInput,
+  SetMcpServerEnabledInput,
+} from "./mcp";
 import {
   AddMemoryInput,
   DeleteMemoryInput,
@@ -61,8 +72,10 @@ import {
 } from "./memory";
 import {
   handleListModels,
+  handleSetChoreModel,
   handleSetDefaultModel,
   ListModelsInput,
+  SetChoreModelInput,
   SetDefaultModelInput,
 } from "./models";
 import { DismissPinInput, handleDismissPin, handleGetPins } from "./pins";
@@ -124,6 +137,11 @@ export const setDefaultModel = createServerFn({ method: "POST" })
   .middleware([requireAuth])
   .validator(SetDefaultModelInput)
   .handler(runEffect(handleSetDefaultModel));
+
+export const setChoreModel = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(SetChoreModelInput)
+  .handler(runEffect(handleSetChoreModel));
 
 export const getAssistantSettings = createServerFn({ method: "GET" })
   .middleware([requireAuth])
@@ -271,6 +289,44 @@ export const deleteSeries = createServerFn({ method: "POST" })
   .middleware([requireAuth])
   .validator(SeriesNameInput)
   .handler(runEffect(handleDeleteSeries));
+
+export const getFiles = createServerFn({ method: "GET" })
+  .middleware([requireAuth])
+  .handler(runEffect(handleGetFiles));
+
+export const getFile = createServerFn({ method: "GET" })
+  .middleware([requireAuth])
+  .validator(FilePathInput)
+  .handler(runEffect(handleGetFile));
+
+export const deleteFile = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(FilePathInput)
+  .handler(runEffect(handleDeleteFile));
+
+export const getMcpServers = createServerFn({ method: "GET" })
+  .middleware([requireAuth])
+  .handler(runEffect(handleGetMcpServers));
+
+export const addMcpServer = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(AddMcpServerInput)
+  .handler(runEffect(handleAddMcpServer));
+
+export const checkMcpServer = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(McpServerNameInput)
+  .handler(runEffect(handleCheckMcpServer));
+
+export const setMcpServerEnabled = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(SetMcpServerEnabledInput)
+  .handler(runEffect(handleSetMcpServerEnabled));
+
+export const removeMcpServer = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(McpServerNameInput)
+  .handler(runEffect(handleRemoveMcpServer));
 
 export const stopAssistant = createServerFn({ method: "POST" })
   .middleware([requireAuth])

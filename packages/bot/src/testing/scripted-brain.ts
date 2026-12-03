@@ -1,9 +1,19 @@
 import { Effect, Layer } from "effect";
-import { Brain, type BrainError, type BrainInput, type BrainResult } from "../ports";
+import {
+  Brain,
+  type BrainError,
+  type BrainInput,
+  type BrainResult,
+  type ChoreInput,
+  type ChoreResult,
+} from "../ports";
 import { ZERO_USAGE } from "../types";
 
 /** One scripted run: it may call the tools it was given, like a model would, then answer. */
 export type Script = (input: BrainInput) => Effect.Effect<BrainResult, BrainError>;
+
+/** How the scripted chore model answers; `undefined` is an owner with no chore model. */
+export type ChoreScript = (input: ChoreInput) => ChoreResult | undefined;
 
 export interface ScriptedBrain {
   readonly service: Brain["Service"];
@@ -11,6 +21,10 @@ export interface ScriptedBrain {
   readonly script: (...scripts: ReadonlyArray<Script>) => void;
   /** What every run was given, in order: the proof of what the bot recalled. */
   readonly inputs: ReadonlyArray<BrainInput>;
+  /** Sets how chores are answered from now on; by default there is no chore model. */
+  readonly choreWith: (answer: ChoreScript) => void;
+  /** Every chore asked of it, in order. */
+  readonly chores: ReadonlyArray<ChoreInput>;
 }
 
 /** A run that says nothing and leaves the summary to the kernel. */
@@ -34,10 +48,16 @@ export const callTool = (input: BrainInput, name: string, args: unknown = {}) =>
 export const makeScriptedBrain = (): ScriptedBrain => {
   const queue: Array<Script> = [];
   const inputs: Array<BrainInput> = [];
+  const chores: Array<ChoreInput> = [];
+  let answer: ChoreScript = () => undefined;
   return {
     inputs,
+    chores,
     script: (...scripts) => {
       queue.push(...scripts);
+    },
+    choreWith: (next) => {
+      answer = next;
     },
     service: Brain.of({
       run: (input) =>
@@ -45,6 +65,11 @@ export const makeScriptedBrain = (): ScriptedBrain => {
           inputs.push(input);
           const next = queue.shift();
           return next === undefined ? Effect.succeed(SILENT) : next(input);
+        }),
+      chore: (input) =>
+        Effect.sync(() => {
+          chores.push(input);
+          return answer(input);
         }),
     }),
   };

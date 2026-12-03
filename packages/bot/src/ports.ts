@@ -2,6 +2,8 @@ import { Context, Data, type Effect } from "effect";
 import type {
   BotDoc,
   BotEvent,
+  BotFile,
+  BotFileInfo,
   BotMemory,
   BotMessage,
   Change,
@@ -77,7 +79,39 @@ export interface BotTool {
    * and "I will", e.g. "set your goals to: …". Absent, the owner sees the tool's name and arguments.
    */
   readonly requestText?: ((args: unknown) => string) | undefined;
+  /**
+   * A capability a model provider may run itself. A brain that can serves the tool natively and
+   * reports each call through `execute` with `{ native: true, ...what it found }`, so the kernel
+   * counts and records it like any other; `only` drops the tool where it cannot.
+   */
+  readonly native?: NativeTool | undefined;
   readonly execute: (args: unknown) => Effect.Effect<unknown, ToolError | StoreError>;
+}
+
+export interface NativeTool {
+  readonly kind: "web_search";
+  /** Calls the provider may make in one run. */
+  readonly maxUses: number;
+  readonly only?: boolean | undefined;
+}
+
+/** Which of the owner's models a brain call runs on: the main one, or the cheaper one for chores. */
+export type BrainRole = "main" | "chore";
+
+export interface ChoreInput {
+  readonly owner: string;
+  readonly runId: string;
+  /** What to do with `text`, e.g. what to keep of a page. */
+  readonly instruction: string;
+  readonly text: string;
+  readonly maxOutputTokens: number;
+}
+
+export interface ChoreResult {
+  readonly text: string;
+  readonly usage: Usage;
+  /** The model that did it. */
+  readonly model: string;
 }
 
 export interface Trigger {
@@ -106,6 +140,8 @@ export interface BrainInput {
   readonly limits: Limits;
   /** What the owner picked for this conversation; absent means the brain's default. */
   readonly model?: string | undefined;
+  /** `chore`: the owner's chore model when they set one, else the default. A pick wins over both. */
+  readonly role?: BrainRole | undefined;
   readonly emit: (part: BrainPart) => Effect.Effect<void>;
 }
 
@@ -124,7 +160,16 @@ export interface BrainResult {
 /** The model and tool loop. The only place a model library is allowed to live. */
 export class Brain extends Context.Service<
   Brain,
-  { readonly run: (input: BrainInput) => Effect.Effect<BrainResult, BrainError> }
+  {
+    readonly run: (input: BrainInput) => Effect.Effect<BrainResult, BrainError>;
+    /**
+     * One tool-free call on the owner's chore model; `undefined` when they set none, so a chore is
+     * skipped rather than spent on the main model. Absent on a brain with no such model.
+     */
+    readonly chore?:
+      | ((input: ChoreInput) => Effect.Effect<ChoreResult | undefined, BrainError>)
+      | undefined;
+  }
 >()("bot/Brain") {}
 
 export interface EventQuery {
@@ -206,6 +251,9 @@ export class BotStore extends Context.Service<
       owner: string,
       query?: MemoryQuery,
     ) => Effect.Effect<ReadonlyArray<BotMemory>, StoreError>;
+    /** Every file the bot keeps, by path, without content. */
+    readonly files: (owner: string) => Effect.Effect<ReadonlyArray<BotFileInfo>, StoreError>;
+    readonly file: (owner: string, path: string) => Effect.Effect<BotFile | undefined, StoreError>;
     /** Every series the bot keeps, by name, with its point count and first and last points. */
     readonly series: (owner: string) => Effect.Effect<ReadonlyArray<SeriesSummary>, StoreError>;
     /** One series' points, oldest first. */

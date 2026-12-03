@@ -2,6 +2,8 @@ import type { Effect } from "effect";
 import type {
   BotTool,
   BrainResult,
+  BrainRole,
+  ChoreResult,
   EventQuery,
   MemoryQuery,
   MessageQuery,
@@ -12,6 +14,8 @@ import type {
 import type {
   BotDoc,
   BotEvent,
+  BotFile,
+  BotFileInfo,
   BotMemory,
   BotMessage,
   Change,
@@ -42,6 +46,9 @@ export interface BotContext {
     query?: ContextMemoryQuery,
   ) => Effect.Effect<ReadonlyArray<BotMemory>, StoreError>;
   readonly series: () => Effect.Effect<ReadonlyArray<SeriesSummary>, StoreError>;
+  /** The bot's files by path, without content. */
+  readonly files: () => Effect.Effect<ReadonlyArray<BotFileInfo>, StoreError>;
+  readonly file: (path: string) => Effect.Effect<BotFile | undefined, StoreError>;
   readonly points: (
     series: string,
     query?: PointQuery,
@@ -114,6 +121,8 @@ export interface Draft {
   readonly deleteSeries: (name: string) => void;
   /** Adds points to a series; only its newest `keep` are kept. */
   readonly putPoints: (series: string, points: ReadonlyArray<SeriesPoint>, keep: number) => void;
+  readonly putFile: (path: string, content: string) => BotFile;
+  readonly deleteFile: (path: string) => void;
 }
 
 export interface NewSeries {
@@ -129,6 +138,17 @@ export interface RunContext extends BotContext {
   readonly draft: Draft;
   /** Every tool of this run, before the outside and approval filters. */
   readonly allTools: () => ReadonlyArray<BotTool>;
+  /**
+   * Hands `text` to the owner's chore model with `instruction`; `undefined` when they set none or
+   * it failed, so the caller goes on without it. Its tokens count toward the run.
+   */
+  readonly chore: (request: ChoreRequest) => Effect.Effect<ChoreResult | undefined>;
+}
+
+export interface ChoreRequest {
+  readonly instruction: string;
+  readonly text: string;
+  readonly maxOutputTokens?: number | undefined;
 }
 
 export type Admission =
@@ -152,6 +172,8 @@ export type Handling =
        * recall: for a run that must not see what the ordinary picture carries.
        */
       readonly picture?: "default" | "own" | undefined;
+      /** `chore` runs on the owner's chore model when they set one. */
+      readonly role?: BrainRole | undefined;
       /** `none` runs the brain with no tools at all. */
       readonly tools?: "default" | "none" | undefined;
       readonly limits?: Partial<Limits> | undefined;

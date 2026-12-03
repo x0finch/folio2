@@ -1,8 +1,8 @@
-import { AnthropicClient, AnthropicLanguageModel } from "@effect/ai-anthropic";
-import { OpenAiClient, OpenAiLanguageModel } from "@effect/ai-openai";
+import { AnthropicClient, AnthropicLanguageModel, AnthropicTool } from "@effect/ai-anthropic";
+import { OpenAiClient, OpenAiLanguageModel, OpenAiTool } from "@effect/ai-openai";
 import { OpenRouterClient, OpenRouterLanguageModel } from "@effect/ai-openrouter";
 import { Effect, Option, type Redacted, Schema } from "effect";
-import type { LanguageModel } from "effect/ai";
+import type { LanguageModel, Tool } from "effect/ai";
 import type { HttpClient } from "effect/http";
 import { OPENAI_MIN_OUTPUT_TOKENS } from "./constants";
 import { type Diagnose, NOT_FOUND_STATUS, OUT_OF_CREDIT, UNKNOWN_MODEL } from "./errors";
@@ -31,6 +31,8 @@ export interface ProviderAdapter {
   ) => <A, E, R>(call: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
   readonly finishDemand: (model: string) => FinishDemand;
   readonly diagnose: Diagnose;
+  /** The provider's own web search, run on its side and paid from the owner's key; absent where it has none. */
+  readonly webSearch?: ((maxUses: number) => Tool.Any) | undefined;
 }
 
 const BILLING_ERROR_TYPE = "billing_error";
@@ -59,6 +61,8 @@ const anthropic: ProviderAdapter = {
     if (reason.metadata?.anthropic?.errorType === BILLING_ERROR_TYPE) return OUT_OF_CREDIT;
     return NO_CREDIT.test(reason.description ?? "") ? OUT_OF_CREDIT : undefined;
   },
+  // The basic version: every current model takes it, where the newer one needs the newest models.
+  webSearch: (maxUses) => AnthropicTool.WebSearch_20250305({ maxUses }),
 };
 
 const OPENAI_MODEL_NOT_FOUND = "model_not_found";
@@ -92,6 +96,8 @@ const openai: ProviderAdapter = {
       ? UNKNOWN_MODEL
       : undefined;
   },
+  // OpenAI takes no cap on searches; the run stops offering it once the limit is spent.
+  webSearch: () => OpenAiTool.WebSearch({}),
 };
 
 const BAD_REQUEST_STATUS = 400;

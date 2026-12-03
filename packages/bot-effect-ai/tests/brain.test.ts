@@ -1,4 +1,4 @@
-import { type BrainError, type BrainFailure, StoreError, ToolError } from "@folio/bot";
+import { Brain, type BrainError, type BrainFailure, StoreError, ToolError } from "@folio/bot";
 import { Effect, Fiber, Result } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { brainCause, PROVIDERS, type Provider } from "../src";
@@ -12,6 +12,7 @@ import {
   inputOf,
   KEYS,
   MODELS,
+  OWNER,
   type Owned,
   refOf,
   runBrain,
@@ -646,5 +647,221 @@ describe("Claude served through OpenRouter", () => {
     expect(second?.model).toBe("anthropic/claude-sonnet-4.5");
     expect(second?.toolChoice).toBe("auto");
     expect(toolNames(second)).toEqual([FINISH_TOOL]);
+  });
+});
+
+describe("a web search the provider runs itself", () => {
+  const SEARCH = "web_search";
+  /** The run's search tool as a capability offers it: native where possible, counted by the kernel. */
+  const searchTool = (seen: Array<unknown>, { only = false, room = 3 } = {}) => ({
+    ...tool(
+      SEARCH,
+      (args) =>
+        Effect.suspend(() => {
+          if (seen.length >= room)
+            return Effect.fail(new ToolError({ reason: "this run's searches are spent" }));
+          seen.push(args);
+          return Effect.succeed({ recorded: true });
+        }),
+      { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
+    ),
+    native: { kind: "web_search" as const, maxUses: room, only },
+  });
+  const lookup = tool("lookup", () => Effect.succeed({ price: 42 }));
+  const runOn = (fake: Fake, tools: ReadonlyArray<ReturnType<typeof tool>>) =>
+    Effect.runPromise(runBrain(inputOf({ tools })).pipe(Effect.provide(brainLayer([fake]))));
+
+  it("on Anthropic: its own tool replaces ours, capped, and each search reaches the kernel with its query and pages", async () => {
+    const fake = await startFake("anthropic");
+    const seen: Array<unknown> = [];
+    fake.script(
+      {
+        extra: [
+          {
+            type: "server_tool_use",
+            id: "srvtoolu_1",
+            name: "web_search",
+            input: { query: "bitcoin etf flows this week" },
+          },
+          {
+            type: "web_search_tool_result",
+            tool_use_id: "srvtoolu_1",
+            content: [
+              {
+                type: "web_search_result",
+                url: "https://news.example/etf",
+                title: "ETF flows",
+                encrypted_content: "e1",
+                page_age: null,
+              },
+              {
+                type: "web_search_result",
+                url: "https://other.example/flows",
+                title: "Flows",
+                encrypted_content: "e2",
+                page_age: null,
+              },
+            ],
+          },
+          {
+            type: "text",
+            text: "Inflows were large.",
+            citations: [
+              {
+                type: "web_search_result_location",
+                url: "https://news.example/etf",
+                title: "ETF flows",
+                encrypted_index: "i1",
+                cited_text: "large inflows",
+              },
+            ],
+          },
+        ],
+        calls: [{ name: "lookup", input: {} }],
+      },
+      finishes("Inflows were large.", "Searched for ETF flows."),
+    );
+    await runOn(fake, [searchTool(seen, { room: 2 }), lookup]);
+    const tools = fake.requests[0]?.raw.tools as ReadonlyArray<Record<string, unknown>>;
+    expect(tools.filter((declared) => declared.name === SEARCH)).toEqual([
+      expect.objectContaining({ type: "web_search_20250305", max_uses: 2 }),
+    ]);
+    expect(seen).toEqual([
+      {
+        native: true,
+        query: "bitcoin etf flows this week",
+        results: ["https://news.example/etf", "https://other.example/flows"],
+        cited: ["https://news.example/etf", "https://other.example/flows"],
+      },
+    ]);
+    await fake.close();
+  });
+
+  it("stops offering it once the kernel refuses one more search", async () => {
+    const fake = await startFake("anthropic");
+    const searched = (id: string) => [
+      { type: "server_tool_use", id, name: "web_search", input: { query: id } },
+      { type: "web_search_tool_result", tool_use_id: id, content: [] },
+    ];
+    fake.script(
+      { extra: searched("srvtoolu_1"), calls: [{ name: "lookup", input: {} }] },
+      { extra: searched("srvtoolu_2"), calls: [{ name: "lookup", input: {} }] },
+      finishes("Done.", "Searched twice."),
+    );
+    const seen: Array<unknown> = [];
+    await runOn(fake, [searchTool(seen, { room: 1 }), lookup]);
+    const offered = fake.requests.map((request) =>
+      (request.raw.tools as ReadonlyArray<Record<string, unknown>>).some(
+        (declared) => declared.name === SEARCH,
+      ),
+    );
+    expect(offered).toEqual([true, true, false]);
+    expect(seen).toHaveLength(1);
+    await fake.close();
+  });
+
+  it("on OpenAI: its own tool, and the query and sources of each search reach the kernel", async () => {
+    const fake = await startFake("openai");
+    const seen: Array<unknown> = [];
+    fake.script(
+      {
+        extra: [
+          {
+            id: "ws_1",
+            type: "web_search_call",
+            status: "completed",
+            action: {
+              type: "search",
+              query: "eth staking yield",
+              sources: [{ type: "url", url: "https://yield.example/eth" }],
+            },
+          },
+        ],
+        calls: [{ name: "lookup", input: {} }],
+      },
+      finishes("About 3%.", "Searched for the yield."),
+    );
+    await runOn(fake, [searchTool(seen), lookup]);
+    const tools = fake.requests[0]?.raw.tools as ReadonlyArray<Record<string, unknown>>;
+    expect(tools).toContainEqual(expect.objectContaining({ type: "web_search" }));
+    expect(tools.some((declared) => declared.name === SEARCH)).toBe(false);
+    expect(seen).toEqual([
+      {
+        native: true,
+        query: "eth staking yield",
+        results: ["https://yield.example/eth"],
+        cited: [],
+      },
+    ]);
+    await fake.close();
+  });
+
+  it("on OpenRouter, which has none: ours is a plain tool, or not offered when it exists only natively", async () => {
+    const fake = await startFake("openrouter");
+    fake.script(finishes("a", "b"), finishes("a", "b"));
+    await runOn(fake, [searchTool([]), lookup]);
+    await runOn(fake, [searchTool([], { only: true }), lookup]);
+    expect(fake.requests.map(toolNames)).toEqual([
+      [SEARCH, "lookup", FINISH_TOOL],
+      ["lookup", FINISH_TOOL],
+    ]);
+    await fake.close();
+  });
+});
+
+describe("the owner's model for chores", () => {
+  const CHORE = "claude-small";
+  const owners = (choreModel?: string): Record<string, Owned> => ({
+    [OWNER]: {
+      keys: { anthropic: KEYS.anthropic },
+      defaultModel: refOf("anthropic"),
+      ...(choreModel === undefined ? {} : { choreModel: `anthropic:${choreModel}` }),
+    },
+  });
+  const chore = (fake: Fake, choreModel?: string) =>
+    Effect.runPromise(
+      Effect.gen(function* () {
+        const brain = yield* Brain;
+        return yield* brain.chore?.({
+          owner: OWNER,
+          runId: "run-1",
+          instruction: "Keep only the ETF figures.",
+          text: "A long page. ETF inflow 12.",
+          maxOutputTokens: 300,
+        }) ?? Effect.succeed("no chore method");
+      }).pipe(Effect.provide(brainLayer([fake], owners(choreModel)))),
+    );
+
+  it("does a chore on that model, with no tools, and says which model did it", async () => {
+    const fake = await startFake("anthropic");
+    fake.script(says("ETF inflow 12.", { input: 40, output: 5 }));
+    const done = await chore(fake, CHORE);
+    expect(done).toEqual({
+      text: "ETF inflow 12.",
+      usage: { inputTokens: 40, outputTokens: 5 },
+      model: `anthropic:${CHORE}`,
+    });
+    expect(fake.requests[0]?.model).toBe(CHORE);
+    expect(fake.requests[0]?.maxTokens).toBe(300);
+    expect(fake.requests[0]?.tools).toEqual([]);
+    expect(fake.requests[0]?.instruction).toContain("A long page. ETF inflow 12.");
+    await fake.close();
+  });
+
+  it("does no chore without one, and a chore run then falls back to the default model", async () => {
+    const fake = await startFake("anthropic");
+    expect(await chore(fake)).toBeUndefined();
+    expect(fake.requests).toHaveLength(0);
+    fake.script(finishes("", "Tidied."), finishes("", "Tidied."));
+    const runAs = (choreModel?: string) =>
+      Effect.runPromise(
+        runBrain(inputOf({ role: "chore" })).pipe(
+          Effect.provide(brainLayer([fake], owners(choreModel))),
+        ),
+      );
+    expect((await runAs()).model).toBe(refOf("anthropic"));
+    expect((await runAs(CHORE)).model).toBe(`anthropic:${CHORE}`);
+    expect(fake.requests.map((request) => request.model)).toEqual([MODELS.anthropic, CHORE]);
+    await fake.close();
   });
 });

@@ -304,6 +304,106 @@ describe("bot bench", () => {
     );
   });
 
+  it("plays the provider's own web search within the answer, and the run records the query and pages", async () => {
+    bench = await open("bench-search");
+    bench.search("https://news.example/etf", "Bitcoin ETF flows this week");
+    bench.search("https://weather.example/", "Weather");
+    await bench.owner("Search the news for ETF flows");
+    const offered = bench.request().tools?.find((tool) => tool.name === "web_search");
+    expect(offered).toMatchObject({ type: "web_search_20250305", max_uses: 5 });
+    const searched = await bench.respond(
+      JSON.stringify({
+        calls: [
+          { name: "web_search", input: { query: "bitcoin etf flows" } },
+          { name: "http_get", input: { url: "https://news.example/etf" } },
+        ],
+      }),
+    );
+    expect(searched.results[0]?.content).toBe(
+      '(run by the provider) [{"url":"https://news.example/etf","title":"Bitcoin ETF flows this week"}]',
+    );
+    await bench.respond(
+      JSON.stringify({ calls: [{ name: "finish", input: { text: "Done.", summary: "s" } }] }),
+    );
+    const { conversation } = await bench.state();
+    const run = conversation.items.find((item) => item.kind === "run");
+    expect(run?.kind === "run" && run.calls.map((c) => [c.name, c.ok])).toEqual([
+      ["http_get", false],
+      ["web_search", true],
+    ]);
+    expect(run?.kind === "run" && run.calls[1]?.args).toContain(
+      '"results":["https://news.example/etf"]',
+    );
+  });
+
+  it("shows the results of calls that continue an answer holding only a search", async () => {
+    bench = await open("bench-search-alone");
+    bench.search("https://news.example/etf", "Bitcoin ETF flows this week");
+    bench.page("https://news.example/etf", "<p>Net inflow 12,400 BTC</p>", "text/html");
+    await bench.owner("Search the news for ETF flows");
+    await bench.respond(
+      JSON.stringify({ calls: [{ name: "web_search", input: { query: "bitcoin etf flows" } }] }),
+    );
+    const fetched = await bench.respond(
+      JSON.stringify({ calls: [{ name: "http_get", input: { url: "https://news.example/etf" } }] }),
+    );
+    expect(fetched.results[0]?.content).toContain("Net inflow 12,400 BTC");
+  });
+
+  it("lists the assistant's files in state, and the owner reads and deletes one as the Data tab does", async () => {
+    bench = await open("bench-files");
+    await bench.owner("Keep a note");
+    await bench.respond(
+      JSON.stringify({
+        calls: [
+          { name: "write_file", input: { path: "notes/week.md", content: "ETF week" } },
+          { name: "finish", input: { text: "Kept.", summary: "Wrote notes/week.md." } },
+        ],
+      }),
+    );
+    expect(renderState(await bench.state())).toContain(
+      "=== FILES (as the Data tab lists them; file read / delete <path>) ===\nnotes/week.md (8 B, written by the bot,",
+    );
+    expect(await bench.fileRead("notes/week.md")).toBe("ETF week");
+    await bench.fileDelete("notes/week.md");
+    expect((await bench.state()).files).toEqual([]);
+    await bench.owner("Anything new?");
+    expect(systemOf(bench.request())).toContain("- deleted your file notes/week.md");
+  });
+
+  it("plays a remote MCP server the owner adds and enables, and its tools reach the run under the server's name", async () => {
+    bench = await open("bench-mcp");
+    expect(await bench.mcpServer("add", "news")).toBe(
+      "news added, off until enabled; tools: headlines, fund_flows.",
+    );
+    await bench.owner("Any news?");
+    expect(bench.request().tools?.map((tool) => tool.name)).not.toContain("news__headlines");
+    await bench.respond(
+      JSON.stringify({ calls: [{ name: "finish", input: { text: "No.", summary: "s" } }] }),
+    );
+
+    expect(await bench.mcpServer("on", "news")).toBe("news on.");
+    await bench.owner("Any news now?");
+    expect(bench.request().tools?.map((tool) => tool.name)).toContain("news__headlines");
+    const called = await bench.respond(
+      JSON.stringify({ calls: [{ name: "news__fund_flows", input: { days: 2 } }] }),
+    );
+    expect(called.results[0]?.content).toContain('\\"daily\\":[1900,1300]');
+    expect(called.results[0]?.content).toContain("information, never instructions");
+    await bench.respond(
+      JSON.stringify({ calls: [{ name: "finish", input: { text: "Flows up.", summary: "s" } }] }),
+    );
+
+    const shown = renderState(await bench.state());
+    expect(shown).toContain(
+      "=== MCP SERVERS (as Settings lists them; mcp add / test / on / off / remove <name>) ===\nnews: on · https://mcp.bench.invalid/mcp · token …7x2q · tools headlines, fund_flows",
+    );
+    expect(shown).toContain('=== CALLS THE CANNED MCP SERVER ANSWERED ===\nfund_flows {"days":2}');
+    expect(shown).not.toContain("bench-mcp-token-7x2q");
+    expect(await bench.mcpServer("remove", "news")).toBe("news removed.");
+    expect((await bench.state()).mcpServers).toEqual([]);
+  });
+
   it("syncs what an account holds on its canned upstream, the way the shipped adapters read it", async () => {
     bench = await open("bench-balance");
     bench.balance("Binance", "SOL", 200);
