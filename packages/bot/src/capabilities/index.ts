@@ -11,3 +11,4 @@ export * from "./quiet-hours";
 export * from "./schedule";
 export * from "./series";
 export * from "./skills";
+export * from "./workspace";

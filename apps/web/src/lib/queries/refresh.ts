@@ -135,6 +135,9 @@ export const REFRESH_MAP = {
   /** A channel connected, tested, made the default or disconnected: the channels list. */
   "assistant.channels": [assistantKeys.channels()],
 
+  /** An MCP server added, tested, turned on or off, or removed: the servers list. */
+  "assistant.mcp": [assistantKeys.mcpServers()],
+
   /** Reset or renamed: everything it keeps, and every screen that shows its name. */
   "assistant.reset": [assistantKeys.all],
 

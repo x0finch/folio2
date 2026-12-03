@@ -45,8 +45,8 @@ export const ResetAssistantInput = z.object({ confirm: z.literal(true) });
 
 /**
  * Forgets everything the assistant keeps: memories, goals, the picture of the owner, skills, tasks,
- * every document, the series it records, the conversation with its log, and its channels (Telegram is
- * told to stop calling first). Keys, the default model, the zone, the currency and the name stay; so
+ * every document, the series it records, its files, the conversation with its log, its channels
+ * (Telegram is told to stop calling first) and the MCP servers connected to it. Keys, the default model, the zone, the currency and the name stay; so
  * does a pause. A live assistant then introduces itself again.
  */
 export const handleResetAssistant = serverFn("resetAssistant")(function* (
@@ -77,21 +77,25 @@ const ASSISTANT_EXPORT_VERSION = 1;
 /**
  * Everything the assistant keeps for its owner, in one document: its settings (never a key), what
  * it remembers, its documents (goals, profile, skills, tasks' state, pins), the series it records
- * with every point, its channels (never a secret), and the log of letters, runs and messages.
+ * with every point, its files, its channels and MCP servers (never a secret), and the log of letters,
+ * runs and messages.
  */
 export const assistantExport = Effect.gen(function* () {
   const store = (yield* Database).assistant;
   const exportedAt = yield* Clock.currentTimeMillis;
-  const [settings, events, messages, runs, docs, memories, kept, channels] = yield* Effect.all([
-    store.settings(),
-    store.events(),
-    store.messages(),
-    store.runs(Number.MAX_SAFE_INTEGER),
-    store.docs(),
-    store.memories(),
-    store.series(),
-    exportedChannels,
-  ]);
+  const [settings, events, messages, runs, docs, memories, kept, channels, listed, servers] =
+    yield* Effect.all([
+      store.settings(),
+      store.events(),
+      store.messages(),
+      store.runs(Number.MAX_SAFE_INTEGER),
+      store.docs(),
+      store.memories(),
+      store.series(),
+      exportedChannels,
+      store.files(),
+      store.mcpServers(),
+    ]);
   const series = yield* Effect.forEach(kept, ({ name, unit, description, source, createdAt }) =>
     Effect.map(store.points(name), (points) => ({
       name,
@@ -102,6 +106,19 @@ export const assistantExport = Effect.gen(function* () {
       points,
     })),
   );
+  const files = yield* Effect.forEach(listed, (file) =>
+    Effect.map(store.file(file.path), (whole) => ({
+      path: file.path,
+      content: whole?.content ?? "",
+      updatedAt: file.updatedAt,
+    })),
+  );
+  const mcpServers = servers.map(({ name, url, enabled, tools }) => ({
+    name,
+    url,
+    enabled,
+    tools: JSON.parse(tools) as unknown,
+  }));
   return {
     format: ASSISTANT_EXPORT_FORMAT,
     version: ASSISTANT_EXPORT_VERSION,
@@ -110,7 +127,9 @@ export const assistantExport = Effect.gen(function* () {
     memories,
     docs,
     series,
+    files,
     channels,
+    mcpServers,
     events,
     messages,
     runs,

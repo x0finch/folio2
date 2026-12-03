@@ -167,6 +167,21 @@ export interface SeriesSummary extends BotSeries {
   readonly last?: SeriesPoint | undefined;
 }
 
+/** A text file the bot keeps in its own space, by a relative path. */
+export interface BotFile {
+  readonly owner: string;
+  /** Relative and `/`-separated, e.g. `reports/2026-w49.md`. */
+  readonly path: string;
+  readonly content: string;
+  /** UTF-8 bytes of `content`. */
+  readonly size: number;
+  readonly provenance: Provenance;
+  readonly updatedAt: number;
+}
+
+/** A file as listed: everything but its content. */
+export type BotFileInfo = Omit<BotFile, "content">;
+
 /** One write. A run's changes reach the store together, in a single `commit`. */
 export type Change =
   | { readonly _tag: "EventInsert"; readonly event: BotEvent }
@@ -196,6 +211,8 @@ export type Change =
       readonly points: ReadonlyArray<SeriesPoint>;
       readonly keep: number;
     }
+  | { readonly _tag: "FilePut"; readonly file: BotFile }
+  | { readonly _tag: "FileDelete"; readonly owner: string; readonly path: string }
   /** Only marks them used: a run never rewrites a memory it merely read. */
   | {
       readonly _tag: "MemoryTouch";

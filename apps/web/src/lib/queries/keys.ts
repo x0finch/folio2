@@ -91,12 +91,17 @@ export const assistantKeys = {
   /** Under memory, as skills are: the numbers it keeps over time. */
   series: () => [...assistantKeys.memory(), "series"] as const,
   seriesPoints: (name: string) => [...assistantKeys.series(), name] as const,
+  /** Under memory, as series are: the text files it keeps. */
+  files: () => [...assistantKeys.memory(), "files"] as const,
+  file: (path: string) => [...assistantKeys.files(), path] as const,
   /** Pending wake-ups and what each past run sent. */
   tasks: () => [...assistantKeys.all, "tasks"] as const,
   /** The lines it pinned on the overview and beside holdings. */
   pins: () => [...assistantKeys.all, "pins"] as const,
   /** Where it reaches its owner outside the app, and how each last send went. */
   channels: () => [...assistantKeys.all, "channels"] as const,
+  /** Remote MCP servers its owner connected, with the tools each one offers. */
+  mcpServers: () => [...assistantKeys.all, "mcp-servers"] as const,
 };
 
 export const preferenceKeys = {

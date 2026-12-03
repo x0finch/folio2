@@ -4,6 +4,9 @@ import {
   getAssistantStatus,
   getChannels,
   getConversation,
+  getFile,
+  getFiles,
+  getMcpServers,
   getMemory,
   getModelKeys,
   getPins,
@@ -88,6 +91,22 @@ export const seriesPointsQuery = (name: string) =>
     staleTime: STALE_TIME.assistant,
   });
 
+export type FileItem = Awaited<ReturnType<typeof getFiles>>[number];
+
+export const filesQuery = () =>
+  queryOptions({
+    queryKey: assistantKeys.files(),
+    queryFn: () => getFiles(),
+    staleTime: STALE_TIME.assistant,
+  });
+
+export const fileQuery = (path: string) =>
+  queryOptions({
+    queryKey: assistantKeys.file(path),
+    queryFn: () => getFile({ data: { path } }),
+    staleTime: STALE_TIME.assistant,
+  });
+
 export type TasksView = Awaited<ReturnType<typeof getTasks>>;
 export type TaskItem = TasksView["tasks"][number];
 export type TaskRun = TaskItem["history"][number];
@@ -123,6 +142,15 @@ export const channelsQuery = () =>
   queryOptions({
     queryKey: assistantKeys.channels(),
     queryFn: () => getChannels(),
+    staleTime: STALE_TIME.settings,
+  });
+
+export type McpServerItem = Awaited<ReturnType<typeof getMcpServers>>[number];
+
+export const mcpServersQuery = () =>
+  queryOptions({
+    queryKey: assistantKeys.mcpServers(),
+    queryFn: () => getMcpServers(),
     staleTime: STALE_TIME.settings,
   });
 

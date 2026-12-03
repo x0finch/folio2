@@ -522,6 +522,68 @@ describe("series", () => {
   });
 });
 
+const file = (path: string, content: string, owner = USER) => ({
+  _tag: "FilePut" as const,
+  file: { owner, path, content, size: content.length, provenance: "self" as const, updatedAt: 7 },
+});
+
+describe("files", () => {
+  it("list without content by path, read whole, replace by path, and delete", async () => {
+    await assistant(USER).commit([file("b.md", "first"), file("a/raw.html", "<p>x</p>")]);
+    await assistant(USER).commit([file("b.md", "second")]);
+    expect(await assistant(USER).files()).toEqual([
+      { owner: USER, path: "a/raw.html", size: 8, provenance: "self" as const, updatedAt: 7 },
+      { owner: USER, path: "b.md", size: 6, provenance: "self" as const, updatedAt: 7 },
+    ]);
+    expect((await assistant(USER).file("b.md"))?.content).toBe("second");
+    expect(await assistant(USER).file("c.md")).toBeUndefined();
+    await assistant(USER).commit([{ _tag: "FileDelete", owner: USER, path: "b.md" }]);
+    expect((await assistant(USER).files()).map((f) => f.path)).toEqual(["a/raw.html"]);
+  });
+
+  it("are per user, and the owner deleting one is noted for the next run", async () => {
+    await assistant(USER).commit([file("r.md", "mine")]);
+    await assistant(OTHER).commit([file("r.md", "theirs", OTHER)]);
+    expect((await assistant(OTHER).file("r.md"))?.content).toBe("theirs");
+    expect(await assistant(USER).deleteOwnFile("r.md", NOTE)).toBe(true);
+    expect(await assistant(USER).deleteOwnFile("r.md", NOTE)).toBe(false);
+    expect(await assistant(USER).files()).toEqual([]);
+    expect((await assistant(USER).doc("owner", "removed"))?.body).toContain('"file":"r.md"');
+    expect(await assistant(OTHER).files()).toHaveLength(1);
+  });
+});
+
+describe("MCP servers", () => {
+  it("are written field by field, listed by name, per user, and removed", async () => {
+    await assistant(USER).putMcpServer({ name: "news", url: "https://mcp.news.example/mcp" });
+    await assistant(USER).putMcpServer({ name: "alpha", url: "https://a.example/mcp" });
+    await assistant(USER).putMcpServer({
+      name: "news",
+      sealedToken: "sealed",
+      tokenLast4: "9xyz",
+      tools: '[{"name":"headlines"}]',
+      checkedAt: 9,
+    });
+    await assistant(USER).putMcpServer({ name: "news", enabled: true });
+    const servers = await assistant(USER).mcpServers();
+    expect(servers.map((s) => s.name)).toEqual(["alpha", "news"]);
+    expect(servers[1]).toMatchObject({
+      url: "https://mcp.news.example/mcp",
+      sealedToken: "sealed",
+      tokenLast4: "9xyz",
+      enabled: true,
+      tools: '[{"name":"headlines"}]',
+      checkedAt: 9,
+      checkError: null,
+    });
+    expect(servers[0]).toMatchObject({ enabled: false, tools: "[]" });
+    expect(await assistant(OTHER).mcpServers()).toEqual([]);
+    expect(await assistant(USER).removeMcpServer("news")).toBe(true);
+    expect(await assistant(USER).removeMcpServer("news")).toBe(false);
+    expect((await assistant(USER).mcpServers()).map((s) => s.name)).toEqual(["alpha"]);
+  });
+});
+
 describe("deleteAll", () => {
   it("forgets this user's store and leaves settings, keys and other users alone", async () => {
     await assistant(USER).updateSettings({ defaultModel: "anthropic:claude" });
@@ -535,8 +597,13 @@ describe("deleteAll", () => {
         { _tag: "MemoryPut", memory: memory("k1", "kept", { owner }) },
         { _tag: "SeriesPut", series: series("fg", owner) },
         { ...pointsPut("fg", [[10, 1]]), owner },
+        file("r.md", "x", owner),
       ]);
+    await assistant(USER).putMcpServer({ name: "news", url: "https://mcp.news.example/mcp" });
     await assistant(USER).deleteAll();
+    expect(await assistant(USER).files()).toEqual([]);
+    expect(await assistant(OTHER).files()).toHaveLength(1);
+    expect(await assistant(USER).mcpServers()).toEqual([]);
     expect(await assistant(USER).series()).toEqual([]);
     expect(await assistant(OTHER).points("fg")).toHaveLength(1);
     expect(await assistant(USER).events()).toEqual([]);
@@ -571,15 +638,18 @@ describe("settings and keys", () => {
       timeZone: null,
       currency: null,
       name: null,
+      choreModel: null,
     });
     await assistant(USER).updateSettings({ timeZone: "Europe/Berlin" });
     await assistant(USER).updateSettings({ defaultModel: "openai:gpt-5" });
     await assistant(USER).updateSettings({ name: "Ada" });
+    await assistant(USER).updateSettings({ choreModel: "openai:gpt-5-mini" });
     expect(await assistant(USER).settings()).toEqual({
       defaultModel: "openai:gpt-5",
       timeZone: "Europe/Berlin",
       currency: null,
       name: "Ada",
+      choreModel: "openai:gpt-5-mini",
     });
     await assistant(USER).updateSettings({ defaultModel: null });
     expect((await assistant(USER).settings()).defaultModel).toBeNull();

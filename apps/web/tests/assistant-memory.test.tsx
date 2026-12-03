@@ -42,6 +42,9 @@ const server = vi.hoisted(() => ({
   getSeries: vi.fn(),
   getSeriesPoints: vi.fn(),
   deleteSeries: vi.fn(),
+  getFiles: vi.fn(),
+  getFile: vi.fn(),
+  deleteFile: vi.fn(),
 }));
 vi.mock("@/lib/server/assistant", () => server);
 const toastError = vi.hoisted(() => vi.fn());
@@ -158,6 +161,7 @@ beforeEach(() => {
   document.body.innerHTML = "";
   server.getMemory.mockResolvedValue(view());
   server.getTasks.mockResolvedValue(tasks());
+  server.getFiles.mockResolvedValue([]);
   for (const write of [
     server.addMemory,
     server.updateMemory,
@@ -174,6 +178,7 @@ beforeEach(() => {
     server.resumeTask,
     server.removeTask,
     server.deleteSeries,
+    server.deleteFile,
   ])
     write.mockResolvedValue({});
 });
@@ -600,5 +605,50 @@ describe("the data tab", () => {
     await screen.findByText("Reports in EUR, not USD");
     fireEvent.click(screen.getByRole("tab", { name: "数据" }));
     expect(await screen.findByText(/还没有记录的数字/)).toBeTruthy();
+    expect(await screen.findByText(/还没有文件/)).toBeTruthy();
+  });
+
+  describe("its files", () => {
+    const REPORT = "# Week 49\nETF mentions: 3";
+    beforeEach(() => {
+      server.getFiles.mockResolvedValue([
+        { path: "reports/w49.md", size: 26, updatedAt: AT, writtenBy: "bot" },
+        { path: "pages/etf.html", size: 2_400, updatedAt: AT, writtenBy: "bot" },
+      ]);
+      server.getFile.mockResolvedValue({
+        path: "reports/w49.md",
+        content: REPORT,
+        size: 26,
+        updatedAt: AT,
+      });
+    });
+
+    it("lists each file with its size and time, and opens one to its text", async () => {
+      await openData();
+      const row = rowOf("reports/w49.md");
+      expect(readableText(row)).toContain("26 B · Dec 1, 9:30 AM");
+      expect(readableText(rowOf("pages/etf.html"))).toContain("2.4 KB");
+      fireEvent.click(within(row).getByRole("button", { name: "Show reports/w49.md" }));
+      expect(await within(row).findByText(/ETF mentions: 3/)).toBeTruthy();
+      expect(server.getFile).toHaveBeenCalledWith({ data: { path: "reports/w49.md" } });
+    });
+
+    it("downloads a file under its own name, and deletes one by its path", async () => {
+      await openData();
+      const made = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:report");
+      vi.spyOn(URL, "revokeObjectURL").mockReturnValue(undefined);
+      const clicked = vi.spyOn(HTMLAnchorElement.prototype, "click").mockReturnValue(undefined);
+      const row = rowOf("reports/w49.md");
+      fireEvent.click(within(row).getByRole("button", { name: "Download reports/w49.md" }));
+      await waitFor(() => expect(clicked).toHaveBeenCalled());
+      const link = clicked.mock.contexts[0] as HTMLAnchorElement;
+      expect(link.download).toBe("w49.md");
+      expect(await (made.mock.calls[0]?.[0] as Blob).text()).toBe(REPORT);
+
+      fireEvent.click(within(row).getByRole("button", { name: "Delete reports/w49.md" }));
+      await waitFor(() =>
+        expect(server.deleteFile).toHaveBeenCalledWith({ data: { path: "reports/w49.md" } }),
+      );
+    });
   });
 });

@@ -1,5 +1,5 @@
 import { Button, MorphingModal, Skeleton, toast } from "@folio/ui";
-import { RefreshCw, Trash2 } from "@folio/ui/icons";
+import { RefreshCw, Trash2, X } from "@folio/ui/icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useState } from "react";
@@ -23,6 +23,7 @@ import {
   removeModelKey,
   resumeAssistant,
   saveModelKey,
+  setChoreModel,
   setDefaultModel,
   setTimeZone,
 } from "@/lib/server/assistant";
@@ -59,6 +60,7 @@ export function AssistantCard() {
       >
         <ModelKeys />
         <DefaultModel />
+        <ChoreModel />
         {status ? <AssistantName status={status} /> : null}
         {status ? <AssistantRightNow status={status} /> : null}
         <Locale />
@@ -317,6 +319,52 @@ export function DefaultModel() {
         </IconButton>
       </span>
     </SettingRow>
+  );
+}
+
+/** A cheaper model for condensing pages and tidying memory; unset, those run on the default. */
+function ChoreModel() {
+  const t = useTranslations("Settings");
+  const queryClient = useQueryClient();
+  const settings = useQuery(assistantSettingsQuery()).data;
+  const keys = useQuery(modelKeysQuery()).data;
+  const anyKey = keys?.some((key) => key.set) ?? false;
+  const models = useQuery({ ...modelListQuery(), enabled: anyKey });
+  const choose = useMutation({
+    mutationFn: (ref: string | null) => setChoreModel({ data: { ref } }),
+    onError: () => toast.error(t("choreModelFailed")),
+    onSettled: () => invalidateFor(queryClient, "assistant.settings"),
+  });
+  if (!anyKey) return null;
+  const current = choose.isPending ? choose.variables : settings?.choreModel;
+  return (
+    <div className="flex flex-col gap-1">
+      <SettingRow label={t("choreModel")}>
+        <span className="flex min-w-0 items-center gap-2">
+          {settings && models.data ? (
+            <ModelPicker
+              groups={models.data}
+              value={current ?? undefined}
+              onChange={(ref) => choose.mutate(ref)}
+              placeholder={t("choreModelNone")}
+              ariaLabel={t("choreModel")}
+              disabled={choose.isPending}
+              className="w-48 sm:w-64"
+            />
+          ) : (
+            <Skeleton className="h-10 w-48 sm:w-64" />
+          )}
+          <IconButton
+            aria-label={t("choreModelClear")}
+            disabled={choose.isPending || !current}
+            onClick={() => choose.mutate(null)}
+          >
+            <X />
+          </IconButton>
+        </span>
+      </SettingRow>
+      <p className="text-muted-foreground text-xs">{t("choreModelHint")}</p>
+    </div>
   );
 }
 

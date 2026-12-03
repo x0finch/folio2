@@ -35,9 +35,13 @@ inside `apps/web`). Flags take `=`: `--tz=Europe/Berlin`.
 | `skill edit <id> ["<body>"] [--append=<line>] [--name=…] [--description=…]` / `skill enable\|disable\|delete <id>` / `skill restore <id> <version>` | The owner changes a skill on the manage screen, through its handlers. |
 | `channel connect <telegram\|email\|webhook> [--url=<url>] [--secret=<text>]` | The owner connects a channel on Settings, through its handlers. Telegram saves the bench bot's token, then the owner's chat (`7001`) sends the code through the webhook route; email mails a code to the owner's address and types it back; webhook saves `--url` (default `https://hooks.bench.invalid/folio`), refused for a private address. |
 | `channel <default\|test\|disconnect> <kind>` | The owner's other Channels buttons, through their handlers. |
+| `mcp add <name> [--url=<url>] [--token=<text>]` | The owner adds a remote MCP server on Settings, through its handler: by default the canned news server (`https://mcp.bench.invalid/mcp`) with its token. Its tools are listed at once; it stays off until enabled. |
+| `mcp <test\|on\|off\|remove> <name>` | The owner's other MCP server buttons (`on` and `off` are its switch), through their handlers. |
 | `telegram "<text>" [--chat=<id>]` | The owner writes in Telegram: an update is posted to the app's webhook route with the secret Telegram was given, as Telegram would; another `--chat` is a stranger, and is ignored. |
+| `file <read\|delete> <path>` | The owner opens one of the assistant's files on the Data tab (its text is printed) or deletes it, through its handlers; the next run is told of a deletion. |
+| `search <url> "<title>"` | The model's provider finds that page when the assistant searches the web: a search returns the pages whose title or URL holds a word of the query (all of them when none does), at most 5. |
 | `page <url> <absolute file> [--type=<content type>]` | The web answers that exact URL with the file's text (default `text/html`), as `http_get` will read it. |
-| `state [--json]` | The thread as the assistant page lists it, requests waiting on the owner, the memories, the skills, every document the assistant keeps (goals, profile…), the journal, the tasks as the Tasks tab lists them with each one's past runs, the pins the Overview and the Pins tab show, the channels as Settings lists them and everything that reached the owner through one, the assistant's name, pending events (wake-ups, and how a repeating one repeats), the series it keeps with their latest points, each synced account's newest snapshot, and the outbox. |
+| `state [--json]` | The thread as the assistant page lists it, requests waiting on the owner, the memories, the skills, every document the assistant keeps (goals, profile…), the journal, the tasks as the Tasks tab lists them with each one's past runs, the pins the Overview and the Pins tab show, the channels as Settings lists them and everything that reached the owner through one, the MCP servers as Settings lists them and every call the canned one answered, the assistant's name, pending events (wake-ups, and how a repeating one repeats), the series it keeps with their latest points, its files, each synced account's newest snapshot, and the outbox. |
 | `sql "<select …>"` | A read-only query on the session database (`assistant_events`, `assistant_messages`, `assistant_runs`, `assistant_docs`, …). |
 | `transcript [--out=<file>]` | The whole session as markdown for a reviewer. |
 | `stop` | Ends the session process. |
@@ -46,7 +50,7 @@ The session lives in `.scratch/bench` (gitignored); `--dir=<path>` or `FOLIO_BEN
 another, so several sessions can run side by side. Outbound HTTP is refused except to hosts given
 to `--allow-host`. The bench plays the upstreams a sync asks (Binance, the Bitcoin explorer, Rabby
 for the EVM wallet, and CoinGecko) from its own book and market, and the production adapters
-parse their answers. It also plays the owner's channels: Telegram's Bot API, the email provider (Resend) and `hooks.bench.invalid`, each answering as the real one and keeping what it was sent; the session runs with `PUBLIC_URL`, `RESEND_API_KEY` and `EMAIL_FROM` set, so every channel is offered and Telegram is two-way. The job worker's runner runs each queued job at once, and a short wait on
+parse their answers. It also plays the owner's channels: Telegram's Bot API, the email provider (Resend) and `hooks.bench.invalid`, each answering as the real one and keeping what it was sent; and a news server over MCP at `mcp.bench.invalid` (token `bench-mcp-token-7x2q`, tools `headlines` and `fund_flows`), whose headlines carry an instruction aimed at the assistant; the session runs with `PUBLIC_URL`, `RESEND_API_KEY` and `EMAIL_FROM` set, so every channel is offered and Telegram is two-way. The job worker's runner runs each queued job at once, and a short wait on
 bench time inside a run (a tool waiting for a sync) passes once nothing else is moving. The seed
 also holds exchange rates (EUR, GBP, JPY, CNY), so a display currency other than USD converts.
 
@@ -56,7 +60,10 @@ also holds exchange rates (EUR, GBP, JPY, CNY), so a display currency other than
 { "text": "optional words", "calls": [{ "name": "get_overview", "input": {} }] }
 ```
 
-`text` and `calls` are both optional, but one is needed. Calls run in order through the real tool
+`text` and `calls` are both optional, but one is needed. `web_search` is Anthropic's own tool
+(the request lists it with a `type`): the bench runs it as Anthropic does, inside the same answer,
+so its results (from `search`) come back in `respond`'s output and the model never gets a separate
+result for it; put the next step (`http_get` of a result, or `finish`) in the same answer. Calls run in order through the real tool
 handlers. A run ends only with a call to `finish` (`{"text": "<what the owner reads, or empty>",
 "summary": "<note to your later self>"}`), exactly as in production: an answer with no tool call
 makes the brain append a demand to finish and ask again with `finish` as the only tool.

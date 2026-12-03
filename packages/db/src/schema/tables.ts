@@ -76,6 +76,8 @@ export const TABLES = {
   assistant_settings: exempt(ASSISTANT),
   model_keys: exempt(ASSISTANT),
   assistant_channels: exempt(ASSISTANT),
+  assistant_files: exempt(ASSISTANT),
+  assistant_mcp_servers: exempt(ASSISTANT),
   session: exempt(AUTH),
   account: exempt(AUTH),
   passkey: exempt(AUTH),
@@ -131,6 +133,8 @@ export const TABLE_BACKUP = {
   assistant_channels: excluded(
     "sealed with this instance's SECRETS_KEY, and each one is proven again on a new instance",
   ),
+  assistant_files: excluded(NOT_PORTFOLIO_DATA),
+  assistant_mcp_servers: excluded("tokens are sealed with this instance's SECRETS_KEY"),
   session: excluded(AUTH),
   account: excluded(AUTH),
   passkey: excluded(AUTH),

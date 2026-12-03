@@ -44,17 +44,22 @@ export const refOf = (provider: Provider): string =>
 export interface Owned {
   readonly keys: Partial<Record<Provider, string>>;
   readonly defaultModel?: string;
+  readonly choreModel?: string;
 }
 
 /** Owners and what they have on file; an owner not listed has nothing. */
 const modelSourceLayer = (owners: Readonly<Record<string, Owned>>) =>
   Layer.succeed(ModelSource, {
-    resolve: (owner, requested) => {
+    resolve: (owner, requested, role) => {
       const owned = owners[owner] ?? { keys: {} };
       const keys = Object.fromEntries(
         Object.entries(owned.keys).map(([provider, key]) => [provider, Redacted.make(key)]),
       );
-      return resolveModel({ keys, defaultModel: owned.defaultModel }, requested);
+      return resolveModel(
+        { keys, defaultModel: owned.defaultModel, choreModel: owned.choreModel },
+        requested,
+        role,
+      );
     },
   });
 
@@ -92,6 +97,7 @@ export interface InputOverrides {
   readonly tools?: ReadonlyArray<BotTool>;
   readonly limits?: Partial<Limits>;
   readonly model?: string;
+  readonly role?: BrainInput["role"];
   readonly emit?: BrainInput["emit"];
 }
 
@@ -111,6 +117,7 @@ export const inputOf = (overrides: InputOverrides = {}): BrainInput => ({
   tools: overrides.tools ?? [],
   limits: { ...DEFAULT_LIMITS, ...overrides.limits },
   model: overrides.model,
+  role: overrides.role,
   emit: overrides.emit ?? (() => Effect.void),
 });
 

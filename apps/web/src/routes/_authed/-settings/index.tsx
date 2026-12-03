@@ -4,6 +4,7 @@ import { AppearanceCard } from "./appearance-card";
 import { AssistantCard } from "./assistant-card";
 import { ChannelsCard } from "./channels-card";
 import { DataCard } from "./data-card";
+import { McpCard } from "./mcp-card";
 import { PasskeysCard } from "./passkey";
 import { AutoLockCard } from "./passkey/auto-lock-card";
 import { ProviderKeysCard } from "./provider-keys-card";
@@ -27,6 +28,7 @@ export function Settings() {
       <ProviderKeysCard />
       <AssistantCard />
       <ChannelsCard />
+      <McpCard />
       <ValuationCard />
       <DataCard />
     </StaggerReveal>

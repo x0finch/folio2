@@ -1,4 +1,4 @@
-import { Cause, type Effect, Exit } from "effect";
+import { Cause, Effect, Exit } from "effect";
 import { beforeEach, describe, expect, it } from "vitest";
 import { type HistoryRange, rangeSince } from "@/lib/core/history";
 import { floorToHour, GAIN_START_FLOOR_MS, GAIN_WINDOW_MS } from "@/lib/core/portfolio";
@@ -6,7 +6,9 @@ import { handleGetAccountHistory } from "@/lib/server/accounts/history";
 import { handleListAccounts } from "@/lib/server/accounts/list";
 import { handleGetChannels } from "@/lib/server/assistant/channels";
 import { handleGetConversation, handleGetTimeline } from "@/lib/server/assistant/conversation";
+import { handleGetFile, handleGetFiles } from "@/lib/server/assistant/files";
 import { handleGetModelKeys } from "@/lib/server/assistant/keys";
+import { handleGetMcpServers } from "@/lib/server/assistant/mcp";
 import { handleGetMemory } from "@/lib/server/assistant/memory";
 import { handleGetPins } from "@/lib/server/assistant/pins";
 import { handleGetSeries, handleGetSeriesPoints } from "@/lib/server/assistant/series";
@@ -262,6 +264,17 @@ const cases = (f: Fixture): Case[] => [
   },
   { name: "getPins", fn: "getPins", run: () => handleGetPins() },
   { name: "getChannels", fn: "getChannels", run: () => handleGetChannels() },
+  { name: "getMcpServers", fn: "getMcpServers", run: () => handleGetMcpServers() },
+  { name: "getFiles", fn: "getFiles", run: () => handleGetFiles() },
+  {
+    name: "getFile",
+    fn: "getFile",
+    // A fresh user has no files: the lookup is what runs, and its "not found" is the answer.
+    run: () =>
+      handleGetFile({ path: "notes/week.md" }).pipe(
+        Effect.catchTag("db/InvalidInput", () => Effect.succeed(null)),
+      ),
+  },
   { name: "getTasks", fn: "getTasks", run: () => handleGetTasks() },
   { name: "getSeries", fn: "getSeries", run: () => handleGetSeries() },
   {

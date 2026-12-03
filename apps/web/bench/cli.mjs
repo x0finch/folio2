@@ -41,8 +41,14 @@ const USAGE = `Usage: pnpm --filter @folio/web bench <command> [args] [--flag[=v
   channel connect <telegram|email|webhook> [--url=<url>] [--secret=<text>]
   channel <default|test|disconnect> <kind>
                          the owner on the Channels screen in Settings
+  mcp add <name> [--url=<url>] [--token=<text>]
+  mcp <test|on|off|remove> <name>
+                         the owner on the MCP servers screen in Settings
   telegram "<text>" [--chat=<id>]
                          the owner writes from Telegram; it reaches the app through the webhook route
+  file <read|delete> <path>
+                         the owner opens or deletes one of the assistant's files on the Data tab
+  search <url> "<title>"  the provider's web search finds that page for a query naming a word of it
   page <url> <absolute file> [--type=<content type>]
                          the web answers that exact URL with the file (default text/html)
   state [--json]         what the owner can see and what the assistant keeps

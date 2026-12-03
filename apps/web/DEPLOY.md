@@ -73,6 +73,8 @@ Exchange API keys are not deployment config: users enter them per account in the
 
 The assistant needs no deployment config either. Each user adds their own Anthropic, OpenAI or OpenRouter API key in the app (stored encrypted with `SECRETS_KEY`) and picks a model; without a key it stays off and nothing runs. Once on, the server calls `api.anthropic.com`, `api.openai.com` and `openrouter.ai` with that user's key, so those hosts must be reachable. Spend is capped per user at a daily token budget.
 
+Web search runs on the model's provider (Anthropic, OpenAI) with the user's key, which the provider bills per search. For OpenRouter, which has none, set `BRAVE_SEARCH_API_KEY` (the server then calls `api.search.brave.com`); without it a model on OpenRouter cannot search. Remote MCP servers a user connects are reached through the outbound rule below, like any user-supplied address.
+
 The assistant's channels (Settings, under Channels) are optional. Email needs `RESEND_API_KEY` and `EMAIL_FROM` (an address on a domain verified with Resend); without them email is not offered, and it only ever goes to the user's own account address. Telegram needs nothing from the server for sending: each user brings a bot token from @BotFather. For what users write to their bot to reach the assistant, set `PUBLIC_URL` to the https address Telegram can call (the app registers `/api/assistant-telegram/…` with Telegram); without it Telegram is send only. A user's webhook needs nothing, and follows the outbound rule above. The server must reach `api.telegram.org` and `api.resend.com`.
 
 ## Upgrades

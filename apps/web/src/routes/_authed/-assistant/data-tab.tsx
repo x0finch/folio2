@@ -10,11 +10,12 @@ import { type SeriesItem, seriesPointsQuery, seriesQuery } from "@/lib/queries/a
 import { invalidateFor } from "@/lib/queries/refresh";
 import { deleteSeries } from "@/lib/server/assistant";
 import { isMoneyUnit } from "./data-view";
+import { FilesSection } from "./files-section";
 import { ICON_BUTTON } from "./sheet-styles";
 
-// The numbers the assistant keeps over time: what each is, its latest reading and trend, and every
-// reading with where it was read. The owner can delete one; the next run is told and does not
-// define it again.
+// What the assistant keeps besides memories: the numbers it tracks over time (what each is, its
+// latest reading and trend, every reading with where it was read) and its files. The owner can
+// delete either; the next run is told and does not make it again unasked.
 
 const DATE_TIME = { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" } as const;
 const POINTS_SKELETON_ROWS = 3;
@@ -29,6 +30,15 @@ const usualSource = (points: ReadonlyArray<{ source: string | null }>): string |
 };
 
 export function DataTab() {
+  return (
+    <div className="flex flex-col gap-6 pt-4">
+      <SeriesSection />
+      <FilesSection />
+    </div>
+  );
+}
+
+function SeriesSection() {
   const t = useTranslations("Assistant");
   const { data: kept } = useSuspenseQuery(seriesQuery());
   const [open, setOpen] = useState<string | null>(null);
@@ -40,21 +50,26 @@ export function DataTab() {
     onSettled: () => invalidateFor(queryClient, "assistant.memory"),
   });
 
-  if (kept.length === 0)
-    return <p className="py-8 text-center text-muted-foreground text-sm">{t("dataEmpty")}</p>;
   return (
-    <ul className="flex flex-col pt-4">
-      {kept.map((series) => (
-        <SeriesRow
-          key={series.name}
-          series={series}
-          open={open === series.name}
-          onToggle={() => setOpen(open === series.name ? null : series.name)}
-          onDelete={() => remove.mutate(series.name)}
-          busy={remove.isPending && remove.variables === series.name}
-        />
-      ))}
-    </ul>
+    <section className="flex flex-col" aria-label={t("seriesTitle")}>
+      <h3 className="font-medium text-muted-foreground text-xs">{t("seriesTitle")}</h3>
+      {kept.length === 0 ? (
+        <p className="py-6 text-center text-muted-foreground text-sm">{t("dataEmpty")}</p>
+      ) : (
+        <ul className="flex flex-col">
+          {kept.map((series) => (
+            <SeriesRow
+              key={series.name}
+              series={series}
+              open={open === series.name}
+              onToggle={() => setOpen(open === series.name ? null : series.name)}
+              onDelete={() => remove.mutate(series.name)}
+              busy={remove.isPending && remove.variables === series.name}
+            />
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 

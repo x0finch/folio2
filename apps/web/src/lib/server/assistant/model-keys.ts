@@ -46,21 +46,23 @@ export const openAllModelKeys = (
     (pairs) => Object.fromEntries(pairs.flat()),
   );
 
-const resolveFor: ModelSource["Service"]["resolve"] = (owner, requested) =>
+const resolveFor: ModelSource["Service"]["resolve"] = (owner, requested, role) =>
   forUser(
     owner,
     Effect.gen(function* () {
       const store = (yield* Database).assistant;
       const [settings, rows] = yield* Effect.all([store.settings(), store.keys()]);
       const defaultModel = settings.defaultModel ?? undefined;
+      const choreModel = settings.choreModel ?? undefined;
+      const fallback = role === "chore" ? choreModel : defaultModel;
       const provider =
-        requested?.provider ?? Option.getOrUndefined(parseModelRef(defaultModel ?? ""))?.provider;
+        requested?.provider ?? Option.getOrUndefined(parseModelRef(fallback ?? ""))?.provider;
       // Only the key this run uses is opened.
       const row = rows.find((candidate) => candidate.provider === provider);
       const opened = row === undefined ? Option.none() : yield* openModelKey(row);
       const keys =
         provider === undefined || Option.isNone(opened) ? {} : { [provider]: opened.value };
-      return yield* resolveModel({ keys, defaultModel }, requested);
+      return yield* resolveModel({ keys, defaultModel, choreModel }, requested, role);
     }),
   ).pipe(
     Effect.catch((error) =>
@@ -68,7 +70,10 @@ const resolveFor: ModelSource["Service"]["resolve"] = (owner, requested) =>
     ),
   );
 
-/** Which model and key a run uses: the conversation's pick, else the owner's default. */
+/**
+ * Which model and key a run uses: the conversation's pick, else the owner's default; a chore asks
+ * for the owner's model for chores.
+ */
 export const folioModelSourceLayer: Layer.Layer<ModelSource> = Layer.sync(ModelSource, () =>
   ModelSource.of({ resolve: resolveFor }),
 );

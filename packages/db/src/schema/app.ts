@@ -584,6 +584,23 @@ export const assistantSeriesPoints = pgTable(
   ],
 );
 
+// The assistant's own text files: pages it saved, scripts it keeps, reports it wrote.
+export const assistantFiles = pgTable(
+  "assistant_files",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    path: text("path").notNull(),
+    content: text("content").notNull(),
+    // UTF-8 bytes, kept so the limits need not read every file's content.
+    size: integer("size").notNull(),
+    provenance: text("provenance").notNull(),
+    updatedAt: epochMs("updated_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.path] })],
+);
+
 export const assistantSettings = pgTable("assistant_settings", {
   userId: text("user_id")
     .primaryKey()
@@ -596,6 +613,8 @@ export const assistantSettings = pgTable("assistant_settings", {
   currency: text("currency"),
   // What the owner calls the assistant; null until they name it.
   name: text("name"),
+  // A model reference for small jobs (condensing, tidying memory); null runs them on the default.
+  choreModel: text("chore_model"),
   updatedAt: epochMs("updated_at").notNull(),
 });
 
@@ -648,4 +667,27 @@ export const assistantChannels = pgTable(
     primaryKey({ columns: [t.userId, t.kind] }),
     uniqueIndex("assistant_channels_user_default_uidx").on(t.userId).where(sql`${t.isDefault}`),
   ],
+);
+
+// Remote MCP servers the owner connected. `tools` is the JSON list last read from the server, so a
+// run offers them without asking the server first.
+export const assistantMcpServers = pgTable(
+  "assistant_mcp_servers",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    url: text("url").notNull(),
+    // AES-GCM ciphertext under SECRETS_KEY: the bearer token, when the server needs one.
+    sealedToken: text("sealed_token"),
+    tokenLast4: text("token_last4"),
+    enabled: boolean("enabled").notNull().default(false),
+    tools: text("tools").notNull().default("[]"),
+    checkedAt: epochMs("checked_at"),
+    checkError: text("check_error"),
+    createdAt: epochMs("created_at").notNull(),
+    updatedAt: epochMs("updated_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.name] })],
 );

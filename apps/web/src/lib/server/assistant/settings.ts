@@ -17,6 +17,7 @@ export const handleGetAssistantSettings = serverFn("getAssistantSettings")(funct
   const settings = yield* (yield* Database).assistant.settings();
   return {
     defaultModel: settings.defaultModel,
+    choreModel: settings.choreModel,
     timeZone: settings.timeZone ?? DEFAULT_TIME_ZONE,
     /** False until the owner's browser sent its zone; the page sends it then. */
     timeZoneSet: settings.timeZone !== null && settings.timeZone !== undefined,

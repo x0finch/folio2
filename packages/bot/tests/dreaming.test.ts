@@ -208,13 +208,14 @@ describe("it tidies its memory", () => {
       }),
     ));
 
-  it("dreams silently, with no tools and a small budget", () =>
+  it("dreams silently on the chore model, with no tools and a small budget", () =>
     run(
       Effect.gen(function* () {
         const { rig, bot } = yield* readyToDream();
         yield* dreamWith(rig, bot, MERGE);
         const input = dreamInputs(rig)[0];
         expect(input?.tools).toEqual([]);
+        expect(input?.role).toBe("chore");
         expect(input?.limits.maxTokens).toBe(20_000);
         expect(input?.trigger.instruction).toContain(
           "Your final answer text is where the JSON goes, and it holds nothing else",

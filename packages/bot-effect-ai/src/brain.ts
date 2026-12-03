@@ -4,6 +4,8 @@ import {
   BrainError,
   type BrainInput,
   type BrainResult,
+  type ChoreInput,
+  type ChoreResult,
   type StoreError,
   totalTokens,
   type Usage,
@@ -21,9 +23,9 @@ import {
 } from "./constants";
 import { toBrainError } from "./errors";
 import { encodeModelRef, type ModelRef, type Provider, parseModelRef } from "./model-ref";
-import { ModelSource } from "./model-source";
+import { ModelSource, type ModelUnavailable, type ResolvedModel } from "./model-source";
 import { systemPrompt } from "./prompt";
-import { ADAPTERS } from "./providers";
+import { ADAPTERS, type ProviderAdapter } from "./providers";
 
 export interface EffectAiBrainSettings {
   /** Cap on one model reply. */
@@ -82,6 +84,65 @@ const excerpt = (text: string): string =>
     ? text
     : `${text.slice(0, FALLBACK_SUMMARY_TEXT_CHARS)}…`;
 
+/** One search the provider ran, as the kernel is told of it. */
+interface NativeSearch {
+  readonly query: string;
+  readonly results: ReadonlyArray<string>;
+  readonly cited: ReadonlyArray<string>;
+}
+
+const fieldOf = (value: unknown, key: string): unknown =>
+  typeof value === "object" && value !== null ? (value as Record<string, unknown>)[key] : undefined;
+
+const urlsOf = (items: unknown): ReadonlyArray<string> =>
+  Array.isArray(items)
+    ? items.flatMap((item) => {
+        const url = fieldOf(item, "url");
+        return typeof url === "string" ? [url] : [];
+      })
+    : [];
+
+/**
+ * The provider-run searches in one answer: Anthropic puts the query in the call and the results in
+ * its result; OpenAI puts both in the call's action. Cited pages are the answer's url sources.
+ */
+const nativeSearches = (
+  content: ReadonlyArray<Response.AnyPart>,
+  toolName: string,
+): ReadonlyArray<NativeSearch> => {
+  const cited = [
+    ...new Set(
+      content.flatMap((part) =>
+        part.type === "source" && part.sourceType === "url" ? [String(part.url)] : [],
+      ),
+    ),
+  ];
+  const calls = content.filter(
+    (part): part is Response.ToolCallPart<string, unknown> =>
+      part.type === "tool-call" && part.providerExecuted && part.name === toolName,
+  );
+  return calls.map((call, index) => {
+    const action = fieldOf(call.params, "action");
+    const queries = fieldOf(action, "queries");
+    const query =
+      fieldOf(call.params, "query") ??
+      fieldOf(action, "query") ??
+      (Array.isArray(queries) ? queries.join("; ") : undefined);
+    const result = content.find(
+      (part) => part.type === "tool-result" && part.providerExecuted && part.id === call.id,
+    );
+    const outcome = result?.type === "tool-result" ? result.result : undefined;
+    return {
+      query: typeof query === "string" ? query : "",
+      results: Array.isArray(outcome)
+        ? urlsOf(outcome)
+        : urlsOf(fieldOf(fieldOf(outcome, "action") ?? action, "sources")),
+      // Citations belong to the answer, not to one search: they go with its last.
+      cited: index === calls.length - 1 ? cited : [],
+    };
+  });
+};
+
 const requestedOf = (input: BrainInput): Effect.Effect<ModelRef | undefined, BrainError> => {
   if (input.model === undefined) return Effect.succeed(undefined);
   const parsed = parseModelRef(input.model);
@@ -98,11 +159,10 @@ const makeRun =
       const { limits } = input;
       const maxOutputTokens = settings.maxOutputTokens ?? DEFAULT_MAX_OUTPUT_TOKENS;
 
-      const resolved = yield* models
-        .resolve(input.owner, yield* requestedOf(input))
-        .pipe(
-          Effect.mapError((error) => new BrainError({ failure: "budget", detail: error.message })),
-        );
+      const requested = yield* requestedOf(input);
+      const resolved = yield* resolveFor(models, input.owner, requested, input.role).pipe(
+        Effect.mapError((error) => new BrainError({ failure: "budget", detail: error.message })),
+      );
       const { provider } = resolved;
       const answeredBy = encodeModelRef(resolved);
       const adapter = ADAPTERS[provider];
@@ -160,24 +220,57 @@ const makeRun =
           finished = parsed.value;
           return FINISH_ACK;
         });
-      const handle = (tools: ReadonlyArray<BotTool>) =>
+      // A tool the provider can run itself is handed to it instead of declared; one it cannot is
+      // declared as usual unless it exists only natively.
+      const native = adapter.webSearch === undefined ? undefined : nativeOf(input.tools);
+      const declared = input.tools.filter(
+        (tool) => tool !== native && !(tool.native?.only === true && native === undefined),
+      );
+      // A provider tool needs no handler; typed as a declared one so the toolkit asks for no services.
+      const handle = (
+        tools: ReadonlyArray<BotTool>,
+        provided: ReadonlyArray<ReturnType<typeof declare>> = [],
+      ) =>
         Effect.gen(function* () {
-          const toolkit = Toolkit.make(...[...tools, FINISH].map(declare));
+          const toolkit = Toolkit.make(...[...tools, FINISH].map(declare), ...provided);
           const handlers = yield* toolkit.toHandlers({
             ...Object.fromEntries(tools.map((tool) => [tool.name, handlerOf(tool)])),
             [FINISH_TOOL]: finish,
           });
           return yield* Effect.provide(toolkit, handlers);
         });
-      const handled = yield* handle(input.tools);
+      const searching =
+        native?.native === undefined || adapter.webSearch === undefined
+          ? undefined
+          : adapter.webSearch(native.native.maxUses);
+      const handled = yield* handle(declared);
+      const handledSearching =
+        searching === undefined
+          ? handled
+          : yield* handle(declared, [searching as unknown as ReturnType<typeof declare>]);
+      // Off once the run's searches are spent: the kernel refuses the report of one more.
+      let nativeOpen = searching !== undefined;
       const forcesFinish = adapter.finishDemand(resolved.model) === "forced";
       const demanding = forcesFinish ? handled : yield* handle([]);
+
+      /** Tells the kernel of each search the provider ran, as calls of the native tool. */
+      const report = (content: ReadonlyArray<Response.AnyPart>) =>
+        Effect.gen(function* () {
+          if (native === undefined || searching === undefined) return;
+          for (const search of nativeSearches(content, searching.name)) {
+            const reported = yield* Effect.result(native.execute({ native: true, ...search }));
+            if (reported._tag === "Failure") {
+              if (reported.failure._tag === "bot/StoreError") storeFailure = reported.failure;
+              nativeOpen = false;
+            }
+          }
+        });
 
       const call = (prompt: Prompt.Prompt, demandFinish: boolean) =>
         model
           .generateText({
             prompt,
-            toolkit: demandFinish ? demanding : handled,
+            toolkit: demandFinish ? demanding : nativeOpen ? handledSearching : handled,
             // One at a time: the kernel counts and caps tool calls as they happen.
             concurrency: 1,
             toolChoice: demandFinish && forcesFinish ? { tool: FINISH_TOOL } : "auto",
@@ -247,6 +340,7 @@ const makeRun =
         modelCalls += 1;
         usage = add(usage, response.usage);
         if (response.text !== "") lastText = response.text;
+        yield* report(response.content);
 
         if (storeFailure !== undefined)
           return yield* new BrainError({
@@ -269,6 +363,78 @@ const makeRun =
       }
     }).pipe(Effect.withSpan("bot.brain.run", { attributes: { "bot.run": input.runId } }));
 
+/** The tool the run offers for its provider to serve natively, if any. */
+const nativeOf = (tools: ReadonlyArray<BotTool>): BotTool | undefined =>
+  tools.find((tool) => tool.native?.kind === "web_search");
+
+/**
+ * The model for this call: a pick wins; a chore run takes the owner's chore model and falls back to
+ * the default when they set none.
+ */
+const resolveFor = (
+  models: ModelSource["Service"],
+  owner: string,
+  requested: ModelRef | undefined,
+  role: BrainInput["role"],
+): Effect.Effect<ResolvedModel, ModelUnavailable> =>
+  role !== "chore" || requested !== undefined
+    ? models.resolve(owner, requested)
+    : models.resolve(owner, undefined, "chore").pipe(
+        Effect.catchIf(
+          (error) => error.reason === "no-chore",
+          () => models.resolve(owner, undefined),
+        ),
+      );
+
+const CHORE_SYSTEM =
+  "You do one small job for an assistant: follow the instruction about the text you are given and answer with the result only.";
+
+const makeChore =
+  ({ settings, models, http }: Deps) =>
+  (input: ChoreInput): Effect.Effect<ChoreResult | undefined, BrainError> =>
+    Effect.gen(function* () {
+      const found = yield* models.resolve(input.owner, undefined, "chore").pipe(
+        Effect.map((resolved): ResolvedModel | undefined => resolved),
+        Effect.catchIf(
+          (error) => error.reason === "no-chore",
+          () => Effect.succeed(undefined),
+        ),
+        Effect.mapError((error) => new BrainError({ failure: "budget", detail: error.message })),
+      );
+      if (found === undefined) return undefined;
+      const adapter: ProviderAdapter = ADAPTERS[found.provider];
+      const model = yield* adapter
+        .languageModel({
+          model: found.model,
+          apiKey: found.apiKey,
+          baseUrl: settings.baseUrls?.[found.provider],
+        })
+        .pipe(Effect.provideService(HttpClient.HttpClient, http));
+      const response = yield* model
+        .generateText({
+          prompt: Prompt.make([
+            { role: "system", content: CHORE_SYSTEM },
+            { role: "user", content: `${input.instruction}\n\n---\n${input.text}` },
+          ]),
+        })
+        .pipe(
+          adapter.withMaxTokens(input.maxOutputTokens),
+          Effect.withTracerEnabled(false),
+          Effect.mapError((error) =>
+            toBrainError(error, ZERO_USAGE, adapter.diagnose, found.model),
+          ),
+          Effect.withSpan("bot.brain.chore", {
+            kind: "client",
+            attributes: { "bot.provider": found.provider, "bot.model": found.model },
+          }),
+        );
+      return {
+        text: response.text,
+        usage: add(ZERO_USAGE, response.usage),
+        model: encodeModelRef(found),
+      };
+    });
+
 /**
  * A `Brain` on Effect AI's Anthropic, OpenAI and OpenRouter providers. Each run asks `ModelSource`
  * which model and key its owner gets and builds its own provider client, so no key outlives the
@@ -282,6 +448,9 @@ export const effectAiBrainLayer = (
     Effect.gen(function* () {
       const models = yield* ModelSource;
       const http = yield* HttpClient.HttpClient;
-      return Brain.of({ run: makeRun({ settings, models, http }) });
+      return Brain.of({
+        run: makeRun({ settings, models, http }),
+        chore: makeChore({ settings, models, http }),
+      });
     }),
   );

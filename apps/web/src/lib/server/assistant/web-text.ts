@@ -18,6 +18,8 @@ const htmlToText = (html: string): string =>
       { selector: "img", format: "skip" },
       { selector: "nav", format: "skip" },
       { selector: "footer", format: "skip" },
+      // Rows and columns kept apart: by default a table's cells run together into one number.
+      { selector: "table", format: "dataTable" },
       { selector: "a", options: { hideLinkHrefIfSameAsText: true, ignoreHref: false } },
     ],
   });

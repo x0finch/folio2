@@ -22,8 +22,23 @@ import {
   handleSendMessage,
   SendMessageInput,
 } from "@/lib/server/assistant/conversation";
+import {
+  FilePathInput,
+  handleDeleteFile,
+  handleGetFile,
+  handleGetFiles,
+} from "@/lib/server/assistant/files";
 import { type AssistantHost, makeAssistantHost } from "@/lib/server/assistant/host";
 import { handleSaveModelKey } from "@/lib/server/assistant/keys";
+import {
+  AddMcpServerInput,
+  handleAddMcpServer,
+  handleCheckMcpServer,
+  handleGetMcpServers,
+  handleRemoveMcpServer,
+  handleSetMcpServerEnabled,
+  McpServerNameInput,
+} from "@/lib/server/assistant/mcp";
 import {
   DeleteMemoryInput,
   handleDeleteMemory,
@@ -68,11 +83,13 @@ import {
   BENCH_WEBHOOK_HOST,
   makeCannedChannels,
 } from "./canned-channels";
+import { BENCH_MCP_TOKEN, BENCH_MCP_URL, makeCannedMcp } from "./canned-mcp";
 import { type CannedMarket, cannedUpstream } from "./canned-upstreams";
 import {
   BENCH_MODEL_ORIGIN,
   BENCH_MODEL_REF,
   type CannedPage,
+  type CannedSearchResult,
   type DriverReply,
   type ModelGate,
   type ModelRequest,
@@ -92,6 +109,8 @@ export const STEP_MS = 1_000;
 const FINISH_CALL = "finish";
 const RECENT_RUNS = 50;
 const JOURNAL_ENTRIES = 20;
+/** Results one canned search returns, as many as a provider search often shows. */
+const SEARCH_RESULTS = 5;
 const BENCH_KEY = "sk-ant-bench-driver-0000";
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
@@ -203,6 +222,12 @@ export type LogEntry =
       readonly chars: number;
     }
   | {
+      readonly type: "search";
+      readonly at: number;
+      readonly url: string;
+      readonly title: string;
+    }
+  | {
       readonly type: "balance";
       readonly at: number;
       readonly account: string;
@@ -216,6 +241,20 @@ export type LogEntry =
       readonly id: string;
     }
   | { readonly type: "pin"; readonly at: number; readonly action: "dismiss"; readonly key: string }
+  | {
+      readonly type: "file";
+      readonly at: number;
+      readonly action: "read" | "delete";
+      readonly path: string;
+    }
+  /** The owner on the MCP servers screen in Settings: what they did and what came of it. */
+  | {
+      readonly type: "mcp";
+      readonly at: number;
+      readonly action: McpAction;
+      readonly name: string;
+      readonly outcome: string;
+    }
   /** Production's hourly sweep, run once for the ticks the clock passed, and the jobs it queued. */
   | { readonly type: "sweep"; readonly at: number; readonly accounts: ReadonlyArray<string> }
   | { readonly type: "request"; readonly at: number; readonly request: ModelRequest }
@@ -243,6 +282,11 @@ export type ChannelAction = (typeof CHANNEL_ACTIONS)[number];
 export const isChannelAction = (value: string | undefined): value is ChannelAction =>
   CHANNEL_ACTIONS.some((action) => action === value);
 const BENCH_WEBHOOK_URL = `https://${BENCH_WEBHOOK_HOST}/folio`;
+// The switch on Settings: on lets runs use the server's tools.
+const MCP_ACTIONS = ["add", "test", "on", "off", "remove"] as const;
+export type McpAction = (typeof MCP_ACTIONS)[number];
+export const isMcpAction = (value: string | undefined): value is McpAction =>
+  MCP_ACTIONS.some((action) => action === value);
 
 export class BenchInputError extends Error {}
 
@@ -335,6 +379,18 @@ export const openBench = async (options: BenchOptions) => {
   const moved = new Set<{ at: number; usd: number }>();
   // Pages the web answers with, by exact URL; `page` sets one.
   const pages = new Map<string, CannedPage>();
+  // What the provider's own web search finds; `search` adds a result.
+  const searchIndex: Array<CannedSearchResult> = [];
+  const searchFor = (query: string): ReadonlyArray<CannedSearchResult> => {
+    const words = query
+      .toLowerCase()
+      .split(/\s+/)
+      .filter((word) => word.length > 2);
+    const matching = searchIndex.filter((result) =>
+      words.some((word) => `${result.title} ${result.url}`.toLowerCase().includes(word)),
+    );
+    return (matching.length > 0 ? matching : searchIndex).slice(0, SEARCH_RESULTS);
+  };
   const quoteNow = (symbol: string, series: ReadonlyArray<{ at: number; usd: number }>) => {
     const now = clock.now();
     const usd = series.filter((quote) => quote.at <= now).at(-1)?.usd ?? 0;
@@ -351,12 +407,17 @@ export const openBench = async (options: BenchOptions) => {
   const book = seedBook();
   // The owner's Telegram bot, the email provider and the owner's webhook; `state` lists what they got.
   const channels = makeCannedChannels(clock.now);
+  // A news server the owner may connect over MCP; `state` lists the calls it answered.
+  const mcp = makeCannedMcp({ token: BENCH_MCP_TOKEN });
   const gate: ModelGate = makeModelGate({
     passthrough: previousFetch,
     allowHosts: options.allowHosts ?? [],
     pages,
+    search: searchFor,
     upstream: async (url, request) =>
-      cannedUpstream(url, book, market, clock.now()) ?? (await channels.answer(url, request)),
+      cannedUpstream(url, book, market, clock.now()) ??
+      (await channels.answer(url, request)) ??
+      (await mcp.answer(url, request)),
   });
   globalThis.fetch = gate.fetch;
   process.env.ANTHROPIC_BASE_URL = BENCH_MODEL_ORIGIN;
@@ -642,6 +703,53 @@ export const openBench = async (options: BenchOptions) => {
       return outcome;
     },
 
+    /**
+     * The owner on the MCP servers screen: `add` connects a server (the canned news server and its
+     * token unless others are given), `test` lists its tools again, `on` / `off` / `remove`.
+     */
+    mcpServer: async (
+      action: McpAction,
+      name: string,
+      flags: { readonly url?: string | undefined; readonly token?: string | undefined } = {},
+    ): Promise<string> => {
+      refuseWhileWaiting(`mcp ${action}`);
+      clock.advance(STEP_MS);
+      const shown = (server: {
+        readonly tools: ReadonlyArray<{ readonly name: string }>;
+        readonly checkError: string | null;
+      }) =>
+        server.checkError === null
+          ? `tools: ${server.tools.map((tool) => tool.name).join(", ") || "none"}`
+          : `check failed: ${server.checkError}`;
+      let outcome: string;
+      if (action === "add") {
+        const parsed = AddMcpServerInput.safeParse({
+          name,
+          url: flags.url ?? BENCH_MCP_URL,
+          token: flags.token ?? BENCH_MCP_TOKEN,
+        });
+        if (!parsed.success)
+          throw new BenchInputError(parsed.error.issues[0]?.message ?? "invalid");
+        const added = await runForUser(userId, handleAddMcpServer(parsed.data));
+        outcome = `${name} added, off until enabled; ${shown(added)}.`;
+      } else {
+        const parsed = McpServerNameInput.safeParse({ name });
+        if (!parsed.success)
+          throw new BenchInputError(parsed.error.issues[0]?.message ?? "invalid");
+        if (action === "test")
+          outcome = `${name}: ${shown(await runForUser(userId, handleCheckMcpServer(parsed.data)))}.`;
+        else if (action === "remove") {
+          await runForUser(userId, handleRemoveMcpServer(parsed.data));
+          outcome = `${name} removed.`;
+        } else {
+          await runForUser(userId, handleSetMcpServerEnabled({ name, enabled: action === "on" }));
+          outcome = `${name} ${action}.`;
+        }
+      }
+      record({ type: "mcp", at: clock.now(), action, name, outcome });
+      return outcome;
+    },
+
     /** The owner writes in a Telegram chat; Telegram posts it to the app as production's would. */
     telegram: async (text: string, chat = BENCH_OWNER_CHAT) => {
       refuseWhileWaiting("telegram");
@@ -770,8 +878,13 @@ export const openBench = async (options: BenchOptions) => {
       const outcome = await settle();
       const next = outcome.waiting;
       const sameRun = next !== undefined && !next.newRun;
-      // The model's own turn sits right after what it was asked; what follows is new to it.
-      const appended = sameRun ? next.request.messages.slice(asked.messages.length + 1) : [];
+      // The model's own turn sits right after what it was asked, or continues the assistant turn
+      // it was asked to (after a search the provider ran alone); what follows is new to it.
+      const turnAt =
+        asked.messages.at(-1)?.role === "assistant"
+          ? asked.messages.length
+          : asked.messages.length + 1;
+      const appended = sameRun ? next.request.messages.slice(turnAt) : [];
       const blocks = appended.flatMap((message) =>
         Array.isArray(message.content) ? message.content.filter(isToolResult) : [],
       );
@@ -782,6 +895,14 @@ export const openBench = async (options: BenchOptions) => {
       const results: Array<ToolResult> = (reply.calls ?? []).map((call, index) => {
         const block = blocks.find((candidate) => candidate.tool_use_id === ids[index]);
         const done = call.name === FINISH_CALL ? undefined : tail[unsent.indexOf(call)];
+        const searched = gate.searched(ids[index] ?? "");
+        if (searched !== undefined)
+          return {
+            name: call.name,
+            input: call.input,
+            content: `(run by the provider) ${JSON.stringify(searched)}`,
+            isError: false,
+          };
         return block === undefined
           ? {
               name: call.name,
@@ -846,6 +967,27 @@ export const openBench = async (options: BenchOptions) => {
       await runForUser(userId, handleDismissPin(parsed.data));
     },
 
+    /** The owner opens or downloads one of the assistant's files on the Data tab. */
+    fileRead: async (path: string): Promise<string> => {
+      const parsed = FilePathInput.safeParse({ path });
+      if (!parsed.success) throw new BenchInputError(`not a file path: ${path}`);
+      const files = await runForUser(userId, handleGetFiles());
+      if (!files.some((file) => file.path === path)) throw new BenchInputError(`no file ${path}`);
+      record({ type: "file", at: clock.now(), action: "read", path });
+      return (await runForUser(userId, handleGetFile(parsed.data))).content;
+    },
+
+    /** The owner deletes one of the assistant's files on the Data tab; the next run is told. */
+    fileDelete: async (path: string) => {
+      const parsed = FilePathInput.safeParse({ path });
+      if (!parsed.success) throw new BenchInputError(`not a file path: ${path}`);
+      const files = await runForUser(userId, handleGetFiles());
+      if (!files.some((file) => file.path === path)) throw new BenchInputError(`no file ${path}`);
+      clock.advance(STEP_MS);
+      record({ type: "file", at: clock.now(), action: "delete", path });
+      await runForUser(userId, handleDeleteFile(parsed.data));
+    },
+
     /** The owner deletes one memory on the manage screen. */
     memoryDelete: async (id: string) => {
       const parsed = DeleteMemoryInput.safeParse({ id });
@@ -904,6 +1046,13 @@ export const openBench = async (options: BenchOptions) => {
       } else await runForUser(userId, handleSetSkillEnabled({ id, enabled: action === "enable" }));
     },
 
+    /** The provider's web search finds this page from now on, for a query naming any word of it. */
+    search: (url: string, title: string) => {
+      if (URL.parse(url) === null) throw new BenchInputError(`not a URL: ${url}`);
+      searchIndex.push({ url, title });
+      record({ type: "search", at: clock.now(), url, title });
+    },
+
     /** The web answers `url` with this page from now on. */
     page: (url: string, body: string, contentType: string) => {
       if (URL.parse(url) === null) throw new BenchInputError(`not a URL: ${url}`);
@@ -927,6 +1076,8 @@ export const openBench = async (options: BenchOptions) => {
         series,
         pins,
         channelsView,
+        files,
+        mcpServers,
       ] = await Promise.all([
         runForUser(userId, handleGetAssistantStatus()),
         runForUser(userId, handleGetConversation({ limit: RECENT_RUNS })),
@@ -941,6 +1092,8 @@ export const openBench = async (options: BenchOptions) => {
         runForUser(userId, handleGetSeries()),
         runForUser(userId, handleGetPins()),
         runForUser(userId, handleGetChannels()),
+        runForUser(userId, handleGetFiles()),
+        runForUser(userId, handleGetMcpServers()),
       ]);
       return {
         at: clock.now(),
@@ -953,12 +1106,15 @@ export const openBench = async (options: BenchOptions) => {
         docs: docs.filter((doc) => doc.namespace !== SKILLS_NAMESPACE),
         tasks: tasks.tasks,
         series,
+        files,
         pins,
         accounts,
         scheduled: events,
         outbox: messages.filter((message) => message.status !== "sent"),
         channels: channelsView,
         delivered: channels.delivered(),
+        mcpServers,
+        mcpCalls: mcp.calls(),
         waiting: gate.pending() !== undefined,
       };
     },

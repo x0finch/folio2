@@ -15,6 +15,10 @@ type ToolPhrase =
   | "history"
   | "prices"
   | "pages"
+  | "searchedWeb"
+  | "readFiles"
+  | "wroteFiles"
+  | "deletedFiles"
   | "remembered"
   | "forgot"
   | "searchedMemory"
@@ -50,6 +54,13 @@ const TOOL_DISPLAY: Readonly<Record<string, ToolDisplay>> = {
   get_history: { phrase: "history", icon: "read" },
   get_token_price: { phrase: "prices", icon: "read" },
   http_get: { phrase: "pages", icon: "read" },
+  web_search: { phrase: "searchedWeb", icon: "read" },
+  list_files: { phrase: "readFiles", icon: "read" },
+  read_file: { phrase: "readFiles", icon: "read" },
+  search_files: { phrase: "readFiles", icon: "read" },
+  write_file: { phrase: "wroteFiles", icon: "write" },
+  append_file: { phrase: "wroteFiles", icon: "write" },
+  delete_file: { phrase: "deletedFiles", icon: "write" },
   remember: { phrase: "remembered", icon: "write" },
   forget: { phrase: "forgot", icon: "write" },
   search_memories: { phrase: "searchedMemory", icon: "thinking" },

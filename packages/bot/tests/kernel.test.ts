@@ -875,15 +875,28 @@ describe("its owner is in charge", () => {
               updatedAt: 0,
             },
           },
+          {
+            _tag: "FilePut",
+            file: {
+              owner: OWNER,
+              path: "report.md",
+              content: "# Week",
+              size: 6,
+              provenance: "self",
+              updatedAt: 0,
+            },
+          },
         ]);
         const exported = yield* bot.exportAll;
         expect(exported.docs.map((doc) => doc.body)).toContain("secret");
+        expect(exported.files.map((file) => file.content)).toEqual(["# Week"]);
         expect(exported.memories.map((memory) => memory.text)).toEqual(["Owner likes BTC."]);
         expect(exported.runs).toHaveLength(1);
         yield* bot.reset;
         expect(yield* bot.pending).toHaveLength(0);
         expect((yield* bot.exportAll).docs).toHaveLength(0);
         expect((yield* bot.exportAll).memories).toHaveLength(0);
+        expect((yield* bot.exportAll).files).toHaveLength(0);
         expect((yield* bot.exportAll).runs).toHaveLength(1);
         yield* bot.remove;
         expect(yield* bot.exportAll).toEqual({
@@ -892,6 +905,7 @@ describe("its owner is in charge", () => {
           runs: [],
           docs: [],
           memories: [],
+          files: [],
         });
       }),
     ));

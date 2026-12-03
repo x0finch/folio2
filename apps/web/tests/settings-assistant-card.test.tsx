@@ -14,6 +14,7 @@ const server = vi.hoisted(() => ({
   removeModelKey: vi.fn(),
   listModels: vi.fn(),
   setDefaultModel: vi.fn(),
+  setChoreModel: vi.fn(),
   getAssistantSettings: vi.fn(),
   getAssistantStatus: vi.fn(),
   setTimeZone: vi.fn(),
@@ -94,6 +95,7 @@ function mount(initial: ModelKey[]) {
   });
   server.getAssistantSettings.mockResolvedValue({
     defaultModel: null,
+    choreModel: null,
     timeZone: "UTC",
     timeZoneSet: false,
     currency: "USD",
@@ -234,6 +236,32 @@ describe("default model", () => {
     // Readiness follows the default, so the status is read again.
     await waitFor(() =>
       expect(server.getAssistantStatus.mock.calls.length).toBeGreaterThan(statusReads),
+    );
+  });
+
+  it("a model for small jobs is picked the same way, and cleared back to the default", async () => {
+    server.setChoreModel.mockResolvedValue({});
+    mount(keys({ set: true, last4: "9f3k", ok: true }));
+    const picker = await screen.findByRole("combobox", { name: "Model for small jobs" });
+    expect(screen.getByText(/condenses long pages and files/)).toBeTruthy();
+    const clear = screen.getByRole("button", { name: "Use the default model for small jobs" });
+    expect((clear as HTMLButtonElement).disabled).toBe(true);
+    server.getAssistantSettings.mockResolvedValue({
+      defaultModel: null,
+      choreModel: "anthropic:claude-a",
+      timeZone: "UTC",
+      timeZoneSet: false,
+      currency: "USD",
+    });
+    fireEvent.click(picker);
+    fireEvent.click(await screen.findByRole("option", { name: "Claude A" }));
+    await waitFor(() =>
+      expect(server.setChoreModel).toHaveBeenCalledWith({ data: { ref: "anthropic:claude-a" } }),
+    );
+    await waitFor(() => expect((clear as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(clear);
+    await waitFor(() =>
+      expect(server.setChoreModel).toHaveBeenLastCalledWith({ data: { ref: null } }),
     );
   });
 

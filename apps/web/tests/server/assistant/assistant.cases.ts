@@ -79,6 +79,7 @@ import {
   handleRunTask,
 } from "@/lib/server/assistant/tasks";
 import { HTTP_GET } from "@/lib/server/assistant/web";
+import { WEB_SEARCH } from "@/lib/server/assistant/web-search";
 import {
   assistantHost,
   attachAssistant,
@@ -214,7 +215,10 @@ describe("assistant/assistant", () => {
     });
   });
   afterAll(() => reset());
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
 
   // The host ticks every owner in the database with a key and a default, so start from none.
   beforeEach(async () => {
@@ -1011,6 +1015,7 @@ describe("assistant/assistant", () => {
       expect(SetTimeZoneInput.safeParse({ timeZone: "Mars/Olympus_Mons" }).success).toBe(false);
       expect(await call(ALICE, handleGetAssistantSettings())).toEqual({
         defaultModel: DEFAULT,
+        choreModel: null,
         timeZone: "Europe/Berlin",
         timeZoneSet: true,
         currency: "EUR",
@@ -1031,6 +1036,7 @@ describe("assistant/assistant", () => {
       });
       expect(await call(BOB, handleGetAssistantSettings())).toEqual({
         defaultModel: null,
+        choreModel: null,
         timeZone: "UTC",
         timeZoneSet: false,
         currency: "USD",
@@ -1487,7 +1493,7 @@ describe("assistant/assistant", () => {
 
     describe("reading the web", () => {
       const PAGE =
-        "<html><body><nav>Menu Login</nav><h1>ETF approved</h1><p>Flows are large. <a href='https://news.example/story'>Read more</a></p><script>track()</script></body></html>";
+        "<html><body><nav>Menu Login</nav><h1>ETF approved</h1><p>Flows are large. <a href='https://news.example/story'>Read more</a></p><table><tr><td>2026-12-01</td><td>2500</td></tr><tr><td>2026-12-02</td><td>1900</td></tr></table><script>track()</script></body></html>";
       /** Serves the given pages and passes everything else to the providers' stub. */
       const servePages = (pages: Record<string, () => Response>) => {
         const providers = vi.mocked(globalThis.fetch).getMockImplementation();
@@ -1524,6 +1530,7 @@ describe("assistant/assistant", () => {
         expect(page).toMatchObject({ status: 200, content_type: "text/html", truncated: false });
         expect(page?.text).toContain("ETF APPROVED");
         expect(page?.text).toContain("Read more [https://news.example/story]");
+        expect(page?.text).toMatch(/2026-12-01 +2500\n2026-12-02 +1900/);
         expect(page?.text).not.toContain("Menu");
         expect(page?.text).not.toContain("track()");
         expect(api).toMatchObject({ text: '{"btc":91000}' });
@@ -1556,6 +1563,119 @@ describe("assistant/assistant", () => {
         expect(first.text).toHaveLength(20_000);
         expect(out.at(7)).toMatchObject({ status: 200 });
         expect(out.at(8)).toEqual({ failed: expect.stringContaining("8 fetches") });
+      });
+    });
+
+    describe("searching the web", () => {
+      const BRAVE_KEY = "BSA-bench-brave-key-1234";
+      const braveAnswer = (query: string) =>
+        json({
+          web: {
+            results: [
+              {
+                title: `About ${query}`,
+                url: "https://news.example/etf",
+                description: "Inflows were large.",
+              },
+            ],
+          },
+        });
+      /** Answers Brave's search API and passes everything else to the providers' stub. */
+      const serveBrave = () => {
+        const providers = vi.mocked(globalThis.fetch).getMockImplementation();
+        const asked: Array<{ query: string | null; token: string | null }> = [];
+        vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+          const url = new URL(String(input instanceof Request ? input.url : input));
+          if (url.host !== "api.search.brave.com") return (providers ?? fetch)(input, init);
+          const headers = new Headers(input instanceof Request ? input.headers : init?.headers);
+          asked.push({
+            query: url.searchParams.get("q"),
+            token: headers.get("x-subscription-token"),
+          });
+          return braveAnswer(url.searchParams.get("q") ?? "");
+        });
+        return asked;
+      };
+      const searchToolOf = () =>
+        scripted.inputs.at(-1)?.tools.find((tool) => tool.name === WEB_SEARCH);
+
+      it("is the provider's own where it has one, and through the deployment's Brave key elsewhere", async () => {
+        await introduced();
+        scripted.script(say("Ok."));
+        await call(ALICE, handleSendMessage({ text: "hi" }));
+        await tick();
+        expect(searchToolOf()?.native).toEqual({ kind: "web_search", maxUses: 5, only: true });
+
+        vi.stubEnv("BRAVE_SEARCH_API_KEY", BRAVE_KEY);
+        const asked = serveBrave();
+        const out: Array<unknown> = [];
+        scripted.script((input) =>
+          Effect.gen(function* () {
+            out.push(yield* callTool(input, WEB_SEARCH, { query: "bitcoin etf flows" }));
+            return { text: "Found.", usage: { inputTokens: 0, outputTokens: 0 }, summary: "" };
+          }),
+        );
+        await call(ALICE, handleSendMessage({ text: "Search for ETF flows" }));
+        await tick();
+        expect(searchToolOf()?.native?.only).toBe(false);
+        expect(asked).toEqual([{ query: "bitcoin etf flows", token: BRAVE_KEY }]);
+        expect(out[0]).toEqual({
+          query: "bitcoin etf flows",
+          results: [
+            {
+              title: "About bitcoin etf flows",
+              url: "https://news.example/etf",
+              snippet: "Inflows were large.",
+            },
+          ],
+        });
+        const thread = await call(ALICE, handleGetConversation({ limit: 50 }));
+        const run = thread.items.filter((item) => item.kind === "run").at(-1);
+        expect(JSON.stringify(run)).not.toContain(BRAVE_KEY);
+      });
+
+      it("counts the provider's searches with its own, shows each query and cited page, and stops at five", async () => {
+        await introduced();
+        vi.stubEnv("BRAVE_SEARCH_API_KEY", BRAVE_KEY);
+        const asked = serveBrave();
+        const out: Array<unknown> = [];
+        scripted.script((input) =>
+          Effect.gen(function* () {
+            for (let i = 0; i < 3; i++)
+              out.push(
+                yield* callTool(input, WEB_SEARCH, {
+                  native: true,
+                  query: `q${i}`,
+                  results: ["https://news.example/etf"],
+                  cited: i === 2 ? ["https://news.example/etf"] : [],
+                }),
+              );
+            for (let i = 0; i < 3; i++)
+              out.push(yield* callTool(input, WEB_SEARCH, { query: `brave ${i}` }));
+            return { text: "Found.", usage: { inputTokens: 0, outputTokens: 0 }, summary: "" };
+          }),
+        );
+        await call(ALICE, handleSendMessage({ text: "Search a lot" }));
+        await tick();
+        expect(asked).toHaveLength(2);
+        expect(out.at(2)).toEqual({
+          query: "q2",
+          results: ["https://news.example/etf"],
+          cited: ["https://news.example/etf"],
+        });
+        expect(out.at(5)).toEqual({ failed: expect.stringContaining("5 searches") });
+        const thread = await call(ALICE, handleGetConversation({ limit: 50 }));
+        const run = thread.items.filter((item) => item.kind === "run").at(-1);
+        const calls = run?.kind === "run" ? run.calls : [];
+        expect(calls.filter((c) => c.name === WEB_SEARCH).map((c) => c.ok)).toEqual([
+          true,
+          true,
+          true,
+          true,
+          true,
+          false,
+        ]);
+        expect(calls[2]?.args).toContain('"cited":["https://news.example/etf"]');
       });
     });
 

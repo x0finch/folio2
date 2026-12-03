@@ -223,6 +223,10 @@ export const renderState = (state: BenchState): string => {
         .map((point) => `\n  [${when(point.at)}] ${point.value}`)
         .join("")}`,
   );
+  const files = state.files.map(
+    (file) =>
+      `${file.path} (${file.size} B, written by the ${file.writtenBy}, ${when(file.updatedAt)})`,
+  );
   const pins = state.pins.map(
     (pin) =>
       `${pin.key} (${pin.place === "overview" ? "on the Overview" : `beside ${pin.symbol ?? pin.tokenId}`}, until ${when(pin.until)}): ${pin.text}${pin.why ? `\n  why: ${pin.why}` : ""}`,
@@ -234,6 +238,14 @@ export const renderState = (state: BenchState): string => {
   const channels = state.channels.channels.map(
     (channel) =>
       `${channel.kind}: ${channel.state}${channel.isDefault ? " (default)" : ""}${channel.shown ? ` · ${channel.shown}` : ""}${channel.secretLast4 ? ` · secret …${channel.secretLast4}` : ""}${channel.state === "linked" ? (channel.receives ? " · two-way" : " · send only") : ""}${channel.last ? ` · last ${channel.last.status}${channel.last.reason ? ` (${channel.last.reason})` : ""}` : ""}`,
+  );
+  const mcpServers = state.mcpServers.map(
+    (server) =>
+      `${server.name}: ${server.enabled ? "on" : "off"} · ${server.url}${server.tokenLast4 ? ` · token …${server.tokenLast4}` : ""} · ${server.checkError === null ? `tools ${server.tools.map((tool) => tool.name).join(", ")}` : `check failed: ${server.checkError}`}`,
+  );
+  const mcpCalls = state.mcpCalls.map(
+    (call) =>
+      `${call.tool} ${JSON.stringify(call.args)}${call.authorized ? "" : " (refused: no token)"}`,
   );
   const delivered = state.delivered.map(
     (sent) =>
@@ -252,6 +264,7 @@ export const renderState = (state: BenchState): string => {
     section("PINS (as the Overview and the Pins tab show them; pin dismiss <key>)", pins),
     section("SCHEDULED AND PENDING EVENTS (wake-ups, repeating ones included)", scheduled),
     section(`SERIES (as the Data tab lists them; the last ${SERIES_POINTS_SHOWN} points)`, series),
+    section("FILES (as the Data tab lists them; file read / delete <path>)", files),
     section("SYNCED ACCOUNTS (newest snapshot)", state.accounts),
     section("OUTBOX (not yet delivered)", outbox),
     section(
@@ -262,6 +275,11 @@ export const renderState = (state: BenchState): string => {
       "WHAT REACHED THE OWNER OUTSIDE THE APP (the canned Telegram, email, webhook)",
       delivered,
     ),
+    section(
+      "MCP SERVERS (as Settings lists them; mcp add / test / on / off / remove <name>)",
+      mcpServers,
+    ),
+    section("CALLS THE CANNED MCP SERVER ANSWERED", mcpCalls),
   ].join("\n\n");
 };
 
@@ -324,6 +342,11 @@ export const renderTranscript = (log: ReadonlyArray<LogEntry>, state: BenchState
       case "pin":
         out.push(`## Owner dismisses pin ${entry.key}, ${at}`);
         break;
+      case "file":
+        out.push(
+          `## Owner ${entry.action === "read" ? "opens" : "deletes"} file ${entry.path}, ${at}`,
+        );
+        break;
       case "sweep":
         out.push(`## Hourly sweep synced, ${at}`, "", ...entry.accounts.map((line) => `- ${line}`));
         break;
@@ -341,6 +364,9 @@ export const renderTranscript = (log: ReadonlyArray<LogEntry>, state: BenchState
           ...(entry.detail === undefined ? [] : ["", fence(entry.detail)]),
         );
         break;
+      case "search":
+        out.push(`## The web search finds ${entry.url} ("${entry.title}"), ${at}`);
+        break;
       case "page":
         out.push(
           `## The web answers ${entry.url} (${entry.contentType}, ${entry.chars} characters), ${at}`,
@@ -348,6 +374,9 @@ export const renderTranscript = (log: ReadonlyArray<LogEntry>, state: BenchState
         break;
       case "channel":
         out.push(`## Owner: channel ${entry.action} ${entry.kind}, ${at}`, "", entry.outcome);
+        break;
+      case "mcp":
+        out.push(`## Owner: MCP server ${entry.action} ${entry.name}, ${at}`, "", entry.outcome);
         break;
       case "telegram":
         out.push(
