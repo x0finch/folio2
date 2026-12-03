@@ -88,6 +88,9 @@ export const assistantKeys = {
   /** Under memory: whatever refreshes what it keeps refreshes its skills too. */
   skills: () => [...assistantKeys.memory(), "skills"] as const,
   skillVersions: (id: string) => [...assistantKeys.skills(), id] as const,
+  /** Under memory, as skills are: the numbers it keeps over time. */
+  series: () => [...assistantKeys.memory(), "series"] as const,
+  seriesPoints: (name: string) => [...assistantKeys.series(), name] as const,
   /** Pending wake-ups and what each past run sent. */
   tasks: () => [...assistantKeys.all, "tasks"] as const,
 };

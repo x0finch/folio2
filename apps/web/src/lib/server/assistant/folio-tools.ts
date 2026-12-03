@@ -1,4 +1,5 @@
 import { type BotTool, type Capability, ToolError } from "@folio/bot";
+import { endOfLocalDay, makeLocalTime, parseInstant } from "@folio/bot/capabilities";
 import { Database } from "@folio/db";
 import { Cause, Clock, Effect, Option, Schema } from "effect";
 import type { AppError } from "@/lib/server/errors";
@@ -6,7 +7,14 @@ import { resolveCurrency } from "@/lib/server/preferences/currency-detect";
 import { displayRate } from "@/lib/server/preferences/fx";
 import { forUser, type UserServices } from "@/lib/server/runtime";
 import { startSyncRound } from "@/lib/server/sync/round-start";
-import { readHistory, readOverview, readTokens } from "./portfolio-read";
+import { type DayClose, periodOutput } from "./period-output";
+import {
+  readHistory,
+  readOverview,
+  readPortfolioAt,
+  readPortfolioNow,
+  readTokens,
+} from "./portfolio-read";
 import { DEFAULT_CURRENCY, DEFAULT_TIME_ZONE } from "./readiness";
 import {
   HOLDINGS_DEFAULT_LIMIT,
@@ -62,6 +70,43 @@ const MONEY_NOTE =
 
 const STALE_NOTE =
   "A 24h figure is null, with change_24h_unknown saying why, when the data behind it is older than a day.";
+
+const PERIOD_MAX_DAYS = 92;
+const PERIOD_MAX_TOKENS = 20;
+const MS_PER_HOUR = 3_600_000;
+const MS_PER_DAY = 24 * MS_PER_HOUR;
+const RELATIVE = /^(\d+)\s*(d|h)$/i;
+const PeriodArgs = Schema.Struct({
+  from: Schema.String,
+  to: Schema.optional(Schema.String),
+  tokens: Schema.optional(Schema.Array(Schema.String)),
+  daily: Schema.optional(Schema.Boolean),
+  currency: Schema.optional(Currency),
+});
+
+/** "7d" and "24h" count back from now; anything else is a moment `parseInstant` reads. */
+const momentOf = (text: string, now: number, timeZone: string): number | string => {
+  const relative = RELATIVE.exec(text.trim());
+  if (relative !== null)
+    return (
+      now - Number(relative[1]) * (relative[2]?.toLowerCase() === "d" ? MS_PER_DAY : MS_PER_HOUR)
+    );
+  const at = parseInstant(text, now, makeLocalTime(timeZone));
+  return typeof at === "string" ? `${at}, or a span back from now such as 7d or 24h` : at;
+};
+
+/** Each local day's close from `from`'s day to `to`'s, today's being now. */
+const dayCloses = (from: number, to: number, now: number, timeZone: string) => {
+  const local = makeLocalTime(timeZone);
+  const days: Array<{ day: string; at: number }> = [];
+  for (let day = local.dateKey(from); ; ) {
+    const close = Math.min(endOfLocalDay(day, local), now);
+    days.push({ day, at: close });
+    if (day >= local.dateKey(to) || days.length > PERIOD_MAX_DAYS) break;
+    day = local.dateKey(endOfLocalDay(day, local) + 1);
+  }
+  return days;
+};
 
 const REFRESH_HOLDINGS = "refresh_holdings";
 const REFRESH_WAIT_DEFAULT_S = 60;
@@ -243,7 +288,7 @@ export const folioTools = (): Capability => ({
       },
       {
         name: "get_token_price",
-        description: `The latest cached price of a token your owner holds or held, by its token id or its symbol, with the market's 24h move and when the price was taken (in your owner's zone, and how long ago). The 24h move is the only change there is: no price at an earlier time, so nothing measures "overnight" or "since this morning". ${STALE_NOTE} ${MONEY_NOTE}`,
+        description: `The latest cached price of a token your owner holds or held, by its token id or its symbol, with the market's 24h move and when the price was taken (in your owner's zone, and how long ago). The 24h move is the market's rolling 24 hours; for the price at an earlier moment (as recorded at your owner's syncs), use get_period_change. ${STALE_NOTE} ${MONEY_NOTE}`,
         parameters: {
           type: "object",
           properties: {
@@ -257,6 +302,79 @@ export const folioTools = (): Capability => ({
           Effect.flatMap(decode(TokenArgs)(args), ({ token, currency }) =>
             money(currency, (reading) =>
               Effect.map(readTokens, (tokens) => tokenPriceOutput(tokens, token, reading)),
+            ),
+          ),
+      },
+      {
+        name: "get_period_change",
+        description: `Your owner's portfolio at two moments and what changed between them: net worth, and per holding the amount, price and value at each end and the change (value, percent, price alone, amount). Use it for any question about a span other than the last 24h ("this week", "since 1 November", "over the last 30 days", "what moved most"): from and to are "now", a date (YYYY-MM-DD, that day's close in your owner's zone), a time with a zone offset, or a span back from now such as 7d or 24h. With daily: true it adds each day's close in between (at most ${PERIOD_MAX_DAYS} days), per holding for the tokens you name, with days that had no sync marked unknown. tokens: symbols or token ids to limit it to (at most ${PERIOD_MAX_TOKENS}); default every holding. Past values are what each account's last sync at or before that moment recorded; "now" is live, as get_holdings. Rank, average or otherwise calculate over the rows with compute. ${MONEY_NOTE}`,
+        parameters: {
+          type: "object",
+          properties: {
+            from: {
+              type: "string",
+              description: 'The start: "7d", "2026-11-01", an ISO time with offset.',
+            },
+            to: { type: "string", description: 'The end; default "now".' },
+            tokens: { type: "array", items: { type: "string" } },
+            daily: { type: "boolean", description: "Add each day's close in between." },
+            currency: CURRENCY_PARAMETER,
+          },
+          required: ["from"],
+          additionalProperties: false,
+        },
+        execute: (args) =>
+          Effect.flatMap(decode(PeriodArgs)(args), (input) =>
+            Effect.flatMap(
+              money(input.currency, (reading) =>
+                Effect.gen(function* () {
+                  const refuse = (problem: string) => ({ problem });
+                  const now = reading.now;
+                  const fromAt = momentOf(input.from, now, reading.timeZone);
+                  const toAt = momentOf(input.to ?? "now", now, reading.timeZone);
+                  if (typeof fromAt === "string") return refuse(`from: ${fromAt}`);
+                  if (typeof toAt === "string") return refuse(`to: ${toAt}`);
+                  if (fromAt >= toAt) return refuse("from must be before to");
+                  if (toAt > now) return refuse("to is in the future");
+                  const tokens = input.tokens ?? [];
+                  if (tokens.length > PERIOD_MAX_TOKENS)
+                    return refuse(`at most ${PERIOD_MAX_TOKENS} tokens`);
+                  const days =
+                    input.daily === true
+                      ? dayCloses(fromAt, toAt, now, reading.timeZone)
+                      : undefined;
+                  if (days !== undefined && days.length > PERIOD_MAX_DAYS)
+                    return refuse(
+                      `daily covers at most ${PERIOD_MAX_DAYS} days; shorten the span or leave daily out`,
+                    );
+                  const [from, to] = yield* Effect.all([
+                    readPortfolioAt(fromAt),
+                    toAt === now ? readPortfolioNow : readPortfolioAt(toAt),
+                  ]);
+                  const local = makeLocalTime(reading.timeZone);
+                  const daily =
+                    days === undefined
+                      ? undefined
+                      : yield* Effect.forEach(days, ({ day, at }) =>
+                          Effect.map(
+                            readPortfolioAt(at),
+                            (read): DayClose => ({
+                              ...read,
+                              // With only accounts kept by hand, every day is known.
+                              observed:
+                                read.syncedAt.length === 0
+                                  ? read.oldestSyncAt === null && read.missing.length === 0
+                                  : read.syncedAt.some((t) => local.dateKey(t) === day),
+                            }),
+                          ),
+                        );
+                  return periodOutput({ from, to, tokens, daily }, reading);
+                }),
+              ),
+              (output) =>
+                "problem" in output && typeof output.problem === "string"
+                  ? Effect.fail(new ToolError({ reason: output.problem }))
+                  : Effect.succeed(output),
             ),
           ),
       },

@@ -1,5 +1,6 @@
 import { Effect, Option, Schema } from "effect";
 import type { BotContext, Capability, RunContext } from "../capability";
+import { CONVERSATION } from "../constants";
 import { type BotTool, type StoreError, ToolError } from "../ports";
 import { relativeTime } from "../timeline";
 import { MESSAGE, type Section } from "../types";
@@ -19,12 +20,23 @@ export interface ConversationConfig {
   readonly maxResults: number;
   /** IANA zone the times shown to the brain are written in. */
   readonly timeZone: string;
+  /** Where a message can go, as the transport delivers; the first is the default. */
+  readonly destinations: ReadonlyArray<Destination>;
+}
+
+export interface Destination {
+  readonly id: string;
+  /** What it is, as the brain reads it. */
+  readonly description: string;
 }
 
 export const DEFAULT_CONVERSATION_CONFIG: ConversationConfig = {
   tailChars: DEFAULT_TAIL_CHARS,
   maxResults: DEFAULT_MAX_RESULTS,
   timeZone: DEFAULT_CONVERSATION_TIME_ZONE,
+  destinations: [
+    { id: CONVERSATION, description: "your conversation with your owner, where they read you" },
+  ],
 };
 
 const SNIPPET_CHARS = 200;
@@ -108,22 +120,22 @@ const snippet = (text: string, at: number): string => {
   }`;
 };
 
-const notifyTool = (ctx: RunContext): BotTool => ({
+const notifyTool = (ctx: RunContext, destinations: ReadonlyArray<Destination>): BotTool => ({
   name: NOTIFY,
-  description:
-    "Send your owner a message besides your final text: one they must see at once (urgent), or one for another destination. Your final text already reaches your owner in almost every run (each run's instruction says where it goes): do not repeat it here. It is delivered when this run ends; during quiet hours it waits for the morning unless it is urgent.",
+  description: `Send your owner a message besides your final text: in a run whose final text does not reach them, or for something that must not wait for the end of this run. Your final text already reaches your owner in almost every run (each run's instruction says where it goes): do not repeat it here. It is delivered when this run ends; quiet hours apply as "Your owner's local time" says. The destinations that exist: ${destinations.map((destination) => `${destination.id} (${destination.description})`).join("; ")}. There is no other: no email, phone, chat app or other person; when your owner asks for one, tell them it is not available.`,
   parameters: {
     type: "object",
     properties: {
       text: { type: "string", description: "The message." },
       to: {
         type: "string",
-        description: "Destination; omit to use the usual one.",
+        enum: destinations.map((destination) => destination.id),
+        description: `Where it goes; default ${destinations[0]?.id ?? CONVERSATION}.`,
       },
       urgent: {
         type: "boolean",
         description:
-          "Only for something your owner must act on before morning: it is delivered at once and wakes them.",
+          'Marks it urgent: during quiet hours it may break through, under the rule in "Your owner\'s local time".',
       },
     },
     required: ["text"],
@@ -146,8 +158,13 @@ const notifyTool = (ctx: RunContext): BotTool => ({
           reason:
             "this run has already queued a message with exactly this text; it will be delivered once, do not send it again",
         });
+      const to = input.value.to?.trim();
+      if (to !== undefined && !destinations.some((destination) => destination.id === to))
+        return yield* new ToolError({
+          reason: `there is no destination "${to}"; the only ones are ${destinations.map((destination) => destination.id).join(", ")}. Nothing was sent.`,
+        });
       const urgent = input.value.urgent === true;
-      const message = ctx.draft.send({ text, to: input.value.to, urgent });
+      const message = ctx.draft.send({ text, to, urgent });
       return {
         id: message.id,
         to: message.to,
@@ -161,7 +178,10 @@ const notifyTool = (ctx: RunContext): BotTool => ({
  * kernel's timeline holds the bot's summaries; this holds the text itself.
  */
 export const conversation = (config: Partial<ConversationConfig> = {}): Capability => {
-  const { tailChars, maxResults, timeZone } = { ...DEFAULT_CONVERSATION_CONFIG, ...config };
+  const { tailChars, maxResults, timeZone, destinations } = {
+    ...DEFAULT_CONVERSATION_CONFIG,
+    ...config,
+  };
   const local = makeLocalTime(timeZone);
 
   return {
@@ -190,7 +210,7 @@ export const conversation = (config: Partial<ConversationConfig> = {}): Capabili
     tools: (tools, ctx) => [
       ...tools,
       // In private mode the reply is the only thing said; a separate message would outlive the exchange.
-      ...(ctx.trigger.private ? [] : [notifyTool(ctx)]),
+      ...(ctx.trigger.private ? [] : [notifyTool(ctx, destinations)]),
       {
         name: SEARCH_CONVERSATION,
         description:

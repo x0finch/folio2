@@ -1,5 +1,6 @@
 import { Brain, BrainError, type BrainInput, MESSAGE, PRIVATE_RUN_SUMMARY, WAKE } from "@folio/bot";
 import {
+  DEFINE_SERIES,
   GOALS_KEY,
   GOALS_NAMESPACE,
   GOALS_SECTION_TITLE,
@@ -9,6 +10,7 @@ import {
   PROFILE_SECTION_TITLE,
   PROPOSE_GOALS,
   READ_SKILL,
+  RECORD_POINTS,
   REMEMBER,
   SECRET_REMOVED,
   SKILLS_SECTION_TITLE,
@@ -20,6 +22,7 @@ import { decrypt } from "@folio/connectors-basic";
 import { configure, type LogRecord, reset } from "@logtape/logtape";
 import { Effect, Layer, Option } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { COMPUTE } from "@/lib/server/assistant/compute";
 import {
   handleAnswerApproval,
   handleGetConversation,
@@ -46,6 +49,11 @@ import {
 } from "@/lib/server/assistant/memory";
 import { folioModelSourceLayer } from "@/lib/server/assistant/model-keys";
 import { handleListModels, handleSetDefaultModel } from "@/lib/server/assistant/models";
+import {
+  handleDeleteSeries,
+  handleGetSeries,
+  handleGetSeriesPoints,
+} from "@/lib/server/assistant/series";
 import {
   handleGetAssistantSettings,
   handleGetAssistantStatus,
@@ -84,7 +92,7 @@ import { clearJobs } from "../_kit/ledger";
 import { json, stubOutbound } from "../_kit/outbound";
 import { consumeJob, takeRoundJobs } from "../_kit/queue";
 import { call, callExit, failureOf } from "../_kit/run";
-import { seedManualAccount } from "../_kit/seed";
+import { seedAccount, seedManualAccount, seedSnapshot } from "../_kit/seed";
 import { freshUser } from "../_kit/user";
 import { enableAssistant } from "./_rig";
 
@@ -1711,6 +1719,119 @@ describe("assistant/assistant", () => {
           "- ended, with the memory it served, task [t1]: send the weekly summary",
         );
       });
+    });
+  });
+
+  describe("numbers over time", () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const HOUR = 60 * 60 * 1000;
+    const outs: Array<unknown> = [];
+    const steps =
+      (calls: ReadonlyArray<[string, Record<string, unknown>]>): Script =>
+      (input) =>
+        Effect.as(
+          Effect.forEach(calls, ([name, args]) =>
+            Effect.map(callTool(input, name, args), (out) => outs.push(out)),
+          ),
+          { text: "", usage: { inputTokens: 0, outputTokens: 0 }, summary: "Worked." },
+        );
+    beforeEach(() => {
+      outs.length = 0;
+    });
+
+    it("keeps a series in the store, computes over it, shows it on the Data screen, and the owner's delete reaches the next run", async () => {
+      await setUpAlice();
+      scripted.script(
+        steps([
+          [
+            DEFINE_SERIES,
+            {
+              name: "fear-greed",
+              unit: "points",
+              description: "The fear and greed index.",
+              source: "http_get of the index page",
+            },
+          ],
+          [
+            RECORD_POINTS,
+            {
+              series: "fear-greed",
+              source: "index page",
+              points: [
+                { value: 40, at: "2026-01-01" },
+                { value: 44, at: "2026-01-02" },
+                { value: 47 },
+              ],
+            },
+          ],
+          [
+            COMPUTE,
+            { code: "return round(mean(series['fear-greed']), 2);", series: ["fear-greed"] },
+          ],
+        ]),
+      );
+      await tick();
+      expect(outs[2]).toEqual({ result: 43.67 });
+      expect(await call(ALICE, handleGetSeries())).toMatchObject([
+        {
+          name: "fear-greed",
+          unit: "points",
+          points: 3,
+          last: { value: 47 },
+          recent: [{ value: 40 }, { value: 44 }, { value: 47 }],
+        },
+      ]);
+      expect(await call(BOB, handleGetSeries())).toEqual([]);
+      expect(
+        (await call(ALICE, handleGetSeriesPoints({ name: "fear-greed" }))).map((p) => p.value),
+      ).toEqual([47, 44, 40]);
+
+      await call(ALICE, handleDeleteSeries({ name: "fear-greed" }));
+      expect(await call(ALICE, handleGetSeries())).toEqual([]);
+      expect(
+        failureOf(await callExit(ALICE, handleDeleteSeries({ name: "fear-greed" }))),
+      ).toMatchObject({ _tag: "db/InvalidInput" });
+      scripted.script(say("Fine."));
+      await call(ALICE, handleSendMessage({ text: "Anything new?" }));
+      await tick();
+      expect(
+        scripted.inputs.at(-1)?.picture.find((s) => s.title === OWNER_EDITS_SECTION_TITLE)?.body,
+      ).toContain("- deleted series [fear-greed] (The fear and greed index.) and all its points");
+      expect(
+        await sql(
+          "SELECT count(*)::int AS n FROM assistant_series_points WHERE user_id = ?",
+          ALICE,
+        ),
+      ).toEqual([{ n: 0 }]);
+    });
+
+    it("compares the portfolio at two moments from the stored syncs, per holding", async () => {
+      await setUpAlice();
+      const binance = await seedAccount(ALICE, "Binance", "binance");
+      const now = Date.now();
+      await seedSnapshot(ALICE, binance.id, now - 8 * DAY, [
+        { tokenId: "token-btc", amount: 1, usdValue: 50_000 },
+        { tokenId: "token-eth", amount: 10, usdValue: 30_000 },
+      ]);
+      await seedSnapshot(ALICE, binance.id, now - 3 * HOUR, [
+        { tokenId: "token-btc", amount: 1, usdValue: 60_000 },
+        { tokenId: "token-eth", amount: 10, usdValue: 27_000 },
+      ]);
+      scripted.script(
+        steps([
+          ["get_period_change", { from: "7d", to: "2h" }],
+          ["get_period_change", { from: "now" }],
+        ]),
+      );
+      await tick();
+      expect(outs[0]).toMatchObject({
+        net_worth: { from_usd: 80_000, to_usd: 87_000, change_usd: 7_000, change_pct: 8.75 },
+        holdings: [
+          { token_id: "token-btc", value_change_usd: 10_000, price_change_pct: 20 },
+          { token_id: "token-eth", value_change_usd: -3_000, price_change_pct: -10 },
+        ],
+      });
+      expect(outs[1]).toEqual({ failed: "from must be before to" });
     });
   });
 });

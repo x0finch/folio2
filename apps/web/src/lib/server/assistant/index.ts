@@ -42,6 +42,12 @@ import {
   SetDefaultModelInput,
 } from "./models";
 import {
+  handleDeleteSeries,
+  handleGetSeries,
+  handleGetSeriesPoints,
+  SeriesNameInput,
+} from "./series";
+import {
   handleGetAssistantSettings,
   handleGetAssistantStatus,
   handleSetAssistantCurrency,
@@ -226,3 +232,17 @@ export const deleteSkill = createServerFn({ method: "POST" })
   .middleware([requireAuth])
   .validator(SkillIdInput)
   .handler(runEffect(handleDeleteSkill));
+
+export const getSeries = createServerFn({ method: "GET" })
+  .middleware([requireAuth])
+  .handler(runEffect(handleGetSeries));
+
+export const getSeriesPoints = createServerFn({ method: "GET" })
+  .middleware([requireAuth])
+  .validator(SeriesNameInput)
+  .handler(runEffect(handleGetSeriesPoints));
+
+export const deleteSeries = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(SeriesNameInput)
+  .handler(runEffect(handleDeleteSeries));

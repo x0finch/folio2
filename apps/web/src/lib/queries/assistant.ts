@@ -5,6 +5,8 @@ import {
   getConversation,
   getMemory,
   getModelKeys,
+  getSeries,
+  getSeriesPoints,
   getSkills,
   getSkillVersions,
   getTasks,
@@ -65,6 +67,22 @@ export const skillVersionsQuery = (id: string) =>
   queryOptions({
     queryKey: assistantKeys.skillVersions(id),
     queryFn: () => getSkillVersions({ data: { id } }),
+    staleTime: STALE_TIME.assistant,
+  });
+
+export type SeriesItem = Awaited<ReturnType<typeof getSeries>>[number];
+
+export const seriesQuery = () =>
+  queryOptions({
+    queryKey: assistantKeys.series(),
+    queryFn: () => getSeries(),
+    staleTime: STALE_TIME.assistant,
+  });
+
+export const seriesPointsQuery = (name: string) =>
+  queryOptions({
+    queryKey: assistantKeys.seriesPoints(name),
+    queryFn: () => getSeriesPoints({ data: { name } }),
     staleTime: STALE_TIME.assistant,
   });
 

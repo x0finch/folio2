@@ -1,11 +1,57 @@
 import { Effect } from "effect";
-import type { BotContext, Draft, NewEvent, NewMemory, NewMessage } from "./capability";
+import type { BotContext, Draft, NewEvent, NewMemory, NewMessage, NewSeries } from "./capability";
 import { MAIN_THREAD, type Policy } from "./constants";
-import type { BotStore, EventQuery, Trigger } from "./ports";
+import type { BotStore, EventQuery, PointQuery, StoreError, Trigger } from "./ports";
 import { byImportance, matchesEvent, matchesMemory } from "./query";
-import type { BotDoc, BotEvent, BotMemory, BotMessage, Change, Provenance } from "./types";
+import type {
+  BotDoc,
+  BotEvent,
+  BotMemory,
+  BotMessage,
+  BotSeries,
+  Change,
+  Provenance,
+  SeriesPoint,
+  SeriesSummary,
+} from "./types";
 
-type Reads = Pick<BotContext, "doc" | "docs" | "events" | "memories">;
+type Reads = Pick<BotContext, "doc" | "docs" | "events" | "memories" | "series" | "points">;
+
+/** The points that match a query, oldest first. */
+export const selectPoints = (
+  points: ReadonlyArray<SeriesPoint>,
+  query: PointQuery = {},
+): ReadonlyArray<SeriesPoint> => {
+  const matching = points
+    .filter(
+      (point) =>
+        (query.from === undefined || point.at >= query.from) &&
+        (query.to === undefined || point.at <= query.to),
+    )
+    .toSorted((a, b) => a.at - b.at);
+  return query.last === undefined ? matching : matching.slice(-query.last);
+};
+
+/** `points` after adding `added` (same time replaces), keeping the newest `keep`. */
+export const mergePoints = (
+  points: ReadonlyArray<SeriesPoint>,
+  added: ReadonlyArray<SeriesPoint>,
+  keep: number,
+): ReadonlyArray<SeriesPoint> => {
+  const byAt = new Map(points.map((point) => [point.at, point]));
+  for (const point of added) byAt.set(point.at, point);
+  return [...byAt.values()].toSorted((a, b) => a.at - b.at).slice(-keep);
+};
+
+export const summarize = (
+  series: BotSeries,
+  points: ReadonlyArray<SeriesPoint>,
+): SeriesSummary => ({
+  ...series,
+  points: points.length,
+  first: points.at(0),
+  last: points.at(-1),
+});
 
 /** Reads of one bot straight from the store. */
 export const storeContext = (
@@ -23,6 +69,8 @@ export const storeContext = (
   runs: (limit) => store.runs(owner, limit),
   memories: ({ includeExpired, ...query } = {}) =>
     store.memories(owner, { ...query, now: includeExpired === true ? undefined : now }),
+  series: () => store.series(owner),
+  points: (series, query) => store.points(owner, series, query),
 });
 
 const MEMORY_ID_CHARS = 8;
@@ -122,6 +170,63 @@ export const makeDraft = ({
       },
     );
   };
+
+  /** Whether this run deleted, defined or added to `name`, last change first. */
+  const seriesChanges = (name: string) =>
+    changes.filter(
+      (change) =>
+        (change._tag === "SeriesPut" && change.series.name === name) ||
+        (change._tag === "SeriesDelete" && change.name === name) ||
+        (change._tag === "PointsPut" && change.series === name),
+    );
+
+  /** A series' points as this run would leave them; the store's unless the run touched it. */
+  const allPoints = (name: string): Effect.Effect<ReadonlyArray<SeriesPoint>, StoreError> => {
+    const touched = seriesChanges(name);
+    if (touched.length === 0) return base.points(name);
+    const lastDelete = touched.findLastIndex((change) => change._tag === "SeriesDelete");
+    const after = touched.slice(lastDelete + 1);
+    const start = lastDelete === -1 ? base.points(name) : Effect.succeed([]);
+    return Effect.map(start, (stored) =>
+      after.reduce<ReadonlyArray<SeriesPoint>>(
+        (points, change) =>
+          change._tag === "PointsPut" ? mergePoints(points, change.points, change.keep) : points,
+        stored,
+      ),
+    );
+  };
+
+  const points: Reads["points"] = (name, query) =>
+    Effect.map(allPoints(name), (all) => selectPoints(all, query));
+
+  const series: Reads["series"] = () =>
+    Effect.gen(function* () {
+      const byName = new Map((yield* base.series()).map((item) => [item.name, item]));
+      const touched = new Set(
+        changes.flatMap((change) =>
+          change._tag === "SeriesPut"
+            ? [change.series.name]
+            : change._tag === "SeriesDelete"
+              ? [change.name]
+              : change._tag === "PointsPut"
+                ? [change.series]
+                : [],
+        ),
+      );
+      for (const name of touched) {
+        const last = seriesChanges(name)
+          .filter((change) => change._tag !== "PointsPut")
+          .at(-1);
+        if (last?._tag === "SeriesDelete") {
+          byName.delete(name);
+          continue;
+        }
+        const definition = last?._tag === "SeriesPut" ? last.series : byName.get(name);
+        if (definition === undefined) continue;
+        byName.set(name, summarize(definition, yield* allPoints(name)));
+      }
+      return [...byName.values()].toSorted((a, b) => a.name.localeCompare(b.name));
+    });
 
   const draft: Draft = {
     changes: () => changes,
@@ -223,7 +328,30 @@ export const makeDraft = ({
     touchMemories: (ids) => {
       if (ids.length > 0) changes.push({ _tag: "MemoryTouch", owner, ids, at: now });
     },
+    putSeries: (input: NewSeries) =>
+      Effect.gen(function* () {
+        const existing = (yield* series()).find((item) => item.name === input.name);
+        const next: BotSeries = {
+          owner,
+          name: input.name,
+          unit: input.unit,
+          description: input.description,
+          source: input.source,
+          provenance: written,
+          createdAt: existing?.createdAt ?? now,
+          updatedAt: now,
+        };
+        changes.push({ _tag: "SeriesPut", series: next });
+        return summarize(next, yield* allPoints(input.name));
+      }),
+    deleteSeries: (name) => {
+      changes.push({ _tag: "SeriesDelete", owner, name });
+    },
+    putPoints: (name, added, keep) => {
+      if (added.length > 0)
+        changes.push({ _tag: "PointsPut", owner, series: name, points: added, keep });
+    },
   };
 
-  return { draft, reads: { doc, docs, events, memories } };
+  return { draft, reads: { doc, docs, events, memories, series, points } };
 };

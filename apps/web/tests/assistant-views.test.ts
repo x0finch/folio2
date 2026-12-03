@@ -6,6 +6,7 @@ import {
   pendingApprovals,
   replyOnItsWay,
 } from "@/lib/server/assistant/conversation-view";
+import { periodOutput } from "@/lib/server/assistant/period-output";
 import {
   isTimeZone,
   parseKernelState,
@@ -442,6 +443,84 @@ describe("tool output", () => {
       value_change_24h_pct: null,
       change_24h_unknown: expect.stringContaining("Cold last synced 25 h ago"),
     });
+  });
+
+  it("gives no 24h change when an account's value from 24 h ago is days older, even though it synced just now", () => {
+    const fresh = { id: "w", label: "Wallet", manual: false, syncedAt: NOW - HOUR };
+    const out = overviewOutput(
+      { overview: overview(), accounts: [{ ...fresh, baselineAt: NOW - 72 * HOUR }] },
+      reading(),
+    );
+    expect(out).toMatchObject({
+      net_worth_change_24h_usd: null,
+      change_24h_unknown: expect.stringContaining(
+        "Wallet has no value from about 24 h ago: its last sync before then is 3 d ago",
+      ),
+    });
+    expect(
+      overviewOutput(
+        { overview: overview(), accounts: [{ ...fresh, baselineAt: NOW - 25 * HOUR }] },
+        reading(),
+      ).net_worth_change_24h_usd,
+    ).toBe(-500);
+  });
+
+  it("compares the portfolio at two moments per holding, and leaves a day with no sync unknown", () => {
+    const btc = (amount: number, priceUsd: number | null) => ({
+      id: "btc",
+      symbol: "BTC",
+      name: "Bitcoin",
+      amount,
+      priceUsd,
+      valueUsd: priceUsd === null ? null : amount * priceUsd,
+    });
+    const at = (hoursAgo: number, tokens: ReturnType<typeof btc>[], live = false) => ({
+      at: NOW - hoursAgo * HOUR,
+      live,
+      netWorthUsd: tokens.reduce((sum, token) => sum + (token.valueUsd ?? 0), 0),
+      tokens,
+      oldestSyncAt: live ? null : NOW - (hoursAgo + 2) * HOUR,
+      missing: [],
+    });
+    const out = periodOutput(
+      {
+        from: at(7 * 24, [btc(1, 50_000)]),
+        to: at(0, [btc(1.5, 60_000)], true),
+        tokens: ["btc"],
+        daily: [
+          { ...at(48, [btc(1, 55_000)]), observed: true },
+          { ...at(24, [btc(1, 55_000)]), observed: false },
+        ],
+      },
+      reading(),
+    );
+    expect(out).toMatchObject({
+      from: "Thu 26 Nov 2026, 09:00 (Europe/Berlin)",
+      to: "now (Thu 3 Dec 2026, 09:00 (Europe/Berlin))",
+      from_oldest_sync: "Thu 26 Nov 2026, 07:00 (Europe/Berlin)",
+      net_worth: { from_usd: 50_000, to_usd: 90_000, change_usd: 40_000, change_pct: 80 },
+      holdings: [
+        {
+          symbol: "BTC",
+          from: { amount: 1, price_usd: 50_000, value_usd: 50_000 },
+          to: { amount: 1.5, price_usd: 60_000, value_usd: 90_000 },
+          amount_change: 0.5,
+          value_change_usd: 40_000,
+          value_change_pct: 80,
+          price_change_pct: 20,
+        },
+      ],
+      daily: [
+        { day: "2026-12-01", net_worth_usd: 55_000, tokens: { BTC: { price_usd: 55_000 } } },
+        { day: "2026-12-02", synced: false },
+      ],
+    });
+    // A price unknown at one end is an unknown change, not a fall to zero.
+    const unpriced = periodOutput(
+      { from: at(24, [btc(1, 50_000)]), to: at(0, [btc(1, null)], true), tokens: [] },
+      reading(),
+    );
+    expect(unpriced.holdings[0]).toMatchObject({ value_change_usd: null, price_change_pct: null });
   });
 
   it("lists holdings with shares, both 24h moves, DeFi per protocol and perp positions", () => {

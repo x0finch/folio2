@@ -10,11 +10,13 @@ import {
   ownerEdits,
   quietHours,
   schedule,
+  series,
   skills,
 } from "@folio/bot/capabilities";
 import { Database } from "@folio/db";
 import { Effect } from "effect";
 import { forUser } from "@/lib/server/runtime";
+import { compute } from "./compute";
 import { folioTools } from "./folio-tools";
 import { persona } from "./persona";
 import { DEFAULT_TIME_ZONE } from "./readiness";
@@ -124,6 +126,8 @@ const assistantCapabilities = (book: ZoneBook, owner: string): ReadonlyArray<Cap
   goals(),
   zoned(book, owner, (timeZone) => memory({ timeZone })),
   skills(),
+  zoned(book, owner, (timeZone) => series({ timeZone })),
+  compute(() => book.get(owner)),
   ownerEdits(),
   zoned(book, owner, (timeZone) => conversation({ timeZone })),
   zoned(book, owner, (timeZone) => schedule({ timeZone })),

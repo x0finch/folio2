@@ -271,7 +271,7 @@ const skillTools = (ctx: RunContext, config: SkillsConfig): ReadonlyArray<BotToo
     outside: false,
     description: `Write down how to do a job, as a skill you and later runs follow: when your owner asks for something you will do again ("every Monday, review my week"), when you worked out a procedure worth keeping, or when your owner corrects how such a job is done (pass its id: the whole skill is replaced, and every earlier version is kept for them).
 A skill is the how; it does not run by itself. A job at a time also needs a repeating wake_me that names the skill, and your owner's standing wish (what they want, whatever the method) is a memory.
-name: a few words. description: one paragraph on when to use it, so a later run can tell from it alone. body: the steps in markdown: what to look at, with which tools, and exactly what the result should look like (length, order, language, what to always include); write in it every correction your owner makes to the result. tools: every tool the steps rely on, by its exact name; only tools you have now are accepted, so a job that needs an ability you lack (say, sending an email when no tool sends one) gets no skill: tell your owner you cannot do it yet. attachments: reference texts the steps point to (a template, a list of sources and their URLs), read on demand.
+name: a few words. description: one paragraph on when to use it, so a later run can tell from it alone. body: the steps in markdown: what to look at, with which tools, and exactly what the result should look like (length, order, language, what to always include); write in it every correction your owner makes to the result. tools: every tool the steps rely on, by its exact name; only tools you have now are accepted. For a job that needs an ability you lack (say, sending an email when no tool sends one), follow the rule in "Who you are": a skill for the part worth doing on its own, with no step for the missing ability, or none at all. attachments: reference texts the steps point to (a template, a list of sources and their URLs), read on demand.
 Never put a secret's value in a skill. After writing, tell your owner in one sentence what you wrote down. Returns the id and version.`,
     parameters: {
       type: "object",
@@ -328,7 +328,7 @@ Never put a secret's value in a skill. After writing, tell your owner in one sen
         const unknown = skill.tools.filter((tool) => !have.has(tool));
         if (unknown.length > 0)
           return yield* new ToolError({
-            reason: `you have no tool ${unknown.map((tool) => `"${tool}"`).join(", ")}. A skill may only rely on tools you have; if the job needs an ability you lack, write no skill and tell your owner you cannot do it yet`,
+            reason: `you have no tool ${unknown.map((tool) => `"${tool}"`).join(", ")}. A skill may only rely on tools you have: drop the steps that need an ability you lack and tell your owner which part you cannot do, or, if nothing worth doing is left, write no skill`,
           });
         const twin = namedLike(docs, skill.name, existing?.doc.key);
         if (twin !== undefined)

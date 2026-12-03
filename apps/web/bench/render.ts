@@ -1,5 +1,5 @@
 import type { BotEvent } from "@folio/bot";
-import { describeRepeat } from "@folio/bot/capabilities";
+import { describeRepeat, describeTaskRepeat } from "@folio/bot/capabilities";
 import type { ModelRequest } from "./model-gate";
 import type { Answered, BenchState, LogEntry, Outcome, RunReport, ToolResult } from "./session";
 
@@ -7,6 +7,7 @@ import type { Answered, BenchState, LogEntry, Outcome, RunReport, ToolResult } f
 // out what a command returned, and leaves nothing of a request out.
 
 const KNOWN_REQUEST_KEYS = new Set(["system", "tools", "messages"]);
+const SERIES_POINTS_SHOWN = 10;
 
 const iso = (at: number): string => new Date(at).toISOString().replace(".000Z", "Z");
 
@@ -146,7 +147,7 @@ export const renderOutcome = (outcome: Outcome): string => {
 const renderResult = (result: ToolResult): string => {
   const head = `${result.name} ${JSON.stringify(result.input)}`;
   if (result.content === undefined)
-    return `${head}\n  -> (not sent back to the model: the run ended after this step)`;
+    return `${head}\n  -> ${result.ran === undefined ? "" : `ran ${result.ran}; `}not sent back: the run ended with this answer`;
   return `${head}\n  -> ${result.isError === true ? "ERROR " : ""}${result.content}`;
 };
 
@@ -208,9 +209,16 @@ export const renderState = (state: BenchState): string => {
       const why = run.why === null || run.why === "" ? "" : ` (${run.why})`;
       return `\n    [${when(run.at)}] ${run.outcome}${by}${why}${sent}`;
     });
-    const repeats = task.repeats === null ? "once" : JSON.stringify(task.repeats);
+    const repeats = task.repeats === null ? "once" : describeTaskRepeat(task.repeats, zone);
     return `${task.id}${task.routine ? " (the system's look around)" : ""}: ${next}, repeats ${repeats}: ${task.note.split("\n")[0]}${memory}${skill}${history.length === 0 ? "\n  not run yet" : `\n  history:${history.join("")}`}`;
   });
+  const series = state.series.map(
+    (kept) =>
+      `${kept.name} (${kept.unit}, ${kept.points} point(s)): ${kept.description}\n  source: ${kept.source}${kept.recent
+        .slice(-SERIES_POINTS_SHOWN)
+        .map((point) => `\n  [${when(point.at)}] ${point.value}`)
+        .join("")}`,
+  );
   const outbox = state.outbox.map(
     (message) =>
       `${message.id} to ${message.to} (${message.status}, due ${when(message.dueAt)}): ${message.text}`,
@@ -226,6 +234,7 @@ export const renderState = (state: BenchState): string => {
     section("JOURNAL (newest first)", journal),
     section("TASKS (as the Tasks tab lists them; task run / pause / resume / remove <id>)", tasks),
     section("SCHEDULED AND PENDING EVENTS (wake-ups, repeating ones included)", scheduled),
+    section(`SERIES (as the Data tab lists them; the last ${SERIES_POINTS_SHOWN} points)`, series),
     section("SYNCED ACCOUNTS (newest snapshot)", state.accounts),
     section("OUTBOX (not yet delivered)", outbox),
   ].join("\n\n");

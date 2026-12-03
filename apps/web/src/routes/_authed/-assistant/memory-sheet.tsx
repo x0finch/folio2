@@ -41,6 +41,7 @@ import {
   setProfile,
   updateMemory,
 } from "@/lib/server/assistant";
+import { DataTab } from "./data-tab";
 import { dateInputValue, defaultEndDate, endOfLocalDay } from "./memory-view";
 import { ICON_BUTTON, TEXTAREA_CLASS } from "./sheet-styles";
 import { SkillsTab } from "./skills-tab";
@@ -55,7 +56,7 @@ const DEFAULT_IMPORTANCE = "3";
 const SOURCES: ReadonlyArray<MemorySource> = ["owner", "bot", "manual"];
 const ALL_FILTER: MemoryFilter = { query: "", source: "all", durability: "all" };
 
-type Tab = "memories" | "goals" | "profile" | "skills" | "tasks";
+type Tab = "memories" | "goals" | "profile" | "skills" | "tasks" | "data";
 
 export function MemorySheet({
   open,
@@ -119,6 +120,7 @@ export function MemoryBody({ heading = true }: { heading?: boolean }) {
           <TabsTrigger value="profile">{t("memoryTabs.profile")}</TabsTrigger>
           <TabsTrigger value="skills">{t("skillsTab")}</TabsTrigger>
           <TabsTrigger value="tasks">{t("tasks.tab")}</TabsTrigger>
+          <TabsTrigger value="data">{t("dataTab")}</TabsTrigger>
         </TabsList>
         <TabsContent value="memories">
           <Memories
@@ -156,6 +158,13 @@ export function MemoryBody({ heading = true }: { heading?: boolean }) {
           {tab === "tasks" ? (
             <Suspense fallback={<MemorySkeleton />}>
               <TasksTab />
+            </Suspense>
+          ) : null}
+        </TabsContent>
+        <TabsContent value="data">
+          {tab === "data" ? (
+            <Suspense fallback={<MemorySkeleton />}>
+              <DataTab />
             </Suspense>
           ) : null}
         </TabsContent>

@@ -6,7 +6,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { InputError } from "@/lib/core/input-error";
 import { BalancePrivacyProvider } from "@/lib/hooks/use-balance-privacy";
 import { messages } from "@/lib/i18n/messages";
-import type { MemoryItem, MemoryView, TaskItem, TasksView } from "@/lib/queries/assistant";
+import type {
+  MemoryItem,
+  MemoryView,
+  SeriesItem,
+  TaskItem,
+  TasksView,
+} from "@/lib/queries/assistant";
 import { endOfLocalDay } from "@/routes/_authed/-assistant/memory-view";
 import { readableText } from "./helpers/readable-text";
 
@@ -33,6 +39,9 @@ const server = vi.hoisted(() => ({
   pauseTask: vi.fn(),
   resumeTask: vi.fn(),
   removeTask: vi.fn(),
+  getSeries: vi.fn(),
+  getSeriesPoints: vi.fn(),
+  deleteSeries: vi.fn(),
 }));
 vi.mock("@/lib/server/assistant", () => server);
 const toastError = vi.hoisted(() => vi.fn());
@@ -164,6 +173,7 @@ beforeEach(() => {
     server.pauseTask,
     server.resumeTask,
     server.removeTask,
+    server.deleteSeries,
   ])
     write.mockResolvedValue({});
 });
@@ -494,5 +504,101 @@ describe("the tasks", () => {
         "No tasks. Ask your assistant for a reminder or a regular report and it shows here.",
       ),
     ).toBeTruthy();
+  });
+});
+
+describe("the data tab", () => {
+  const HOUR = 3_600_000;
+  const kept = (over: Partial<SeriesItem> = {}): SeriesItem => ({
+    name: "fear-greed",
+    unit: "points",
+    description: "The fear and greed index, 0 to 100.",
+    source: "the index page, headline number",
+    updatedAt: AT,
+    points: 3,
+    last: { at: AT, value: 52 },
+    recent: [
+      { at: AT - 2 * 24 * HOUR, value: 40 },
+      { at: AT - 24 * HOUR, value: 44 },
+      { at: AT, value: 52 },
+    ],
+    ...over,
+  });
+  const btcValue = kept({
+    name: "btc-value",
+    unit: "USD",
+    description: "What my BTC is worth.",
+    source: "get_holdings, value_usd",
+    points: 2,
+    last: { at: AT, value: 64_250 },
+    recent: [
+      { at: AT - HOUR, value: 63_100 },
+      { at: AT, value: 64_250 },
+    ],
+  });
+
+  beforeEach(() => {
+    server.getSeries.mockResolvedValue([kept(), btcValue]);
+    server.getSeriesPoints.mockResolvedValue([
+      { at: AT, value: 52, source: "a news article quoting it" },
+      { at: AT - 24 * HOUR, value: 44, source: "the index page" },
+      { at: AT - 48 * HOUR, value: 40, source: "the index page" },
+    ]);
+  });
+
+  const openData = async (children: ReactNode = <MemoryBody />, locale: "en" | "zh" = "en") => {
+    const mounted = mount(children, locale);
+    fireEvent.click(await screen.findByRole("tab", { name: locale === "en" ? "Data" : "数据" }));
+    await screen.findByText("fear-greed");
+    return mounted;
+  };
+
+  it("shows what each series is, how many readings it holds and its latest, with a trend", async () => {
+    await openData();
+    const row = rowOf("fear-greed");
+    expect(within(row).getByText("The fear and greed index, 0 to 100.")).toBeTruthy();
+    expect(readableText(row)).toContain("3 points · latest 52 points · Dec 1, 9:30 AM");
+    expect(within(row).getByRole("img", { name: /fear-greed, recent readings/ })).toBeTruthy();
+  });
+
+  it("opens a series to every reading, newest first, with where one was read when it differs", async () => {
+    await openData();
+    const row = rowOf("fear-greed");
+    fireEvent.click(within(row).getByRole("button", { name: "Show readings of fear-greed" }));
+    expect(await within(row).findByText("a news article quoting it")).toBeTruthy();
+    expect(within(row).queryByText("the index page")).toBeNull();
+    expect(within(row).getByText("Read from: the index page, headline number")).toBeTruthy();
+    expect(server.getSeriesPoints).toHaveBeenCalledWith({ data: { name: "fear-greed" } });
+  });
+
+  it("deletes a series by its name", async () => {
+    await openData();
+    fireEvent.click(
+      within(rowOf("fear-greed")).getByRole("button", {
+        name: "Delete fear-greed and its readings",
+      }),
+    );
+    await waitFor(() =>
+      expect(server.deleteSeries).toHaveBeenCalledWith({ data: { name: "fear-greed" } }),
+    );
+  });
+
+  it("with balances hidden, masks a series of money but not an index", async () => {
+    const { container } = await openData(
+      <BalancePrivacyProvider hideBalances>
+        <MemoryBody />
+      </BalancePrivacyProvider>,
+    );
+    expect(readableText(container)).toContain("latest 52 points");
+    expect(readableText(container)).not.toContain("64,250");
+    expect(screen.queryByRole("img", { name: /btc-value/ })).toBeNull();
+  });
+
+  it("says what the tab holds when nothing is kept, in Chinese too", async () => {
+    server.getSeries.mockResolvedValue([]);
+    mount(<MemoryBody />, "zh");
+    await screen.findByText("Reports in EUR, not USD");
+    fireEvent.click(screen.getByRole("tab", { name: "数据" }));
+    expect(await screen.findByText(/还没有记录的数字/)).toBeTruthy();
   });
 });

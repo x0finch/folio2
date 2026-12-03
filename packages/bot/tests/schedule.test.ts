@@ -656,6 +656,91 @@ describe("it keeps to the day a standing request names", () => {
       }),
     ));
 
+  it("keeps watch on an interval: says the cadence, speaks only when asked to, and waits out the night", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig([
+          schedule({ timeZone: "Europe/Berlin" }),
+          quietHours({ timeZone: "Europe/Berlin" }),
+        ]);
+        yield* rig.store.commit([
+          {
+            _tag: "MemoryPut",
+            memory: { ...request("watch"), text: "Tell me at once if BTC falls 10% in a day." },
+          },
+        ]);
+        const bot = yield* rig.boot();
+        const set: Array<unknown> = [];
+        rig.brain.script((input) =>
+          Effect.gen(function* () {
+            set.push(
+              yield* callTool(input, "wake_me", {
+                note: "check BTC's 24h move",
+                memory: "watch",
+                repeat: { every_minutes: 120 },
+              }),
+            );
+            return SILENT;
+          }),
+        );
+        yield* bot.drain;
+        expect(set).toMatchObject([
+          {
+            message: expect.stringContaining(
+              "That is about 12 runs a day, so something that happens is noticed up to 120 minutes later: tell your owner this cadence.",
+            ),
+          },
+        ]);
+        // 03:00 Berlin, in quiet hours: the watch sees the fall and says so.
+        rig.brain.script(say("BTC fell 12% in a day."));
+        yield* TestClock.adjust(2 * HOUR);
+        yield* bot.drain;
+        const watchRun = rig.brain.inputs.at(-1);
+        expect(watchRun?.trigger.instruction).toContain("write it only when what they asked");
+        expect(rig.transport.delivered().map((message) => message.text)).not.toContain(
+          "BTC fell 12% in a day.",
+        );
+        yield* TestClock.adjust(5 * HOUR);
+        yield* bot.drain;
+        expect(rig.transport.delivered().map((message) => message.text)).toContain(
+          "BTC fell 12% in a day.",
+        );
+      }),
+    ));
+
+  it("says how late each wake-up of a merged run is, not the oldest one's lateness for all", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig([schedule()]);
+        const bot = yield* rig.boot();
+        yield* bot.drain;
+        const wake = (id: string, dueAt: number, text: string): BotEvent => ({
+          id,
+          owner: OWNER,
+          kind: WAKE,
+          thread: "main",
+          provenance: "self",
+          dueAt,
+          createdAt: 0,
+          status: "pending",
+          attempts: 0,
+          text,
+        });
+        yield* rig.store.commit([
+          { _tag: "EventInsert", event: wake("early", HOUR, "look at the market") },
+          { _tag: "EventInsert", event: wake("ontime", 5 * HOUR, "send the report") },
+        ]);
+        yield* TestClock.adjust(5 * HOUR);
+        yield* bot.drain;
+        const instruction = rig.brain.inputs.at(-1)?.trigger.instruction ?? "";
+        expect(instruction).toContain(
+          "- look at the market\n  [early] was due Thu 1 Jan 1970, 01:00 (UTC): this one runs 240 minutes late.",
+        );
+        expect(instruction).toContain("- send the report\n");
+        expect(instruction).not.toContain("You are 240 minutes late");
+      }),
+    ));
+
   it("is told, when its owner has deleted the request, that the request is gone", () =>
     run(
       Effect.gen(function* () {
@@ -772,6 +857,20 @@ describe("its owner holds and starts its tasks", () => {
     });
     expect(resumedWake(paused, DAY, "Europe/Berlin")).toEqual(weekly);
   });
+
+  it("tells every run that a paused task is the owner's word, not a job to do another way", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig([schedule({ timeZone: "Europe/Berlin" })]);
+        yield* rig.store.commit([{ _tag: "EventInsert", event: pausedWake(weekly) }]);
+        const bot = yield* rig.boot();
+        yield* bot.drain;
+        expect(wakeUps(rig)).toContain("- paused by your owner [t4]");
+        expect(wakeUps(rig)).toContain(
+          "A task paused by your owner does not run, and its job is not yours to do any other way (from a look around, or because its memory still asks for it) until they resume it",
+        );
+      }),
+    ));
 
   it("a task resumed after its time goes on from its next occurrence; a one-off runs at once", () => {
     const paused = pausedWake(weekly);

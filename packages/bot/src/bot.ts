@@ -408,7 +408,10 @@ export const makeBotWith =
           const limits: Limits = { ...baseLimits, ...handling.limits };
           const trigger: Trigger = {
             ...pendingTrigger,
-            instruction: handling.instruction + lateNote(lateByMs),
+            instruction:
+              handling.lateness === "stated"
+                ? handling.instruction
+                : handling.instruction + lateNote(lateByMs),
           };
           const emit = (part: BrainPart) => signal({ _tag: "Part", runId, part });
           const offeredToOutside = (tool: BotTool): boolean =>

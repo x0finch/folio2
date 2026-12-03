@@ -1,4 +1,5 @@
 import { Effect } from "effect";
+import { isFungible, viewKind } from "@/lib/core/balance-kind";
 import { type HistoryRange, toPortfolioCurve } from "@/lib/core/history";
 import { MANUAL_CONNECTOR_ID } from "@/lib/core/manual";
 import {
@@ -16,6 +17,7 @@ import { handleGetPortfolioHistory } from "@/lib/server/portfolio/get-history";
 import { handleGetSnapshots } from "@/lib/server/portfolio/snapshots";
 import { handleGetValuationSettings } from "@/lib/server/settings/valuation";
 import { handleGetTokenEnrichment } from "@/lib/server/tokens/enrichment";
+import type { PortfolioAt, TokenAt } from "./period-output";
 import type { AccountSync, PriceMove } from "./tool-output";
 
 // The owner's portfolio as the home page computes it: the same handlers, then the same pure
@@ -55,11 +57,15 @@ export const readOverview = Effect.gen(function* () {
     }),
   );
   const takenAt = new Map(snapshotsNow.map((snapshot) => [snapshot.accountId, snapshot.takenAt]));
+  const baselineAt = new Map(
+    snapshotsPrev.map((snapshot) => [snapshot.accountId, snapshot.takenAt]),
+  );
   const accountSyncs: ReadonlyArray<AccountSync> = active.map((account) => ({
     id: account.id,
     label: account.label,
     manual: account.connectorId === MANUAL_CONNECTOR_ID,
     syncedAt: takenAt.get(account.id) ?? null,
+    baselineAt: baselineAt.get(account.id) ?? null,
   }));
   // The market's own 24h move per token, the same figure get_token_price reports.
   const priceMoves = new Map<string, PriceMove>(
@@ -91,6 +97,91 @@ export const readHistory = (range: HistoryRange) =>
           : raw.rows.filter((row) => synced.has(row.accountId)).map((row) => row.takenAt),
     };
   });
+
+/** How far before a moment an account's last sync may be and still count as its value then. */
+const SYNC_LOOKBACK_MS = GAIN_START_FLOOR_MS;
+
+/** The portfolio as of `at`: each account's last sync at or before it, manual ones from their ledger. */
+export const readPortfolioAt = (at: number) =>
+  Effect.gen(function* () {
+    const [wire, accounts, enrichment] = yield* Effect.all(
+      [
+        handleGetSnapshots({ at, after: at - SYNC_LOOKBACK_MS }),
+        handleListAccounts({}),
+        handleGetTokenEnrichment(),
+      ],
+      { concurrency: "unbounded" },
+    );
+    const entries = snapshotsFromWire(wire);
+    const known = new Map(enrichment.enriched);
+    const manual = new Set(
+      accounts.filter((a) => a.connectorId === MANUAL_CONNECTOR_ID).map((a) => a.id),
+    );
+    const totals = new Map<string, { amount: number; value: number }>();
+    for (const entry of entries)
+      for (const balance of entry.balances) {
+        if (balance.tokenId == null || !isFungible(viewKind(balance))) continue;
+        const sum = totals.get(balance.tokenId) ?? { amount: 0, value: 0 };
+        totals.set(balance.tokenId, {
+          amount: sum.amount + balance.amount,
+          value: sum.value + balance.usdValue,
+        });
+      }
+    const tokens: ReadonlyArray<TokenAt> = [...totals].map(([id, sum]) => {
+      const token = known.get(id);
+      return {
+        id,
+        symbol: token?.symbol ?? id,
+        name: token?.name ?? token?.symbol ?? id,
+        amount: sum.amount,
+        valueUsd: sum.value,
+        priceUsd: sum.amount > 0 ? sum.value / sum.amount : null,
+      };
+    });
+    const synced = entries.filter((entry) => !manual.has(entry.accountId));
+    const seen = new Set(entries.map((entry) => entry.accountId));
+    const existed = accounts.filter(
+      (account) =>
+        account.archivedAt == null && !manual.has(account.id) && (account.createdAt ?? 0) <= at,
+    );
+    return {
+      at,
+      live: false,
+      netWorthUsd: entries.reduce((sum, entry) => sum + entry.totalUsd, 0),
+      tokens,
+      oldestSyncAt: synced.length === 0 ? null : Math.min(...synced.map((entry) => entry.takenAt)),
+      missing: existed.filter((account) => !seen.has(account.id)).map((account) => account.label),
+      syncedAt: synced.map((entry) => entry.takenAt),
+    };
+  });
+
+/** The portfolio now, live, as get_holdings reads it. */
+export const readPortfolioNow = Effect.map(readOverview, ({ overview, accounts }) => {
+  const synced = accounts.filter((account) => !account.manual);
+  const tokens: ReadonlyArray<TokenAt> = overview.holdings.flatMap((holding) =>
+    holding.token.id === undefined
+      ? []
+      : [
+          {
+            id: holding.token.id,
+            symbol: holding.token.symbol,
+            name: holding.token.name,
+            amount: holding.totalAmount ?? 0,
+            valueUsd: holding.unpriced === true ? null : holding.totalValue,
+            priceUsd: holding.unpriced === true ? null : (holding.token.unitPrice ?? null),
+          },
+        ],
+  );
+  const syncs = synced.flatMap((account) => (account.syncedAt === null ? [] : [account.syncedAt]));
+  return {
+    at: Date.now(),
+    live: true,
+    netWorthUsd: overview.totalUsd,
+    tokens,
+    oldestSyncAt: syncs.length === 0 ? null : Math.min(...syncs),
+    missing: synced.filter((account) => account.syncedAt === null).map((a) => a.label),
+  } satisfies PortfolioAt;
+});
 
 /** Every token the owner holds or held, with its cached price. */
 export const readTokens = Effect.map(handleGetTokenEnrichment(), ({ enriched }) =>
