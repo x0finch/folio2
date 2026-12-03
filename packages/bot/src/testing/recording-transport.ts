@@ -1,5 +1,5 @@
 import { Effect, Layer } from "effect";
-import { type SendResult, Transport } from "../ports";
+import { type SendReport, type SendResult, Transport } from "../ports";
 import type { BotMessage } from "../types";
 
 export interface RecordingTransport {
@@ -8,13 +8,13 @@ export interface RecordingTransport {
   readonly attempts: ReadonlyArray<BotMessage>;
   readonly delivered: () => ReadonlyArray<BotMessage>;
   /** Results for the next sends, in order; after they run out every send is delivered. */
-  readonly respond: (...results: ReadonlyArray<SendResult>) => void;
+  readonly respond: (...results: ReadonlyArray<SendResult | SendReport>) => void;
 }
 
 export const makeRecordingTransport = (): RecordingTransport => {
   const attempts: Array<BotMessage> = [];
   const delivered: Array<BotMessage> = [];
-  const results: Array<SendResult> = [];
+  const results: Array<SendResult | SendReport> = [];
   return {
     attempts,
     delivered: () => delivered,

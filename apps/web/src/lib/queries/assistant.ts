@@ -2,6 +2,7 @@ import { infiniteQueryOptions, type QueryClient, queryOptions } from "@tanstack/
 import {
   getAssistantSettings,
   getAssistantStatus,
+  getChannels,
   getConversation,
   getMemory,
   getModelKeys,
@@ -111,6 +112,17 @@ export const assistantSettingsQuery = () =>
   queryOptions({
     queryKey: assistantKeys.settings(),
     queryFn: () => getAssistantSettings(),
+    staleTime: STALE_TIME.settings,
+  });
+
+export type ChannelsView = Awaited<ReturnType<typeof getChannels>>;
+export type ChannelItem = ChannelsView["channels"][number];
+
+/** Every channel kind with its state; while one waits to be linked the page asks again often. */
+export const channelsQuery = () =>
+  queryOptions({
+    queryKey: assistantKeys.channels(),
+    queryFn: () => getChannels(),
     staleTime: STALE_TIME.settings,
   });
 

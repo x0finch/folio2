@@ -50,6 +50,7 @@ describe("where secrets are decrypted", () => {
     "lib/server/sync/deps.ts", // a sync fetch
     "lib/server/accounts/credentials.ts", // the liveness probe of a creds update
     "lib/server/assistant/model-keys.ts", // model keys, not account creds
+    "lib/server/assistant/channel-port.ts", // a channel secret, opened to send, not account creds
   ];
 
   it("only a sync fetch or a liveness probe opens account creds", () => {

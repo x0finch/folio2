@@ -169,12 +169,14 @@ export const renderState = (state: BenchState): string => {
   const zone = state.status.timeZone;
   const when = (at: number) => local(at, zone);
   const thread = state.conversation.items.map((item) => {
-    if (item.kind === "letter") return `[${when(item.at)}] OWNER (${item.status}): ${item.text}`;
+    if (item.kind === "letter")
+      return `[${when(item.at)}] OWNER${item.channel ? ` via ${item.channel}` : ""} (${item.status}): ${item.text}`;
     if (item.kind === "run")
       return `[${when(item.at)}] RUN ${item.trigger}${item.self ? " (by itself)" : ""} (${item.status}): ${item.calls.length === 0 ? "no tools" : item.calls.map((call) => `${call.name}${call.ok ? "" : " (failed)"}`).join(", ")}; ${item.said === 0 ? "said nothing" : `said ${item.said}`}`;
     const who = item.system ? "SYSTEM" : "ASSISTANT";
     const settled = item.approval ? ` [request ${item.approval.status}]` : "";
-    return `[${when(item.at)}] ${who} (${item.status})${settled}: ${item.text}`;
+    const via = item.channel ? ` to ${item.channel}` : "";
+    return `[${when(item.at)}] ${who}${via} (${item.status})${settled}: ${item.text}`;
   });
   const approvals = state.conversation.approvals.map(
     (approval) =>
@@ -229,6 +231,14 @@ export const renderState = (state: BenchState): string => {
     (message) =>
       `${message.id} to ${message.to} (${message.status}, due ${when(message.dueAt)}): ${message.text}`,
   );
+  const channels = state.channels.channels.map(
+    (channel) =>
+      `${channel.kind}: ${channel.state}${channel.isDefault ? " (default)" : ""}${channel.shown ? ` · ${channel.shown}` : ""}${channel.secretLast4 ? ` · secret …${channel.secretLast4}` : ""}${channel.state === "linked" ? (channel.receives ? " · two-way" : " · send only") : ""}${channel.last ? ` · last ${channel.last.status}${channel.last.reason ? ` (${channel.last.reason})` : ""}` : ""}`,
+  );
+  const delivered = state.delivered.map(
+    (sent) =>
+      `[${when(sent.at)}] ${sent.channel} to ${sent.to}${sent.detail ? ` (${sent.detail})` : ""}:\n${indent(sent.text, 2)}`,
+  );
   return [
     `NOW ${when(state.at)} (${iso(state.at)})`,
     `assistant${state.status.name === null ? " (no name yet)" : ` named ${state.status.name}`}: ${state.status.state}${state.status.pausedBecause ? ` (${state.status.pausedBecause})` : ""} · tokens today ${state.status.tokensToday} of ${state.status.dailyTokenBudget}${state.waiting ? " · a model call is waiting" : ""}`,
@@ -244,6 +254,14 @@ export const renderState = (state: BenchState): string => {
     section(`SERIES (as the Data tab lists them; the last ${SERIES_POINTS_SHOWN} points)`, series),
     section("SYNCED ACCOUNTS (newest snapshot)", state.accounts),
     section("OUTBOX (not yet delivered)", outbox),
+    section(
+      "CHANNELS (as Settings lists them; channel connect / default / test / disconnect <kind>)",
+      channels,
+    ),
+    section(
+      "WHAT REACHED THE OWNER OUTSIDE THE APP (the canned Telegram, email, webhook)",
+      delivered,
+    ),
   ].join("\n\n");
 };
 
@@ -326,6 +344,18 @@ export const renderTranscript = (log: ReadonlyArray<LogEntry>, state: BenchState
       case "page":
         out.push(
           `## The web answers ${entry.url} (${entry.contentType}, ${entry.chars} characters), ${at}`,
+        );
+        break;
+      case "channel":
+        out.push(`## Owner: channel ${entry.action} ${entry.kind}, ${at}`, "", entry.outcome);
+        break;
+      case "telegram":
+        out.push(
+          `## Owner, from Telegram chat ${entry.chat}, ${at}`,
+          "",
+          `> ${entry.text.split("\n").join("\n> ")}`,
+          "",
+          `Telegram posted it to the app: HTTP ${entry.status}.`,
         );
         break;
       case "request": {

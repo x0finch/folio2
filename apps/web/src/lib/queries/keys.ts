@@ -95,6 +95,8 @@ export const assistantKeys = {
   tasks: () => [...assistantKeys.all, "tasks"] as const,
   /** The lines it pinned on the overview and beside holdings. */
   pins: () => [...assistantKeys.all, "pins"] as const,
+  /** Where it reaches its owner outside the app, and how each last send went. */
+  channels: () => [...assistantKeys.all, "channels"] as const,
 };
 
 export const preferenceKeys = {

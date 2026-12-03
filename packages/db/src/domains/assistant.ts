@@ -19,6 +19,7 @@ import { Clock, Effect } from "effect";
 import type { DbClient } from "../client";
 import type { Drizzle } from "../connect";
 import {
+  assistantChannels,
   assistantDocs,
   assistantDocVersions,
   assistantEvents,
@@ -29,6 +30,7 @@ import {
   assistantSeriesPoints,
   assistantSettings,
   modelKeys,
+  user,
 } from "../schema";
 
 // The assistant's store, row for row the shapes of `@folio/bot`'s `BotStore` (declared here so db
@@ -262,6 +264,13 @@ export interface ModelKeyRow {
 }
 
 export type ModelKeyInput = Omit<ModelKeyRow, "updatedAt">;
+
+/** A channel as stored; `sealedSecret` and the hashes never leave the server. */
+export type AssistantChannelRow = Omit<typeof assistantChannels.$inferSelect, "userId">;
+
+/** A channel to write: every field but its owner and write times; absent fields keep their value. */
+export type AssistantChannelInput = Pick<AssistantChannelRow, "kind"> &
+  Partial<Omit<AssistantChannelRow, "kind" | "isDefault" | "createdAt" | "updatedAt">>;
 
 const NO_SETTINGS: AssistantSettingsView = {
   defaultModel: null,
@@ -974,10 +983,11 @@ export const makeAssistantStore = (client: DbClient["Service"], userId: string) 
           );
       }),
 
-    /** Forgets the assistant's whole store; settings and keys stay. */
+    /** Forgets the assistant's whole store and its channels; settings and keys stay. */
     deleteAll: (): Effect.Effect<void> =>
       client.transaction(async (tx) => {
         for (const table of [
+          assistantChannels,
           assistantEvents,
           assistantMessages,
           assistantRuns,
@@ -1161,10 +1171,126 @@ export const makeAssistantStore = (client: DbClient["Service"], userId: string) 
             .where(and(eq(modelKeys.userId, userId), eq(modelKeys.provider, provider))),
         ),
       ),
+
+    /** The owner's own account address, the only one the assistant may write to. */
+    accountEmail: (): Effect.Effect<string | undefined> =>
+      Effect.map(
+        client.query((db) =>
+          db.select({ email: user.email }).from(user).where(eq(user.id, userId)),
+        ),
+        (rows) => rows[0]?.email,
+      ),
+
+    /** By kind. */
+    channels: (): Effect.Effect<AssistantChannelRow[]> =>
+      Effect.map(
+        client.query((db) =>
+          db
+            .select()
+            .from(assistantChannels)
+            .where(eq(assistantChannels.userId, userId))
+            .orderBy(asc(assistantChannels.kind)),
+        ),
+        (rows) => rows.map(({ userId: _owner, ...row }) => row),
+      ),
+
+    /**
+     * Writes the given fields of one channel, creating it when new. The first channel linked becomes
+     * the default, so a default exists whenever any channel is linked.
+     */
+    putChannel: (channel: AssistantChannelInput): Effect.Effect<void> =>
+      client.transaction(async (tx) => {
+        const now = Date.now();
+        await tx
+          .insert(assistantChannels)
+          .values({ ...channel, userId, createdAt: now, updatedAt: now })
+          .onConflictDoUpdate({
+            target: [assistantChannels.userId, assistantChannels.kind],
+            set: { ...channel, updatedAt: now },
+          });
+        await ensureDefaultChannel(tx, userId);
+      }),
+
+    /** Makes a linked channel the default; one that is not linked is refused with false. */
+    setDefaultChannel: (kind: string): Effect.Effect<boolean> =>
+      client.transaction(async (tx) => {
+        const [row] = await tx
+          .select({ linkedAt: assistantChannels.linkedAt })
+          .from(assistantChannels)
+          .where(and(eq(assistantChannels.userId, userId), eq(assistantChannels.kind, kind)));
+        if (row?.linkedAt == null) return false;
+        await tx
+          .update(assistantChannels)
+          .set({ isDefault: false })
+          .where(eq(assistantChannels.userId, userId));
+        await tx
+          .update(assistantChannels)
+          .set({ isDefault: true })
+          .where(and(eq(assistantChannels.userId, userId), eq(assistantChannels.kind, kind)));
+        return true;
+      }),
+
+    removeChannel: (kind: string): Effect.Effect<void> =>
+      client.transaction(async (tx) => {
+        await tx
+          .delete(assistantChannels)
+          .where(and(eq(assistantChannels.userId, userId), eq(assistantChannels.kind, kind)));
+        await ensureDefaultChannel(tx, userId);
+      }),
   };
 };
 
+/** When no linked channel is the default, the first linked one by kind becomes it. */
+const ensureDefaultChannel = async (tx: Drizzle, userId: string): Promise<void> => {
+  const rows = await tx
+    .select({
+      kind: assistantChannels.kind,
+      linkedAt: assistantChannels.linkedAt,
+      isDefault: assistantChannels.isDefault,
+    })
+    .from(assistantChannels)
+    .where(eq(assistantChannels.userId, userId))
+    .orderBy(asc(assistantChannels.kind));
+  const linked = rows.filter((row) => row.linkedAt !== null);
+  if (linked.some((row) => row.isDefault)) return;
+  await tx
+    .update(assistantChannels)
+    .set({ isDefault: false })
+    .where(eq(assistantChannels.userId, userId));
+  const first = linked[0];
+  if (first === undefined) return;
+  await tx
+    .update(assistantChannels)
+    .set({ isDefault: true })
+    .where(and(eq(assistantChannels.userId, userId), eq(assistantChannels.kind, first.kind)));
+};
+
 export const makeGlobalAssistantStore = (client: DbClient["Service"]) => ({
+  /**
+   * Whose channel an inbound call names, and the hash its secret must match. Unscoped because the
+   * caller (a chat service) is not signed in: the path names the channel, the secret proves it.
+   */
+  channelByHook: (
+    hookId: string,
+  ): Effect.Effect<{ readonly userId: string; readonly hookSecretHash: string } | undefined> =>
+    Effect.map(
+      client.query((db) =>
+        db
+          .select({
+            userId: assistantChannels.userId,
+            hookSecretHash: assistantChannels.hookSecretHash,
+          })
+          .from(assistantChannels)
+          .where(eq(assistantChannels.hookId, hookId)),
+      ),
+      (rows) => {
+        const row = rows[0];
+        return row?.hookSecretHash == null
+          ? undefined
+          : { userId: row.userId, hookSecretHash: row.hookSecretHash };
+      },
+    ),
+
   /**
    * The users whose assistant may run: a default model and at least one key. Unscoped because the
    * process ticks every such assistant, as the scheduler enumerates every user with accounts.

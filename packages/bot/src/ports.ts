@@ -222,7 +222,13 @@ export class BotStore extends Context.Service<
 /** `unknown` means the send may or may not have happened; the kernel never replays it. */
 export type SendResult = "delivered" | "retryable" | "fatal" | "unknown";
 
+/** A result with the destination's own words for it, kept on a failed message for owner and bot. */
+export interface SendReport {
+  readonly result: SendResult;
+  readonly reason: string;
+}
+
 export class Transport extends Context.Service<
   Transport,
-  { readonly send: (message: BotMessage) => Effect.Effect<SendResult> }
+  { readonly send: (message: BotMessage) => Effect.Effect<SendResult | SendReport> }
 >()("bot/Transport") {}

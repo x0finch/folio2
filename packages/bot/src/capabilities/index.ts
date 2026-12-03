@@ -1,5 +1,6 @@
 export * from "./approval";
 export * from "./budget";
+export * from "./channels";
 export * from "./conversation";
 export * from "./dreaming";
 export * from "./goals";

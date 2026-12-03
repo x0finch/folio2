@@ -374,6 +374,9 @@ export function ThreadItem({
           <time dateTime={new Date(item.at).toISOString()}>{when}</time>
           {unprompted ? <span data-unprompted>· {t("unprompted")}</span> : null}
           {item.private ? <span data-private>· {t("privateMark")}</span> : null}
+          {item.channel ? (
+            <span data-channel={item.channel}>· {t("viaChannel", { channel: item.channel })}</span>
+          ) : null}
         </MessageHeader>
         <MessageBubble variant={own ? "soft" : "ghost"}>
           <MessageBubbleContent className="whitespace-pre-wrap break-words">

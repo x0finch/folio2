@@ -2,6 +2,19 @@ import { type BotMessage, FIRST_RUN_ID, type RunRecord } from "@folio/bot";
 import { SKILLS_NAMESPACE } from "@folio/bot/capabilities";
 import { Clock, Effect } from "effect";
 import {
+  ChannelKindInput,
+  ConnectWebhookInput,
+  handleConfirmEmail,
+  handleConnectEmail,
+  handleConnectTelegram,
+  handleConnectWebhook,
+  handleDisconnectChannel,
+  handleGetChannels,
+  handleSetDefaultChannel,
+  handleTestChannel,
+  TELEGRAM_SECRET_HEADER,
+} from "@/lib/server/assistant/channels";
+import {
   AnswerApprovalInput,
   handleAnswerApproval,
   handleGetConversation,
@@ -47,7 +60,14 @@ import { attachAssistant } from "@/lib/server/platform/assistant";
 import { connectWorker } from "@/lib/server/platform/job-queue";
 import { runBackground, runForUser } from "@/lib/server/runtime";
 import { fanOutAllUsers } from "@/lib/server/sync/round-start";
+import { Route as TelegramRoute } from "@/routes/api/assistant-telegram/$hook";
 import { type BenchClock, installBenchClock } from "./bench-clock";
+import {
+  BENCH_OWNER_CHAT,
+  BENCH_TELEGRAM_TOKEN,
+  BENCH_WEBHOOK_HOST,
+  makeCannedChannels,
+} from "./canned-channels";
 import { type CannedMarket, cannedUpstream } from "./canned-upstreams";
 import {
   BENCH_MODEL_ORIGIN,
@@ -200,7 +220,29 @@ export type LogEntry =
   | { readonly type: "sweep"; readonly at: number; readonly accounts: ReadonlyArray<string> }
   | { readonly type: "request"; readonly at: number; readonly request: ModelRequest }
   | { readonly type: "response"; readonly at: number; readonly reply: DriverReply }
-  | { readonly type: "run"; readonly at: number; readonly run: RunReport };
+  | { readonly type: "run"; readonly at: number; readonly run: RunReport }
+  /** The owner on the Channels screen: what they did and what came of it. */
+  | {
+      readonly type: "channel";
+      readonly at: number;
+      readonly action: ChannelAction;
+      readonly kind: string;
+      readonly outcome: string;
+    }
+  /** The owner writes from a Telegram chat; Telegram posts it to the app's webhook route. */
+  | {
+      readonly type: "telegram";
+      readonly at: number;
+      readonly chat: number;
+      readonly text: string;
+      readonly status: number;
+    };
+
+const CHANNEL_ACTIONS = ["connect", "default", "test", "disconnect"] as const;
+export type ChannelAction = (typeof CHANNEL_ACTIONS)[number];
+export const isChannelAction = (value: string | undefined): value is ChannelAction =>
+  CHANNEL_ACTIONS.some((action) => action === value);
+const BENCH_WEBHOOK_URL = `https://${BENCH_WEBHOOK_HOST}/folio`;
 
 export class BenchInputError extends Error {}
 
@@ -307,11 +349,14 @@ export const openBench = async (options: BenchOptions) => {
   };
   // What each synced account holds, as its canned upstream answers; `balance` changes it.
   const book = seedBook();
+  // The owner's Telegram bot, the email provider and the owner's webhook; `state` lists what they got.
+  const channels = makeCannedChannels(clock.now);
   const gate: ModelGate = makeModelGate({
     passthrough: previousFetch,
     allowHosts: options.allowHosts ?? [],
     pages,
-    upstream: (url) => cannedUpstream(url, book, market, clock.now()),
+    upstream: async (url, request) =>
+      cannedUpstream(url, book, market, clock.now()) ?? (await channels.answer(url, request)),
   });
   globalThis.fetch = gate.fetch;
   process.env.ANTHROPIC_BASE_URL = BENCH_MODEL_ORIGIN;
@@ -475,6 +520,75 @@ export const openBench = async (options: BenchOptions) => {
     return { at: clock.now(), waiting: { request: waitingFor, newRun }, ended };
   };
 
+  let telegramUpdate = 0;
+  /** An update from a Telegram chat, posted to the hook Telegram was given, with its secret. */
+  const postTelegram = async (text: string, chat: number): Promise<number> => {
+    const hook = channels.hook();
+    if (hook === undefined)
+      throw new BenchInputError("Telegram has no webhook: channel connect telegram first");
+    const { POST: post } = (
+      TelegramRoute.options as unknown as {
+        server: {
+          handlers: {
+            POST: (ctx: { params: { hook: string }; request: Request }) => Promise<Response>;
+          };
+        };
+      }
+    ).server.handlers;
+    telegramUpdate += 1;
+    const response = await post({
+      params: { hook: new URL(hook.url).pathname.split("/").at(-1) ?? "" },
+      request: new Request(hook.url, {
+        method: "POST",
+        headers: { [TELEGRAM_SECRET_HEADER]: hook.secret, "content-type": "application/json" },
+        body: JSON.stringify({
+          update_id: telegramUpdate,
+          message: {
+            message_id: telegramUpdate,
+            from: { id: chat, is_bot: false, first_name: "Owner" },
+            chat: { id: chat, first_name: "Owner", type: "private" },
+            date: Math.floor(clock.now() / 1_000),
+            text,
+          },
+        }),
+      }),
+    });
+    return response.status;
+  };
+
+  /** Connects a channel as the owner would, proving Telegram and email the way the owner does. */
+  const connectChannel = async (kind: string, url?: string, secret?: string): Promise<string> => {
+    if (kind === "telegram") {
+      const saved = await runForUser(
+        userId,
+        handleConnectTelegram({ token: BENCH_TELEGRAM_TOKEN }),
+      );
+      if (!saved.saved) return `Telegram refused the token: ${saved.detail}`;
+      const status = await postTelegram(`/start ${saved.code}`, BENCH_OWNER_CHAT);
+      return `@${saved.bot} saved; chat ${BENCH_OWNER_CHAT} sent the code (HTTP ${status}).`;
+    }
+    if (kind === "email") {
+      const started = await runForUser(userId, handleConnectEmail());
+      if (!started.sent) return `The code could not be sent: ${started.detail}`;
+      const confirmed = await runForUser(
+        userId,
+        handleConfirmEmail({ code: channels.lastEmailCode() ?? "" }),
+      );
+      return confirmed.linked
+        ? `A code went to ${started.address}; typed back, email is linked.`
+        : `A code went to ${started.address}; typed back, it was refused (${confirmed.why}).`;
+    }
+    if (kind !== "webhook") throw new BenchInputError("channel kind is telegram, email or webhook");
+    const parsed = ConnectWebhookInput.safeParse({ url: url ?? BENCH_WEBHOOK_URL, secret });
+    if (!parsed.success) throw new BenchInputError(parsed.error.issues[0]?.message ?? "invalid");
+    try {
+      await runForUser(userId, handleConnectWebhook(parsed.data));
+      return `${parsed.data.url} saved${parsed.data.secret ? ", signed" : ""}.`;
+    } catch (error) {
+      return `Refused: ${error instanceof Error ? error.message : String(error)}`;
+    }
+  };
+
   const refuseWhileWaiting = (what: string) => {
     if (gate.pending() !== undefined)
       throw new BenchInputError(`a model call is waiting for your answer; respond before ${what}`);
@@ -494,6 +608,48 @@ export const openBench = async (options: BenchOptions) => {
       await runForUser(userId, handleSendMessage(parsed.data));
       kick();
       return { ignored, ...(await settle()) };
+    },
+
+    /** The owner on the Channels screen, through its handlers. */
+    channel: async (
+      action: ChannelAction,
+      kind: string,
+      flags: { readonly url?: string | undefined; readonly secret?: string | undefined } = {},
+    ): Promise<string> => {
+      refuseWhileWaiting(`channel ${action}`);
+      clock.advance(STEP_MS);
+      let outcome: string;
+      if (action === "connect") outcome = await connectChannel(kind, flags.url, flags.secret);
+      else {
+        const parsed = ChannelKindInput.safeParse({ kind });
+        if (!parsed.success)
+          throw new BenchInputError("channel kind is telegram, email or webhook");
+        if (action === "test") {
+          const sent = await runForUser(
+            userId,
+            handleTestChannel({ kind: parsed.data.kind, text: "A test from the bench." }),
+          );
+          outcome = sent.ok ? "Test delivered." : `Test not delivered: ${sent.detail}`;
+        } else if (action === "default") {
+          await runForUser(userId, handleSetDefaultChannel(parsed.data));
+          outcome = `${kind} is the default.`;
+        } else {
+          await runForUser(userId, handleDisconnectChannel(parsed.data));
+          outcome = `${kind} disconnected.`;
+        }
+      }
+      record({ type: "channel", at: clock.now(), action, kind, outcome });
+      return outcome;
+    },
+
+    /** The owner writes in a Telegram chat; Telegram posts it to the app as production's would. */
+    telegram: async (text: string, chat = BENCH_OWNER_CHAT) => {
+      refuseWhileWaiting("telegram");
+      clock.advance(STEP_MS);
+      const status = await postTelegram(text, chat);
+      record({ type: "telegram", at: clock.now(), chat, text, status });
+      kick();
+      return { status, ...(await settle()) };
     },
 
     /** The host's first pass after the owner set the assistant up: the introduction, if owed. */
@@ -770,6 +926,7 @@ export const openBench = async (options: BenchOptions) => {
         accounts,
         series,
         pins,
+        channelsView,
       ] = await Promise.all([
         runForUser(userId, handleGetAssistantStatus()),
         runForUser(userId, handleGetConversation({ limit: RECENT_RUNS })),
@@ -783,6 +940,7 @@ export const openBench = async (options: BenchOptions) => {
         syncSummary(),
         runForUser(userId, handleGetSeries()),
         runForUser(userId, handleGetPins()),
+        runForUser(userId, handleGetChannels()),
       ]);
       return {
         at: clock.now(),
@@ -799,6 +957,8 @@ export const openBench = async (options: BenchOptions) => {
         accounts,
         scheduled: events,
         outbox: messages.filter((message) => message.status !== "sent"),
+        channels: channelsView,
+        delivered: channels.delivered(),
         waiting: gate.pending() !== undefined,
       };
     },

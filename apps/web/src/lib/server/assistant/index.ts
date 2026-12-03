@@ -2,6 +2,23 @@ import { createServerFn } from "@tanstack/react-start";
 import { runEffect } from "@/lib/server/runtime";
 import { requireAuth } from "@/lib/server/session/require-auth";
 import {
+  ChannelKindInput,
+  ConfirmEmailInput,
+  ConnectTelegramInput,
+  ConnectWebhookInput,
+  handleCheckTelegramLink,
+  handleConfirmEmail,
+  handleConnectEmail,
+  handleConnectTelegram,
+  handleConnectWebhook,
+  handleDisconnectChannel,
+  handleGetChannels,
+  handleNewTelegramCode,
+  handleSetDefaultChannel,
+  handleTestChannel,
+  TestChannelInput,
+} from "./channels";
+import {
   handleResetAssistant,
   handleSetAssistantName,
   handleStopAssistant,
@@ -277,3 +294,49 @@ export const dismissPin = createServerFn({ method: "POST" })
   .middleware([requireAuth])
   .validator(DismissPinInput)
   .handler(runEffect(handleDismissPin));
+
+export const getChannels = createServerFn({ method: "GET" })
+  .middleware([requireAuth])
+  .handler(runEffect(handleGetChannels));
+
+export const connectTelegram = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(ConnectTelegramInput)
+  .handler(runEffect(handleConnectTelegram));
+
+export const newTelegramCode = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .handler(runEffect(handleNewTelegramCode));
+
+export const checkTelegramLink = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .handler(runEffect(handleCheckTelegramLink));
+
+export const connectEmail = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .handler(runEffect(handleConnectEmail));
+
+export const confirmEmail = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(ConfirmEmailInput)
+  .handler(runEffect(handleConfirmEmail));
+
+export const connectWebhook = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(ConnectWebhookInput)
+  .handler(runEffect(handleConnectWebhook));
+
+export const testChannel = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(TestChannelInput)
+  .handler(runEffect(handleTestChannel));
+
+export const setDefaultChannel = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(ChannelKindInput)
+  .handler(runEffect(handleSetDefaultChannel));
+
+export const disconnectChannel = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(ChannelKindInput)
+  .handler(runEffect(handleDisconnectChannel));

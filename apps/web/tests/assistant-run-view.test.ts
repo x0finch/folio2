@@ -130,6 +130,15 @@ describe("a call, as the owner reads it", () => {
     ]);
   });
 
+  it("a channel send reads as one", () => {
+    expect(
+      phrasesOf([{ name: "channels" }, { name: "send_to_channel" }, { name: "send_to_channel" }]),
+    ).toEqual([
+      { phrase: "checkedChannels", tool: "channels", count: 1 },
+      { phrase: "sentToChannel", tool: "send_to_channel", count: 2 },
+    ]);
+  });
+
   it("says how a run ended only when it ended otherwise than expected", () => {
     expect(runOutcome({ status: "ok", self: false, said: 0 })).toBeNull();
     expect(runOutcome({ status: "ok", self: true, said: 0 })).toBe("quiet");

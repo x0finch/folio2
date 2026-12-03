@@ -98,8 +98,8 @@ export const makeModelGate = (options: {
   readonly allowHosts: ReadonlyArray<string>;
   /** Pages by exact URL, answered before any host is allowed through. */
   readonly pages: ReadonlyMap<string, CannedPage>;
-  /** The canned answer for a host the bench plays itself (exchanges, chains, the price source). */
-  readonly upstream: (url: URL) => Response | undefined;
+  /** The canned answer for a host the bench plays itself (exchanges, chains, the price source, channels). */
+  readonly upstream: (url: URL, request: Request) => Promise<Response | undefined>;
 }): ModelGate => {
   let waiting: Waiting | undefined;
   let listeners: Array<(request: ModelRequest) => void> = [];
@@ -160,7 +160,7 @@ export const makeModelGate = (options: {
     if (page !== undefined)
       return new Response(page.body, { headers: { "content-type": page.contentType } });
     if (options.allowHosts.includes(url.hostname)) return options.passthrough(input, init);
-    const canned = options.upstream(url);
+    const canned = await options.upstream(url, request);
     if (canned !== undefined) return canned;
     throw new TypeError(`bench: outbound request to ${url.hostname} refused (allow it at start)`);
   };

@@ -78,6 +78,23 @@ const OPTIONAL = {
     schema: HttpUrl,
     expects: "an http(s) URL, e.g. https://openrouter.ai/api/v1",
   },
+  /** Resend's API key; with `EMAIL_FROM`, the assistant may email its owner. */
+  RESEND_API_KEY: { schema: Text, expects: "a Resend API key (re_…)" },
+  /** The sender of the assistant's email, on a domain verified with Resend. */
+  EMAIL_FROM: {
+    schema: Text.check(Schema.makeFilter((from: string) => /\S+@\S+\.\S+/.test(from))),
+    expects: 'an address, e.g. "Folio <assistant@folio.example.com>"',
+  },
+  /**
+   * The https origin chat services call back (Telegram's webhook). Absent, the owner's messages from
+   * Telegram cannot arrive; the assistant still writes there.
+   */
+  PUBLIC_URL: {
+    schema: Text.check(
+      Schema.makeFilter((url: string) => URL.canParse(url) && new URL(url).protocol === "https:"),
+    ),
+    expects: "an https origin, e.g. https://folio.example.com",
+  },
 } as const;
 
 const KEYS = { ...REQUIRED, ...OPTIONAL };

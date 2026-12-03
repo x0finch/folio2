@@ -1,4 +1,4 @@
-import { FIRST_RUN, MESSAGE, type RunStatus, type TimelineEntry } from "@folio/bot";
+import { CONVERSATION, FIRST_RUN, MESSAGE, type RunStatus, type TimelineEntry } from "@folio/bot";
 import { type BrainCause, brainCause } from "@folio/bot-effect-ai";
 import type { AssistantDoc, AssistantEvent, AssistantMessage, AssistantRun } from "@folio/db";
 
@@ -41,6 +41,8 @@ export type ConversationItem =
       readonly secretsRemoved: number;
       /** A run has taken it: it is being answered, not waiting its turn. */
       readonly claimed: boolean;
+      /** The channel it came through (`telegram`); null when written here. */
+      readonly channel: string | null;
     }
   | {
       readonly kind: "message";
@@ -54,6 +56,8 @@ export type ConversationItem =
       /** The system notice of a request that is settled: the page shows the decision in its place. */
       readonly approval: SettledApproval | null;
       readonly private: boolean;
+      /** The channel it went to (`email`, `telegram`, `webhook`); null when said here. */
+      readonly channel: string | null;
     }
   | {
       /** What one run did: the tools it used, and for a run it started itself, that it ran at all. */
@@ -129,6 +133,9 @@ const letterFailure = (
   return { cause: causeOf(failed.error), retryAt: event.dueAt };
 };
 
+const elsewhere = (place: string | undefined): string | null =>
+  place === undefined || place === CONVERSATION ? null : place;
+
 const REQUEST_ID = /^Request id: (\S+)$/m;
 
 /** What an owner's letter carries besides its text. */
@@ -170,6 +177,7 @@ export const conversationItems = (
         private: event.private === true,
         secretsRemoved: secretsRemovedFrom(event.payload),
         claimed: event.claimedAt !== undefined,
+        channel: elsewhere(event.source),
       }),
     ),
     // A dropped message never reached the owner.
@@ -187,6 +195,7 @@ export const conversationItems = (
           reply: message.reply,
           approval: (requestId && settled.get(requestId)) || null,
           private: message.private === true,
+          channel: elsewhere(message.to),
         };
       }),
     ...(context.timeline ?? []).filter(shownRun).map(runItem),
