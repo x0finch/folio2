@@ -24,7 +24,7 @@ Rules for every screen in `apps/web`. Desktop and back-office pages follow all f
 - Exceptions: a key figure (net worth, a total) may be larger than 18px; chart ticks, badges and timestamps may be 12px; addresses, hashes and aligned numbers use Geist Mono (`--font-mono`).
 - Text: primary `#181818`, secondary `#6A6A6A`; in dark mode `#F2F2F2` and `#A0A0A0`.
 - Spacing: multiples of 4px, no exceptions.
-- Radius: 8px to 40px by size and level (small button small, large modal large).
+- Radius: fully rounded wherever the shape allows (the owner's preference). Controls are pills: buttons, single-line inputs, tabs, chips, badges, toggles. What cannot be a pill (cards, sheets, modals, multi-line inputs, message bubbles) takes the largest radius of the 8px to 40px scale that its size allows, never a small one.
 - Icons: [Reicon](https://reicon.dev/docs) via `reicon-react`, `weight="Outline"`. Glyph 18px with a 1.5px line, centred in a transparent 24 × 24px box. `strokeWidth` is in 24px-grid units and scales with `size`, so an 18px glyph needs `strokeWidth={2}` to render 1.5px.
 - These values live as design tokens in `packages/ui/src/styles/globals.css`; components use the tokens, never the raw values.
 
