@@ -214,7 +214,8 @@ export const renderState = (state: BenchState): string => {
       return `\n    [${when(run.at)}] ${run.outcome}${by}${why}${sent}`;
     });
     const repeats = task.repeats === null ? "once" : describeTaskRepeat(task.repeats, zone);
-    return `${task.id}${task.routine ? " (the system's look around)" : ""}: ${next}, repeats ${repeats}: ${task.note.split("\n")[0]}${memory}${skill}${history.length === 0 ? "\n  not run yet" : `\n  history:${history.join("")}`}`;
+    const channel = task.channel === null ? "" : `\n  delivers to ${task.channel}`;
+    return `${task.id}${task.routine ? " (the system's look around)" : ""}: ${next}, repeats ${repeats}: ${task.note.split("\n")[0]}${memory}${skill}${channel}${history.length === 0 ? "\n  not run yet" : `\n  history:${history.join("")}`}`;
   });
   const series = state.series.map(
     (kept) =>

@@ -183,6 +183,7 @@ export const SetGoalsInput = z.object({ text: z.string().trim().max(DEFAULT_GOAL
 
 /** The owner's goals, in full; empty clears them. `propose_goals` stays the assistant's way. */
 export const handleSetGoals = serverFn("setGoals")(function* (data: z.infer<typeof SetGoalsInput>) {
+  yield* refuseSecret(data.text);
   yield* (yield* Database).assistant.putOwnDoc(GOALS_NAMESPACE, GOALS_KEY, data.text, REMOVAL_NOTE);
   return { text: data.text };
 });

@@ -234,6 +234,10 @@ export type AssistantChange =
       readonly series: string;
       readonly points: ReadonlyArray<AssistantSeriesPoint>;
       readonly keep: number;
+      /** Spans, both ends included, whose stored points go before the new ones are added. */
+      readonly replacing?:
+        | ReadonlyArray<{ readonly from: number; readonly to: number }>
+        | undefined;
     }
   | {
       readonly _tag: "MemoryTouch";
@@ -660,6 +664,17 @@ const apply = async (tx: Drizzle, userId: string, change: AssistantChange): Prom
       return false;
     case "PointsPut": {
       if (change.points.length === 0) return false;
+      for (const span of change.replacing ?? [])
+        await tx
+          .delete(assistantSeriesPoints)
+          .where(
+            and(
+              eq(assistantSeriesPoints.userId, userId),
+              eq(assistantSeriesPoints.series, change.series),
+              gte(assistantSeriesPoints.at, span.from),
+              lte(assistantSeriesPoints.at, span.to),
+            ),
+          );
       // One upsert may not touch a row twice: the last value given for a time wins.
       const byAt = new Map(change.points.map((point) => [point.at, point]));
       await tx

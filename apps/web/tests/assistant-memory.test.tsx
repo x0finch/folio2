@@ -96,6 +96,7 @@ const task = (over: Partial<TaskItem> = {}): TaskItem => ({
   memoryText: "Wants a summary every Sunday",
   skill: "s1",
   skillName: "Weekly review",
+  channel: null,
   routine: false,
   paused: false,
   history: [],
@@ -105,6 +106,7 @@ const task = (over: Partial<TaskItem> = {}): TaskItem => ({
 const tasks = (over: Partial<TasksView> = {}): TasksView => ({
   tasks: [
     task({
+      channel: "telegram",
       history: [
         { at: AT, byOwner: true, outcome: "sent", sent: ["Net value $12,400, up 3%."], why: null },
         {
@@ -444,7 +446,9 @@ describe("the tasks", () => {
     await openTasks();
     const weekly = rowOf("Send the weekly summary");
     // 08:00 UTC is 09:00 in Berlin, the zone the assistant keeps its schedule in.
-    expect(within(weekly).getByText("Next Sun, Dec 6, 09:00 · Every Sun at 09:00")).toBeTruthy();
+    expect(
+      within(weekly).getByText("Next Sun, Dec 6, 09:00 · Every Sun at 09:00 · Sent via Telegram"),
+    ).toBeTruthy();
     expect(within(weekly).getByText("For: Wants a summary every Sunday")).toBeTruthy();
     expect(within(weekly).getByText("How: skill Weekly review")).toBeTruthy();
     expect(within(rowOf("Check the ETH move")).getByText("Paused · Once")).toBeTruthy();
@@ -496,7 +500,9 @@ describe("the tasks", () => {
 
   it("words the schedule in Chinese too", async () => {
     await openTasks("zh");
-    expect(within(rowOf("Send the weekly summary")).getByText(/每周日 09:00/)).toBeTruthy();
+    expect(
+      within(rowOf("Send the weekly summary")).getByText(/每周日 09:00 · 通过 Telegram 发送/),
+    ).toBeTruthy();
   });
 
   it("says what a task is when there are none", async () => {

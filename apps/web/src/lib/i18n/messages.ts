@@ -687,6 +687,8 @@ const en = {
       until: "{rule}, until {date}",
       serves: "For: <memory></memory>",
       follows: "How: skill <skill></skill>",
+      deliversTo:
+        "{channel, select, default {Sent to your default channel} telegram {Sent via Telegram} email {Sent by email} webhook {Sent to your webhook} other {Sent to {channel}}}",
       lookAround: "Regular look around",
       lookAroundNote:
         "Your assistant checks in on its own every few hours and speaks only if something needs you.",
@@ -1638,6 +1640,8 @@ const zh: Messages = {
       until: "{rule}，直到 {date}",
       serves: "对应：<memory></memory>",
       follows: "做法：技能<skill></skill>",
+      deliversTo:
+        "{channel, select, default {发到你的默认渠道} telegram {通过 Telegram 发送} email {通过邮件发送} webhook {发到你的 Webhook} other {发到 {channel}}}",
       lookAround: "例行查看",
       lookAroundNote: "助理每隔几小时自己查看一次，只有需要你注意时才会开口。",
       runNow: "立即运行",

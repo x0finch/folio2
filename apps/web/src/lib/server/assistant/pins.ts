@@ -134,92 +134,98 @@ export const pins = (): Capability => ({
       );
       return [{ title: PINS_SECTION_TITLE, body: lines.join("\n") }];
     }),
-  tools: (tools, ctx) => [
-    ...tools,
-    {
-      name: PIN,
-      description: `Leaves one short line on your owner's board, where they look anyway: at the top of their home screen, or beside one holding. It stays until the end you set (default ${PIN_DEFAULT_DAYS} days, at most ${PIN_MAX_DAYS}), until you replace it (one pin per place) or unpin it, or until your owner dismisses it. Use it for something they should keep in view between conversations; say anything longer in a message. The line is words only, never a figure or a percentage: the screen beside it already shows the numbers, and a number you put there goes stale. At most ${PIN_MAX_CHARS} characters, one line. "why" is for your later self and your owner's pin list. Returns the pin.`,
-      parameters: {
-        type: "object",
-        properties: {
-          place: PLACE_PARAMETER,
-          token_id: TOKEN_PARAMETER,
-          symbol: {
-            type: "string",
-            description:
-              "For a holding: its symbol as get_holdings returns it, so your owner's pin list can name it.",
+  // What these write stays on the owner's screen, and a private run leaves nothing behind.
+  tools: (tools, ctx) =>
+    ctx.trigger.private
+      ? tools
+      : [
+          ...tools,
+          {
+            name: PIN,
+            description: `Leaves one short line on your owner's board, where they look anyway: at the top of their home screen, or beside one holding. It stays until the end you set (default ${PIN_DEFAULT_DAYS} days, at most ${PIN_MAX_DAYS}), until you replace it (one pin per place) or unpin it, or until your owner dismisses it. Use it for something they should keep in view between conversations; say anything longer in a message. The line is words only, with no digit at all (a figure, a percentage, a date or a count is refused): the screen beside it already shows the numbers, and a number you put there goes stale. At most ${PIN_MAX_CHARS} characters, one line. "why" is for your later self and your owner's pin list. Returns the pin.`,
+            parameters: {
+              type: "object",
+              properties: {
+                place: PLACE_PARAMETER,
+                token_id: TOKEN_PARAMETER,
+                symbol: {
+                  type: "string",
+                  description:
+                    "For a holding: its symbol as get_holdings returns it, so your owner's pin list can name it.",
+                },
+                text: { type: "string", description: "The line your owner reads." },
+                why: { type: "string", description: "Why you pinned it, in one sentence." },
+                days: { type: "number", description: "How many days it stays up." },
+              },
+              required: ["place", "text", "why"],
+              additionalProperties: false,
+            },
+            execute: (args) =>
+              Effect.gen(function* () {
+                const decoded = yield* Schema.decodeUnknownEffect(PinArgs)(args ?? {}).pipe(
+                  Effect.mapError(
+                    (issue) => new ToolError({ reason: `invalid arguments: ${issue.message}` }),
+                  ),
+                );
+                const text = decoded.text.trim();
+                if (decoded.place === "holding" && !decoded.token_id)
+                  return yield* fail("a holding's pin needs its token_id from get_holdings");
+                if (text === "" || text.length > PIN_MAX_CHARS || /[\r\n]/.test(text))
+                  return yield* fail(
+                    `the line must be one line of 1 to ${PIN_MAX_CHARS} characters`,
+                  );
+                if (/\d/.test(text))
+                  return yield* fail(
+                    "a pin carries words, not figures: say it without numbers, or send the figure in a message",
+                  );
+                const days = decoded.days ?? PIN_DEFAULT_DAYS;
+                if (!(days > 0 && days <= PIN_MAX_DAYS))
+                  return yield* fail(`days must be more than 0 and at most ${PIN_MAX_DAYS}`);
+                const now = yield* Clock.currentTimeMillis;
+                const body: PinBody = {
+                  text,
+                  why: decoded.why.trim().slice(0, WHY_MAX_CHARS),
+                  until: now + Math.round(days * DAY_MS),
+                  at: now,
+                  symbol:
+                    decoded.place === "holding" && decoded.symbol
+                      ? decoded.symbol.trim().slice(0, SYMBOL_MAX_CHARS)
+                      : null,
+                };
+                const key = keyOf(decoded.place, decoded.token_id);
+                yield* ctx.draft.putDoc(PINS_NAMESPACE, key, JSON.stringify(body));
+                return {
+                  pinned: decoded.place,
+                  token_id: decoded.token_id ?? null,
+                  text,
+                  until: new Date(body.until).toISOString(),
+                };
+              }),
           },
-          text: { type: "string", description: "The line your owner reads." },
-          why: { type: "string", description: "Why you pinned it, in one sentence." },
-          days: { type: "number", description: "How many days it stays up." },
-        },
-        required: ["place", "text", "why"],
-        additionalProperties: false,
-      },
-      execute: (args) =>
-        Effect.gen(function* () {
-          const decoded = yield* Schema.decodeUnknownEffect(PinArgs)(args ?? {}).pipe(
-            Effect.mapError(
-              (issue) => new ToolError({ reason: `invalid arguments: ${issue.message}` }),
-            ),
-          );
-          const text = decoded.text.trim();
-          if (decoded.place === "holding" && !decoded.token_id)
-            return yield* fail("a holding's pin needs its token_id from get_holdings");
-          if (text === "" || text.length > PIN_MAX_CHARS || /[\r\n]/.test(text))
-            return yield* fail(`the line must be one line of 1 to ${PIN_MAX_CHARS} characters`);
-          if (/\d/.test(text))
-            return yield* fail(
-              "a pin carries words, not figures: say it without numbers, or send the figure in a message",
-            );
-          const days = decoded.days ?? PIN_DEFAULT_DAYS;
-          if (!(days > 0 && days <= PIN_MAX_DAYS))
-            return yield* fail(`days must be more than 0 and at most ${PIN_MAX_DAYS}`);
-          const now = yield* Clock.currentTimeMillis;
-          const body: PinBody = {
-            text,
-            why: decoded.why.trim().slice(0, WHY_MAX_CHARS),
-            until: now + Math.round(days * DAY_MS),
-            at: now,
-            symbol:
-              decoded.place === "holding" && decoded.symbol
-                ? decoded.symbol.trim().slice(0, SYMBOL_MAX_CHARS)
-                : null,
-          };
-          const key = keyOf(decoded.place, decoded.token_id);
-          yield* ctx.draft.putDoc(PINS_NAMESPACE, key, JSON.stringify(body));
-          return {
-            pinned: decoded.place,
-            token_id: decoded.token_id ?? null,
-            text,
-            until: new Date(body.until).toISOString(),
-          };
-        }),
-    },
-    {
-      name: UNPIN,
-      description:
-        "Takes down your pin from a place, when it no longer holds. Returns whether there was one.",
-      parameters: {
-        type: "object",
-        properties: { place: PLACE_PARAMETER, token_id: TOKEN_PARAMETER },
-        required: ["place"],
-        additionalProperties: false,
-      },
-      execute: (args) =>
-        Effect.gen(function* () {
-          const decoded = yield* Schema.decodeUnknownEffect(UnpinArgs)(args ?? {}).pipe(
-            Effect.mapError(
-              (issue) => new ToolError({ reason: `invalid arguments: ${issue.message}` }),
-            ),
-          );
-          const key = keyOf(decoded.place, decoded.token_id);
-          const existing = yield* ctx.doc(PINS_NAMESPACE, key);
-          if (existing !== undefined) ctx.draft.deleteDoc(PINS_NAMESPACE, key);
-          return { removed: existing !== undefined };
-        }),
-    },
-  ],
+          {
+            name: UNPIN,
+            description:
+              "Takes down your pin from a place, when it no longer holds. Returns whether there was one.",
+            parameters: {
+              type: "object",
+              properties: { place: PLACE_PARAMETER, token_id: TOKEN_PARAMETER },
+              required: ["place"],
+              additionalProperties: false,
+            },
+            execute: (args) =>
+              Effect.gen(function* () {
+                const decoded = yield* Schema.decodeUnknownEffect(UnpinArgs)(args ?? {}).pipe(
+                  Effect.mapError(
+                    (issue) => new ToolError({ reason: `invalid arguments: ${issue.message}` }),
+                  ),
+                );
+                const key = keyOf(decoded.place, decoded.token_id);
+                const existing = yield* ctx.doc(PINS_NAMESPACE, key);
+                if (existing !== undefined) ctx.draft.deleteDoc(PINS_NAMESPACE, key);
+                return { removed: existing !== undefined };
+              }),
+          },
+        ],
 });
 
 /** The owner's board: the pins still up. Reading never wakes the assistant. */

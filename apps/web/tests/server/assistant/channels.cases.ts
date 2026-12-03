@@ -26,6 +26,7 @@ import { makeAssistantHost } from "@/lib/server/assistant/host";
 import { handleSaveModelKey } from "@/lib/server/assistant/keys";
 import { handleSetDefaultModel } from "@/lib/server/assistant/models";
 import { handleSetTimeZone } from "@/lib/server/assistant/settings";
+import { handleGetTasks } from "@/lib/server/assistant/tasks";
 import { assistantHost, attachAssistant } from "@/lib/server/platform/assistant";
 import { Route as ExportRoute } from "@/routes/api/assistant-export";
 import { Route as TelegramRoute } from "@/routes/api/assistant-telegram/$hook";
@@ -326,6 +327,26 @@ describe("assistant/channels", () => {
     });
   });
 
+  describe("a task asked for from a channel", () => {
+    it("telegram: a job set from the chat delivers there, and the Tasks screen says so", async () => {
+      await introduced();
+      const { hookId, secret } = await linkTelegram();
+      expect(
+        (await update(hookId, secret, fromChat(7, OWNER_CHAT, "weekday summary at 8 please")))
+          .status,
+      ).toBe(200);
+      scripted.script(
+        using(
+          [["wake_me", { note: "weekday summary", repeat: { at: "08:00", days: ["mon"] } }]],
+          "Set.",
+        ),
+      );
+      await tick();
+      const { tasks } = await call(owner.userId, handleGetTasks());
+      expect(tasks.find((task) => !task.routine)).toMatchObject({ channel: "telegram" });
+    });
+  });
+
   describe("email", () => {
     it("email: offered only with a provider, verified by a code to the account address, sent only there", async () => {
       expect((await call(owner.userId, handleGetChannels())).emailAvailable).toBe(false);
@@ -334,6 +355,11 @@ describe("assistant/channels", () => {
       process.env.RESEND_API_KEY = "re_test_only_key_1234";
       process.env.EMAIL_FROM = "Folio <assistant@folio.example.test>";
       await introduced();
+      const persona = () =>
+        scripted.inputs.at(-1)?.picture.find((part) => part.title === "Who you are")?.body ?? "";
+      expect(persona()).toContain(
+        "(sending email or any message outside this app, reaching anyone but my owner, logging in to a site)",
+      );
       const started = await call(owner.userId, handleConnectEmail());
       expect(started).toMatchObject({ sent: true, address: "channels-owner@example.test" });
       const codeMail = JSON.parse(sentTo("api.resend.com")[0]?.body ?? "{}");
@@ -367,6 +393,9 @@ describe("assistant/channels", () => {
         html: "<p><strong>Weekly</strong>: up 3%</p>",
       });
       expect(mail?.headers.get("authorization")).toBe("Bearer re_test_only_key_1234");
+      expect(persona()).toContain(
+        "I reach my owner, and only my owner, here and through their channels (email). When a request needs an ability I do not have (reaching anyone but my owner, logging in to a site)",
+      );
       expect(mail?.headers.get("idempotency-key")).not.toBeNull();
 
       // The address it proved is the only one: once the account's changes, nothing goes.

@@ -21,6 +21,7 @@ import type {
   Change,
   Limits,
   MemorySource,
+  PointSpan,
   Provenance,
   RunRecord,
   Section,
@@ -119,8 +120,13 @@ export interface Draft {
   readonly touchMemories: (ids: ReadonlyArray<string>) => void;
   readonly putSeries: (series: NewSeries) => Effect.Effect<SeriesSummary, StoreError>;
   readonly deleteSeries: (name: string) => void;
-  /** Adds points to a series; only its newest `keep` are kept. */
-  readonly putPoints: (series: string, points: ReadonlyArray<SeriesPoint>, keep: number) => void;
+  /** Adds points to a series, first removing those within `replacing`; only its newest `keep` are kept. */
+  readonly putPoints: (
+    series: string,
+    points: ReadonlyArray<SeriesPoint>,
+    keep: number,
+    replacing?: ReadonlyArray<PointSpan>,
+  ) => void;
   readonly putFile: (path: string, content: string) => BotFile;
   readonly deleteFile: (path: string) => void;
 }
@@ -186,6 +192,8 @@ export type Handling =
        * is not an owner message. `silent` wins.
        */
       readonly deliver?: boolean | undefined;
+      /** With `deliver`: the channel the final text goes to instead of where the trigger came from. */
+      readonly deliverTo?: string | undefined;
       /**
        * With `deliver`: the text is what the owner asked for (a report they set up), so it goes as
        * an answer, not as an unprompted message held for quiet hours and counted against the cap.

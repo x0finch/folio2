@@ -90,7 +90,7 @@ export const makeMemoryStore = (): BotStore["Service"] => {
         const key = rowKey(change.owner, change.series);
         tables.points.set(
           key,
-          mergePoints(tables.points.get(key) ?? [], change.points, change.keep),
+          mergePoints(tables.points.get(key) ?? [], change.points, change.keep, change.replacing),
         );
         return;
       }

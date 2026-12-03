@@ -12,6 +12,7 @@ import type {
   BotMessage,
   BotSeries,
   Change,
+  PointSpan,
   Provenance,
   SeriesPoint,
   SeriesSummary,
@@ -50,8 +51,12 @@ export const mergePoints = (
   points: ReadonlyArray<SeriesPoint>,
   added: ReadonlyArray<SeriesPoint>,
   keep: number,
+  replacing: ReadonlyArray<PointSpan> = [],
 ): ReadonlyArray<SeriesPoint> => {
-  const byAt = new Map(points.map((point) => [point.at, point]));
+  const kept = points.filter(
+    (point) => !replacing.some((span) => point.at >= span.from && point.at <= span.to),
+  );
+  const byAt = new Map(kept.map((point) => [point.at, point]));
   for (const point of added) byAt.set(point.at, point);
   return [...byAt.values()].toSorted((a, b) => a.at - b.at).slice(-keep);
 };
@@ -205,7 +210,9 @@ export const makeDraft = ({
     return Effect.map(start, (stored) =>
       after.reduce<ReadonlyArray<SeriesPoint>>(
         (points, change) =>
-          change._tag === "PointsPut" ? mergePoints(points, change.points, change.keep) : points,
+          change._tag === "PointsPut"
+            ? mergePoints(points, change.points, change.keep, change.replacing)
+            : points,
         stored,
       ),
     );
@@ -388,9 +395,16 @@ export const makeDraft = ({
     deleteSeries: (name) => {
       changes.push({ _tag: "SeriesDelete", owner, name });
     },
-    putPoints: (name, added, keep) => {
+    putPoints: (name, added, keep, replacing) => {
       if (added.length > 0)
-        changes.push({ _tag: "PointsPut", owner, series: name, points: added, keep });
+        changes.push({
+          _tag: "PointsPut",
+          owner,
+          series: name,
+          points: added,
+          keep,
+          ...(replacing !== undefined && replacing.length > 0 && { replacing }),
+        });
     },
     putFile: (path, content) => {
       const next: BotFile = {

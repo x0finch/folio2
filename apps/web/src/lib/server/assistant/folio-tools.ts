@@ -96,11 +96,12 @@ const momentOf = (text: string, now: number, timeZone: string): number | string 
 };
 
 /** Each local day's close from `from`'s day to `to`'s, today's being now. */
-const dayCloses = (from: number, to: number, now: number, timeZone: string) => {
+/** Each local day's close from `from`'s day to `to`'s; the last one closes at `to` itself. */
+const dayCloses = (from: number, to: number, timeZone: string) => {
   const local = makeLocalTime(timeZone);
   const days: Array<{ day: string; at: number }> = [];
   for (let day = local.dateKey(from); ; ) {
-    const close = Math.min(endOfLocalDay(day, local), now);
+    const close = Math.min(endOfLocalDay(day, local), to);
     days.push({ day, at: close });
     if (day >= local.dateKey(to) || days.length > PERIOD_MAX_DAYS) break;
     day = local.dateKey(endOfLocalDay(day, local) + 1);
@@ -340,9 +341,7 @@ export const folioTools = (): Capability => ({
                   if (tokens.length > PERIOD_MAX_TOKENS)
                     return refuse(`at most ${PERIOD_MAX_TOKENS} tokens`);
                   const days =
-                    input.daily === true
-                      ? dayCloses(fromAt, toAt, now, reading.timeZone)
-                      : undefined;
+                    input.daily === true ? dayCloses(fromAt, toAt, reading.timeZone) : undefined;
                   if (days !== undefined && days.length > PERIOD_MAX_DAYS)
                     return refuse(
                       `daily covers at most ${PERIOD_MAX_DAYS} days; shorten the span or leave daily out`,
@@ -357,7 +356,8 @@ export const folioTools = (): Capability => ({
                       ? undefined
                       : yield* Effect.forEach(days, ({ day, at }) =>
                           Effect.map(
-                            readPortfolioAt(at),
+                            // The day that ends at `to` is `to`: one valuation, live when it is now.
+                            at === toAt ? Effect.succeed(to) : readPortfolioAt(at),
                             (read): DayClose => ({
                               ...read,
                               // With only accounts kept by hand, every day is known.

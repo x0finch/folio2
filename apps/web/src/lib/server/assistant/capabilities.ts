@@ -139,7 +139,7 @@ const assistantCapabilities = (
   owner: string,
 ): ReadonlyArray<Capability> => [
   zoneRefresh(book),
-  persona(),
+  persona(folioChannelPort),
   identity(),
   folioTools(),
   pins(),
@@ -155,7 +155,7 @@ const assistantCapabilities = (
   ownerEdits({ removedDocs: { [PINS_NAMESPACE]: dismissedPinLine } }),
   zoned(book, owner, (timeZone) => conversation({ timeZone, elsewhere: ELSEWHERE })),
   channels({ port: folioChannelPort, connectHint: CONNECT_HINT }),
-  zoned(book, owner, (timeZone) => schedule({ timeZone })),
+  zoned(book, owner, (timeZone) => schedule({ timeZone, channels: folioChannelPort.list })),
   zoned(book, owner, (timeZone) => quietHours({ timeZone })),
   zoned(book, owner, (timeZone) => budget({ dailyTokens: ASSISTANT_DAILY_TOKENS, timeZone })),
   zoned(book, owner, (timeZone) =>

@@ -146,6 +146,7 @@ function TaskRow({
   const meta = [
     task.nextAt === null ? t("paused") : t("next", { time: when(task.nextAt) }),
     repeatText(task.repeats),
+    ...(task.channel === null ? [] : [t("deliversTo", { channel: task.channel })]),
   ];
   return (
     <li className="group flex flex-col gap-2 py-3" data-task={task.id}>
