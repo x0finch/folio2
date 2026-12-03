@@ -34,6 +34,8 @@ export type ConversationItem =
       readonly status: AssistantEvent["status"];
       readonly model: string | null;
       readonly failure: LetterFailure | null;
+      /** Written in private mode: nothing of it reaches the assistant's memory. */
+      readonly private: boolean;
     }
   | {
       readonly kind: "message";
@@ -46,6 +48,7 @@ export type ConversationItem =
       readonly reply: boolean;
       /** The system notice of a request that is settled: the page shows the decision in its place. */
       readonly approval: SettledApproval | null;
+      readonly private: boolean;
     };
 
 /** Letters before replies at the same millisecond: a reply never precedes what it answers. */
@@ -93,6 +96,7 @@ export const conversationItems = (
         status: event.status,
         model: event.model ?? null,
         failure: letterFailure(event, runs),
+        private: event.private === true,
       }),
     ),
     // A dropped message never reached the owner.
@@ -109,6 +113,7 @@ export const conversationItems = (
           system: message.system === true,
           reply: message.reply,
           approval: (requestId && settled.get(requestId)) || null,
+          private: message.private === true,
         };
       }),
   ];

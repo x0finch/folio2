@@ -771,15 +771,39 @@ describe("its owner is in charge", () => {
         rig.brain.script((input) => Effect.as(callTool(input, "remember", "secret"), SILENT));
         yield* bot.drain;
         yield* bot.receive({ id: "w1", kind: WAKE, provenance: "self", dueAt: HOUR });
+        yield* rig.store.commit([
+          {
+            _tag: "MemoryPut",
+            memory: {
+              id: "k1",
+              owner: OWNER,
+              text: "Owner likes BTC.",
+              source: "manual",
+              importance: 3,
+              expiresAt: 1,
+              provenance: "owner",
+              createdAt: 0,
+              updatedAt: 0,
+            },
+          },
+        ]);
         const exported = yield* bot.exportAll;
         expect(exported.docs.map((doc) => doc.body)).toContain("secret");
+        expect(exported.memories.map((memory) => memory.text)).toEqual(["Owner likes BTC."]);
         expect(exported.runs).toHaveLength(1);
         yield* bot.reset;
         expect(yield* bot.pending).toHaveLength(0);
         expect((yield* bot.exportAll).docs).toHaveLength(0);
+        expect((yield* bot.exportAll).memories).toHaveLength(0);
         expect((yield* bot.exportAll).runs).toHaveLength(1);
         yield* bot.remove;
-        expect(yield* bot.exportAll).toEqual({ events: [], messages: [], runs: [], docs: [] });
+        expect(yield* bot.exportAll).toEqual({
+          events: [],
+          messages: [],
+          runs: [],
+          docs: [],
+          memories: [],
+        });
       }),
     ));
 });

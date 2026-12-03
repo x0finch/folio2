@@ -27,6 +27,8 @@ export const SendMessageInput = z.object({
     .string()
     .refine((ref) => Option.isSome(parseModelRef(ref)), "not a model reference")
     .optional(),
+  /** Private mode: the assistant answers without reading or keeping memories. */
+  private: z.boolean().optional(),
 });
 
 /** Queues the owner's letter and wakes the assistant to answer it now. */
@@ -42,6 +44,7 @@ export const handleSendMessage = serverFn("sendMessage")(function* (
     text: data.text,
     source: CONVERSATION,
     model: data.model,
+    private: data.private,
   });
   yield* wakeCurrentAssistant;
   return { id };

@@ -57,10 +57,14 @@ const QUEUED_URGENT = "It will be delivered when this run ends, at any hour.";
  */
 const exchange = (
   ctx: BotContext,
+  includePrivate: boolean,
   thread?: string,
 ): Effect.Effect<ReadonlyArray<Utterance>, StoreError> =>
   Effect.gen(function* () {
-    const letters = (yield* ctx.events({ kind: MESSAGE, thread })).flatMap(
+    // A private exchange is shown only to private runs, which keep nothing of it.
+    const visible = (row: { readonly private?: boolean | undefined }) =>
+      includePrivate || row.private !== true;
+    const letters = (yield* ctx.events({ kind: MESSAGE, thread })).filter(visible).flatMap(
       (event): ReadonlyArray<Utterance> =>
         event.provenance === "owner" && event.status !== "cancelled" && event.text
           ? [
@@ -74,7 +78,7 @@ const exchange = (
             ]
           : [],
     );
-    const said = (yield* ctx.messages({ thread })).flatMap(
+    const said = (yield* ctx.messages({ thread })).filter(visible).flatMap(
       (message): ReadonlyArray<Utterance> =>
         message.status === "sent" || message.status === "pending"
           ? [
@@ -118,7 +122,7 @@ export const conversation = (config: Partial<ConversationConfig> = {}): Capabili
       Effect.gen(function* () {
         // A letter still waiting gets a run of its own; shown here it would be answered twice.
         // That also leaves out the letters this run is answering: the trigger carries those.
-        const said = (yield* exchange(ctx, ctx.trigger.thread)).filter(
+        const said = (yield* exchange(ctx, ctx.trigger.private, ctx.trigger.thread)).filter(
           (utterance) => utterance.handled,
         );
         const lines: Array<string> = [];
@@ -204,7 +208,7 @@ export const conversation = (config: Partial<ConversationConfig> = {}): Capabili
             const words = input.value.query.toLowerCase().split(/\s+/).filter(Boolean);
             const first = words.at(0);
             if (first === undefined) return yield* new ToolError({ reason: "query is empty" });
-            return (yield* exchange(ctx))
+            return (yield* exchange(ctx, ctx.trigger.private))
               .toReversed()
               .flatMap((utterance) => {
                 const text = utterance.text.toLowerCase();

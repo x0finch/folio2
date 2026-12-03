@@ -1,8 +1,16 @@
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
-import type { AssistantDoc, AssistantEvent, AssistantMessage, AssistantRun } from "../src";
+import type {
+  AssistantDoc,
+  AssistantEvent,
+  AssistantMemory,
+  AssistantMessage,
+  AssistantRun,
+} from "../src";
 import { user } from "../src/schema/auth";
-import { db, forDomain, forGlobal, resetUser, rows } from "./harness";
+import { db, forDomain, forGlobal, NOW, resetUser, rows } from "./harness";
 
 // The assistant's store keeps the kernel's semantics (insert-or-skip, upserts that keep the first
 // write's place, every document version), stays per user, and is cut whole when a change is refused.
@@ -174,6 +182,20 @@ describe("commit", () => {
     expect(await assistant(USER).docs("other")).toEqual([]);
   });
 
+  it("the owner's own document text is the next version, as theirs; empty text deletes it", async () => {
+    await assistant(USER).commit([{ _tag: "DocPut", doc: doc("a", 1) }]);
+    await assistant(USER).putOwnDoc("notes", "a", "mine");
+    expect(await assistant(USER).doc("notes", "a")).toEqual({
+      ...doc("a", 2, "mine"),
+      provenance: "owner",
+      updatedAt: NOW,
+    });
+    await assistant(USER).putOwnDoc("notes", "a", "");
+    expect(await assistant(USER).doc("notes", "a")).toBeUndefined();
+    await assistant(USER).putOwnDoc("notes", "a", "again");
+    expect((await assistant(USER).doc("notes", "a"))?.version).toBe(3);
+  });
+
   it("appends runs, newest first, a repeated run id included", async () => {
     for (const id of ["r1", "r2", "r1", "r3"])
       await assistant(USER).commit([{ _tag: "RunPut", run: run(id) }]);
@@ -237,6 +259,186 @@ describe("queries", () => {
   });
 });
 
+const DAY = 24 * 60 * 60 * 1000;
+
+const memory = (
+  id: string,
+  text: string,
+  extra: Partial<AssistantMemory> = {},
+): AssistantMemory => ({
+  id,
+  owner: USER,
+  text,
+  source: "bot",
+  importance: 3,
+  provenance: "self",
+  createdAt: 10,
+  updatedAt: 10,
+  ...extra,
+});
+
+const putMemories = (owner: string, memories: ReadonlyArray<AssistantMemory>) =>
+  assistant(owner).commit(memories.map((m) => ({ _tag: "MemoryPut" as const, memory: m })));
+
+describe("memories", () => {
+  it("round-trip every field, replace by id, and are most important first without a search", async () => {
+    const full = memory("a", "Owner reports in euros", {
+      source: "owner",
+      importance: 5,
+      expiresAt: 99,
+      provenance: "owner",
+      lastUsedAt: 20,
+    });
+    await putMemories(USER, [memory("b", "Prefers short answers"), full]);
+    await putMemories(USER, [memory("b", "Prefers short answers, in Chinese", { updatedAt: 30 })]);
+    expect(await assistant(USER).memories()).toEqual([
+      full,
+      memory("b", "Prefers short answers, in Chinese", { updatedAt: 30 }),
+    ]);
+    await assistant(USER).commit([{ _tag: "MemoryDelete", owner: USER, id: "a" }]);
+    expect((await assistant(USER).memories()).map((m) => m.id)).toEqual(["b"]);
+  });
+
+  it("touch marks them used and nothing else", async () => {
+    await putMemories(USER, [memory("a", "one"), memory("b", "two")]);
+    await assistant(USER).commit([{ _tag: "MemoryTouch", owner: USER, ids: ["a"], at: 50 }]);
+    expect(await assistant(USER).memories()).toEqual([
+      memory("a", "one", { lastUsedAt: 50 }),
+      memory("b", "two"),
+    ]);
+  });
+
+  it("filter by expiry, source, durability and importance", async () => {
+    await putMemories(USER, [
+      memory("gone", "expired", { expiresAt: 100 }),
+      memory("soon", "temporary", { expiresAt: 500, source: "owner" }),
+      memory("kept", "permanent", { importance: 5, source: "manual" }),
+    ]);
+    const ids = async (query: Parameters<ReturnType<typeof assistant>["memories"]>[0]) =>
+      (await assistant(USER).memories(query)).map((m) => m.id);
+    expect(await ids({})).toEqual(["kept", "gone", "soon"]);
+    expect(await ids({ now: 100 })).toEqual(["kept", "soon"]);
+    expect(await ids({ durability: "temporary", now: 100 })).toEqual(["soon"]);
+    expect(await ids({ durability: "permanent" })).toEqual(["kept"]);
+    expect(await ids({ source: "owner" })).toEqual(["soon"]);
+    expect(await ids({ minImportance: 4 })).toEqual(["kept"]);
+    expect(await ids({ limit: 1 })).toEqual(["kept"]);
+  });
+
+  it("a search finds any of its words, stemmed, and ranks by how many match", async () => {
+    await putMemories(USER, [
+      memory("one", "Never trades perpetual futures"),
+      memory("both", "Holds ETH long term and never sells perpetual positions"),
+      memory("none", "Lives in Lisbon"),
+    ]);
+    const ids = async (about: string) =>
+      (await assistant(USER).memories({ about })).map((m) => m.id);
+    expect(await ids("perpetuals selling")).toEqual(["both", "one"]);
+    expect(await ids("Lisbon")).toEqual(["none"]);
+    expect(await ids("the of")).toEqual([]);
+  });
+
+  it("a search finds Chinese words inside a sentence written without spaces", async () => {
+    await putMemories(USER, [memory("perp", "主人从不碰永续合约"), memory("city", "主人住在上海")]);
+    const ids = async (about: string) =>
+      (await assistant(USER).memories({ about })).map((m) => m.id);
+    expect(await ids("永续合约的风险")).toEqual(["perp"]);
+    expect(await ids("上海")).toEqual(["city"]);
+  });
+
+  it("among equal matches, the more important and the more recently used rank first", async () => {
+    await putMemories(USER, [
+      memory("low", "Tracks the bitcoin price", { importance: 2 }),
+      memory("high", "Tracks the bitcoin price daily", { importance: 5 }),
+      memory("stale", "Bitcoin is held in cold storage", { updatedAt: 0 }),
+      memory("used", "Bitcoin is held on an exchange", { updatedAt: 0, lastUsedAt: 60 * DAY }),
+    ]);
+    const ids = async (about: string) =>
+      (await assistant(USER).memories({ about, now: 60 * DAY })).map((m) => m.id);
+    const ranked = await ids("bitcoin");
+    expect(ranked.indexOf("high")).toBeLessThan(ranked.indexOf("low"));
+    expect(ranked.indexOf("used")).toBeLessThan(ranked.indexOf("stale"));
+  });
+
+  it("the owner's own edits are theirs; deleting takes one or all", async () => {
+    await putMemories(USER, [memory("a", "one"), memory("b", "two"), memory("c", "three")]);
+    const {
+      owner: _,
+      provenance: __,
+      ...edited
+    } = memory("a", "one, corrected", {
+      source: "bot",
+      importance: 5,
+      updatedAt: 40,
+    });
+    await assistant(USER).putOwnMemory(edited);
+    expect((await assistant(USER).memories())[0]).toEqual({
+      ...edited,
+      owner: USER,
+      provenance: "owner",
+    });
+    await assistant(USER).deleteMemories("b");
+    expect((await assistant(USER).memories()).map((m) => m.id)).toEqual(["a", "c"]);
+    await putMemories(OTHER, [memory("x", "theirs", { owner: OTHER })]);
+    await assistant(USER).deleteMemories();
+    expect(await assistant(USER).memories()).toEqual([]);
+    expect(await assistant(OTHER).memories()).toHaveLength(1);
+  });
+
+  it("are per user", async () => {
+    await putMemories(USER, [memory("a", "Owner reports in euros")]);
+    expect(await assistant(OTHER).memories()).toEqual([]);
+    expect(await assistant(OTHER).memories({ about: "euros" })).toEqual([]);
+    await assistant(OTHER).commit([{ _tag: "MemoryDelete", owner: OTHER, id: "a" }]);
+    await assistant(OTHER).commit([{ _tag: "MemoryTouch", owner: OTHER, ids: ["a"], at: 9 }]);
+    expect(await assistant(USER).memories()).toEqual([memory("a", "Owner reports in euros")]);
+  });
+});
+
+describe("notes from an earlier version", () => {
+  // The statements of the migration that move notes, run again on notes seeded the old way.
+  const noteMoves = readFileSync(
+    fileURLToPath(new URL("../drizzle/0004_assistant_memories.sql", import.meta.url)),
+    "utf8",
+  )
+    .split("--> statement-breakpoint")
+    .filter((statement) => statement.includes("'notes'"));
+
+  const note = (key: string, body: string, provenance: AssistantDoc["provenance"] = "self") => ({
+    _tag: "DocPut" as const,
+    doc: { ...doc(key, 1, body), provenance, updatedAt: 7 },
+  });
+
+  it("become memories, pinned ones important; the profile note becomes the profile", async () => {
+    await assistant(USER).commit([
+      note("prefs", JSON.stringify({ text: "Reports in EUR", description: "", pinned: true })),
+      note(
+        "habits",
+        JSON.stringify({ text: "Checks in on Mondays", description: "", pinned: false }),
+      ),
+      note("broken", "not json"),
+      note("empty", JSON.stringify({ text: "  ", description: "", pinned: false })),
+      note(
+        "owner-profile",
+        JSON.stringify({ text: "A careful saver", description: "", pinned: true }),
+      ),
+      { _tag: "DocPut", doc: { ...doc("snapshot", 1, "{}"), namespace: "dreaming" } },
+      { _tag: "DocPut", doc: { ...doc("cursor", 1, "{}"), namespace: "dreaming" } },
+    ]);
+    for (const statement of noteMoves) await db.execute(sql.raw(statement));
+
+    const moved = await assistant(USER).memories();
+    expect(moved.map((m) => [m.text, m.importance, m.source, m.provenance, m.createdAt])).toEqual([
+      ["Reports in EUR", 4, "bot", "self", 7],
+      ["Checks in on Mondays", 3, "bot", "self", 7],
+    ]);
+    expect((await assistant(USER).doc("profile", "owner"))?.body).toBe("A careful saver");
+    expect(await assistant(USER).docs("notes")).toEqual([]);
+    expect((await assistant(USER).docs("dreaming")).map((d) => d.key)).toEqual(["cursor"]);
+    expect(await assistant(USER).memories({ about: "Monday" })).toHaveLength(1);
+  });
+});
+
 describe("deleteAll", () => {
   it("forgets this user's store and leaves settings, keys and other users alone", async () => {
     await assistant(USER).updateSettings({ defaultModel: "anthropic:claude" });
@@ -247,9 +449,12 @@ describe("deleteAll", () => {
         { _tag: "MessagePut", message: message("m1", { owner }) },
         { _tag: "DocPut", doc: { ...doc("a", 1), owner } },
         { _tag: "RunPut", run: { ...run("r1"), owner } },
+        { _tag: "MemoryPut", memory: memory("k1", "kept", { owner }) },
       ]);
     await assistant(USER).deleteAll();
     expect(await assistant(USER).events()).toEqual([]);
+    expect(await assistant(USER).memories()).toEqual([]);
+    expect(await assistant(OTHER).memories()).toHaveLength(1);
     expect(await assistant(USER).messages()).toEqual([]);
     expect(await assistant(USER).runs(10)).toEqual([]);
     expect(await assistant(USER).docHistory("notes", "a")).toEqual([]);

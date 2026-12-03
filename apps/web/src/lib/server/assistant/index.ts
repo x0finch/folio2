@@ -21,6 +21,21 @@ import {
   SaveModelKeyInput,
 } from "./keys";
 import {
+  AddMemoryInput,
+  DeleteMemoryInput,
+  GetMemoryInput,
+  handleAddMemory,
+  handleClearMemories,
+  handleDeleteMemory,
+  handleGetMemory,
+  handleSetGoals,
+  handleSetProfile,
+  handleUpdateMemory,
+  SetGoalsInput,
+  SetProfileInput,
+  UpdateMemoryInput,
+} from "./memory";
+import {
   handleListModels,
   handleSetDefaultModel,
   ListModelsInput,
@@ -104,3 +119,37 @@ export const getTimeline = createServerFn({ method: "GET" })
   .middleware([requireAuth])
   .validator(GetTimelineInput)
   .handler(runEffect(handleGetTimeline));
+
+export const getMemory = createServerFn({ method: "GET" })
+  .middleware([requireAuth])
+  .validator(GetMemoryInput)
+  .handler(runEffect(handleGetMemory));
+
+export const addMemory = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(AddMemoryInput)
+  .handler(runEffect(handleAddMemory));
+
+export const updateMemory = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(UpdateMemoryInput)
+  .handler(runEffect(handleUpdateMemory));
+
+export const deleteMemory = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(DeleteMemoryInput)
+  .handler(runEffect(handleDeleteMemory));
+
+export const clearMemories = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .handler(runEffect(handleClearMemories));
+
+export const setGoals = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(SetGoalsInput)
+  .handler(runEffect(handleSetGoals));
+
+export const setProfile = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(SetProfileInput)
+  .handler(runEffect(handleSetProfile));

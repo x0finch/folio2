@@ -20,7 +20,7 @@ import { DEFAULT_TIME_ZONE } from "./readiness";
 /** Tokens a day before the assistant slows down; past 1.5 times this it stops until midnight. */
 export const ASSISTANT_DAILY_TOKENS = 200_000;
 
-/** The local time the assistant tidies its notes, when its owner is likely asleep. */
+/** The local time the assistant tidies its memory, when its owner is likely asleep. */
 const DREAM_MINUTES_OF_DAY = 3 * 60;
 
 /**
@@ -118,7 +118,7 @@ const assistantCapabilities = (book: ZoneBook, owner: string): ReadonlyArray<Cap
   persona(),
   folioTools(),
   goals(),
-  memory(),
+  zoned(book, owner, (timeZone) => memory({ timeZone })),
   zoned(book, owner, (timeZone) => conversation({ timeZone })),
   zoned(book, owner, (timeZone) => schedule({ timeZone })),
   zoned(book, owner, (timeZone) => quietHours({ timeZone })),

@@ -110,12 +110,19 @@ export const REFRESH_MAP = {
   /** Default model, time zone or reporting currency: the settings and the status built from them (readiness, today's spend). */
   "assistant.settings": [assistantKeys.settings(), assistantKeys.status()],
 
-  /** A message sent or a request answered: the thread, the spend it costs, and the timeline it adds to. */
+  /**
+   * A message sent or a request answered: the thread, the spend it costs, the timeline it adds to,
+   * and the memory its run may have written.
+   */
   "assistant.conversation": [
     assistantKeys.conversation(),
     assistantKeys.status(),
     assistantKeys.timeline(),
+    assistantKeys.memory(),
   ],
+
+  /** A memory, the goals or the profile edited by the owner: every view of them. */
+  "assistant.memory": [assistantKeys.memory()],
 
   /** Pause / resume: the status, and the conversation the resumed assistant goes on answering. */
   "assistant.state": [

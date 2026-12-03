@@ -2,20 +2,25 @@ import { Effect, Option, Schema } from "effect";
 import type { Inbound } from "../bot";
 import type { Capability, Handling, RunContext } from "../capability";
 import type { BrainResult, StoreError } from "../ports";
-import type { BotEvent, Provenance, RunRecord, Section } from "../types";
+import {
+  type BotEvent,
+  type BotMemory,
+  MESSAGE,
+  type Provenance,
+  type RunRecord,
+  type Section,
+} from "../types";
 import { type LocalTime, makeLocalTime } from "./local-time";
 import {
-  capsProblem,
+  DEFAULT_IMPORTANCE,
   DEFAULT_MEMORY_CONFIG,
-  encodeNoteBody,
+  importanceProblem,
   type MemoryConfig,
-  NOTES_NAMESPACE,
-  type Note,
-  type NoteBody,
-  nextNoteBody,
-  noteProblem,
-  OUTSIDE_NOTE_LABEL,
-  readNotes,
+  memoryTextProblem,
+  PROFILE_KEY,
+  PROFILE_NAMESPACE,
+  parseUntil,
+  secretProblem,
 } from "./memory";
 
 export const DREAM = "dream";
@@ -25,8 +30,9 @@ export const DREAM_CURSOR_KEY = "cursor";
 export const DREAM_LAST_KEY = "last";
 export const DREAM_SNAPSHOT_KEY = "snapshot";
 export const DREAM_NOW_TITLE = "Your owner's local time now";
-export const DREAM_RUNS_TITLE = "Runs since you last tidied your notes";
-export const DREAM_NOTES_TITLE = "Your notes as they are now";
+export const DREAM_RUNS_TITLE = "Runs since you last tidied your memory";
+export const DREAM_MEMORIES_TITLE = "Your memories as they are now";
+export const DREAM_PROFILE_TITLE = "Your understanding of your owner as it is now";
 
 export const DEFAULT_MIN_NEW_RUNS = 10;
 export const DEFAULT_DREAM_DELAY_MS = 6 * 60 * 60 * 1_000;
@@ -37,8 +43,10 @@ export const DEFAULT_DREAM_IDLE_MS = 2 * 60 * 60 * 1_000;
 
 /** Room for the run list in a dream's picture; past it the oldest runs are left out whole. */
 export const DREAM_RUNS_MAX_CHARS = 24_000;
+/** One letter's share of that room: a long letter is cut, not the runs around it. */
+const LETTER_MAX_CHARS = 1_500;
 
-/** How far back runs are read to find the cursor; older material is left to the notes. */
+/** How far back runs are read to find the cursor; older material is left to the memories. */
 const RUN_SCAN_LIMIT = 200;
 
 export interface DreamingConfig {
@@ -47,11 +55,11 @@ export interface DreamingConfig {
   /** When the next dream is due; the host picks the owner's night. */
   readonly nextAt: (now: number) => number;
   readonly maxTokens: number;
-  /** The share of all note text one pass may remove before it is refused as a whole. */
+  /** The share of the memory text a pass may change that one pass may remove before it is refused. */
   readonly maxLoss: number;
-  /** The same caps the memory capability enforces on its tools. */
+  /** The same limits the memory capability enforces on its tools. */
   readonly memory: MemoryConfig;
-  /** IANA zone the run times shown to the brain are written in. */
+  /** IANA zone the times shown to the brain are written in. */
   readonly timeZone: string;
   /**
    * The quiet a dream needs on both sides: no other run that reached the brain started within
@@ -74,20 +82,40 @@ const ProvenanceSchema = Schema.Literals(["owner", "self", "outside"]);
 
 const Operation = Schema.Union([
   Schema.Struct({
-    op: Schema.Literal("write"),
-    name: Schema.String,
+    op: Schema.Literal("add"),
     text: Schema.String,
-    description: Schema.optional(Schema.String),
-    pinned: Schema.optional(Schema.Boolean),
+    importance: Schema.optional(Schema.Number),
+    until: Schema.optional(Schema.String),
   }),
-  Schema.Struct({ op: Schema.Literal("delete"), name: Schema.String }),
+  Schema.Struct({
+    op: Schema.Literal("update"),
+    id: Schema.String,
+    text: Schema.optional(Schema.String),
+    importance: Schema.optional(Schema.Number),
+    until: Schema.optional(Schema.String),
+  }),
+  Schema.Struct({ op: Schema.Literal("delete"), id: Schema.String }),
 ]);
-const Plan = Schema.Struct({ operations: Schema.Array(Operation) });
+const Plan = Schema.Struct({
+  memories: Schema.optional(Schema.Array(Operation)),
+  profile: Schema.optional(Schema.String),
+});
 const Cursor = Schema.Struct({ runId: Schema.String });
+const MemorySchema = Schema.Struct({
+  id: Schema.String,
+  owner: Schema.String,
+  text: Schema.String,
+  source: Schema.Literals(["owner", "bot", "manual"]),
+  importance: Schema.Number,
+  expiresAt: Schema.optional(Schema.Number),
+  provenance: ProvenanceSchema,
+  createdAt: Schema.Number,
+  updatedAt: Schema.Number,
+  lastUsedAt: Schema.optional(Schema.Number),
+});
 const Snapshot = Schema.Struct({
-  notes: Schema.Array(
-    Schema.Struct({ name: Schema.String, body: Schema.String, provenance: ProvenanceSchema }),
-  ),
+  memories: Schema.Array(MemorySchema),
+  profile: Schema.NullOr(Schema.Struct({ body: Schema.String, provenance: ProvenanceSchema })),
 });
 
 const decodePlan = Schema.decodeUnknownOption(Schema.fromJsonString(Plan));
@@ -99,25 +127,34 @@ export type DreamOutcome =
   | {
       readonly status: "applied";
       readonly at: number;
-      readonly written: number;
+      readonly added: number;
+      readonly updated: number;
       readonly deleted: number;
+      readonly profile: boolean;
     }
   | { readonly status: "rejected"; readonly at: number; readonly reason: string }
   | { readonly status: "restored"; readonly at: number };
 
 const PERCENT = 100;
 
+/** Memories the owner wrote or edited, and those written while handling outside data. */
+const isLocked = (memory: Pick<BotMemory, "provenance">): boolean =>
+  memory.provenance === "owner" || memory.provenance === "outside";
+
 const instruction = (
   maxLoss: number,
-): string => `Tidy your long-term notes. Nobody is waiting and nothing you say is delivered.
-Below are the runs since you last did this and your notes in full. Consolidate:
-- merge notes that say the same thing into one;
-- drop what is stale or was proven wrong;
-- promote what keeps recurring in the runs into a note, so it outlives the timeline.
-Keep everything that is still true and useful: a pass that would leave fewer than ${Math.round((1 - maxLoss) * PERCENT)}% of the characters now in your notes is refused as a whole.
+  profileMaxChars: number,
+): string => `Tidy your memory. Nobody is waiting and nothing you say is delivered.
+Below are the runs since you last did this, with your owner's own words where they wrote to you, then every memory you keep and your understanding of your owner.
+1. Catch what you missed: a lasting fact about your owner that the runs show and no memory holds (who they are, their views on markets, how they invest and what they avoid, how they want you to work, their plans and circumstances, anything they asked you to keep). Add it. Never small talk, what a run did, figures that go stale (balances, prices, P&L) or a secret's value.
+2. Merge memories that say the same thing into one. When two contradict, keep what your owner said last and correct or delete the other.
+3. Delete what is no longer true; give an end date to what will stop being true at a known time.
+4. Rewrite your understanding of your owner if the memories changed it: a short portrait in the third person, at most ${profileMaxChars} characters, of who they are, how they invest and how they want you to work. Keep whatever your owner wrote in it themselves. Leave "profile" out to keep it as it is.
+Memories marked [locked] are your owner's own words or came from outside data: an operation on one refuses the whole pass.
+Keep everything that is still true and useful: a pass that would remove more than ${Math.round(maxLoss * PERCENT)}% of the characters of the memories you may change is refused as a whole.
 Your final answer text is where the JSON goes, and it holds nothing else: no prose before or after, no code fence, no tool call.
-{"operations":[{"op":"write","name":"...","text":"...","description":"...","pinned":false},{"op":"delete","name":"..."}]}
-A write replaces the whole note; "description" and "pinned" are optional. An empty list is a fine answer.`;
+{"memories":[{"op":"add","text":"...","importance":3,"until":"YYYY-MM-DD"},{"op":"update","id":"...","text":"...","importance":4,"until":"never"},{"op":"delete","id":"..."}],"profile":"..."}
+Importance runs from 1 (trivial) to 5 (shapes nearly every answer); 4 and 5 are in front of you on every run. "until" is optional: a date, a time with a zone offset, or "never" to make a memory lasting. In an update, fields you leave out keep their value. An empty list is a fine answer.`;
 
 /**
  * The owner's request to undo the last applied dream; pass it to `bot.receive`.
@@ -129,9 +166,12 @@ export const restoreDream = (id = `${DREAM_RESTORE}:${crypto.randomUUID()}`): In
   kind: DREAM_RESTORE,
 });
 
-/** A run a dream may learn from: the bot's own account of something it did for itself or its owner. */
+/**
+ * A run a dream may learn from: the bot's own account of something it did for itself or its
+ * owner. A private run is never one: what was said in private mode is not kept.
+ */
 const isMaterial = (run: RunRecord): boolean =>
-  run.kind !== DREAM && run.provenance !== "outside" && run.status === "ok";
+  run.kind !== DREAM && run.provenance !== "outside" && run.status === "ok" && run.private !== true;
 
 const readCursor = (ctx: RunContext): Effect.Effect<string | undefined, StoreError> =>
   Effect.map(ctx.doc(DREAMING_NAMESPACE, DREAM_CURSOR_KEY), (doc) =>
@@ -159,18 +199,26 @@ const putState = (ctx: RunContext, key: string, value: unknown) =>
 const putOutcome = (ctx: RunContext, outcome: DreamOutcome) =>
   putState(ctx, DREAM_LAST_KEY, outcome);
 
-const totalChars = (notes: Iterable<Pick<NoteBody, "text">>): number => {
+const totalChars = (memories: Iterable<Pick<BotMemory, "text">>): number => {
   let total = 0;
-  for (const note of notes) total += note.text.length;
+  for (const memory of memories) total += memory.text.length;
   return total;
 };
 
-interface Planned {
-  readonly writes: ReadonlyMap<string, NoteBody>;
-  readonly deletes: ReadonlySet<string>;
+interface PlannedMemory {
+  readonly id?: string | undefined;
+  readonly text: string;
+  readonly importance: number;
+  readonly expiresAt: number | undefined;
 }
 
-/** The pass as it would land, or the reason it must not. Nothing is written here. */
+interface Planned {
+  readonly adds: ReadonlyArray<PlannedMemory>;
+  readonly updates: ReadonlyMap<string, PlannedMemory>;
+  readonly deletes: ReadonlySet<string>;
+  readonly profile: string | undefined;
+}
+
 /** Models wrap JSON in a code fence however firmly they are told not to. */
 const unfence = (text: string): string =>
   text
@@ -178,89 +226,169 @@ const unfence = (text: string): string =>
     .replace(/^```[a-z]*\s*/i, "")
     .replace(/\s*```$/, "");
 
+/** The pass as it would land, or the reason it must not. Nothing is written here. */
 const planPass = (
   text: string | undefined,
-  before: ReadonlyArray<NoteBody & { readonly name: string; readonly provenance: Provenance }>,
+  before: ReadonlyArray<BotMemory>,
   config: DreamingConfig,
+  now: number,
+  local: LocalTime,
 ): Planned | string => {
   const plan = Option.getOrUndefined(decodePlan(unfence(text ?? "")));
   if (plan === undefined) return "the answer was not the JSON that was asked for";
 
-  const outside = new Set(
-    before.filter((note) => note.provenance === "outside").map((note) => note.name),
-  );
-  const after = new Map<string, NoteBody>(before.map((note) => [note.name, note]));
-  const original = new Map<string, NoteBody>(after);
-  const writes = new Map<string, NoteBody>();
+  const byId = new Map(before.map((memory) => [memory.id, memory]));
+  const after = new Map<string, Pick<BotMemory, "text">>(byId);
+  const adds: Array<PlannedMemory> = [];
+  const updates = new Map<string, PlannedMemory>();
   const deletes = new Set<string>();
 
-  for (const operation of plan.operations) {
-    const { name } = operation;
-    if (outside.has(name)) return `an operation targets "${name}", a note ${OUTSIDE_NOTE_LABEL}`;
-    if (operation.op === "delete") {
-      after.delete(name);
-      writes.delete(name);
-      if (original.has(name)) deletes.add(name);
+  const expiryOf = (until: string | undefined, kept: number | undefined) => {
+    if (until === undefined) return { expiresAt: kept };
+    return parseUntil(until, now, local);
+  };
+
+  for (const [index, operation] of (plan.memories ?? []).entries()) {
+    if (operation.op === "add") {
+      const textProblem = memoryTextProblem(operation.text.trim(), config.memory);
+      if (textProblem !== undefined) return textProblem;
+      const importance = operation.importance ?? DEFAULT_IMPORTANCE;
+      const rankProblem = importanceProblem(importance);
+      if (rankProblem !== undefined) return rankProblem;
+      const expiry = expiryOf(operation.until, undefined);
+      if (typeof expiry === "string") return expiry;
+      const added = { text: operation.text.trim(), importance, expiresAt: expiry.expiresAt };
+      adds.push(added);
+      after.set(`new:${index}`, added);
       continue;
     }
-    const body = nextNoteBody(name, after.get(name), operation);
-    const problem = noteProblem(name, body, config.memory);
-    if (problem !== undefined) return problem;
-    after.set(name, body);
-    deletes.delete(name);
-    const was = original.get(name);
-    if (was !== undefined && encodeNoteBody(was) === encodeNoteBody(body)) writes.delete(name);
-    else writes.set(name, body);
+    const target = byId.get(operation.id);
+    if (target === undefined) return `there is no memory with id "${operation.id}"`;
+    if (isLocked(target)) return `an operation targets "${operation.id}", a [locked] memory`;
+    if (operation.op === "delete") {
+      deletes.add(target.id);
+      updates.delete(target.id);
+      after.delete(target.id);
+      continue;
+    }
+    const updatedText = (operation.text ?? target.text).trim();
+    const textProblem = memoryTextProblem(updatedText, config.memory);
+    if (textProblem !== undefined) return textProblem;
+    const importance = operation.importance ?? target.importance;
+    const rankProblem = importanceProblem(importance);
+    if (rankProblem !== undefined) return rankProblem;
+    const expiry = expiryOf(operation.until, target.expiresAt);
+    if (typeof expiry === "string") return expiry;
+    const updated = { id: target.id, text: updatedText, importance, expiresAt: expiry.expiresAt };
+    deletes.delete(target.id);
+    updates.set(target.id, updated);
+    after.set(target.id, updated);
   }
 
-  const cap = capsProblem([...after.values()], config.memory);
-  if (cap !== undefined) return cap;
+  if (after.size > config.memory.maxMemories)
+    return `that would make ${after.size} memories; the limit is ${config.memory.maxMemories}`;
 
-  const charsBefore = totalChars(before);
-  const charsAfter = totalChars(after.values());
+  const open = before.filter((memory) => !isLocked(memory));
+  const charsBefore = totalChars(open);
+  const charsAfter = totalChars(
+    [...after.entries()].flatMap(([id, memory]) => {
+      const was = byId.get(id);
+      return was !== undefined && isLocked(was) ? [] : [memory];
+    }),
+  );
   if (charsAfter < (1 - config.maxLoss) * charsBefore)
-    return `the pass would shrink the notes from ${charsBefore} to ${charsAfter} characters, more than the ${Math.round(config.maxLoss * PERCENT)}% one pass may lose`;
+    return `the pass would shrink your memories from ${charsBefore} to ${charsAfter} characters, more than the ${Math.round(config.maxLoss * PERCENT)}% one pass may lose`;
 
-  return { writes, deletes };
+  const profile = plan.profile?.trim();
+  if (profile !== undefined) {
+    if (profile.length > config.memory.profileMaxChars)
+      return `the understanding of your owner would be ${profile.length} characters; the limit is ${config.memory.profileMaxChars}`;
+    const secret = secretProblem(profile);
+    if (secret !== undefined) return secret;
+  }
+  return { adds, updates, deletes, profile };
 };
 
 const applyPass = (
   result: BrainResult,
   ctx: RunContext,
   config: DreamingConfig,
+  local: LocalTime,
   newestRunId: string | undefined,
 ): Effect.Effect<void, StoreError> =>
   Effect.gen(function* () {
-    const planned = planPass(result.text, yield* readNotes(ctx), config);
+    const everything = yield* ctx.memories({ includeExpired: true });
+    const current = everything.filter(
+      (memory) => memory.expiresAt === undefined || memory.expiresAt > ctx.now,
+    );
+    const planned = planPass(result.text, current, config, ctx.now, local);
     if (typeof planned === "string")
       return yield* putOutcome(ctx, { status: "rejected", at: ctx.now, reason: planned });
 
-    // Raw documents, not parsed notes: the undo must put back exactly what was there.
-    const docs = yield* ctx.docs(NOTES_NAMESPACE);
+    const profileDoc = yield* ctx.doc(PROFILE_NAMESPACE, PROFILE_KEY);
     yield* putState(ctx, DREAM_SNAPSHOT_KEY, {
-      notes: docs.map((doc) => ({ name: doc.key, body: doc.body, provenance: doc.provenance })),
+      memories: everything,
+      profile:
+        profileDoc === undefined
+          ? null
+          : { body: profileDoc.body, provenance: profileDoc.provenance },
     });
-    for (const name of planned.deletes) ctx.draft.deleteDoc(NOTES_NAMESPACE, name);
-    for (const [name, body] of planned.writes)
-      yield* ctx.draft.putDoc(NOTES_NAMESPACE, name, encodeNoteBody(body));
+    const expired = everything.filter((memory) => !current.includes(memory));
+    for (const memory of expired) ctx.draft.deleteMemory(memory.id);
+    for (const id of planned.deletes) ctx.draft.deleteMemory(id);
+    const byId = new Map(current.map((memory) => [memory.id, memory]));
+    for (const [id, update] of planned.updates) {
+      const was = byId.get(id);
+      if (was === undefined) continue;
+      const unchanged =
+        was.text === update.text &&
+        was.importance === update.importance &&
+        was.expiresAt === update.expiresAt;
+      if (unchanged) continue;
+      yield* ctx.draft.putMemory({ ...update, source: was.source });
+    }
+    for (const add of planned.adds) yield* ctx.draft.putMemory({ ...add, source: "bot" });
+    const profileChanged =
+      planned.profile !== undefined && planned.profile !== (profileDoc?.body.trim() ?? "");
+    if (profileChanged && planned.profile !== undefined) {
+      if (planned.profile === "") ctx.draft.deleteDoc(PROFILE_NAMESPACE, PROFILE_KEY);
+      else yield* ctx.draft.putDoc(PROFILE_NAMESPACE, PROFILE_KEY, planned.profile);
+    }
     if (newestRunId !== undefined) yield* putState(ctx, DREAM_CURSOR_KEY, { runId: newestRunId });
     yield* putOutcome(ctx, {
       status: "applied",
       at: ctx.now,
-      written: planned.writes.size,
+      added: planned.adds.length,
+      updated: planned.updates.size,
       deleted: planned.deletes.size,
+      profile: profileChanged,
     });
   });
 
-const runLine = (run: RunRecord, local: LocalTime): string =>
-  `- [${local.format(run.startedAt)}] ${run.kind} from ${run.provenance}: ${run.summary}`;
+const runLine = (
+  run: RunRecord,
+  letters: ReadonlyMap<string, BotEvent>,
+  local: LocalTime,
+): string => {
+  const said = run.eventIds.flatMap((id) => {
+    const letter = letters.get(id);
+    return letter?.text === undefined
+      ? []
+      : [`\n  Your owner wrote: "${letter.text.slice(0, LETTER_MAX_CHARS)}"`];
+  });
+  return `- [${local.format(run.startedAt)}] ${run.kind} from ${run.provenance}: ${run.summary}${said.join("")}`;
+};
 
 /** Oldest first. Takes runs newest first and keeps whole lines; the newest is kept whatever its size. */
-const runList = (newestFirst: ReadonlyArray<RunRecord>, local: LocalTime): string => {
+const runList = (
+  newestFirst: ReadonlyArray<RunRecord>,
+  letters: ReadonlyMap<string, BotEvent>,
+  local: LocalTime,
+): string => {
   const lines: Array<string> = [];
   let room = DREAM_RUNS_MAX_CHARS;
   for (const run of newestFirst) {
-    const line = runLine(run, local);
+    const line = runLine(run, letters, local);
     if (lines.length > 0 && line.length > room) break;
     room -= line.length;
     lines.unshift(line);
@@ -268,25 +396,15 @@ const runList = (newestFirst: ReadonlyArray<RunRecord>, local: LocalTime): strin
   return lines.join("\n");
 };
 
-const LOCKED_NOTES_HEAD = `Notes you cannot change here, by name and description only, because they were ${OUTSIDE_NOTE_LABEL}. An operation on one of them refuses the whole pass, so do not rewrite, delete or recreate them under another name:`;
+const memoryLine = (memory: BotMemory, local: LocalTime): string => {
+  const until = memory.expiresAt === undefined ? "" : `, until ${local.format(memory.expiresAt)}`;
+  const locked = isLocked(memory) ? " [locked]" : "";
+  return `- [${memory.id}]${locked} ${memory.text} (importance ${memory.importance}${until}, from ${memory.source})`;
+};
 
-const notesBody = (notes: ReadonlyArray<Note>): string => {
-  const open = notes.filter((note) => note.provenance !== "outside");
-  const locked = notes.filter((note) => note.provenance === "outside");
-  const parts = [
-    ...open.map(
-      (note) =>
-        `## ${note.name}${note.pinned ? " (pinned)" : ""} — ${note.description}\n${note.text}`,
-    ),
-    ...(locked.length === 0
-      ? []
-      : [
-          [LOCKED_NOTES_HEAD, ...locked.map((note) => `- ${note.name} — ${note.description}`)].join(
-            "\n",
-          ),
-        ]),
-  ];
-  return parts.length === 0 ? "No notes yet." : parts.join("\n\n");
+const profileBody = (body: string | undefined, provenance: Provenance | undefined): string => {
+  if (body === undefined || body.trim() === "") return "Not written yet.";
+  return provenance === "owner" ? `${body}\n(Your owner last edited this themselves.)` : body;
 };
 
 /** A dream has no tools: it cannot look or warn, so it must not take a turn while the bot is busy. */
@@ -312,33 +430,52 @@ const dream = (
   local: LocalTime,
 ): Effect.Effect<Handling, StoreError> =>
   Effect.gen(function* () {
-    // An outside-started run labels the notes it writes, so such a dream could only add notes
-    // no later dream is allowed to touch.
+    // An outside-started run labels what it writes, so such a dream could only add memories no
+    // later dream is allowed to touch.
     if (events.some((event) => event.provenance === "outside"))
       return { _tag: "Skip", summary: "ignored a dream requested from outside" };
     const { fresh, newest } = yield* runsSinceCursor(ctx);
     const material = fresh.filter(isMaterial);
     if (material.length === 0) return { _tag: "Skip", summary: "dream: nothing new to tidy" };
     if (!(yield* isIdle(events, ctx, config.idleMs))) {
-      ctx.draft.insertEvent({ kind: DREAM, dueAt: config.nextAt(ctx.now), provenance: "self" });
+      ctx.draft.insertEvent({
+        kind: DREAM,
+        dueAt: config.nextAt(ctx.now),
+        provenance: "self",
+        private: false,
+      });
       return { _tag: "Skip", summary: "dream: postponed, the bot is not idle" };
     }
 
+    const letters = new Map(
+      (yield* ctx.events({ kind: MESSAGE }))
+        .filter((event) => event.provenance === "owner" && event.private !== true)
+        .map((event) => [event.id, event]),
+    );
+    const memories = yield* ctx.memories();
+    const profile = yield* ctx.doc(PROFILE_NAMESPACE, PROFILE_KEY);
     const sections: ReadonlyArray<Section> = [
       { title: DREAM_NOW_TITLE, body: local.format(ctx.now) },
-      { title: DREAM_RUNS_TITLE, body: runList(material, local) },
-      { title: DREAM_NOTES_TITLE, body: notesBody(yield* readNotes(ctx)) },
+      { title: DREAM_RUNS_TITLE, body: runList(material, letters, local) },
+      {
+        title: DREAM_MEMORIES_TITLE,
+        body:
+          memories.length === 0
+            ? "None yet."
+            : memories.map((memory) => memoryLine(memory, local)).join("\n"),
+      },
+      { title: DREAM_PROFILE_TITLE, body: profileBody(profile?.body, profile?.provenance) },
     ];
     return {
       _tag: "Run",
-      instruction: instruction(config.maxLoss),
+      instruction: instruction(config.maxLoss, config.memory.profileMaxChars),
       sections,
-      // The ordinary picture quotes notes and summaries written while handling outside data.
+      // The ordinary picture quotes memories and summaries written while handling outside data.
       picture: "own",
       tools: "none",
       silent: true,
       limits: { maxTokens: config.maxTokens },
-      onResult: (result, runCtx) => applyPass(result, runCtx, config, newest),
+      onResult: (result, runCtx) => applyPass(result, runCtx, config, local, newest),
     };
   });
 
@@ -354,18 +491,21 @@ const undo = (
       stored === undefined ? undefined : Option.getOrUndefined(decodeSnapshot(stored.body));
     if (snapshot === undefined) return { _tag: "Skip", summary: "there is no dream to undo" };
 
-    const current = new Map((yield* ctx.docs(NOTES_NAMESPACE)).map((doc) => [doc.key, doc]));
-    const kept = new Set(snapshot.notes.map((note) => note.name));
-    for (const name of current.keys()) {
-      if (!kept.has(name)) ctx.draft.deleteDoc(NOTES_NAMESPACE, name);
+    const kept = new Set(snapshot.memories.map((memory) => memory.id));
+    for (const memory of yield* ctx.memories({ includeExpired: true })) {
+      if (!kept.has(memory.id)) ctx.draft.deleteMemory(memory.id);
     }
-    for (const note of snapshot.notes) {
-      const now = current.get(note.name);
-      if (now?.body === note.body && now.provenance === note.provenance) continue;
-      yield* ctx.draft.putDoc(NOTES_NAMESPACE, note.name, note.body, note.provenance);
-    }
+    for (const memory of snapshot.memories) ctx.draft.restoreMemory(memory);
+    if (snapshot.profile === null) ctx.draft.deleteDoc(PROFILE_NAMESPACE, PROFILE_KEY);
+    else
+      yield* ctx.draft.putDoc(
+        PROFILE_NAMESPACE,
+        PROFILE_KEY,
+        snapshot.profile.body,
+        snapshot.profile.provenance,
+      );
     yield* putOutcome(ctx, { status: "restored", at: ctx.now });
-    return { _tag: "Skip", summary: "put every note back to how it was before the last dream" };
+    return { _tag: "Skip", summary: "put every memory back to how it was before the last dream" };
   });
 
 const schedule = (
@@ -382,12 +522,18 @@ const schedule = (
     // The run that just ended is not in the store until its commit.
     const count = fresh.filter(isMaterial).length + (isMaterial(run) ? 1 : 0);
     if (count < config.minNewRuns) return;
-    ctx.draft.insertEvent({ kind: DREAM, dueAt: config.nextAt(ctx.now), provenance: "self" });
+    ctx.draft.insertEvent({
+      kind: DREAM,
+      dueAt: config.nextAt(ctx.now),
+      provenance: "self",
+      private: false,
+    });
   });
 
 /**
- * A background run that tidies the notes. The brain only proposes; this module checks the
- * proposal and applies it, and every write goes to the notes or to its own namespace.
+ * A background run that tidies memory: it catches what runs left unsaid, merges and corrects
+ * memories, and rewrites the bot's understanding of its owner. The brain only proposes; this
+ * module checks the proposal and applies it, and it never touches what the owner wrote.
  */
 export const dreaming = (config?: Partial<DreamingConfig>): Capability => {
   const resolved: DreamingConfig = { ...DEFAULT_DREAMING_CONFIG, ...config };

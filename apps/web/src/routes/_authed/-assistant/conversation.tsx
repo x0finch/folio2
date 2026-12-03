@@ -1,4 +1,5 @@
 import {
+  Button,
   Message,
   MessageBubble,
   MessageBubbleContent,
@@ -11,6 +12,7 @@ import {
   ThinkingShimmer,
   toast,
 } from "@folio/ui";
+import { Notebook } from "@folio/ui/icons";
 import {
   type InfiniteData,
   useMutation,
@@ -40,6 +42,7 @@ import { answerApproval, sendMessage } from "@/lib/server/assistant";
 import { ApprovalCard, SettledApprovalCard } from "./approval-card";
 import { Composer } from "./composer";
 import { threadOf, undelivered, withoutAnnouncedApprovals } from "./conversation-view";
+import { MemorySheet } from "./memory-sheet";
 import { useModelPick } from "./model-pick";
 import { StatusLine } from "./status-line";
 
@@ -58,6 +61,9 @@ export function Conversation({ status }: { status: AssistantStatus }) {
   const { user } = authedApi.useRouteContext();
   const { currency } = usePreferCurrency();
   const [pollUntil, setPollUntil] = useState(0);
+  // Held in the page, which stays alive across tabs: private mode lasts until the owner turns it off.
+  const [isPrivate, setPrivate] = useState(false);
+  const [memoryOpen, setMemoryOpen] = useState(false);
   const thread = useSuspenseInfiniteQuery(conversationQuery(pollUntil));
   const latest = thread.data.pages[0];
   const busy = conversationBusy(latest);
@@ -79,11 +85,11 @@ export function Conversation({ status }: { status: AssistantStatus }) {
     items.some((item) => item.kind === "letter" && item.failure?.retryAt != null);
 
   const send = useMutation({
-    mutationFn: async (vars: { text: string; model: string | undefined }) => {
+    mutationFn: async (vars: { text: string; model: string | undefined; private: boolean }) => {
       await syncAssistantSettings(queryClient, currency.code);
       return sendMessage({ data: vars });
     },
-    onMutate: async ({ text, model }) => {
+    onMutate: async ({ text, model, private: isPrivateLetter }) => {
       const key = assistantKeys.conversation();
       await queryClient.cancelQueries({ queryKey: key });
       const before = queryClient.getQueryData<Thread>(key);
@@ -98,6 +104,7 @@ export function Conversation({ status }: { status: AssistantStatus }) {
           status: "pending",
           model: model ?? null,
           failure: null,
+          private: isPrivateLetter,
         };
         return {
           ...data,
@@ -147,6 +154,13 @@ export function Conversation({ status }: { status: AssistantStatus }) {
 
   return (
     <div className="flex h-[calc(100svh-15rem)] flex-col gap-4 lg:h-[calc(100svh-7rem)]">
+      <div className="flex justify-end">
+        <Button size="sm" variant="ghost" onClick={() => setMemoryOpen(true)}>
+          <Notebook />
+          {t("memory")}
+        </Button>
+      </div>
+      <MemorySheet open={memoryOpen} onOpenChange={setMemoryOpen} />
       <MessageScroller
         className="min-h-0 flex-1"
         viewportRef={viewportRef}
@@ -194,7 +208,9 @@ export function Conversation({ status }: { status: AssistantStatus }) {
         pick={pick}
         defaultModel={status.defaultModel}
         onPick={setPick}
-        onSend={(text) => send.mutate({ text, model: pick })}
+        onSend={(text) => send.mutate({ text, model: pick, private: isPrivate })}
+        isPrivate={isPrivate}
+        onPrivateChange={setPrivate}
       />
     </div>
   );
@@ -224,6 +240,7 @@ export function ThreadItem({ item }: { item: ConversationItem }) {
           <span>{own ? t("you") : t("assistant")}</span>
           <time dateTime={new Date(item.at).toISOString()}>{when}</time>
           {unprompted ? <span data-unprompted>· {t("unprompted")}</span> : null}
+          {item.private ? <span data-private>· {t("privateMark")}</span> : null}
         </MessageHeader>
         <MessageBubble variant={own ? "soft" : "ghost"}>
           <MessageBubbleContent className="whitespace-pre-wrap break-words">

@@ -183,6 +183,7 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
           dueAt: ctx.now + fallbackMs,
           text: FALLBACK_NOTE,
           provenance: "self",
+          private: false,
         });
       }),
   };

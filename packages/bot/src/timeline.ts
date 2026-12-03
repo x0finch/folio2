@@ -28,6 +28,7 @@ export interface TimelineEntry {
   readonly summary: string;
   readonly sent: ReadonlyArray<TimelineMessage>;
   readonly model?: string | undefined;
+  readonly private: boolean;
 }
 
 /** A rough size without a tokenizer; the brain's own limits are the real guard. */
@@ -64,6 +65,7 @@ export const readTimeline = (
           system: system === true,
         })),
       model: run.model,
+      private: run.private === true,
     }));
   });
 
@@ -83,7 +85,7 @@ const sentNote = (sent: ReadonlyArray<TimelineMessage>): string => {
 };
 
 const line = (entry: TimelineEntry, now: number): string => {
-  const head = `[${relativeTime(now - entry.at)}] ${entry.kind} from ${entry.provenance}`;
+  const head = `[${relativeTime(now - entry.at)}] ${entry.kind} from ${entry.provenance}${entry.private ? " (private)" : ""}`;
   // What came from outside is never quoted back into a later run; only the bot's own account of
   // it is, and that is labelled so it cannot pass for the owner's words.
   const letters =

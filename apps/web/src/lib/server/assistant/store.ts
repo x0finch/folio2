@@ -44,9 +44,13 @@ const ownerOf = (change: Change): string => {
     case "DocPut":
       return change.doc.owner;
     case "DocDelete":
+    case "MemoryDelete":
+    case "MemoryTouch":
       return change.owner;
     case "RunPut":
       return change.run.owner;
+    case "MemoryPut":
+      return change.memory.owner;
   }
 };
 
@@ -79,6 +83,7 @@ export const postgresBotStore = (): BotStore["Service"] =>
     docs: (owner, namespace) => asOwner(owner, "docs", (store) => store.docs(namespace)),
     docHistory: (owner, namespace, key) =>
       asOwner(owner, "docHistory", (store) => store.docHistory(namespace, key)),
+    memories: (owner, query) => asOwner(owner, "memories", (store) => store.memories(query)),
     owners: withGlobalDb(Effect.flatMap(GlobalDatabase, (db) => db.assistant.owners())).pipe(
       asStoreError("owners"),
     ),

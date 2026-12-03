@@ -53,35 +53,39 @@ export const goals = (config: Partial<GoalsConfig> = {}): Capability => {
         const text = doc?.body.trim() ?? "";
         return [{ title: GOALS_SECTION_TITLE, body: text === "" ? NO_GOALS : text }];
       }),
-    tools: (tools, ctx) => [
-      ...tools,
-      {
-        name: PROPOSE_GOALS,
-        description:
-          "Use it when your owner asks to change what they want from you. The text replaces the current goals in full. If they asked in the message you are answering, it takes effect after the notice period unless they object; otherwise they must approve it.",
-        parameters: {
-          type: "object",
-          properties: {
-            text: { type: "string", description: "The full new goals.", maxLength: maxChars },
-          },
-          required: ["text"],
-          additionalProperties: false,
-        },
-        needsApproval: "unless-revoked",
-        execute: (args) =>
-          Effect.gen(function* () {
-            const proposal = decodeProposal(args);
-            if (Option.isNone(proposal))
-              return yield* new ToolError({ reason: "expected { text: string }" });
-            const text = proposal.value.text.trim();
-            if (text === "") return yield* new ToolError({ reason: "goals cannot be empty" });
-            if (text.length > maxChars) return yield* new ToolError({ reason: tooLong });
-            // Guarded, this only runs on the owner's yes or on their own unrevoked ask: the goals are theirs.
-            yield* ctx.draft.putDoc(GOALS_NAMESPACE, GOALS_KEY, text, "owner");
-            return { status: "goals updated" };
-          }),
-      },
-    ],
+    // A private conversation leaves nothing behind, goals included.
+    tools: (tools, ctx) =>
+      ctx.trigger.private
+        ? tools
+        : [
+            ...tools,
+            {
+              name: PROPOSE_GOALS,
+              description:
+                "Use it when your owner asks to change what they want from you. The text replaces the current goals in full. If they asked in the message you are answering, it takes effect after the notice period unless they object; otherwise they must approve it.",
+              parameters: {
+                type: "object",
+                properties: {
+                  text: { type: "string", description: "The full new goals.", maxLength: maxChars },
+                },
+                required: ["text"],
+                additionalProperties: false,
+              },
+              needsApproval: "unless-revoked",
+              execute: (args) =>
+                Effect.gen(function* () {
+                  const proposal = decodeProposal(args);
+                  if (Option.isNone(proposal))
+                    return yield* new ToolError({ reason: "expected { text: string }" });
+                  const text = proposal.value.text.trim();
+                  if (text === "") return yield* new ToolError({ reason: "goals cannot be empty" });
+                  if (text.length > maxChars) return yield* new ToolError({ reason: tooLong });
+                  // Guarded, this only runs on the owner's yes or on their own unrevoked ask: the goals are theirs.
+                  yield* ctx.draft.putDoc(GOALS_NAMESPACE, GOALS_KEY, text, "owner");
+                  return { status: "goals updated" };
+                }),
+            },
+          ],
     handle: {
       [GOALS_SET]: (events, ctx) =>
         Effect.gen(function* () {

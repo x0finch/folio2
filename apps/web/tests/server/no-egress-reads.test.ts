@@ -6,6 +6,7 @@ import { handleGetAccountHistory } from "@/lib/server/accounts/history";
 import { handleListAccounts } from "@/lib/server/accounts/list";
 import { handleGetConversation, handleGetTimeline } from "@/lib/server/assistant/conversation";
 import { handleGetModelKeys } from "@/lib/server/assistant/keys";
+import { handleGetMemory } from "@/lib/server/assistant/memory";
 import {
   handleGetAssistantSettings,
   handleGetAssistantStatus,
@@ -247,6 +248,7 @@ const cases = (f: Fixture): Case[] => [
     run: () => handleGetConversation({ limit: 50 }),
   },
   { name: "getTimeline", fn: "getTimeline", run: () => handleGetTimeline({ limit: 50 }) },
+  { name: "getMemory", fn: "getMemory", run: () => handleGetMemory({ query: "euro" }) },
 ];
 
 // getProviderKeyStatus reads only env (not Effect): called directly, also under the offline fetch.

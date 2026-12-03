@@ -32,6 +32,8 @@ export interface BotEvent {
   readonly reason?: string | undefined;
   /** The model the owner picked for this conversation; opaque here, and absent on the bot's own events. */
   readonly model?: string | undefined;
+  /** Written in private mode: its run neither reads nor keeps memories, and later runs never see it. */
+  readonly private?: boolean | undefined;
 }
 
 export type MessageStatus = "pending" | "sending" | "sent" | "failed" | "unknown" | "dropped";
@@ -57,6 +59,8 @@ export interface BotMessage {
   readonly createdAt: number;
   readonly sentAt?: number | undefined;
   readonly reason?: string | undefined;
+  /** Said in a private run. */
+  readonly private?: boolean | undefined;
 }
 
 export interface Usage {
@@ -89,6 +93,8 @@ export interface RunRecord {
   readonly summary: string;
   /** The model that answered, as the brain reported it. */
   readonly model?: string | undefined;
+  /** Started by a private event: nothing of it reaches memory or a later non-private run. */
+  readonly private?: boolean | undefined;
 }
 
 /** A versioned document in a capability's own namespace. Every earlier version is kept. */
@@ -100,6 +106,30 @@ export interface BotDoc {
   readonly version: number;
   readonly provenance: Provenance;
   readonly updatedAt: number;
+}
+
+/** Who a memory came from: the owner told the bot, the bot gathered it, or the owner typed it in. */
+export type MemorySource = "owner" | "bot" | "manual";
+
+export const MIN_IMPORTANCE = 1;
+export const MAX_IMPORTANCE = 5;
+
+/** One thing the bot keeps for later runs. An expired memory is never read back. */
+export interface BotMemory {
+  readonly id: string;
+  readonly owner: string;
+  readonly text: string;
+  readonly source: MemorySource;
+  /** From `MIN_IMPORTANCE` (trivial) to `MAX_IMPORTANCE` (shapes nearly every answer). */
+  readonly importance: number;
+  /** Absent for a permanent memory. */
+  readonly expiresAt?: number | undefined;
+  /** Who last wrote it, as for documents: `owner` only for the owner's own edits. */
+  readonly provenance: Provenance;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  /** When a run last had it in front of it. */
+  readonly lastUsedAt?: number | undefined;
 }
 
 /** One write. A run's changes reach the store together, in a single `commit`. */
@@ -114,7 +144,16 @@ export type Change =
       readonly namespace: string;
       readonly key: string;
     }
-  | { readonly _tag: "RunPut"; readonly run: RunRecord };
+  | { readonly _tag: "RunPut"; readonly run: RunRecord }
+  | { readonly _tag: "MemoryPut"; readonly memory: BotMemory }
+  | { readonly _tag: "MemoryDelete"; readonly owner: string; readonly id: string }
+  /** Only marks them used: a run never rewrites a memory it merely read. */
+  | {
+      readonly _tag: "MemoryTouch";
+      readonly owner: string;
+      readonly ids: ReadonlyArray<string>;
+      readonly at: number;
+    };
 
 /** A titled block of the picture every run starts from. */
 export interface Section {

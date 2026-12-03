@@ -103,6 +103,7 @@ export const inputOf = (overrides: InputOverrides = {}): BrainInput => ({
     kind: MESSAGE,
     thread: "main",
     provenance: "owner",
+    private: false,
     events: [],
     lateByMs: 0,
     instruction: overrides.instruction ?? "Your owner wrote to you:\nhello",

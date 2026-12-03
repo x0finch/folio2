@@ -3,6 +3,7 @@ import {
   getAssistantSettings,
   getAssistantStatus,
   getConversation,
+  getMemory,
   getModelKeys,
   listModels,
   setAssistantCurrency,
@@ -23,6 +24,30 @@ export type SettledApproval = NonNullable<
 >;
 export type ProviderModels = Awaited<ReturnType<typeof listModels>>[number];
 export type ModelKey = Awaited<ReturnType<typeof getModelKeys>>[number];
+export type MemoryView = Awaited<ReturnType<typeof getMemory>>;
+export type MemoryItem = MemoryView["memories"][number];
+export type MemorySource = MemoryItem["source"];
+
+export interface MemoryFilter {
+  readonly query: string;
+  readonly source: MemorySource | "all";
+  readonly durability: "permanent" | "temporary" | "all";
+}
+
+/** What the assistant keeps, searched and filtered on the server. */
+export const memoryQuery = (filter: MemoryFilter) =>
+  queryOptions({
+    queryKey: assistantKeys.memoryView(filter),
+    queryFn: () =>
+      getMemory({
+        data: {
+          query: filter.query.trim() || undefined,
+          source: filter.source === "all" ? undefined : filter.source,
+          durability: filter.durability === "all" ? undefined : filter.durability,
+        },
+      }),
+    staleTime: STALE_TIME.assistant,
+  });
 
 export const assistantStatusQuery = () =>
   queryOptions({

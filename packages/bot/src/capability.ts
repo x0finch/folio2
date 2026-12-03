@@ -1,11 +1,21 @@
 import type { Effect } from "effect";
-import type { BotTool, BrainResult, EventQuery, MessageQuery, StoreError, Trigger } from "./ports";
+import type {
+  BotTool,
+  BrainResult,
+  EventQuery,
+  MemoryQuery,
+  MessageQuery,
+  StoreError,
+  Trigger,
+} from "./ports";
 import type {
   BotDoc,
   BotEvent,
+  BotMemory,
   BotMessage,
   Change,
   Limits,
+  MemorySource,
   Provenance,
   RunRecord,
   Section,
@@ -24,6 +34,24 @@ export interface BotContext {
   readonly events: (query?: EventQuery) => Effect.Effect<ReadonlyArray<BotEvent>, StoreError>;
   readonly messages: (query?: MessageQuery) => Effect.Effect<ReadonlyArray<BotMessage>, StoreError>;
   readonly runs: (limit: number) => Effect.Effect<ReadonlyArray<RunRecord>, StoreError>;
+  /** As `BotStore.memories`, at this moment: expired memories are left out unless asked for. */
+  readonly memories: (
+    query?: ContextMemoryQuery,
+  ) => Effect.Effect<ReadonlyArray<BotMemory>, StoreError>;
+}
+
+export type ContextMemoryQuery = Omit<MemoryQuery, "now"> & {
+  readonly includeExpired?: boolean | undefined;
+};
+
+export interface NewMemory {
+  /** An existing id rewrites that memory; absent makes a new one. */
+  readonly id?: string | undefined;
+  readonly text: string;
+  readonly source: MemorySource;
+  readonly importance: number;
+  readonly expiresAt?: number | undefined;
+  readonly provenance?: Provenance | undefined;
 }
 
 export interface NewEvent {
@@ -34,6 +62,8 @@ export interface NewEvent {
   readonly text?: string | undefined;
   readonly payload?: unknown;
   readonly provenance?: Provenance | undefined;
+  /** Defaults to the run's own privacy; `false` for system bookkeeping that carries nothing said. */
+  readonly private?: boolean | undefined;
 }
 
 export interface NewMessage {
@@ -66,6 +96,12 @@ export interface Draft {
   readonly insertEvent: (event: NewEvent) => BotEvent;
   readonly updateEvent: (event: BotEvent) => void;
   readonly send: (message: NewMessage) => BotMessage;
+  /** A rewrite keeps the memory's creation time and last use. */
+  readonly putMemory: (memory: NewMemory) => Effect.Effect<BotMemory, StoreError>;
+  /** Puts back a memory exactly as it was, as an undo does. */
+  readonly restoreMemory: (memory: BotMemory) => void;
+  readonly deleteMemory: (id: string) => void;
+  readonly touchMemories: (ids: ReadonlyArray<string>) => void;
 }
 
 export interface RunContext extends BotContext {

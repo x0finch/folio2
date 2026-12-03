@@ -43,6 +43,7 @@ import { readTimeline, type TimelineEntry, timelineSection } from "./timeline";
 import {
   type BotDoc,
   type BotEvent,
+  type BotMemory,
   type BotMessage,
   type Change,
   FIRST_RUN,
@@ -76,6 +77,8 @@ export interface Inbound {
   readonly dueAt?: number | undefined;
   /** The model picked for this conversation; the host remembers the pick, the bot only carries it. */
   readonly model?: string | undefined;
+  /** Private mode: the run it starts neither reads nor keeps memories, and later runs never see it. */
+  readonly private?: boolean | undefined;
 }
 
 export type BotSignal =
@@ -89,6 +92,7 @@ export interface BotExport {
   readonly messages: ReadonlyArray<BotMessage>;
   readonly runs: ReadonlyArray<RunRecord>;
   readonly docs: ReadonlyArray<BotDoc>;
+  readonly memories: ReadonlyArray<BotMemory>;
 }
 
 export interface Bot {
@@ -110,7 +114,7 @@ export interface Bot {
   readonly stop: Effect.Effect<void>;
   readonly pending: Effect.Effect<ReadonlyArray<BotEvent>, StoreError>;
   readonly cancel: (eventId: string) => Effect.Effect<boolean, StoreError>;
-  /** Forgets: cancels what is pending and deletes every document. The log stays. */
+  /** Forgets: cancels what is pending and deletes every document and memory. The log stays. */
   readonly reset: Effect.Effect<void, StoreError>;
   /** The bot's life, newest first: the letters, what it made of them, what it said. */
   readonly timeline: (limit: number) => Effect.Effect<ReadonlyArray<TimelineEntry>, StoreError>;
@@ -308,10 +312,12 @@ export const makeBotWith =
           const base = storeContext(store, owner, now);
           const handler = capabilities.find((capability) => capability.handle?.[first.kind])
             ?.handle?.[first.kind];
+          const isPrivate = first.private === true;
           const pendingTrigger: Trigger = {
             kind: first.kind,
             thread: first.thread,
             provenance: first.provenance,
+            private: isPrivate,
             events,
             lateByMs,
             instruction: "",
@@ -359,6 +365,7 @@ export const makeBotWith =
             messageIds: [],
             summary,
             model: result?.model,
+            ...(isPrivate && { private: true }),
           });
 
           const finish = (run: RunRecord, changes: ReadonlyArray<Change>) =>
@@ -424,7 +431,10 @@ export const makeBotWith =
               ? []
               : [
                   timelineSection(
-                    yield* readTimeline(store, owner, TIMELINE_SCAN_RUNS),
+                    // A private exchange is quoted back only into private runs, which keep nothing.
+                    (yield* readTimeline(store, owner, TIMELINE_SCAN_RUNS)).filter(
+                      (entry) => isPrivate || !entry.private,
+                    ),
                     policy.timelineTokens,
                     now,
                   ),
@@ -575,7 +585,8 @@ export const makeBotWith =
           const sameGroup = (event: BotEvent) =>
             event.kind === first.kind &&
             event.thread === first.thread &&
-            event.provenance === first.provenance;
+            event.provenance === first.provenance &&
+            (event.private === true) === (first.private === true);
           // An owner's message waiting out a retry joins a later one that is due, so replies keep
           // the order the owner wrote in instead of the later message being answered first.
           const retrying = (event: BotEvent) =>
@@ -720,6 +731,7 @@ export const makeBotWith =
                 source: inbound.source,
                 payload: inbound.payload,
                 model: inbound.model,
+                ...(inbound.private === true && { private: true }),
               },
             },
           ]);
@@ -742,6 +754,7 @@ export const makeBotWith =
         Effect.gen(function* () {
           const pending = yield* store.events(owner, { status: "pending" });
           const docs = yield* store.docs(owner);
+          const memories = yield* store.memories(owner);
           yield* store.commit([
             ...settle(pending, { status: "cancelled", reason: "reset by the owner" }),
             ...docs.map(
@@ -752,6 +765,7 @@ export const makeBotWith =
                 key: doc.key,
               }),
             ),
+            ...memories.map((memory): Change => ({ _tag: "MemoryDelete", owner, id: memory.id })),
           ]);
         }),
       );
@@ -796,6 +810,7 @@ export const makeBotWith =
           messages: store.messages(owner),
           runs: store.runs(owner, EXPORT_RUN_LIMIT),
           docs: store.docs(owner),
+          memories: store.memories(owner),
         }),
         remove: store.deleteOwner(owner),
         signals: Stream.fromPubSub(hub),

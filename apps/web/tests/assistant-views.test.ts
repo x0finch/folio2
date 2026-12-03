@@ -20,6 +20,11 @@ import {
   overviewOutput,
   tokenPriceOutput,
 } from "@/lib/server/assistant/tool-output";
+import {
+  dateInputValue,
+  defaultEndDate,
+  endOfLocalDay,
+} from "@/routes/_authed/-assistant/memory-view";
 
 // The assistant's pure pieces: what it needs before it runs, how the conversation reads, and the
 // shapes its tools hand the model.
@@ -102,6 +107,20 @@ describe("the conversation", () => {
         limit: 1,
       }).map((item) => item.id),
     ).toEqual(["q2"]);
+  });
+
+  it("marks what was said in private mode, on both sides", () => {
+    const items = conversationItems(
+      [{ ...letter("q1", 10), private: true }, letter("q2", 30)],
+      [message("a1", 20, { private: true }), message("a2", 40)],
+      { limit: 10 },
+    );
+    expect(items.map((item) => [item.id, item.private])).toEqual([
+      ["q1", true],
+      ["a1", true],
+      ["q2", false],
+      ["a2", false],
+    ]);
   });
 
   it("says why a letter went unanswered, by kind, and only when the provider failed or it crashed", () => {
@@ -426,5 +445,19 @@ describe("tool output", () => {
         price_stale: null,
       },
     ]);
+  });
+});
+
+describe("memory end dates", () => {
+  it("a date lasts to the last moment of that local day, and reads back as the same day", () => {
+    const end = endOfLocalDay("2026-12-20");
+    expect(end).toBe(new Date(2026, 11, 21).getTime() - 1);
+    expect(dateInputValue(end ?? 0)).toBe("2026-12-20");
+    expect(endOfLocalDay("")).toBeNull();
+    expect(endOfLocalDay("20 Dec")).toBeNull();
+  });
+
+  it("a new temporary memory ends a week from now unless the owner picks a day", () => {
+    expect(defaultEndDate(new Date(2026, 11, 1, 9).getTime())).toBe("2026-12-08");
   });
 });

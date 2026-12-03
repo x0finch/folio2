@@ -29,6 +29,13 @@
       "when": 1796243488446,
       "tag": "0003_account_sync_issue",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796278285549,
+      "tag": "0004_assistant_memories",
+      "breakpoints": true
     }
   ]
 }

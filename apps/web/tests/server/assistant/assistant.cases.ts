@@ -1,5 +1,13 @@
 import { Brain, BrainError, type BrainInput, MESSAGE, WAKE } from "@folio/bot";
-import { GOALS_KEY, GOALS_NAMESPACE, PROPOSE_GOALS } from "@folio/bot/capabilities";
+import {
+  GOALS_KEY,
+  GOALS_NAMESPACE,
+  GOALS_SECTION_TITLE,
+  MEMORY_SECTION_TITLE,
+  PROFILE_SECTION_TITLE,
+  PROPOSE_GOALS,
+  REMEMBER,
+} from "@folio/bot/capabilities";
 import { callTool, makeScriptedBrain, type Script, say } from "@folio/bot/testing";
 import { ModelSource, parseModelRef } from "@folio/bot-effect-ai";
 import { decrypt } from "@folio/connectors-basic";
@@ -21,6 +29,15 @@ import {
   handleRemoveModelKey,
   handleSaveModelKey,
 } from "@/lib/server/assistant/keys";
+import {
+  handleAddMemory,
+  handleClearMemories,
+  handleDeleteMemory,
+  handleGetMemory,
+  handleSetGoals,
+  handleSetProfile,
+  handleUpdateMemory,
+} from "@/lib/server/assistant/memory";
 import { folioModelSourceLayer } from "@/lib/server/assistant/model-keys";
 import { handleListModels, handleSetDefaultModel } from "@/lib/server/assistant/models";
 import {
@@ -990,6 +1007,195 @@ describe("assistant/assistant", () => {
       );
       await tick();
       expect(history).toMatchObject({ range: "7d", end_usd: 50_000 });
+    });
+  });
+
+  describe("memory", () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const toolsThen =
+      (steps: ReadonlyArray<[string, Record<string, unknown>]>, text: string): Script =>
+      (input) =>
+        Effect.as(
+          Effect.forEach(steps, ([name, args]) => callTool(input, name, args)),
+          { text, usage: { inputTokens: 0, outputTokens: 0 }, summary: text },
+        );
+    const pictureOf = (input: BrainInput | undefined, title: string) =>
+      input?.picture.find((section) => section.title === title)?.body ?? "";
+    const memoryScreen = (user = ALICE) => call(user, handleGetMemory({}));
+
+    const introduced = async () => {
+      await setUpAlice();
+      scripted.script(say("Hi."));
+      await tick();
+    };
+
+    it("keeps what the owner says, shows it on the memory screen, and the next run reads it", async () => {
+      await introduced();
+      scripted.script(
+        toolsThen(
+          [[REMEMBER, { text: "Alice reports in EUR.", importance: 4, source: "owner" }]],
+          "Noted: you report in EUR.",
+        ),
+      );
+      await call(ALICE, handleSendMessage({ text: "I think in euros, remember that" }));
+      await tick();
+      expect((await memoryScreen()).memories).toMatchObject([
+        { text: "Alice reports in EUR.", source: "owner", importance: 4, expiresAt: null },
+      ]);
+      expect((await call(BOB, handleGetMemory({}))).memories).toEqual([]);
+
+      scripted.script(say("Fine."));
+      await call(ALICE, handleSendMessage({ text: "How am I doing?" }));
+      await tick();
+      expect(pictureOf(scripted.inputs.at(-1), MEMORY_SECTION_TITLE)).toContain(
+        "Alice reports in EUR.",
+      );
+    });
+
+    it("the owner's edits are what the very next run reads, and are theirs", async () => {
+      await introduced();
+      const { id } = await call(
+        ALICE,
+        handleAddMemory({ text: "Alice holds for years.", importance: 5, expiresAt: null }),
+      );
+      await call(
+        ALICE,
+        handleUpdateMemory({
+          id,
+          text: "Alice holds BTC for years.",
+          importance: 5,
+          expiresAt: null,
+        }),
+      );
+      await call(ALICE, handleSetGoals({ text: "Tell me when BTC moves 10%." }));
+      await call(ALICE, handleSetProfile({ text: "A patient long-term holder." }));
+
+      scripted.script(say("Fine."));
+      await call(ALICE, handleSendMessage({ text: "Anything new?" }));
+      await tick();
+      const input = scripted.inputs.at(-1);
+      expect(pictureOf(input, MEMORY_SECTION_TITLE)).toContain(
+        `[${id}] Alice holds BTC for years. (importance 5; your owner wrote it)`,
+      );
+      expect(pictureOf(input, GOALS_SECTION_TITLE)).toBe("Tell me when BTC moves 10%.");
+      expect(pictureOf(input, PROFILE_SECTION_TITLE)).toBe("A patient long-term holder.");
+      expect(await memoryScreen()).toMatchObject({
+        memories: [{ id, text: "Alice holds BTC for years.", source: "manual" }],
+        total: 1,
+        goals: "Tell me when BTC moves 10%.",
+        profile: "A patient long-term holder.",
+      });
+      expect(
+        await sql("SELECT provenance FROM assistant_memories WHERE user_id = ?", ALICE),
+      ).toEqual([{ provenance: "owner" }]);
+    });
+
+    it("searches and filters, forgets one, and clears all", async () => {
+      await introduced();
+      const later = Date.now() + 2 * DAY;
+      await call(
+        ALICE,
+        handleAddMemory({ text: "Never trades perpetuals.", importance: 4, expiresAt: null }),
+      );
+      await call(
+        ALICE,
+        handleAddMemory({ text: "Travelling in Japan.", importance: 2, expiresAt: later }),
+      );
+      await call(
+        ALICE,
+        handleAddMemory({ text: "Lives in Lisbon.", importance: 3, expiresAt: null }),
+      );
+      const texts = async (query: Parameters<typeof handleGetMemory>[0]) =>
+        (await call(ALICE, handleGetMemory(query))).memories.map((memory) => memory.text);
+      expect(await texts({})).toEqual([
+        "Never trades perpetuals.",
+        "Lives in Lisbon.",
+        "Travelling in Japan.",
+      ]);
+      expect(await texts({ query: "perpetual" })).toEqual(["Never trades perpetuals."]);
+      expect(await texts({ durability: "temporary" })).toEqual(["Travelling in Japan."]);
+      expect(await texts({ source: "owner" })).toEqual([]);
+
+      const lisbon = (await memoryScreen()).memories.find((m) => m.text === "Lives in Lisbon.");
+      await call(ALICE, handleDeleteMemory({ id: lisbon?.id ?? "" }));
+      expect((await memoryScreen()).total).toBe(2);
+      await call(ALICE, handleClearMemories());
+      expect(await memoryScreen()).toMatchObject({ memories: [], total: 0 });
+    });
+
+    it("refuses to keep a secret or an end that has passed, from the screen as from the bot", async () => {
+      await introduced();
+      const secret = await callExit(
+        ALICE,
+        handleAddMemory({ text: "my password is hunter2025", importance: 3, expiresAt: null }),
+      );
+      expect(failureOf(secret)).toMatchObject({ _tag: "db/InvalidInput", code: "secret" });
+      const past = await callExit(
+        ALICE,
+        handleAddMemory({ text: "Away this week.", importance: 3, expiresAt: Date.now() - DAY }),
+      );
+      expect(failureOf(past)).toMatchObject({ _tag: "db/InvalidInput", code: "pastDate" });
+      const profile = await callExit(
+        ALICE,
+        handleSetProfile({
+          text: "Seed phrase: abandon ability able about above absent absorb abstract absurd abuse access accident",
+        }),
+      );
+      expect(failureOf(profile)).toMatchObject({ code: "secret" });
+
+      let refused: unknown;
+      scripted.script((input) =>
+        Effect.map(
+          callTool(input, REMEMBER, { text: "API key: sk-ant-api03-abcdefghijklmnop" }),
+          (out) => {
+            refused = out;
+            return {
+              text: "I won't keep that.",
+              usage: { inputTokens: 0, outputTokens: 0 },
+              summary: "",
+            };
+          },
+        ),
+      );
+      await call(
+        ALICE,
+        handleSendMessage({ text: "remember my key sk-ant-api03-abcdefghijklmnop" }),
+      );
+      await tick();
+      expect(refused).toMatchObject({ failed: expect.stringContaining("secret") });
+      expect(await memoryScreen()).toMatchObject({ memories: [], profile: "" });
+    });
+
+    it("in private mode it reads and keeps nothing, and the thread marks the exchange", async () => {
+      await introduced();
+      await call(
+        ALICE,
+        handleAddMemory({ text: "Alice reports in EUR.", importance: 5, expiresAt: null }),
+      );
+      scripted.script(
+        toolsThen(
+          [[REMEMBER, { text: "Alice is planning a house purchase." }]],
+          "That stays between us.",
+        ),
+      );
+      await call(ALICE, handleSendMessage({ text: "I'm buying a house", private: true }));
+      await tick();
+      const privateRun = scripted.inputs.at(-1);
+      expect(privateRun?.tools.map((tool) => tool.name)).not.toContain(REMEMBER);
+      expect(pictureOf(privateRun, MEMORY_SECTION_TITLE)).toBe("");
+      expect(JSON.stringify(privateRun?.picture)).not.toContain("Alice reports in EUR.");
+      expect((await memoryScreen()).memories.map((m) => m.text)).toEqual(["Alice reports in EUR."]);
+
+      const thread = await call(ALICE, handleGetConversation({ limit: 50 }));
+      expect(thread.items.slice(-2).map((item) => [item.kind, item.text, item.private])).toEqual([
+        ["letter", "I'm buying a house", true],
+        ["message", "That stays between us.", true],
+      ]);
+
+      scripted.script(say("Fine."));
+      await call(ALICE, handleSendMessage({ text: "And now?" }));
+      await tick();
+      expect(JSON.stringify(scripted.inputs.at(-1)?.picture)).not.toContain("buying a house");
     });
   });
 });

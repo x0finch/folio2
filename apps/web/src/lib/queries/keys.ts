@@ -81,6 +81,10 @@ export const assistantKeys = {
   models: () => [...assistantKeys.all, "models"] as const,
   conversation: () => [...assistantKeys.all, "conversation"] as const,
   timeline: () => [...assistantKeys.all, "timeline"] as const,
+  /** Memories, goals and profile; a search or filter is a child of it. */
+  memory: () => [...assistantKeys.all, "memory"] as const,
+  memoryView: (filter: { query: string; source: string; durability: string }) =>
+    [...assistantKeys.memory(), filter] as const,
 };
 
 export const preferenceKeys = {

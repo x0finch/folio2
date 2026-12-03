@@ -29,6 +29,7 @@ const server = vi.hoisted(() => ({
   setTimeZone: vi.fn(),
   setAssistantCurrency: vi.fn(),
   getModelKeys: vi.fn(),
+  getMemory: vi.fn(),
 }));
 const navigate = vi.hoisted(() => vi.fn(async () => {}));
 
@@ -118,6 +119,7 @@ const letter = (over: Partial<Extract<ConversationItem, { kind: "letter" }>> = {
     status: "done",
     model: null,
     failure: null,
+    private: false,
     ...over,
   }) as ConversationItem;
 
@@ -131,6 +133,7 @@ const reply = (over: Partial<Extract<ConversationItem, { kind: "message" }>> = {
     system: false,
     reply: true,
     approval: null,
+    private: false,
     ...over,
   }) as ConversationItem;
 
@@ -150,6 +153,23 @@ describe("each kind of message", () => {
     expect(row.dataset.from).toBe("assistant");
     expect(row.textContent).toContain("Up 3% this week.\nBTC led.");
     expect(row.querySelector("[data-unprompted]")).toBeNull();
+  });
+
+  it("what was said in private mode is marked so, on both sides; nothing else is", () => {
+    render(
+      wrap(
+        <>
+          <ThreadItem item={letter({ id: "l1", text: "Just between us", private: true })} />
+          <ThreadItem item={reply({ id: "m1", text: "Understood.", private: true })} />
+          <ThreadItem item={reply({ id: "m2", text: "Noted." })} />
+        </>,
+      ),
+    );
+    const marked = (text: string) =>
+      screen.getByText(text).closest("[data-kind]")?.querySelector("[data-private]") !== null;
+    expect(marked("Just between us")).toBe(true);
+    expect(marked("Understood.")).toBe(true);
+    expect(marked("Noted.")).toBe(false);
   });
 
   it("a message the assistant sent on its own is marked so", () => {
@@ -425,7 +445,7 @@ describe("a conversation", () => {
 
     await waitFor(() =>
       expect(server.sendMessage).toHaveBeenCalledWith({
-        data: { text: "What changed?", model: "openai:gpt-x" },
+        data: { text: "What changed?", model: "openai:gpt-x", private: false },
       }),
     );
     expect(localStorage.getItem("folio_assistant_model:owner-1")).toBe("openai:gpt-x");
@@ -441,7 +461,7 @@ describe("a conversation", () => {
     fireEvent.keyDown(box, { key: "Enter" });
     await waitFor(() =>
       expect(server.sendMessage).toHaveBeenCalledWith({
-        data: { text: "Hi again", model: undefined },
+        data: { text: "Hi again", model: undefined, private: false },
       }),
     );
   });
@@ -458,7 +478,7 @@ describe("a conversation", () => {
     fireEvent.keyDown(box, { key: "Enter" });
     await waitFor(() =>
       expect(server.sendMessage).toHaveBeenCalledWith({
-        data: { text: "Still there?", model: undefined },
+        data: { text: "Still there?", model: undefined, private: false },
       }),
     );
   });
@@ -523,6 +543,37 @@ describe("a conversation", () => {
     expect(
       screen.getByText("Paused — your message will be answered once you resume."),
     ).toBeTruthy();
+  });
+
+  it("in private mode a message goes out private, the box says so, and the thread marks it", async () => {
+    server.sendMessage.mockReturnValue(new Promise(() => {}));
+    mountConversation(page());
+    const toggle = screen.getByRole("button", { name: "Private mode" });
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    const box = screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+    expect(box.placeholder).toBe("Private message · not remembered");
+    fireEvent.change(box, { target: { value: "Between us" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await waitFor(() =>
+      expect(server.sendMessage).toHaveBeenCalledWith({
+        data: { text: "Between us", model: undefined, private: true },
+      }),
+    );
+    const sent = screen.getByText("Between us").closest("[data-kind='letter']") as HTMLElement;
+    expect(within(sent).getByText("· Private")).toBeTruthy();
+  });
+
+  it("opens what the assistant remembers", async () => {
+    server.getMemory.mockResolvedValue({
+      memories: [],
+      total: 0,
+      goals: "",
+      profile: "",
+    });
+    mountConversation(page());
+    fireEvent.click(screen.getByRole("button", { name: "Memory" }));
+    expect(await screen.findByText("Nothing remembered yet.")).toBeTruthy();
   });
 
   it("says when today's budget is spent", () => {
