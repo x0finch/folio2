@@ -231,6 +231,29 @@ describe("token picker groups: owned tokens, Tokens, fiat", () => {
     ]);
   });
 
+  it("well-known first: typing ethereum lists Ethereum, then Ethereum Classic, before look-alikes from upstream search", () => {
+    const eth = { ...opt("ETH", "Ethereum"), rank: 2 };
+    const etc = { ...opt("ETC", "Ethereum Classic"), rank: 71 };
+    // Upstream /search additions: exact-symbol look-alikes, ranked far below the catalogue or not at all.
+    const lowRanked = { ...opt("ETHEREUM", "VoldemortTrumpShadow10Neko"), rank: 4235 };
+    const unranked = opt("ETHEREUM", "VoldemortTrumpRobotnik-10Neko");
+    const secs = buildTokenSections({
+      owned: [],
+      fiat: [],
+      catalogue: [eth, etc],
+      query: "ethereum",
+      catalogueTopN: 10,
+      remote: [unranked, lowRanked],
+    });
+    // ArrowDown from the pre-highlighted first row lands on the second: Ethereum Classic, not a look-alike.
+    expect(secs.flatMap((s) => s.items).map((t) => t.name)).toEqual([
+      "Ethereum",
+      "Ethereum Classic",
+      "VoldemortTrumpShadow10Neko",
+      "VoldemortTrumpRobotnik-10Neko",
+    ]);
+  });
+
   it("type-neutral: an exact catalogue hit beats a substring hit among owned tokens (no favouring of own tokens)", () => {
     const secs = buildTokenSections({
       owned: [opt("XETHX", "X")],

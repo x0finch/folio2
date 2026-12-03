@@ -14,10 +14,18 @@ export interface UnreadWallet {
   readonly error: UpstreamError;
 }
 
+/** A wallet a fetch left alone because it wasn't asked for (`FetchOnly`). */
+export interface KeptWallet {
+  readonly wallet: string;
+  readonly name: string;
+}
+
 export interface FetchedBalances<B extends Balance> {
   readonly balances: B[];
   readonly note?: Note[];
   readonly unread?: readonly UnreadWallet[];
+  /** Wallets not asked for: the caller keeps their last known rows. */
+  readonly kept?: readonly KeptWallet[];
 }
 
 // Outbound HTTP is a requirement in `R` rather than provided inside each upstream, so tests can

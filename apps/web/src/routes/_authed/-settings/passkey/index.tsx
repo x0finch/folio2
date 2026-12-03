@@ -6,6 +6,7 @@ import { useLocale, useTranslations } from "use-intl";
 import { EditableName } from "@/components/editable-name";
 import { IconButton } from "@/components/icon-button";
 import { authClient, signIn } from "@/lib/core/auth-client";
+import { useIdleTimeout } from "@/lib/hooks/use-idle-timeout";
 import { useLockDevice } from "@/lib/hooks/use-lock-device";
 import { SettingsSection } from "@/routes/_authed/-settings/settings-section";
 import { usePlatformAuthenticator } from "./auto-lock-card";
@@ -21,7 +22,8 @@ const KIND_COPY = {
   unknown: null,
 } as const satisfies Record<PasskeyKind, string | null>;
 
-// Deleting every passkey is allowed: password sign-in is unaffected.
+// Deleting every passkey is allowed: password sign-in is unaffected. Auto-lock is turned off with
+// the last one, since unlocking needs a passkey and the locked screen would offer only signing out.
 export function PasskeysCard() {
   const t = useTranslations("Settings");
   const locale = useLocale();
@@ -31,6 +33,7 @@ export function PasskeysCard() {
   const [adding, setAdding] = useState(false);
   const platformAuthenticator = usePlatformAuthenticator();
   const { credentialId: deviceCredentialId, clearReady } = useLockDevice();
+  const { enabled: autoLockOn, setEnabled: setAutoLock } = useIdleTimeout();
 
   const passkeysQuery = useQuery<PasskeyRow[]>({
     queryKey: ["passkeys"],
@@ -75,9 +78,13 @@ export function PasskeysCard() {
       return;
     }
     toast.success(t("passkeyRemoved"));
-    await passkeysQuery.refetch();
-    // Removing this device's credential clears the marker only; the lock stays on.
+    const left = (await passkeysQuery.refetch()).data;
+    // This device's credential gone: clear the marker. Another passkey (a phone) can still unlock.
     if (pk.credentialID === deviceCredentialId) clearReady();
+    if (left?.length === 0 && autoLockOn) {
+      setAutoLock(false);
+      toast.message(t("autoLockOffNoPasskey"));
+    }
   }
 
   const fmtDate = (d: string | Date) =>

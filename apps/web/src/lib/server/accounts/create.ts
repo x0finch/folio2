@@ -12,13 +12,15 @@ import { Effect } from "effect";
 import { z } from "zod";
 import { isManual } from "@/lib/core/manual";
 import { ConnectorRegistry } from "@/lib/server/connectors/registry";
-import { readStoredCreds, sealCreds } from "@/lib/server/creds";
+import { sealCreds } from "@/lib/server/creds";
+import { readTypedDecimal } from "@/lib/server/decimal-input";
 import type { AppError } from "@/lib/server/errors";
 import { createManualAccount } from "@/lib/server/manual/store";
 import { NameInput } from "@/lib/server/name-input";
 import { config } from "@/lib/server/platform/config";
 import { refillManualPrices } from "@/lib/server/prices/daily";
 import { serverFn } from "@/lib/server/server-fn";
+import { loadPeers, twinIn } from "./twins";
 
 const log = getLogger(["folio", "web", "accounts"]);
 
@@ -40,6 +42,7 @@ export const createAccountFor = (
     const connectors = yield* ConnectorRegistry;
     // Blank optional fields become absent; blank required ones fail validation.
     const values = Object.fromEntries(Object.entries(rawValues).filter(([, v]) => v !== ""));
+    if (isManual(connectorId)) yield* refuseBadOpening(values.tokens);
     yield* connectors.validate(connectorId, values, { liveness: true, label });
     const creds = isManual(connectorId)
       ? undefined
@@ -62,6 +65,40 @@ export const createAccountFor = (
   });
 
 /**
+ * The manual form's first holding, field by field, so the refusal names the quantity or the price and
+ * says what is wrong with it. A holding opens with more than 0; a price of 0 means "no price yet".
+ * A shape the form never sends is left to the connector's validator.
+ */
+const refuseBadOpening = (tokens: string | undefined): Effect.Effect<void, InvalidInput> => {
+  let first: unknown;
+  try {
+    first = (JSON.parse(tokens ?? "") as unknown[])[0];
+  } catch {
+    return Effect.void;
+  }
+  if (typeof first !== "object" || first === null) return Effect.void;
+  const opening = first as Record<string, unknown>;
+  const amount = readTypedDecimal(opening.amount, false);
+  if (!amount.ok) {
+    return Effect.fail(
+      new InvalidInput({ what: "amount", why: amount.why, code: amount.code, field: "amount" }),
+    );
+  }
+  const price = readTypedDecimal(opening.unitPrice, true);
+  if (!price.ok) {
+    return Effect.fail(
+      new InvalidInput({
+        what: "unit price",
+        why: price.why,
+        code: price.code,
+        field: "unitPrice",
+      }),
+    );
+  }
+  return Effect.void;
+};
+
+/**
  * One portfolio may not hold the same wallet or key twice (its money would count twice), nor two
  * active accounts with one name (that is a double submit, and two such rows can't be told apart).
  * Archived accounts count toward neither; another portfolio is a separate view and may.
@@ -71,17 +108,14 @@ const refuseTwin = (
   portfolioId: string | undefined,
 ): Effect.Effect<void, InvalidInput, ConnectorRegistry | Database | DbRequest> =>
   Effect.gen(function* () {
-    const db = yield* Database;
-    const connectors = yield* ConnectorRegistry;
-    const defaultId = (yield* db.portfolios.ensureDefault()).id;
+    const { defaultId, peers } = yield* loadPeers();
     const target = portfolioId ?? defaultId;
-    const rows = yield* db.accounts.listWithPortfolio();
-    const peers = rows.filter(
-      (r) => r.archivedAt == null && (r.portfolioId ?? defaultId) === target,
-    );
 
     const name = wanted.label.trim().toLowerCase();
-    const sameName = peers.find((r) => r.label.trim().toLowerCase() === name);
+    const sameName = peers.find(
+      (r) =>
+        r.archivedAt == null && r.portfolioId === target && r.label.trim().toLowerCase() === name,
+    );
     if (sameName) {
       return yield* new InvalidInput({
         what: "account",
@@ -92,22 +126,17 @@ const refuseTwin = (
       });
     }
 
-    if (wanted.identity === undefined) return;
-    const raw = new Map((yield* db.accounts.listRawCreds()).map((r) => [r.id, r.creds]));
-    const twin = peers.find(
-      (r) =>
-        r.connectorId === wanted.connectorId &&
-        connectors.identity(r.connectorId, readStoredCreds(raw.get(r.id)) ?? {}) ===
-          wanted.identity,
-    );
-    if (twin) {
-      return yield* new InvalidInput({
-        what: "account",
-        why: `already in this portfolio as ${twin.label}`,
-        code: "duplicateAccount",
-        params: { name: twin.label },
-      });
-    }
+    const twin = twinIn(peers, target, wanted);
+    if (twin) return yield* duplicateAccount(twin.label);
+  });
+
+/** The refusal of a second account on a wallet or key the portfolio already holds. */
+export const duplicateAccount = (twinLabel: string): InvalidInput =>
+  new InvalidInput({
+    what: "account",
+    why: `already in this portfolio as ${twinLabel}`,
+    code: "duplicateAccount",
+    params: { name: twinLabel },
   });
 
 export const CreateAccountInput = z.object({

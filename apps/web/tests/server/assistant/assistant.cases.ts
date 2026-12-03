@@ -377,6 +377,33 @@ describe("assistant/assistant", () => {
   });
 
   describe("a conversation", () => {
+    it("introduces itself as soon as it is set up, even at night, and the page waits for it", async () => {
+      stubProviders();
+      await call(ALICE, handleSaveModelKey({ provider: "anthropic", key: ANTHROPIC_KEY }));
+      await call(ALICE, handleSetDefaultModel({ ref: DEFAULT }));
+      // A zone where it is three in the morning now: inside the default quiet hours.
+      const ahead = (3 - new Date().getUTCHours() + 24) % 24;
+      const offset = ahead > 12 ? ahead - 24 : ahead;
+      await call(
+        ALICE,
+        handleSetTimeZone({
+          timeZone:
+            offset === 0 ? "Etc/GMT" : `Etc/GMT${offset > 0 ? "-" : "+"}${Math.abs(offset)}`,
+        }),
+      );
+      expect(await call(ALICE, handleGetConversation({ limit: 50 }))).toMatchObject({
+        items: [],
+        running: true,
+      });
+      scripted.script(say("Hi, I am your Folio assistant."));
+      await tick();
+      const read = await call(ALICE, handleGetConversation({ limit: 50 }));
+      expect(read.items.map((item) => [item.kind, item.text, item.status])).toEqual([
+        ["message", "Hi, I am your Folio assistant.", "sent"],
+      ]);
+      expect(read).toMatchObject({ running: false, waiting: 0, delivering: false });
+    });
+
     it("answers the owner's message, and it appears in the conversation in order", async () => {
       await setUpAlice();
       scripted.script(say("Hi, I am your Folio assistant."));

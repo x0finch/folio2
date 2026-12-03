@@ -8,6 +8,7 @@ import { useConnectorLabel } from "@/lib/hooks/use-connector-label";
 import { usePortfolio } from "@/lib/hooks/use-portfolio";
 import { useRelativeSyncedAt } from "@/lib/hooks/use-relative-synced-at";
 import { useSyncFailureText } from "@/lib/hooks/use-sync-failure-text";
+import { useSyncIssueText } from "@/lib/hooks/use-sync-issue-text";
 import { type AutoSyncOption, isRoundBusy, useSyncRound } from "@/lib/hooks/use-sync-round";
 import type { SyncRoundFailure, SyncRoundView } from "@/lib/server/sync/status";
 import { IconButton } from "./icon-button";
@@ -110,9 +111,12 @@ function AttentionRow({
 }) {
   const t = useTranslations("Sync");
   const syncedAt = useRelativeSyncedAt();
+  const issueText = useSyncIssueText();
   const sameName = source.label.trim().toLowerCase() === connectorLabel.trim().toLowerCase();
-  const status =
-    source.kind === "missing-credentials"
+  // The issue first: a rejected key is stored, so "missing" would contradict the account row.
+  const status = source.issue
+    ? issueText(source.issue)
+    : source.kind === "missing-credentials"
       ? t("missingCredentials")
       : source.kind === "never-synced"
         ? t("neverSynced")
@@ -121,13 +125,14 @@ function AttentionRow({
     <button
       type="button"
       onClick={() => onPick(source.id)}
-      className="flex w-full items-baseline justify-between gap-3 rounded-md py-1 text-left outline-none focus-visible:ring-1 focus-visible:ring-ring"
+      className="flex w-full flex-wrap items-baseline justify-between gap-x-3 rounded-md py-1 text-left outline-none focus-visible:ring-1 focus-visible:ring-ring"
     >
+      {/* Wraps rather than truncates: a long reason ("… trying again at 22:14") would hide whose it is. */}
       <span className="min-w-0 truncate text-xs">
         <span className="font-medium">{connectorLabel}</span>
         {!sameName && <span className="text-muted-foreground"> @{source.label}</span>}
       </span>
-      <span className="shrink-0 text-warn text-xs">{status}</span>
+      <span className="text-warn text-xs">{status}</span>
     </button>
   );
 }
@@ -174,11 +179,17 @@ export function SyncPanel({
   // Manual sources count as synced since they are valued on read. No round = never ran, so no
   // tally at all (a partial count would read as "only 2 of 10 synced").
   const notInRound = Math.max(0, summary.total - summary.accounts.length);
+  // The round counts a sync that wrote a snapshot as synced; one that left wallets unread is not.
+  const partialCount = round
+    ? summary.attention.filter((a) => a.kind === "partial" && round.statuses[a.id] === "synced")
+        .length
+    : 0;
   // Clamp to the total: archiving a synced account mid-round shrinks the summary but not the round.
-  const syncedCount = round ? Math.min(summary.total, round.synced + notInRound) : 0;
+  const syncedCount = round ? Math.min(summary.total, round.synced - partialCount + notInRound) : 0;
   const tally = round
     ? [
         syncedCount > 0 ? t("tallySynced", { count: syncedCount }) : null,
+        partialCount > 0 ? t("tallyPartial", { count: partialCount }) : null,
         round.failed.length > 0 ? t("tallyFailed", { count: round.failed.length }) : null,
         round.needsKeys > 0 ? t("tallyNeedsKeys", { count: round.needsKeys }) : null,
         round.skipped > 0 ? t("tallySkipped", { count: round.skipped }) : null,
@@ -208,7 +219,9 @@ export function SyncPanel({
   // or a broken round looks like success.
   const interrupted = round?.state === "interrupted";
   const fatal = startError ? `${t("startFailed")}: ${startError}` : (round?.error ?? null);
-  const failures = round?.failed ?? [];
+  // An account that keeps its failure is listed below with the rest, worded like its row.
+  const listed = new Set(summary.attention.map((a) => a.id));
+  const failures = (round?.failed ?? []).filter((f) => !listed.has(f.accountId));
   const failureBlock =
     failures.length > 0 || fatal || interrupted ? (
       <>

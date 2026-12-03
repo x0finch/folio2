@@ -15,7 +15,7 @@ const SETTINGS_SECTIONS = ["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8"];
 export function OverviewSkeleton() {
   return (
     <div className="flex flex-col gap-12">
-      <div className="min-h-60 pt-1">
+      <div className="min-h-66 pt-1">
         <Skeleton className="h-4 w-28" />
         <div className="mt-2 flex h-13 items-start gap-3">
           <Skeleton className="h-10 w-56" />

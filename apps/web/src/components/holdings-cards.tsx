@@ -17,16 +17,20 @@ import {
   toAccountSections,
 } from "@/lib/core/account-view";
 import { formatNumber } from "@/lib/core/format-number";
+import { holdingDisplayUsd } from "@/lib/core/prefer-currency";
+import { usePreferCurrency } from "@/lib/hooks/use-prefer-currency";
 import { DefiPositions } from "@/routes/_authed/-home/holdings/defi";
 import { PerpPositions } from "@/routes/_authed/-home/holdings/perp";
 import { TokenRowContent } from "@/routes/_authed/-home/holdings/tokens/token-row";
 import { NoteIconGlyph, NoteIndicator, NoteView } from "./notes";
+import { useLocalizedNote } from "./notes/use-localized-note";
 
 // Card-list holdings for the account drawer (narrow containers); the overview page uses -home/holdings.
 // Account-level notes render as a BouncyAccordion at the top, balance-level notes as a
 // <NoteIndicator> beside the spot row title. Spot rows reuse the home <TokenRowContent>, sorted by USD value.
 function SpotCards({ rows, gainPending }: { rows: SpotRow[]; gainPending: boolean }) {
   const fmtNote = useNoteFormatNumber();
+  const pref = usePreferCurrency();
   // Unpriced rows last: their value is unknown, not small.
   const sorted = [...rows].sort(
     (a, b) => Number(a.unpriced ?? false) - Number(b.unpriced ?? false) || b.usdValue - a.usdValue,
@@ -42,7 +46,7 @@ function SpotCards({ rows, gainPending }: { rows: SpotRow[]; gainPending: boolea
               name: b.name ?? b.symbol.toUpperCase(),
               symbol: b.symbol.toUpperCase(),
               amount: b.amount,
-              value: b.unpriced ? null : b.usdValue,
+              value: b.unpriced ? null : holdingDisplayUsd(pref, b),
               // No `?? null`: archived accounts' spot rows carry `undefined`, which must not collapse into
               // "uncomputable" and render `—`; pass the three states through (see -home/holdings/value-delta).
               gain24h: b.unpriced ? undefined : b.gain24h,
@@ -65,8 +69,9 @@ function useNoteFormatNumber(): (n: number) => string {
 
 function AccountNoteAccordion({ notes }: { notes: Note[] }) {
   const fmtNote = useNoteFormatNumber();
+  const localized = useLocalizedNote();
   if (notes.length === 0) return null;
-  const items: BouncyAccordionItem[] = notes.map((n, i) => ({
+  const items: BouncyAccordionItem[] = notes.map(localized).map((n, i) => ({
     // Notes have no stable id; the index doubles as the accordion key (the list never reorders).
     id: String(i),
     icon: <NoteIconGlyph icon={n.icon} />,

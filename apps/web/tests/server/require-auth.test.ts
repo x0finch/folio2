@@ -5,6 +5,7 @@ import { execValidator } from "@tanstack/react-start";
 import { Effect } from "effect";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { inputFailureOf } from "@/lib/core/input-error";
+import { SignedOutError } from "@/lib/core/signed-out";
 import { CreateAccountInput } from "@/lib/server/accounts/create";
 import { runEffect } from "@/lib/server/runtime";
 import { requireAuth } from "@/lib/server/session/require-auth";
@@ -15,8 +16,13 @@ import { signUp } from "./_kit/session";
 // downstream throws propagate, with an error log carrying the userId and the span-named Cause.
 // The harness has no TanStack Start request context, so only the "read this request's headers" hook is replaced.
 
-const req = vi.hoisted(() => ({ headers: new Headers() }));
-vi.mock("@tanstack/react-start/server", () => ({ getRequestHeaders: () => req.headers }));
+const req = vi.hoisted(() => ({ headers: new Headers(), status: 200 }));
+vi.mock("@tanstack/react-start/server", () => ({
+  getRequestHeaders: () => req.headers,
+  setResponseStatus: (status: number) => {
+    req.status = status;
+  },
+}));
 
 type Next = (opts: { context: { userId: string } }) => Promise<unknown>;
 const guard = (
@@ -40,17 +46,18 @@ afterAll(async () => {
 beforeEach(() => {
   records.length = 0;
   req.headers = new Headers();
+  req.status = 200;
 });
 
 const errorLogs = () => records.filter((r) => r.level === "error");
 
 describe("requireAuth", () => {
-  it("no session -> throws a 401 Response, downstream does not run", async () => {
+  it("no session -> a 401 carrying a signed-out error (not a Response, which the client would take for data), downstream does not run", async () => {
     const next = vi.fn<Next>();
     const caught = await guard({ next }).catch((e: unknown) => e);
 
-    expect(caught).toBeInstanceOf(Response);
-    expect((caught as Response).status).toBe(401);
+    expect(caught).toBeInstanceOf(SignedOutError);
+    expect(req.status).toBe(401);
     expect(next).not.toHaveBeenCalled();
   });
 

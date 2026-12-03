@@ -35,7 +35,7 @@ function renderHero(series: HistoryPoint[], totalUsd: number, held = holdings) {
   );
 }
 
-const emptyText = () => screen.queryByText(/once it's ready/i);
+const emptyText = () => screen.queryByText(messages.en.Overview.trendNeedsSecondSync);
 // Span badge like `11D`: only when hasHistory and the span is >= 1 day.
 const spanBadge = () => screen.queryByText(/^\d+D$/);
 
@@ -107,6 +107,39 @@ describe("Hero during the first sync", () => {
 
     expect(screen.getByText("Syncing…")).toBeTruthy();
     expect(container.textContent).not.toMatch(/\$0/);
+  });
+});
+
+describe("Hero 24h change", () => {
+  it("over part of the total: names that part beside the figure", () => {
+    const { container } = render(
+      <IntlProvider locale="en" messages={messages.en} timeZone="UTC" now={new Date(T0)}>
+        <PortfolioHero
+          series={[]}
+          totalUsd={7_254_757}
+          gain24h={{ amount: -1_294.45, pct: -0.94, coveredUsd: 137_249.74 }}
+          holdings={holdings}
+        />
+      </IntlProvider>,
+    );
+    expect(container.textContent).toContain("−$1,294.45 0.94% · 24h");
+    expect(container.textContent).toContain(
+      "Over the $137,249.74 that has a value from 24h ago; accounts without one aren't in the 24h change.",
+    );
+  });
+
+  it("over everything: no note", () => {
+    const { container } = render(
+      <IntlProvider locale="en" messages={messages.en} timeZone="UTC" now={new Date(T0)}>
+        <PortfolioHero
+          series={[]}
+          totalUsd={1_000}
+          gain24h={{ amount: 10, pct: 1 }}
+          holdings={holdings}
+        />
+      </IntlProvider>,
+    );
+    expect(container.textContent).not.toContain("that has a value from 24h ago");
   });
 });
 

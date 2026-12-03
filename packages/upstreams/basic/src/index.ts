@@ -2,6 +2,7 @@ export type {
   BalanceUpstream,
   FetchContext,
   FetchedBalances,
+  KeptWallet,
   UnreadWallet,
   UpstreamNeeds,
 } from "./balance";

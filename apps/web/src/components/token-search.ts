@@ -1,3 +1,4 @@
+import { DEFAULT_TOP_N } from "@folio/oracle-basic";
 import type { TokenOption } from "@/lib/core/token-model";
 
 // Local search over the prefetched catalogue (top 1000 by market cap). Input order is the
@@ -113,20 +114,37 @@ export function buildTokenSections(input: {
     ]);
   }
 
-  const catalogue = mergeSearchResults(searchCatalogue(input.catalogue, q), input.remote ?? []);
+  const local = searchCatalogue(input.catalogue, q);
+  const localTickets = new Set(local.map((t) => t.ticket));
+  const catalogue = mergeSearchResults(local, input.remote ?? []);
+  // Upstream search returns every coin that merely shares the name or symbol typed. One ranked
+  // below the catalogue, or not at all, goes after every well-known match, or `ethereum` would put
+  // a meme coin whose symbol is ETHEREUM right under Ethereum, above Ethereum Classic.
+  const obscure = (token: TokenOption, kind: TokenSectionKey) =>
+    kind === "catalogue" &&
+    (token.rank != null ? token.rank > DEFAULT_TOP_N : !localTickets.has(token.ticket));
   const pool = [
     ...input.owned.map((token) => ({ token, kind: "owned" as const })),
     ...input.fiat.map((token) => ({ token, kind: "fiat" as const })),
     ...catalogue.map((token) => ({ token, kind: "catalogue" as const })),
   ];
-  const scored: { token: TokenOption; kind: TokenSectionKey; tier: number; order: number }[] = [];
+  const scored: {
+    token: TokenOption;
+    kind: TokenSectionKey;
+    obscure: boolean;
+    tier: number;
+    order: number;
+  }[] = [];
   pool.forEach((c, order) => {
     const tier = matchTier(c.token, q);
-    if (tier !== null) scored.push({ token: c.token, kind: c.kind, tier, order });
+    if (tier !== null)
+      scored.push({ token: c.token, kind: c.kind, obscure: obscure(c.token, c.kind), tier, order });
   });
-  // Tier, then market-cap rank (unranked last), then pool order as a stable tiebreak.
+  // Well-known before obscure, then tier, then market-cap rank (unranked last), then pool order as
+  // a stable tiebreak.
   scored.sort(
     (a, b) =>
+      Number(a.obscure) - Number(b.obscure) ||
       a.tier - b.tier ||
       (a.token.rank ?? Number.POSITIVE_INFINITY) - (b.token.rank ?? Number.POSITIVE_INFINITY) ||
       a.order - b.order,

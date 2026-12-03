@@ -24,13 +24,19 @@ const SPECS: InputSpec[] = [
   { key: "apiSecret", type: "secret", label: "API secret" },
 ];
 
-function mount(hint?: Record<string, string>) {
+function mount(hint?: Record<string, string>, warnOnMismatch = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const onDone = vi.fn();
   const utils = render(
     <QueryClientProvider client={client}>
       <IntlProvider locale="en" messages={messages.en} timeZone="UTC" now={new Date(0)}>
-        <CredentialForm accountId="acc_1" specs={SPECS} hint={hint} onDone={onDone} />
+        <CredentialForm
+          accountId="acc_1"
+          specs={SPECS}
+          hint={hint}
+          warnOnMismatch={warnOnMismatch}
+          onDone={onDone}
+        />
       </IntlProvider>
     </QueryClientProvider>,
   );
@@ -96,10 +102,10 @@ describe("add-credentials form", () => {
     await waitFor(() => expect(text()).toContain("API key rejected by upstream"));
   });
 
-  it("mismatch with the masked hint → asks to confirm; confirming sends, and the last failure is cleared", async () => {
+  it("completing an imported account, a key unlike the exported one → asks to confirm; confirming sends, and the last failure is cleared", async () => {
     replaceAccountCredentials.mockRejectedValueOnce(new Error("boom"));
     // The hint has maskCredential's shape; the value filled below doesn't match it → blocked once.
-    const { submit, fill, text } = mount({ apiKey: "abcd…wxyz" });
+    const { submit, fill, text } = mount({ apiKey: "abcd…wxyz" }, true);
 
     // Round 1: a value that passes the check → sent, fails, error shown.
     fill("abcd0000wxyz");
@@ -118,5 +124,17 @@ describe("add-credentials form", () => {
     // Clicking again = user confirms → now it sends.
     fireEvent.click(submit());
     await waitFor(() => expect(replaceAccountCredentials).toHaveBeenCalledTimes(2));
+  });
+
+  it("replacing working credentials with a new key → saved in one step, no warning about an export", async () => {
+    replaceAccountCredentials.mockResolvedValue(undefined);
+    const { submit, fill, text, onDone } = mount({ apiKey: "abcd…wxyz" });
+
+    fill("0000totally-different0000");
+    fireEvent.click(submit());
+
+    await waitFor(() => expect(onDone).toHaveBeenCalled());
+    expect(replaceAccountCredentials).toHaveBeenCalledTimes(1);
+    expect(text()).not.toContain(messages.en.Accounts.credMismatch);
   });
 });

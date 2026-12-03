@@ -6,15 +6,23 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { messages } from "@/lib/i18n/messages";
 
 //
-const { addPasskey, deletePasskey, listUserPasskeys, updatePasskey, signInPasskey, toastError } =
-  vi.hoisted(() => ({
-    addPasskey: vi.fn(),
-    deletePasskey: vi.fn(),
-    listUserPasskeys: vi.fn(),
-    updatePasskey: vi.fn(),
-    signInPasskey: vi.fn(),
-    toastError: vi.fn(),
-  }));
+const {
+  addPasskey,
+  deletePasskey,
+  listUserPasskeys,
+  updatePasskey,
+  signInPasskey,
+  toastError,
+  toastMessage,
+} = vi.hoisted(() => ({
+  addPasskey: vi.fn(),
+  deletePasskey: vi.fn(),
+  listUserPasskeys: vi.fn(),
+  updatePasskey: vi.fn(),
+  signInPasskey: vi.fn(),
+  toastError: vi.fn(),
+  toastMessage: vi.fn(),
+}));
 
 vi.mock("@/lib/server/settings", () => ({
   getDataStats: vi.fn(),
@@ -32,7 +40,7 @@ vi.mock("@/lib/core/auth-client", () => ({
 }));
 vi.mock("@folio/ui", async (orig) => ({
   ...(await orig<object>()),
-  toast: { error: toastError, success: vi.fn() },
+  toast: { error: toastError, success: vi.fn(), message: toastMessage },
 }));
 
 const { AutoLockCard } = await import("@/routes/_authed/-settings/passkey/auto-lock-card");
@@ -364,11 +372,13 @@ describe("PasskeysCard and idle lock interplay", () => {
     expect(updatePasskey).toHaveBeenCalledWith({ id: "dbrow_cred_other", name: "Work laptop" });
   });
 
-  it("deleting the local one: clears the marker, lock and duration untouched", async () => {
+  it("deleting the local one while another passkey remains: clears the marker, lock and duration untouched", async () => {
     localStorage.setItem(DEVICE_KEY, "cred_local");
     localStorage.setItem(ENABLED_KEY, "1");
     localStorage.setItem(TIMEOUT_KEY, "15");
-    listUserPasskeys.mockResolvedValue({ data: [row("cred_local", "这台")] });
+    listUserPasskeys
+      .mockResolvedValueOnce({ data: [row("cred_local", "这台"), row("cred_phone", "Phone")] })
+      .mockResolvedValue({ data: [row("cred_phone", "Phone")] });
     deletePasskey.mockResolvedValue({ data: {} });
     const utils = mount(<PasskeysCard />);
     await utils.findByText("这台");
@@ -377,21 +387,37 @@ describe("PasskeysCard and idle lock interplay", () => {
     await waitFor(() => expect(localStorage.getItem(DEVICE_KEY)).toBeNull());
     expect(localStorage.getItem(ENABLED_KEY)).not.toBeNull();
     expect(localStorage.getItem(TIMEOUT_KEY)).toBe("15");
+    expect(toastMessage).not.toHaveBeenCalled();
+  });
+
+  it("deleting the last passkey with auto-lock on: auto-lock turns off and says why; the duration is kept", async () => {
+    localStorage.setItem(DEVICE_KEY, "cred_local");
+    localStorage.setItem(ENABLED_KEY, "1");
+    localStorage.setItem(TIMEOUT_KEY, "15");
+    listUserPasskeys
+      .mockResolvedValueOnce({ data: [row("cred_local", "这台")] })
+      .mockResolvedValue({ data: [] });
+    deletePasskey.mockResolvedValue({ data: {} });
+    const utils = mount(<PasskeysCard />);
+    await utils.findByText("这台");
+    await removeFirstRow(utils);
+    await waitFor(() => expect(localStorage.getItem(ENABLED_KEY)).toBeNull());
+    expect(toastMessage).toHaveBeenCalledWith(messages.en.Settings.autoLockOffNoPasskey);
+    expect(localStorage.getItem(TIMEOUT_KEY)).toBe("15");
   });
 
   it("deleting another credential: it leaves the list, marker and switch untouched", async () => {
     localStorage.setItem(DEVICE_KEY, "cred_local");
     localStorage.setItem(ENABLED_KEY, "1");
     listUserPasskeys
-      .mockResolvedValueOnce({ data: [row("cred_other", "别的")] })
-      .mockResolvedValue({ data: [] });
+      .mockResolvedValueOnce({ data: [row("cred_other", "别的"), row("cred_local", "这台")] })
+      .mockResolvedValue({ data: [row("cred_local", "这台")] });
     deletePasskey.mockResolvedValue({ data: {} });
     const utils = mount(<PasskeysCard />);
     await utils.findByText("别的");
     await removeFirstRow(utils);
     await waitFor(() => expect(deletePasskey).toHaveBeenCalledWith({ id: "dbrow_cred_other" }));
-    await utils.findByText(/no passkeys yet/i);
-    expect(utils.queryByText("别的")).toBeNull();
+    await waitFor(() => expect(utils.queryByText("别的")).toBeNull());
     expect(localStorage.getItem(DEVICE_KEY)).toBe("cred_local");
     expect(localStorage.getItem(ENABLED_KEY)).not.toBeNull();
   });

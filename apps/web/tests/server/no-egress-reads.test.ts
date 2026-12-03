@@ -23,6 +23,7 @@ import { handleGetFiatRefs } from "@/lib/server/portfolio/fiat-refs";
 import { handleGetPortfolioHistory } from "@/lib/server/portfolio/get-history";
 import { handleResolvePlatformMeta } from "@/lib/server/portfolio/platform-meta";
 import { handleGetSnapshots } from "@/lib/server/portfolio/snapshots";
+import { handlePlanDeletePortfolio } from "@/lib/server/portfolios/delete";
 import { handleListPortfolios } from "@/lib/server/portfolios/list";
 import { handleGetCurrencyPreference } from "@/lib/server/preferences/currency";
 import type { UserServices } from "@/lib/server/runtime";
@@ -147,6 +148,11 @@ const RANGES: HistoryRange[] = ["7d", "30d", "1y", "all"];
 /** A group (or several) of representative calls per GET server fn. Key = case name, `fn` = the server fn name in source. */
 const cases = (f: Fixture): Case[] => [
   { name: "listPortfolios", fn: "listPortfolios", run: () => handleListPortfolios() },
+  {
+    name: "planDeletePortfolio",
+    fn: "planDeletePortfolio",
+    run: () => handlePlanDeletePortfolio({ portfolioId: f.portfolioId }),
+  },
   { name: "getSnapshots(now)", fn: "getSnapshots", run: () => handleGetSnapshots({ at: NOW }) },
   {
     name: "getSnapshots(prev)",

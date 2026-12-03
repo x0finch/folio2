@@ -7,12 +7,19 @@ import { QueryBoundary } from "@/components/query-boundary";
 import { type Range, RangeTabs } from "@/components/range-tabs";
 import { toPortfolioCurve } from "@/lib/core/history";
 import { floorToHour } from "@/lib/core/portfolio";
+import { usePlatformName } from "@/lib/hooks/use-connector-label";
 import { usePortfolio } from "@/lib/hooks/use-portfolio";
 import { portfolioKeys } from "@/lib/queries/keys";
 import { portfolioHistoryQuery } from "@/lib/queries/portfolio";
 import { usePortfolioOverview } from "@/lib/queries/portfolio-overview-compose";
 import { HeaderSync } from "@/routes/_authed/-home/header-sync";
-import { ALLOC_DIMENSIONS, type AllocDimension, buildAllocation, DEFAULT_DIM } from "./allocation";
+import {
+  ALLOC_DIMENSIONS,
+  type AllocDimension,
+  buildAllocation,
+  DEFAULT_DIM,
+  OTHERS_KEY,
+} from "./allocation";
 import { AllocationPie } from "./allocation-pie";
 import { CHART_FRAME } from "./chart-frame";
 import { PortfolioChart } from "./portfolio-chart";
@@ -79,18 +86,29 @@ function TrendReady({ portfolioId, range }: { portfolioId: string; range: Range 
   const overview = usePortfolioOverview(portfolioId);
   const trend = useMemo(() => toPortfolioCurve(data, overview), [data, overview]);
   if (trend.length < 2) {
-    return <p className="text-muted-foreground text-sm">{t("noData")}</p>;
+    return <p className="text-muted-foreground text-sm">{t("trendWaiting")}</p>;
   }
   return <PortfolioChart series={trend} />;
 }
 
 function AllocationReady({ portfolioId, dim }: { portfolioId: string; dim: AllocDimension }) {
   const overview = usePortfolioOverview(portfolioId);
-  const slices = buildAllocation(overview.holdings, dim);
+  const platformName = usePlatformName();
+  const slices = buildAllocation(overview.holdings, dim).map((s) =>
+    dim === "chain" && s.key !== OTHERS_KEY
+      ? { ...s, label: platformName({ id: s.key, name: s.label }) }
+      : s,
+  );
   // The slices are token holdings only; what net worth has beyond them (DeFi, perp equity) is
   // stated under the chart so the two totals reconcile on screen.
   const sliced = slices.reduce((sum, s) => sum + s.value, 0);
-  return <AllocationPie slices={slices} excludedUsd={overview.totalUsd - sliced} />;
+  return (
+    <AllocationPie
+      slices={slices}
+      excludedUsd={overview.totalUsd - sliced}
+      unpricedCount={overview.holdings.filter((h) => h.unpriced).length}
+    />
+  );
 }
 
 function AllocationSection() {

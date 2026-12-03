@@ -56,6 +56,7 @@ describe("summarizeSync", () => {
         connectorId: "evm",
         kind: "never-synced",
         takenAt: null,
+        issue: null,
       },
     ]);
   });
@@ -341,6 +342,35 @@ describe("deriveSyncStatus", () => {
       ["Long unsynced", "stale"],
     ]);
     expect(out.lastSyncedAt).toBe(NOW);
+  });
+
+  it("an account whose last sync failed or left wallets unread needs attention, with the issue its row shows", () => {
+    const partial = {
+      at: NOW,
+      failure: { tier: "unavailable" as const, upstream: "Binance", status: 500 },
+      wallets: [{ name: "USDⓈ-M Futures", wallet: "perp" }],
+    };
+    const rejected = {
+      at: NOW,
+      failure: { tier: "auth", upstream: "Binance", status: 401 },
+    } as const;
+    const limited = { at: NOW, failure: { tier: "rate-limited", upstream: "Binance" } } as const;
+    const accounts = [
+      listAccount({ id: "ok", label: "Fine", syncIssue: null }),
+      listAccount({ id: "partial", label: "Half", syncIssue: partial }),
+      listAccount({ id: "limited", label: "Limited", syncIssue: limited }),
+      listAccount({ id: "key", label: "Bad key", needsCredentials: true, syncIssue: rejected }),
+    ];
+    const out = deriveSyncStatus(
+      accounts,
+      accounts.map((a) => snapshot(a.id, NOW)),
+      NOW,
+    );
+    expect(out.attention.map((a) => [a.label, a.kind, a.issue])).toEqual([
+      ["Bad key", "missing-credentials", rejected],
+      ["Limited", "failed", limited],
+      ["Half", "partial", partial],
+    ]);
   });
 
   it("never-synced account → last sync time is null, not 1970", () => {

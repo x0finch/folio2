@@ -1,5 +1,6 @@
 import { Data, Effect, Schema } from "effect";
 import {
+  damagedLine,
   describeIssue,
   EndRecord,
   EXPORT_VERSION,
@@ -19,6 +20,7 @@ export class ImportError extends Data.TaggedError("web/ImportError")<{ readonly 
 
 export const NOT_A_BACKUP = "This is not a Folio backup file";
 const INCOMPLETE = "This backup is incomplete (it ends early)";
+const NOT_A_RECORD = "it isn't a record Folio can read";
 
 const READABLE = `v${OLDEST_IMPORTABLE_VERSION} to v${EXPORT_VERSION}`;
 
@@ -75,6 +77,7 @@ export function createImporter() {
   let unknown = 0;
   let ended = false;
   const seen: Record<string, number> = {};
+  const firstLineOf: Record<string, number> = {};
 
   const readRecord = (record: Record<string, unknown>, line: number) =>
     Effect.gen(function* () {
@@ -82,7 +85,7 @@ export function createImporter() {
         if (record.type !== "meta") return yield* new ImportError({ reason: NOT_A_BACKUP });
         const meta = yield* Schema.decodeUnknownEffect(MetaRecord)(record).pipe(
           Effect.mapError(
-            (e) => new ImportError({ reason: `line ${line} (meta): ${describeIssue(e.issue)}` }),
+            (e) => new ImportError({ reason: damagedLine(line, describeIssue("meta", e.issue)) }),
           ),
         );
         if (meta.app !== undefined && meta.app !== "folio") {
@@ -100,28 +103,37 @@ export function createImporter() {
       if (record.type === "end" && version >= FIRST_VERSION_WITH_END) {
         const end = yield* Schema.decodeUnknownEffect(EndRecord)(record).pipe(
           Effect.mapError(
-            (e) => new ImportError({ reason: `line ${line} (end): ${describeIssue(e.issue)}` }),
+            (e) => new ImportError({ reason: damagedLine(line, describeIssue("end", e.issue)) }),
           ),
         );
-        if (!sameCounts(end.counts, seen)) return yield* new ImportError({ reason: INCOMPLETE });
+        if (!sameCounts(end.counts, seen)) {
+          // A type the end record never counted: a line damaged into another record, which says more than "cut short".
+          const extra = Object.keys(seen)
+            .filter((t) => end.counts[t] === undefined)
+            .map((t) => firstLineOf[t] ?? line);
+          return yield* new ImportError({
+            reason: extra.length > 0 ? damagedLine(Math.min(...extra), NOT_A_RECORD) : INCOMPLETE,
+          });
+        }
         ended = true;
         return;
       }
       const type = String(record.type);
       seen[type] = (seen[type] ?? 0) + 1;
+      firstLineOf[type] ??= line;
       const section = sectionOf.get(record.type);
       if (!section) {
         unknown++;
         return;
       }
-      yield* section.check(record).pipe(
-        Effect.mapError(
-          (e) =>
-            new ImportError({
-              reason: `line ${line} (${section.type}): ${describeIssue(e.issue)}`,
-            }),
-        ),
-      );
+      yield* section
+        .check(record)
+        .pipe(
+          Effect.mapError(
+            (e) =>
+              new ImportError({ reason: damagedLine(line, describeIssue(section.type, e.issue)) }),
+          ),
+        );
     });
 
   /** `last` = the file's final line with no newline after it: the one a cut-short file breaks. */
@@ -132,7 +144,7 @@ export function createImporter() {
       if (parsed.kind === "record") return yield* readRecord(parsed.record, line);
       if (version === undefined) return yield* new ImportError({ reason: NOT_A_BACKUP });
       return yield* new ImportError({
-        reason: last ? INCOMPLETE : `line ${line}: not a valid record (not JSON)`,
+        reason: last ? INCOMPLETE : damagedLine(line, NOT_A_RECORD),
       });
     });
 

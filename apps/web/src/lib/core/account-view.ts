@@ -34,6 +34,7 @@ export interface OverviewBalance {
 
 export interface SpotRow {
   id: string;
+  tokenId?: string | null;
   symbol: string;
   amount: number;
   usdValue: number;
@@ -125,6 +126,7 @@ export function toAccountSections(balances: OverviewBalance[]): AccountSections 
       if (Math.abs(b.usdValue) < ZERO_DISPLAY_USD && !unpriced) continue;
       spot.push({
         id: b.id,
+        tokenId: b.tokenId,
         symbol: b.symbol ?? "",
         amount: b.amount,
         usdValue: b.usdValue,

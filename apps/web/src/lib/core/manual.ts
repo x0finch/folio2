@@ -162,11 +162,7 @@ export function tokenQuantityAt(token: HistoryToken, t: number): number {
  * at that moment when it has none. The 24h change adds it to the baseline, so money put in or taken
  * out during the window is not reported as gain or loss.
  */
-export function flowValueSince(
-  token: HistoryToken,
-  start: number,
-  priceAt?: HistoricalPriceAt,
-): number {
+function flowValueSince(token: HistoryToken, start: number, priceAt?: HistoricalPriceAt): number {
   let held = 0;
   let flow = 0;
   for (const a of inFoldOrder(token.activities)) {
@@ -177,6 +173,62 @@ export function flowValueSince(
     held = next;
   }
   return flow;
+}
+
+/** A token's market price now and, when the source reports it, its 24h change in percent. */
+export interface MarketQuote {
+  now: number;
+  change24hPct?: number | null;
+}
+
+/**
+ * A manual token's value 24h ago, for a 24h change that is market movement only. With a market
+ * price: what was held at `start` (whatever its entry date or price) at the market price 24h ago,
+ * plus each later flow at the market price when it moved. Only the price 24h ago and now are known,
+ * so a flow's price is interpolated between them by time. Without a market price now there is no
+ * move to report, except for a token the market does not know at all: its typed prices are its
+ * price history.
+ */
+export function marketBaselineValue(
+  token: HistoryToken,
+  start: number,
+  now: number,
+  quote: MarketQuote | undefined,
+  priceAt?: HistoricalPriceAt,
+): number {
+  if (!token.recognized) {
+    return (
+      tokenQuantityAt(token, start) * tokenPriceAt(token, start, priceAt) +
+      flowValueSince(token, start, priceAt)
+    );
+  }
+  if (quote == null) {
+    return deriveAmount(token.activities) * (fallbackUnitPrice(token.activities) ?? 0);
+  }
+  const pct = quote.change24hPct;
+  const dayAgo =
+    pct != null && pct > -100
+      ? quote.now / (1 + pct / 100)
+      : (priceAt?.(token.id, start) ?? quote.now);
+  const span = now - start;
+  const marketAt = (t: number): number => {
+    const f = span > 0 ? Math.min(1, Math.max(0, (t - start) / span)) : 1;
+    return dayAgo + (quote.now - dayAgo) * f;
+  };
+  let held = 0;
+  let value = 0;
+  let atStartCounted = false;
+  for (const a of inFoldOrder(token.activities)) {
+    if (a.occurredAt > start && !atStartCounted) {
+      value += held * dayAgo;
+      atStartCounted = true;
+    }
+    const next = foldStep(held, a).held;
+    if (a.occurredAt > start) value += (next - held) * marketAt(a.occurredAt);
+    held = next;
+  }
+  if (!atStartCounted) value += held * dayAgo;
+  return value;
 }
 
 export function accountTotalAt(

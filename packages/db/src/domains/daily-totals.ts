@@ -109,21 +109,25 @@ const windowConds = (since?: number) =>
     : [gte(accountDailyTotals.day, utcDay(since)), gte(accountDailyTotals.closeAt, since)];
 
 /**
- * Portfolio curves use closes only: intraday extremes of different accounts happen at different
- * times, and combining them would invent values that never coexisted.
+ * Portfolio curves use each day's first and last snapshot per account: intraday extremes of
+ * different accounts happen at different times, and combining them would invent values that never
+ * coexisted, while a day's open and close are ordinary observations. The open is what lets the first
+ * day of syncs draw a line.
  */
-export async function queryDailyCloses(
+export async function queryDailyOpensAndCloses(
   db: Drizzle,
   userId: string,
   accountIds: readonly string[],
   since?: number,
 ): Promise<{ accountId: string; takenAt: number; totalUsd: number }[]> {
   if (accountIds.length === 0) return [];
-  return db
+  const rows = await db
     .select({
       accountId: accountDailyTotals.accountId,
-      takenAt: accountDailyTotals.closeAt,
-      totalUsd: accountDailyTotals.closeUsd,
+      openAt: accountDailyTotals.openAt,
+      openUsd: accountDailyTotals.openUsd,
+      closeAt: accountDailyTotals.closeAt,
+      closeUsd: accountDailyTotals.closeUsd,
     })
     .from(accountDailyTotals)
     .innerJoin(accounts, eq(accounts.id, accountDailyTotals.accountId))
@@ -135,6 +139,15 @@ export async function queryDailyCloses(
       ),
     )
     .orderBy(asc(accountDailyTotals.closeAt));
+  const out: { accountId: string; takenAt: number; totalUsd: number }[] = [];
+  for (const r of rows) {
+    // A partial first day's open falls before the window; the close is inside it via WHERE.
+    if (r.openAt < r.closeAt && (since == null || r.openAt >= since)) {
+      out.push({ accountId: r.accountId, takenAt: r.openAt, totalUsd: r.openUsd });
+    }
+    out.push({ accountId: r.accountId, takenAt: r.closeAt, totalUsd: r.closeUsd });
+  }
+  return out.sort((a, b) => a.takenAt - b.takenAt);
 }
 
 /** Single-account curves can draw intraday extremes as-is. Caller has checked ownership. */

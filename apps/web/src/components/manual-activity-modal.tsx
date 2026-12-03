@@ -109,7 +109,7 @@ const GHOST_ICON =
   "flex size-7 items-center justify-center rounded-full outline-none transition-colors hover:bg-background/60";
 
 // The card shows a 2-digit year; the wheel uses the full year.
-const DATE_FMT = { year: "2-digit", month: "short", day: "numeric" } as const;
+const DATE_FMT = { year: "numeric", month: "short", day: "numeric" } as const;
 const TIME_FMT = { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false } as const;
 
 // Unmounts on exit, so as a flex sibling it leaves no ghost gap.

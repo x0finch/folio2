@@ -4,6 +4,7 @@ import { Sensitive } from "@/components/sensitive";
 import { formatMoney, toDisplayAmount } from "@/lib/core/format-number";
 import { type HistoryPoint, onTimeGrid } from "@/lib/core/history";
 import { useBalancePrivacy } from "@/lib/hooks/use-balance-privacy";
+import { useFormattingKey } from "@/lib/hooks/use-display-value";
 import { usePreferCurrency } from "@/lib/hooks/use-prefer-currency";
 
 // Under this span, minutes alone would merge most of the curve into a couple of points.
@@ -19,6 +20,7 @@ export function PortfolioChart({ series }: { series: HistoryPoint[] }) {
   const { currency, rate } = usePreferCurrency();
   const locale = useLocale();
   const { hidden } = useBalancePrivacy();
+  const formattingKey = useFormattingKey();
 
   // Values are converted before they reach the chart, so its "nice" ticks are round in the
   // display currency rather than round dollars printed in another currency.
@@ -27,18 +29,21 @@ export function PortfolioChart({ series }: { series: HistoryPoint[] }) {
 
   const grid = onTimeGrid(series);
   const spanMs = grid.length > 1 ? grid[grid.length - 1].t - grid[0].t : 0;
-  // Labels double as axis ticks, which overlap past about 64px: a day or longer reads by date
-  // (one point per day), a shorter span by clock time, which is unique within it.
+  // Labels double as axis ticks, spaced for about 64px each: a day or longer reads by date
+  // (one point per day), a shorter span by clock time, which is unique within it. Past a year the
+  // date goes numeric: "26年3月29日" ran into its neighbour.
   const labelOf = (ms: number) =>
     format.dateTime(
       new Date(ms),
-      spanMs >= DAY_MS
-        ? { month: "short", day: "numeric", ...(spanMs > YEAR_MS ? { year: "2-digit" } : {}) }
-        : {
-            hour: "numeric",
-            minute: "2-digit",
-            ...(spanMs < SECONDS_SPAN_MS ? { second: "2-digit" } : {}),
-          },
+      spanMs > YEAR_MS
+        ? { year: "2-digit", month: "numeric", day: "numeric" }
+        : spanMs >= DAY_MS
+          ? { month: "short", day: "numeric" }
+          : {
+              hour: "numeric",
+              minute: "2-digit",
+              ...(spanMs < SECONDS_SPAN_MS ? { second: "2-digit" } : {}),
+            },
     );
   // The chart keys samples by label and keeps the first of a repeated one; slots sharing a label
   // keep the later sample instead (a day's close), so the live point is never the one dropped.
@@ -50,10 +55,13 @@ export function PortfolioChart({ series }: { series: HistoryPoint[] }) {
     else points.push(point);
   }
   // Points within one second (accounts synced together) are one moment, not a trend.
-  if (points.length < 2) return <p className="text-muted-foreground text-sm">{ti("noData")}</p>;
+  if (points.length < 2) {
+    return <p className="text-muted-foreground text-sm">{ti("trendWaiting")}</p>;
+  }
 
   return (
     <LineChart
+      key={formattingKey}
       label={t("portfolioValue")}
       variant="area"
       curve="linear"

@@ -10,12 +10,22 @@ const SENTENCE = {
   parse: "failureParse",
 } as const;
 
-/** A failed sync's reason in the reader's language, from the facts the server stored. */
-export function useSyncFailureText(): (failure: SyncFailure) => string {
+/**
+ * A failed sync's reason in the reader's language, from the facts the server stored. `retrying`:
+ * the caller says when it is tried again, so a rate limit doesn't promise "the next sync".
+ */
+export function useSyncFailureText(): (
+  failure: SyncFailure,
+  opts?: { retrying?: boolean },
+) => string {
   const t = useTranslations("Sync");
-  return (failure) => {
+  return (failure, opts) => {
     if (failure.tier === "internal") return t("failureInternal");
-    const sentence = t(SENTENCE[failure.tier], { upstream: failure.upstream });
+    const key =
+      failure.tier === "rate-limited" && opts?.retrying
+        ? "failureRateLimitedBy"
+        : SENTENCE[failure.tier];
+    const sentence = t(key, { upstream: failure.upstream });
     return failure.status === undefined ? sentence : `${sentence} (${failure.status})`;
   };
 }

@@ -548,7 +548,8 @@ export const makeBotWith =
             draft.send(
               answersOwner
                 ? { text: result.text, reply: true }
-                : { text: result.text, to: policy.replyTo },
+                : // The introduction follows the owner switching the bot on: it never waits for quiet hours.
+                  { text: result.text, to: policy.replyTo, urgent: first.kind === FIRST_RUN },
             );
           const sent = draft.changes().filter((change) => change._tag === "MessagePut").length;
           const run = record(

@@ -20,6 +20,7 @@ import {
   TokenOracle,
 } from "@folio/sync";
 import type { UpstreamError, UpstreamNeeds } from "@folio/upstream-basic";
+import { FetchOnly } from "@folio/upstream-basic/ports";
 import { FolioHttpClient } from "@folio/upstreams";
 import { Context, Effect, Layer } from "effect";
 import { credsComplete, openCreds, toInputSpec } from "@/lib/server/creds";
@@ -68,10 +69,10 @@ const fetchViaConnector = (
       creds: providerCreds,
     };
     // No cast: it would hide a change to the `fetchBalances` contract from the compiler.
-    const { balances: rows, note, unread } = yield* provider.fetchBalances(ctx);
+    const { balances: rows, note, unread, kept } = yield* provider.fetchBalances(ctx);
     const totalUsd = rows.reduce((sum, b) => sum + b.value, 0);
     seeds.collect(rows);
-    return { status: "ok", balances: rows, totalUsd, note, unread } satisfies FetchOutcome;
+    return { status: "ok", balances: rows, totalUsd, note, unread, kept } satisfies FetchOutcome;
   });
 
 // Snapshots don't keep provider name/logo, but mint needs them for new tokens. Collect them when
@@ -110,9 +111,13 @@ const asDep =
   <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A, E | SyncDepError> =>
     effect.pipe(Effect.catchDefect((cause) => Effect.fail(depError(step, cause))));
 
-/** `only`: restrict the sync to these accounts (the pending ones of the round being run). */
+/**
+ * `only`: restrict the sync to these accounts (the pending ones of the round being run).
+ * `wallets`: per account, the only wallets to read again; the rest keep their last known rows.
+ */
 interface SyncScope {
   only: ReadonlySet<string>;
+  wallets?: ReadonlyMap<string, ReadonlySet<string>>;
 }
 
 const makeSyncServices = (
@@ -170,7 +175,9 @@ const makeSyncServices = (
             return Effect.fail(depError("resolveSource", `no connector for connectorId ${cid}`));
           }
           // Per-user upstream concurrency is capped by `SYNC_CONCURRENCY` in `@folio/sync`.
-          return fetchViaConnector(cid, manifest, account, stored, seeds);
+          const fetched = fetchViaConnector(cid, manifest, account, stored, seeds);
+          const wallets = scope?.wallets?.get(account.id);
+          return wallets ? Effect.provideService(fetched, FetchOnly, wallets) : fetched;
         },
       }),
       Context.add(TokenOracle, {

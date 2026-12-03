@@ -197,6 +197,7 @@ describe("fetchBalances", () => {
         title: "Wallets not synced",
         icon: "warning",
         content: "Funding — check the API key's permissions",
+        failedWallets: [{ wallet: "funding", name: "Funding", reason: "auth" }],
       },
     ]);
   });

@@ -197,6 +197,15 @@ describe("TokenCombobox: selection and collapse", () => {
     expect(input()).toBeNull();
   });
 
+  it("picking a token moves focus on to the next field, not to the page body", async () => {
+    const { open, key, rows, container } = mount();
+    open();
+    await waitFor(() => expect(rows().length).toBe(3));
+    key("Enter");
+    await waitFor(() => expect(document.activeElement?.textContent).toBe("outside"));
+    expect(container.contains(document.activeElement)).toBe(true);
+  });
+
   it("↓ then Enter: selects the second row", async () => {
     const { open, key, rows, onChange } = mount();
     open();

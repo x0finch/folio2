@@ -18,6 +18,16 @@ export const Note = z.object({
   content: z.union([z.string(), z.array(NoteRow)]),
   // Not rendered; only used by the account drawer to group notes into per-wallet tabs.
   group: z.string().optional(),
+  // The wallets a sync couldn't read, so the app can word this note in the reader's language.
+  failedWallets: z
+    .array(
+      z.object({
+        wallet: z.string(),
+        name: z.string(),
+        reason: z.enum(["transient", "auth", "other"]),
+      }),
+    )
+    .optional(),
 });
 
 export type NoteIcon = z.infer<typeof NoteIcon>;

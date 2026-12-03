@@ -94,8 +94,8 @@ describe("usePortfolioOverview", () => {
     world.snapshotsPrev = [snap("a1", 80)];
     const out = mountOverview();
     await waitFor(() => expect(out.current).not.toBeNull());
-    // a1: 80 → 100; a2 has no baseline and counts on neither side.
-    expect(out.current?.gain24h).toEqual({ amount: 20, pct: 25 });
+    // a1: 80 → 100; a2 has no baseline and counts on neither side, so the change names its 100.
+    expect(out.current?.gain24h).toEqual({ amount: 20, pct: 25, coveredUsd: 100 });
     const prevCall = server.getSnapshots.mock.calls.find(([a]) => a.data.after != null);
     const DAY = 86_400_000;
     expect(prevCall?.[0].data.at).toBeLessThanOrEqual(Date.now() - DAY);

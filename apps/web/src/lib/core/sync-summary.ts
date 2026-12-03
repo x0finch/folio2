@@ -1,4 +1,5 @@
 import type { ConnectorId } from "@folio/connectors";
+import type { AccountSyncIssue } from "@folio/db";
 import { type SyncStatusSummary, summarizeSync } from "@/lib/core/sync-status";
 
 /** Same shape as the server's `AccountSnapshot`; core must not import server. */
@@ -13,6 +14,7 @@ type SyncAccountRow = {
   connectorId: ConnectorId;
   archivedAt: number | null;
   needsCredentials: boolean;
+  syncIssue: AccountSyncIssue | null;
 };
 
 export function deriveSyncStatus(
@@ -29,6 +31,7 @@ export function deriveSyncStatus(
       archivedAt: a.archivedAt,
       complete: !a.needsCredentials,
       takenAt: takenAtById.get(a.id) ?? null,
+      syncIssue: a.syncIssue,
     })),
     now,
   );

@@ -1,7 +1,7 @@
 import type { ConnectorId } from "@folio/connectors";
 import { cn, SharedLayoutBg, Skeleton } from "@folio/ui";
 import { AlertTriangle, Plus } from "@folio/ui/icons";
-import { useSuspenseQuery } from "@tanstack/react-query";
+import { useQuery, useSuspenseQuery } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
 import { useEffect, useMemo, useState } from "react";
 import { useFormatter, useTranslations } from "use-intl";
@@ -14,10 +14,12 @@ import { isManual } from "@/lib/core/manual";
 import { type AccountSyncStatus, accountSyncStatus } from "@/lib/core/sync-status";
 import { usePortfolio } from "@/lib/hooks/use-portfolio";
 import { useRelativeSyncedAt } from "@/lib/hooks/use-relative-synced-at";
+import { useSyncIssueText } from "@/lib/hooks/use-sync-issue-text";
 import { useAccountHoldingsView } from "@/lib/queries/account-holdings-compose";
 import { accountListQuery } from "@/lib/queries/accounts";
 import { accountKeys, portfolioKeys } from "@/lib/queries/keys";
 import { accountHoldingsSnapshotTimes } from "@/lib/queries/snapshots";
+import { syncRoundQuery } from "@/lib/queries/sync-round";
 import {
   type AccountTagLinks,
   accountTagLinksQuery,
@@ -38,7 +40,6 @@ import {
   sortActiveAccounts,
 } from "./list-rows";
 import { accountStackItems } from "./list-stack-items";
-import { useSyncIssueText } from "./use-sync-issue-text";
 
 const accountsRoute = getRouteApi("/_authed/{-$page}");
 
@@ -54,8 +55,10 @@ export function Accounts() {
     setCompleteTarget({
       accountId: a.id,
       connectorId: a.connectorId,
+      label: a.label,
       credsSafe: a.credsSafe,
       missingCreds: a.missingCreds,
+      completing: a.needsCredentials,
     });
 
   return (
@@ -198,6 +201,12 @@ function AccountsListBody({
     : activeUnsorted;
   const archived = rows.filter((r) => r.archivedAt != null);
   const total = activeAccountsTotal(rows);
+  // The same round the header pill reads: a row whose account it has not settled yet is syncing,
+  // even if its fresh snapshot is already written.
+  const { selectedId: portfolioId } = usePortfolio();
+  const { data: round } = useQuery(syncRoundQuery(portfolioId));
+  const inRound = (accountId: string) =>
+    round?.state === "running" && round.statuses[accountId] === "pending";
 
   // `focus` stays in the URL as a one-shot command (the sync panel writes it cross-page); it's read
   // once then cleared. The selected account is plain state.
@@ -255,7 +264,12 @@ function AccountsListBody({
               onClick={() => openRow(r)}
               className={cn(ROW_CLASS, flashId === r.id && FLASH_CLASS)}
             >
-              <AccountRowContent row={r} total={total} onComplete={() => onComplete(r)} />
+              <AccountRowContent
+                row={r}
+                total={total}
+                syncing={inRound(r.id)}
+                onComplete={() => onComplete(r)}
+              />
             </button>
           ))}
         </SharedLayoutBg>
@@ -291,7 +305,7 @@ function AccountsListBody({
   );
 }
 
-const SEALED_DATE = { year: "2-digit", month: "short", day: "numeric" } as const;
+const SEALED_DATE = { year: "numeric", month: "short", day: "numeric" } as const;
 
 function AccountStatusLine({
   status,
@@ -300,6 +314,7 @@ function AccountStatusLine({
   archivedAt,
   syncIssue,
   balances,
+  syncing,
   onComplete,
 }: {
   status: AccountSyncStatus;
@@ -308,17 +323,22 @@ function AccountStatusLine({
   archivedAt: number | null;
   syncIssue: AccountRow["syncIssue"];
   balances: AccountRow["balances"];
+  syncing: boolean;
   onComplete?: () => void;
 }) {
   const t = useTranslations("Accounts");
+  const ts = useTranslations("Sync");
   const format = useFormatter();
   const syncedAt = useRelativeSyncedAt();
   const issueText = useSyncIssueText();
   const archived = archivedAt != null;
   const warn = !archived && status !== "never" && status !== "fresh";
   const needsCreds = status === "needsCreds";
-  const synced =
-    takenAt != null ? t("lastSyncedAt", { when: syncedAt(takenAt) }) : t("neverSynced");
+  const synced = syncing
+    ? ts("triggerSyncing")
+    : takenAt != null
+      ? t("lastSyncedAt", { when: syncedAt(takenAt) })
+      : t("neverSynced");
   // The age of what is shown, then why it is that old.
   const withIssue = syncIssue ? `${synced} · ${issueText(syncIssue)}` : synced;
   const credsText = syncIssue ? withIssue : t("completePrompt");
@@ -381,11 +401,13 @@ function AccountRowContent({
   row,
   total,
   muted,
+  syncing = false,
   onComplete,
 }: {
   row: AccountRow;
   total: number;
   muted?: boolean;
+  syncing?: boolean;
   onComplete?: () => void;
 }) {
   const status = accountSyncStatus(row, Date.now());
@@ -417,6 +439,7 @@ function AccountRowContent({
             archivedAt={row.archivedAt}
             syncIssue={row.syncIssue}
             balances={row.balances}
+            syncing={syncing}
             onComplete={onComplete}
           />
         ) : (

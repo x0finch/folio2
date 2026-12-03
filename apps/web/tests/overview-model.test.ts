@@ -530,7 +530,7 @@ describe("buildOverview — sold-out tokens", () => {
   });
 
   // Invariant under seeded random portfolios: spot only, every row has token_id -> row gains sum
-  // exactly to the headline. Covers sold out, newly bought, zeroed, and baseline-less accounts.
+  // exactly to a headline over everything. Covers sold out, newly bought and zeroed tokens.
   it("random portfolios: holding-row gains sum to the headline gain", async () => {
     let seed = 7;
     const rand = () => {
@@ -562,7 +562,9 @@ describe("buildOverview — sold-out tokens", () => {
         if (rand() < 0.8) prevMap.set(a.id, snap(a.id, 0, held(0.5)));
       }
       const view = await runWithOracle(stub, overviewEffect(accs, now, { prevByAccount: prevMap }));
-      if (view.gain24h == null) continue; // no baseline anywhere -> headline `—`
+      // No baseline anywhere -> headline `—`. Over part of the total, a row held partly where there is
+      // no baseline shows `—` while the headline names the part it covers.
+      if (view.gain24h == null || view.gain24h.coveredUsd != null) continue;
       const sum = view.holdings.reduce((s, h) => s + (h.gain24h?.amount ?? 0), 0);
       expect(sum).toBeCloseTo(view.gain24h.amount, 6);
     }

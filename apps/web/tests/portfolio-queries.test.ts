@@ -36,7 +36,7 @@ vi.mock("@/lib/server/connectors", () =>
   import("./helpers/fake-portfolio-server").then((m) => m.modules.connectors),
 );
 
-const { accountHistoryQuery, accountListQuery, holdingHistoryQuery } = await import(
+const { accountHistoryQuery, accountListQuery, followUpPollMs, holdingHistoryQuery } = await import(
   "@/lib/queries/accounts"
 );
 const { fetchHomeTabStrip, portfolioListQuery, portfolioTabPinsQuery, resolvePortfolioSelection } =
@@ -83,6 +83,18 @@ describe("accountListQuery", () => {
     const rows = await qc.fetchQuery(accountListQuery("p1"));
     expect(rows.map((a) => a.id)).toEqual(["a1"]);
     expect(calls).toBe(8);
+  });
+});
+
+describe("waiting on a follow-up sync", () => {
+  const issue = (retryAt?: number) => ({ syncIssue: retryAt === undefined ? null : { retryAt } });
+
+  it("looks again three seconds after the earliest one is due, then every three seconds for a minute", () => {
+    const now = 1_000_000;
+    expect(followUpPollMs([issue(now + 30_000), issue(now + 10_000), issue()], now)).toBe(13_000);
+    expect(followUpPollMs([issue(now - 5_000)], now)).toBe(3_000);
+    expect(followUpPollMs([issue(now - 61_000)], now)).toBe(false);
+    expect(followUpPollMs([issue()], now)).toBe(false);
   });
 });
 

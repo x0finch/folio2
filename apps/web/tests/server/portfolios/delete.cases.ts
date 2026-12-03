@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { handleDeletePortfolio } from "@/lib/server/portfolios/delete";
+import { handleDeletePortfolio, handlePlanDeletePortfolio } from "@/lib/server/portfolios/delete";
 import { handleListPortfolios } from "@/lib/server/portfolios/list";
 import { db } from "../_kit/db";
 import { blockOutbound } from "../_kit/outbound";
@@ -41,6 +41,69 @@ describe("portfolios/delete", () => {
       expect((await db(USER).accounts.list()).map((a) => a.id)).toContain(acc.id);
       const links = await db(USER).portfolios.listMemberships();
       expect(links.find((l) => l.accountId === acc.id)?.portfolioId).toBe(def.id);
+    });
+
+    describe("the default already holds the same wallet (allowed in two portfolios)", () => {
+      const ADDRESS = "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045";
+
+      const seedTwins = async () => {
+        await db(USER).portfolios.ensureDefault();
+        const b = await db(USER).portfolios.create({ name: "B" });
+        const wallet = (label: string, address: string) =>
+          db(USER).accounts.create({
+            connectorId: "evm",
+            label,
+            creds: JSON.stringify({ address }),
+          });
+        const vitalik = await wallet("Vitalik", ADDRESS);
+        // Another letter case is the same wallet.
+        const again = await wallet("Vitalik again", ADDRESS.toLowerCase());
+        const other = await wallet("Other", "0x0000000000000000000000000000000000000001");
+        await db(USER).portfolios.assignAccount(again.id, b.id);
+        await db(USER).portfolios.assignAccount(other.id, b.id);
+        return { b, vitalik, again, other };
+      };
+      const active = async () =>
+        (await db(USER).accounts.list())
+          .filter((a) => a.archivedAt == null)
+          .map((a) => a.label)
+          .sort();
+
+      it("the plan names it and the default; deleting without a choice is refused and changes nothing", async () => {
+        const { b } = await seedTwins();
+
+        expect(await call(USER, handlePlanDeletePortfolio({ portfolioId: b.id }))).toEqual({
+          defaultName: `${USER}'s`,
+          twins: [{ id: expect.any(String), label: "Vitalik again", twinOf: "Vitalik" }],
+        });
+        const exit = await callExit(USER, handleDeletePortfolio({ portfolioId: b.id }));
+
+        expect(failureOf(exit)?._tag).toBe("db/InvalidInput");
+        expect((await call(USER, handleListPortfolios())).portfolios.map((p) => p.name)).toContain(
+          "B",
+        );
+        expect(await active()).toEqual(["Other", "Vitalik", "Vitalik again"]);
+      });
+
+      it("archive: the twin is archived, the rest moves to the default, no wallet counted twice", async () => {
+        const { b, again } = await seedTwins();
+
+        await call(USER, handleDeletePortfolio({ portfolioId: b.id, twins: "archive" }));
+
+        expect(await active()).toEqual(["Other", "Vitalik"]);
+        expect(
+          (await db(USER).accounts.list()).find((a) => a.id === again.id)?.archivedAt,
+        ).not.toBeNull();
+      });
+
+      it("delete: the twin is deleted with the portfolio", async () => {
+        const { b, again } = await seedTwins();
+
+        await call(USER, handleDeletePortfolio({ portfolioId: b.id, twins: "delete" }));
+
+        expect((await db(USER).accounts.list()).map((a) => a.id)).not.toContain(again.id);
+        expect(await active()).toEqual(["Other", "Vitalik"]);
+      });
     });
 
     it("deleting the default → rejected with a message, default remains", async () => {

@@ -5,20 +5,20 @@ import {
   Input,
   MorphingModal,
   SharedLayoutBg,
-  SwipeableList,
   type SwipeableListClassNames,
   type SwipeableListItem,
   toast,
   useMediaQuery,
 } from "@folio/ui";
 import { Check, Pin, Plus, Trash2, X } from "@folio/ui/icons";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { useTranslations } from "use-intl";
 import { NAME_MAX_LENGTH } from "@/lib/core/names";
 import { useErrorText } from "@/lib/hooks/use-error-text";
 import { type PortfolioSummary, usePortfolio } from "@/lib/hooks/use-portfolio";
 import { useSubmitMutation } from "@/lib/hooks/use-submit-mutation";
+import { portfolioDeletePlanQuery } from "@/lib/queries/portfolio";
 import { invalidateFor } from "@/lib/queries/refresh";
 import {
   createPortfolio,
@@ -28,7 +28,9 @@ import {
   setDefaultPortfolio,
 } from "@/lib/server/portfolios";
 import { EditableName } from "./editable-name";
+import { IconButton } from "./icon-button";
 import { Portal } from "./portal";
+import { SwipeRows } from "./swipe-rows";
 
 const swipeClasses: SwipeableListClassNames = {
   root: "gap-0",
@@ -73,7 +75,11 @@ export function PortfolioPickerModal({
         {!open ? null : view.id === "delete" ? (
           <DeletePage portfolio={view.portfolio} onDone={backToList} />
         ) : view.id === "create" ? (
-          <CreatePage onDone={backToList} />
+          <CreatePage
+            moveAccountId={mode === "move" ? accountId : undefined}
+            onDone={backToList}
+            onMoved={onClose}
+          />
         ) : mode === "move" ? (
           <MoveList
             accountId={accountId}
@@ -120,6 +126,9 @@ function ManageList({
   const tc = useTranslations("Common");
   const queryClient = useQueryClient();
   const { portfolios } = usePortfolio();
+  // Touch swipes a row to its actions; a mouse rarely drags, and a dragged row slides its name out of
+  // view, so a fine pointer gets the actions as buttons on the row instead.
+  const touch = useMediaQuery("(pointer: coarse)");
   const errorText = useErrorText();
   const [renamingId, setRenamingId] = useState<string | null>(null);
   // Only the portfolio domain needs refreshing for rename / set-default.
@@ -141,24 +150,25 @@ function ManageList({
 
   const items: SwipeableListItem[] = portfolios.map((p) => ({
     id: p.id,
-    rightActions: p.isDefault
-      ? []
-      : [
-          {
-            id: "default",
-            label: t("setDefault"),
-            icon: <Pin />,
-            tone: "primary",
-            onClick: () => defaultMut.mutate(p.id),
-          },
-          {
-            id: "delete",
-            label: tc("delete"),
-            icon: <Trash2 />,
-            tone: "danger",
-            onClick: () => onDelete(p),
-          },
-        ],
+    rightActions:
+      p.isDefault || !touch
+        ? []
+        : [
+            {
+              id: "default",
+              label: t("setDefault"),
+              icon: <Pin />,
+              tone: "primary",
+              onClick: () => defaultMut.mutate(p.id),
+            },
+            {
+              id: "delete",
+              label: tc("delete"),
+              icon: <Trash2 />,
+              tone: "danger",
+              onClick: () => onDelete(p),
+            },
+          ],
     content: (
       <div className="flex min-w-0 flex-1 items-center gap-2">
         <div className="min-w-0 flex-1">
@@ -178,6 +188,25 @@ function ManageList({
             {t("defaultBadge")}
           </AnimatedBadge>
         )}
+        {!p.isDefault && !touch && renamingId !== p.id && (
+          <div className="flex shrink-0 items-center gap-1">
+            <IconButton
+              size="sm"
+              aria-label={`${t("setDefault")}: ${p.name}`}
+              onClick={() => defaultMut.mutate(p.id)}
+            >
+              <Pin />
+            </IconButton>
+            <IconButton
+              size="sm"
+              aria-label={`${tc("delete")}: ${p.name}`}
+              className="hover:text-destructive"
+              onClick={() => onDelete(p)}
+            >
+              <Trash2 />
+            </IconButton>
+          </div>
+        )}
       </div>
     ),
   }));
@@ -185,7 +214,7 @@ function ManageList({
   return (
     <div className="flex flex-col gap-3">
       <PickerHeader title={t("manageTitle")} onClose={onClose} />
-      <SwipeableList items={items} classNames={swipeClasses} />
+      <SwipeRows items={items} classNames={swipeClasses} />
     </div>
   );
 }
@@ -235,7 +264,9 @@ function MoveList({
               type="button"
               aria-current={current}
               className={cn(
-                "flex min-h-12 w-full items-center rounded-xl px-3 py-2 text-left text-sm transition-colors",
+                // Block, not flex: as a flex item the wrapper SharedLayoutBg adds could not shrink
+                // below a long name, so the name would run out of the dialog instead of truncating.
+                "block w-full rounded-xl px-3 py-2 text-left text-sm transition-colors",
                 current && "cursor-default",
               )}
               onClick={() => {
@@ -243,7 +274,7 @@ function MoveList({
                 assignMut.mutate(p.id);
               }}
             >
-              <span className="flex w-full min-w-0 items-center gap-2">
+              <span className="flex min-h-8 w-full min-w-0 items-center gap-2">
                 <span className="min-w-0 flex-1 truncate font-medium">{p.name}</span>
                 {current && <Check className="ml-auto shrink-0 text-pos" />}
               </span>
@@ -270,7 +301,16 @@ function MoveList({
   );
 }
 
-function CreatePage({ onDone }: { onDone: () => void }) {
+// From "Move to…", the new portfolio is created with the account already in it (one server op).
+function CreatePage({
+  moveAccountId,
+  onDone,
+  onMoved,
+}: {
+  moveAccountId?: string;
+  onDone: () => void;
+  onMoved: () => void;
+}) {
   const t = useTranslations("Portfolio");
   const tc = useTranslations("Common");
   const queryClient = useQueryClient();
@@ -279,9 +319,16 @@ function CreatePage({ onDone }: { onDone: () => void }) {
   const trimmed = newName.trim();
 
   const createMut = useSubmitMutation({
-    mutationFn: (name: string) => createPortfolio({ data: { name } }),
+    mutationFn: async (name: string): Promise<void> => {
+      if (moveAccountId) {
+        await moveAccountToPortfolio({ data: { accountId: moveAccountId, newName: name } });
+      } else await createPortfolio({ data: { name } });
+    },
     onSuccess: async () => {
-      onDone();
+      if (moveAccountId) {
+        onMoved();
+        toast.success(t("moved"));
+      } else onDone();
       await invalidateFor(queryClient, "portfolio.write");
     },
     onError: (error) => toast.error(errorText(error, t("manageFailed"))),
@@ -324,13 +371,17 @@ function DeletePage({ portfolio, onDone }: { portfolio: PortfolioSummary; onDone
   const tc = useTranslations("Common");
   const queryClient = useQueryClient();
   const { selectedId, defaultId, select } = usePortfolio();
+  // Accounts the default already holds are not moved silently: the user picks what becomes of them.
+  const plan = useQuery(portfolioDeletePlanQuery(portfolio.id));
+  const twins = plan.data?.twins ?? [];
 
   const deleteMut = useSubmitMutation({
-    mutationFn: (portfolioId: string) => deletePortfolio({ data: { portfolioId } }),
-    onSuccess: async (_out, portfolioId) => {
+    mutationFn: (twinsChoice?: "archive" | "delete") =>
+      deletePortfolio({ data: { portfolioId: portfolio.id, twins: twinsChoice } }),
+    onSuccess: async () => {
       onDone();
       // The page was showing it: move to the default, which also drops it from the URL.
-      if (portfolioId === selectedId) select(defaultId);
+      if (portfolio.id === selectedId) select(defaultId);
 
       toast.success(t("deleted"));
       // Deleting returns its accounts to the default portfolio, so refresh the whole domain.
@@ -338,6 +389,8 @@ function DeletePage({ portfolio, onDone }: { portfolio: PortfolioSummary; onDone
     },
     onError: () => toast.error(t("manageFailed")),
   });
+  const busy = deleteMut.isPending || plan.isPending;
+  const grow = twins.length > 0 ? "w-full" : "flex-1";
 
   return (
     <div className="flex flex-col gap-4">
@@ -346,26 +399,59 @@ function DeletePage({ portfolio, onDone }: { portfolio: PortfolioSummary; onDone
         <p className="mt-1 text-muted-foreground text-sm">
           {t("deleteConfirm", { name: portfolio.name })}
         </p>
+        {twins.length > 0 && (
+          <p role="alert" className="mt-2 text-sm text-warn">
+            {t("deleteTwins", {
+              count: twins.length,
+              defaultName: plan.data?.defaultName ?? "",
+              names: twins.map((tw) => t("deleteTwinName", tw)).join(", "),
+            })}
+          </p>
+        )}
       </div>
-      <div className="flex gap-2">
+      {/* Three choices do not fit one row of this narrow modal: they stack. */}
+      <div className={cn("flex gap-2", twins.length > 0 && "flex-col-reverse")}>
         <Button
           type="button"
           variant="ghost"
-          className="flex-1"
+          className={grow}
           onClick={onDone}
           disabled={deleteMut.isPending}
         >
           {tc("cancel")}
         </Button>
-        <Button
-          type="button"
-          variant="destructive"
-          className="flex-1"
-          onClick={() => deleteMut.mutate(portfolio.id)}
-          disabled={deleteMut.isPending}
-        >
-          {deleteMut.isPending ? tc("verifying") : tc("delete")}
-        </Button>
+        {twins.length > 0 ? (
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              className={grow}
+              onClick={() => deleteMut.mutate("archive")}
+              disabled={busy}
+            >
+              {t("deleteTwinsArchive")}
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              className={grow}
+              onClick={() => deleteMut.mutate("delete")}
+              disabled={busy}
+            >
+              {t("deleteTwinsDelete")}
+            </Button>
+          </>
+        ) : (
+          <Button
+            type="button"
+            variant="destructive"
+            className={grow}
+            onClick={() => deleteMut.mutate(undefined)}
+            disabled={busy}
+          >
+            {deleteMut.isPending ? tc("verifying") : tc("delete")}
+          </Button>
+        )}
       </div>
     </div>
   );

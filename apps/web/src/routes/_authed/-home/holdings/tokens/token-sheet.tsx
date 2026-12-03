@@ -13,28 +13,31 @@ import {
 } from "@folio/ui";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useMemo } from "react";
 import { useTranslations } from "use-intl";
 import { AccountName } from "@/components/account-name";
 import { AmountTicker } from "@/components/amount-ticker";
 import { AvatarStack } from "@/components/avatar-stack";
-import { type Range, RangeTabs, rangeSince } from "@/components/range-tabs";
+import { RangeTabs, useRangeWindow } from "@/components/range-tabs";
 import { Sensitive } from "@/components/sensitive";
 import { collapseToSlots } from "@/components/tag-badges";
 import { formatNumber, signedUsd } from "@/lib/core/format-number";
 import type { Holding } from "@/lib/core/portfolio";
 import { tokenValueHistoryFromRaw } from "@/lib/core/portfolio";
+import { holdingDisplayUsd } from "@/lib/core/prefer-currency";
 import { roundShares } from "@/lib/core/shares";
 import { useChartScrub } from "@/lib/hooks/use-chart-scrub";
+import { usePlatformName } from "@/lib/hooks/use-connector-label";
 import { useDisplayValue } from "@/lib/hooks/use-display-value";
 import { usePortfolio } from "@/lib/hooks/use-portfolio";
+import { usePreferCurrency } from "@/lib/hooks/use-prefer-currency";
 import { holdingHistoryQuery } from "@/lib/queries/accounts";
-import { TrendPanel } from "@/routes/_authed/-home/hero/trend-panel";
+import { TREND_BAND, TrendPanel } from "@/routes/_authed/-home/hero/trend-panel";
 import { DayWindowNote, deltaTone, NO_VALUE } from "@/routes/_authed/-home/holdings/value-delta";
 import { ACCOUNT_SLOTS, groupByAccount, groupByPlatform, type SourceGroup } from "./source-groups";
 
 // Token drill-down drawer: token header + source breakdown, in a right Drawer on desktop and a
-// BottomSheet on mobile. The header background is the token's holding-value history (line follows
+// BottomSheet on mobile. Under the header sits the token's holding-value history (line follows
 // --pos/--neg); sources toggle between Platforms and Accounts (transposed views). The window switch
 // (RangeTabs) is shared with the account drawer.
 
@@ -185,6 +188,7 @@ function SourceView({
 function TokenSheetContent({ holding }: { holding: Holding }) {
   const t = useTranslations("Overview");
   const usd = useDisplayValue();
+  const pref = usePreferCurrency();
   const { selectedId } = usePortfolio();
   // Chart scrub reading.
   const scrub = useChartScrub();
@@ -192,12 +196,16 @@ function TokenSheetContent({ holding }: { holding: Holding }) {
   // 24h PnL computed server-side, the same number as the home row.
   const dayValue = holding.gain24h?.amount ?? null;
   const dayPct = holding.gain24h?.pct ?? null;
-  const platformGroups = groupByPlatform(sources);
-  const accountGroups = groupByAccount(sources);
+  const platformName = usePlatformName();
+  const named = sources.map((s) => ({
+    ...s,
+    platform: { ...s.platform, name: platformName(s.platform) },
+  }));
+  const platformGroups = groupByPlatform(named);
+  const accountGroups = groupByAccount(named);
 
-  // Holding-value history by holding key + window, feeding the header background; keepPrevious avoids flashing on window switch.
-  const [range, setRange] = useState<Range>("30d");
-  const since = rangeSince(range, Date.now());
+  // Holding-value history by holding key + window, feeding the header chart; keepPrevious avoids flashing on window switch.
+  const { range, since, setRange } = useRangeWindow();
   const historyQuery = useQuery({
     ...holdingHistoryQuery({ portfolioId: selectedId, holdingKey: holding.key, range, since }),
     placeholderData: keepPreviousData,
@@ -211,16 +219,10 @@ function TokenSheetContent({ holding }: { holding: Holding }) {
 
   return (
     <div className="flex flex-col gap-6">
-      {/* Header: value-history chart backdrop (hover shows the tooltip); content is pointer-events-none
-          so hover passes through. Window switch sits bottom-right clear of the price badge. Fixed
-          min-h-44 so the async chart doesn't resize the list. */}
-      <div className="relative min-h-44 overflow-hidden">
-        <TrendPanel series={series} loading={historyQuery.isPending} onActive={scrub.onActive} />
-        {/* Window switch (interactive, outside the pointer-events-none layer). */}
-        <div className="absolute right-0 bottom-0 z-10">
-          <RangeTabs value={range} onChange={setRange} />
-        </div>
-        <div className="pointer-events-none relative flex flex-col gap-3">
+      {/* Header: the figures, then the value-history chart in a band of its own (reserved while it
+          loads, so the list doesn't move) with the window switch under it. */}
+      <div className="flex flex-col">
+        <div className="flex flex-col gap-3" data-slot="token-headline">
           <div className="flex items-center gap-3">
             <LogoAvatar src={token.logo} fallback={token.symbol} size="lg" />
             <div className="min-w-0">
@@ -252,7 +254,15 @@ function TokenSheetContent({ holding }: { holding: Holding }) {
             {/* While scrubbing the value replaces the live one and the 24h row shows that moment's time.
                 Rolling and integer/decimal split use AmountTicker (shared with hero and account drawer). */}
             <AmountTicker
-              value={scrub.point ? scrub.point.total : totalValue}
+              value={
+                scrub.point
+                  ? scrub.point.total
+                  : holdingDisplayUsd(pref, {
+                      tokenId: token.id,
+                      amount: totalAmount,
+                      usdValue: totalValue,
+                    })
+              }
               scrubbing={scrub.point != null}
               className="font-bold text-3xl"
               fractionClassName="font-bold text-muted-foreground text-xl tabular-nums"
@@ -275,6 +285,17 @@ function TokenSheetContent({ holding }: { holding: Holding }) {
               </div>
             )}
           </div>
+        </div>
+        <div className={cn(TREND_BAND, "mt-4")}>
+          <TrendPanel
+            series={series}
+            since={since}
+            loading={historyQuery.isPending}
+            onActive={scrub.onActive}
+          />
+        </div>
+        <div className="mt-2 flex justify-end">
+          <RangeTabs value={range} onChange={setRange} />
         </div>
       </div>
 

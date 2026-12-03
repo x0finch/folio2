@@ -5,6 +5,7 @@ import {
   buildManualAccountSeries,
   type HistoryToken,
   isReduceOversold,
+  marketBaselineValue,
   tokenPriceAt,
   tokenQuantityAt,
 } from "@/lib/core/manual";
@@ -14,6 +15,7 @@ const DAY = 86_400_000;
 const T1 = 1 * DAY;
 const T2 = 2 * DAY;
 const T3 = 3 * DAY;
+const HOUR_MS = 3_600_000;
 
 // createdAt only orders activities with the same occurredAt.
 const act = (
@@ -197,5 +199,94 @@ describe("buildManualAccountSeries(grid)", () => {
     const series = buildManualAccountSeries("acc", [after], T3);
     expect(series[0]).toEqual({ accountId: "acc", takenAt: T1, totalUsd: 0.5 * 40000 });
     expect(last(series)).toEqual({ accountId: "acc", takenAt: T3, totalUsd: 1 * 50000 }); // set resets
+  });
+});
+
+// The 24h change is current value minus this baseline; current value = amount now × market price
+// now. Every expected change below is worked out by hand from amounts and prices.
+describe("marketBaselineValue: the 24h change is market movement only", () => {
+  const NOW = 20_000 * DAY;
+  const START = NOW - DAY;
+  const btc = (activities: HistoryToken["activities"]): HistoryToken => ({
+    id: "btc",
+    unitPrice: 0,
+    recognized: true,
+    activities,
+  });
+  const YEAR_2015 = 16_649 * DAY;
+  const change = (tk: HistoryToken, quote?: { now: number; change24hPct?: number }) => {
+    const amountNow = tokenQuantityAt(tk, NOW);
+    const priceNow = quote?.now ?? 0;
+    return amountNow * priceNow - marketBaselineValue(tk, START, NOW, quote);
+  };
+  const flat = { now: 60_000, change24hPct: 0 };
+
+  it("a buy dated in 2015 at $280, recorded today, is no change while the market is flat", () => {
+    const tk = btc([act("set", 1, START - 30 * DAY, 60_000), act("add", 0.1, YEAR_2015, 280, NOW)]);
+    expect(change(tk, flat)).toBeCloseTo(0, 6);
+  });
+
+  it("a 2015 buy that a later Adjust overrides moves nothing (account opened today)", () => {
+    const tk = btc([
+      act("set", 1, NOW - HOUR_MS, 60_000),
+      act("add", 0.1, YEAR_2015, 280, NOW),
+      act("add", 0.3, NOW - HOUR_MS / 2, 60_000),
+    ]);
+    expect(change(tk, flat)).toBeCloseTo(0, 6);
+  });
+
+  it("a typed price below the market price today is not a 24h change", () => {
+    const tk = btc([act("set", 1, NOW - 60_000, 50_000)]);
+    expect(change(tk, flat)).toBeCloseTo(0, 6);
+  });
+
+  it("+10% over 24h on an old holding is exactly 10% of its value 24h ago", () => {
+    // 2 BTC since long ago; 24h ago 50,000, now 55,000: +10,000 on a 100,000 base.
+    const tk = btc([act("set", 2, START - 30 * DAY, 30_000)]);
+    const quote = { now: 55_000, change24hPct: 10 };
+    expect(marketBaselineValue(tk, START, NOW, quote)).toBeCloseTo(100_000, 6);
+    expect(change(tk, quote)).toBeCloseTo(10_000, 6);
+  });
+
+  it("a buy 6h ago counts only the move since then (price interpolated between 24h ago and now)", () => {
+    // 50,000 → 60,000 over 24h; 6h ago it was 50,000 + 10,000 × 18/24 = 57,500.
+    // Held 1 all day: +10,000; bought 1 more 6h ago: +2,500.
+    const tk = btc([act("set", 1, START - DAY, 1), act("add", 1, NOW - 6 * HOUR_MS, 99_999)]);
+    expect(change(tk, { now: 60_000, change24hPct: 20 })).toBeCloseTo(12_500, 6);
+  });
+
+  it("a sale 12h ago keeps the move made before it", () => {
+    // 4 held 24h ago at 50,000; 3 sold 12h ago at 55,000 (midway); 1 left at 60,000.
+    // 1 × 10,000 + 3 × 5,000 = 25,000.
+    const tk = btc([act("set", 4, START - DAY, 1), act("reduce", 3, NOW - 12 * HOUR_MS, 1)]);
+    expect(change(tk, { now: 60_000, change24hPct: 20 })).toBeCloseTo(25_000, 6);
+  });
+
+  it("an account opened today counts only the move since it opened", () => {
+    // Opened 18h ago (price then 52,500); now 60,000: 1 × 7,500.
+    const tk = btc([act("set", 1, NOW - 18 * HOUR_MS, 40_000)]);
+    expect(change(tk, { now: 60_000, change24hPct: 20 })).toBeCloseTo(7_500, 6);
+  });
+
+  it("without a 24h change from the source, the price on the day 24h ago is the baseline", () => {
+    const tk = btc([act("set", 1, START - DAY, 1)]);
+    const priceAt = (_id: string, t: number) => (t <= START ? 48_000 : undefined);
+    expect(marketBaselineValue(tk, START, NOW, { now: 60_000 }, priceAt)).toBeCloseTo(48_000, 6);
+  });
+
+  it("a recognised coin with no market price now shows no change", () => {
+    const tk = btc([act("set", 1, YEAR_2015, 280), act("add", 1, NOW - HOUR_MS, 60_000)]);
+    // Valued at the latest typed price, 60,000 × 2, now and 24h ago.
+    expect(marketBaselineValue(tk, START, NOW, undefined)).toBeCloseTo(120_000, 6);
+  });
+
+  it("a self-priced token's typed prices are its price history", () => {
+    // Held 2 at 100 a day ago, re-priced by buying 1 at 120 12h ago; now valued at 120: 2 × 20.
+    const gold: HistoryToken = {
+      id: "gold",
+      unitPrice: 0,
+      activities: [act("set", 2, START - DAY, 100), act("add", 1, NOW - 12 * HOUR_MS, 120)],
+    };
+    expect(3 * 120 - marketBaselineValue(gold, START, NOW, undefined)).toBeCloseTo(40, 6);
   });
 });

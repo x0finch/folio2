@@ -8,7 +8,7 @@ import {
 } from "@/lib/core/portfolio";
 import { decidePortfolioSelection } from "@/lib/core/portfolio-selection";
 import { getPortfolioHistory } from "@/lib/server/portfolio";
-import { listPortfolios } from "@/lib/server/portfolios";
+import { listPortfolios, planDeletePortfolio } from "@/lib/server/portfolios";
 import { getPortfolioTabPins } from "@/lib/server/tab-pins";
 import { RETRY, STALE_TIME, shouldRetry } from "./constants";
 import { portfolioKeys } from "./keys";
@@ -25,6 +25,14 @@ export const portfolioListQuery = () =>
     queryFn: () => listPortfolios(),
     staleTime: STALE_TIME.live,
     retry: (failureCount, error) => shouldRetry(failureCount, error, RETRY.forever),
+  });
+
+/** What deleting a portfolio would do to accounts the default already holds; read fresh each time. */
+export const portfolioDeletePlanQuery = (portfolioId: string) =>
+  queryOptions({
+    queryKey: portfolioKeys.deletePlan(portfolioId),
+    queryFn: () => planDeletePortfolio({ data: { portfolioId } }),
+    staleTime: 0,
   });
 
 /**

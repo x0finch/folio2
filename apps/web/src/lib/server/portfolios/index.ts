@@ -2,7 +2,12 @@ import { createServerFn } from "@tanstack/react-start";
 import { runEffect } from "@/lib/server/runtime";
 import { requireAuth } from "@/lib/server/session/require-auth";
 import { CreatePortfolioInput, handleCreatePortfolio } from "./create";
-import { DeletePortfolioInput, handleDeletePortfolio } from "./delete";
+import {
+  DeletePortfolioInput,
+  handleDeletePortfolio,
+  handlePlanDeletePortfolio,
+  PlanDeletePortfolioInput,
+} from "./delete";
 import { handleListPortfolios } from "./list";
 import { handleMoveAccountToPortfolio, MoveAccountInput } from "./move-account";
 import { handleRenamePortfolio, RenamePortfolioInput } from "./rename";
@@ -31,6 +36,11 @@ export const setDefaultPortfolio = createServerFn({ method: "POST" })
   .middleware([requireAuth])
   .validator(SetDefaultPortfolioInput)
   .handler(runEffect(handleSetDefaultPortfolio));
+
+export const planDeletePortfolio = createServerFn({ method: "GET" })
+  .middleware([requireAuth])
+  .validator(PlanDeletePortfolioInput)
+  .handler(runEffect(handlePlanDeletePortfolio));
 
 export const deletePortfolio = createServerFn({ method: "POST" })
   .middleware([requireAuth])

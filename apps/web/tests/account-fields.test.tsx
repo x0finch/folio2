@@ -358,4 +358,33 @@ describe("AccountForm — manual", () => {
     await waitFor(() => expect(s.createAccount).toHaveBeenCalled());
     expect(tokensSent(m)).toEqual([{ symbol: "", unitPrice: "", amount: "1" }]);
   });
+
+  it("a quantity or price the activity form would refuse says why under the field, and nothing is sent", async () => {
+    const issue = messages.en.Activity.issue;
+    const m = mount("manual");
+    m.set("add-label", "stash");
+    m.set("m-price", "60000");
+
+    for (const [typed, sentence] of [
+      ["0,5", issue.comma],
+      ["abc", issue.notNumber],
+      ["-1", issue.negative],
+      ["0", issue.notPositive],
+    ] as const) {
+      m.set("m-amount", typed);
+      expect(m.text()).toContain(sentence);
+      m.submit();
+    }
+    m.set("m-amount", "1");
+    m.set("m-price", "-5");
+    expect(m.text()).toContain(issue.negative);
+    m.submit();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(s.createAccount).not.toHaveBeenCalled();
+
+    m.set("m-price", "0");
+    expect(m.field("m-price").getAttribute("aria-invalid")).toBeNull();
+    m.submit();
+    await waitFor(() => expect(s.createAccount).toHaveBeenCalled());
+  });
 });

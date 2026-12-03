@@ -79,6 +79,7 @@ export function TagInput({ items, onToggle, onCreate, onRename, onDelete }: TagI
             setManage((m) => !m);
             setConfirmingId(null);
             setDraft("");
+            setNotice(null);
           }}
           className="flex items-center gap-2 rounded-md px-2 py-1 text-muted-foreground text-sm transition-colors hover:bg-muted hover:text-foreground"
         >
@@ -97,7 +98,12 @@ export function TagInput({ items, onToggle, onCreate, onRename, onDelete }: TagI
             onRename(tagId, name);
           }}
           onRefuse={setNotice}
-          onDelete={onDelete}
+          // A refusal is about the name being typed: editing it again, or deleting the tag, ends it.
+          onEdit={() => setNotice(null)}
+          onDelete={(tagId) => {
+            setNotice(null);
+            onDelete(tagId);
+          }}
           t={t}
           tc={tc}
         />
@@ -177,6 +183,7 @@ function ManageList({
   setConfirmingId,
   onRename,
   onRefuse,
+  onEdit,
   onDelete,
   t,
   tc,
@@ -186,6 +193,7 @@ function ManageList({
   setConfirmingId: (id: string | null) => void;
   onRename: (tagId: string, name: string) => void;
   onRefuse: (why: string) => void;
+  onEdit: () => void;
   onDelete: (tagId: string) => void;
   t: ReturnType<typeof useTranslations<"Tags">>;
   tc: ReturnType<typeof useTranslations<"Common">>;
@@ -239,6 +247,7 @@ function ManageList({
                 defaultValue={item.name}
                 disabled={item.pending} // no real id yet
                 maxLength={NAME_MAX_LENGTH}
+                onChange={onEdit}
                 onBlur={(e) => {
                   const next = stripHash(e.target.value);
                   if (next === item.name) return;

@@ -1,4 +1,5 @@
 import { isNotFound, isRedirect } from "@tanstack/react-router";
+import { isSignedOut } from "@/lib/core/signed-out";
 
 // Never a QueryClient-wide default: staleness is a property of each kind of data, and a global
 // number silently applies to every future query. Targeted invalidation works regardless; staleTime
@@ -39,6 +40,8 @@ export const POLL_INTERVAL = {
   pending: 1_000,
   /** The assistant has a message to answer: a reply takes seconds, so this is often enough to feel live. */
   assistant: 2_000,
+  /** A follow-up sync's due time has passed and its outcome isn't in yet. */
+  followUp: 3_000,
 } as const;
 
 const PENDING_POLL_ATTEMPTS = 8;
@@ -139,7 +142,7 @@ export function shouldRetry(
   attempts: number = RETRY.attempts,
 ) {
   if (typeof window === "undefined") return false;
-  if (isRedirect(error) || isNotFound(error)) return false;
+  if (isRedirect(error) || isNotFound(error) || isSignedOut(error)) return false;
   return failureCount < attempts;
 }
 

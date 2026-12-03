@@ -1,4 +1,4 @@
-import { CONVERSATION, MAIN_THREAD, MESSAGE, readTimeline } from "@folio/bot";
+import { CONVERSATION, FIRST_RUN, MAIN_THREAD, MESSAGE, readTimeline } from "@folio/bot";
 import { APPROVALS_NAMESPACE, answerApproval } from "@folio/bot/capabilities";
 import { parseModelRef } from "@folio/bot-effect-ai";
 import { Database } from "@folio/db";
@@ -58,18 +58,25 @@ export const handleGetConversation = serverFn("getConversation")(function* (
   data: z.infer<typeof GetConversationInput>,
 ) {
   const store = (yield* Database).assistant;
-  const [letters, messages, approvals, runs] = yield* Effect.all([
+  const now = yield* Clock.currentTimeMillis;
+  const [letters, messages, approvals, runs, introduction] = yield* Effect.all([
     store.events({ kind: MESSAGE, thread: MAIN_THREAD }),
     store.messages({ thread: MAIN_THREAD }),
     store.docs(APPROVALS_NAMESPACE),
     store.runs(RUNS_FOR_FAILURES),
+    store.events({ kind: FIRST_RUN }),
   ]);
   const ownLetters = letters.filter((event) => event.provenance === "owner");
   const pending = ownLetters.filter((event) => event.status === "pending");
-  const now = yield* Clock.currentTimeMillis;
+  // Owed until its first run ends: the host creates the assistant (and that run) on its next tick.
+  const introducing =
+    introduction.length === 0
+      ? messages.length === 0
+      : introduction.some((event) => event.status === "pending" && event.dueAt <= now);
   return {
     items: conversationItems(ownLetters, messages, data, { runs, approvals }),
-    running: pending.some((event) => event.claimedAt !== undefined),
+    // The introduction is owed as much as a reply: nobody asked, but the owner is waiting for it.
+    running: pending.some((event) => event.claimedAt !== undefined) || introducing,
     waiting: pending.filter((event) => event.claimedAt === undefined).length,
     delivering: replyOnItsWay(messages, now),
     approvals: pendingApprovals(approvals),

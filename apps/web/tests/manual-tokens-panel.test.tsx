@@ -407,6 +407,15 @@ describe("ManualTokensPanel — record / edit", () => {
     });
   });
 
+  it("'record' on a market-priced holding -> the price prefilled is the one it is valued at, not the last typed", async () => {
+    const m = mount(DETAIL, {
+      balances: [{ ...BALANCES[0], unitPrice: 59_111, selfPrice: null } as OverviewBalance],
+    });
+    await m.ready();
+    fireEvent.click(m.action("Bitcoin", t.addActivityTitle));
+    expect(s.modal?.defaultToken).toMatchObject({ symbol: "btc", unitPrice: 59_111 });
+  });
+
   it("activity row 'edit' -> prefills every field of that entry", async () => {
     const m = mount();
     await m.ready();
@@ -443,6 +452,18 @@ describe("ManualTokensPanel — record / edit", () => {
     fireEvent.mouseEnter(hoverTrigger("0.5 BTC"));
     fireEvent.click(inPanel(tc.delete) as HTMLElement);
     await waitFor(() => expect(m.text()).toContain(t.confirmDeleteActivity));
+  });
+
+  it("a row swiped open keeps its logo and amount in view: the content moves in by the actions' width", async () => {
+    const m = mount();
+    await m.ready();
+    fireEvent.click(m.tab(t.title));
+    const row = m.action("dca buy", tc.delete).closest(".isolate") as HTMLElement;
+    const content = row.querySelector("[data-slot=swipe-row-content]") as HTMLElement;
+    expect(content.style.paddingLeft).toBe("0px");
+    // The keyboard stand-in for the swipe: it opens the trailing actions (Edit, Delete; 56px each).
+    fireEvent.click(row.querySelector("button[aria-expanded]") as HTMLElement);
+    await waitFor(() => expect(content.style.paddingLeft).toBe("112px"));
   });
 
   it("an entry dated before a later Adjust of its token is marked in the list", async () => {

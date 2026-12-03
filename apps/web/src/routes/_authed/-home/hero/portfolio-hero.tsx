@@ -11,13 +11,13 @@ import { useDisplayValue } from "@/lib/hooks/use-display-value";
 import { DayWindowNote, NO_VALUE } from "@/routes/_authed/-home/holdings/value-delta";
 import { deriveHeroMetrics, type HoldingLike } from "./hero-stats";
 import { Stat } from "./stat";
-import { TrendPanel } from "./trend-panel";
+import { TREND_BAND, TrendPanel } from "./trend-panel";
 
 const DAY_MS = 86_400_000;
 const HERO_WINDOW_DAYS = 30;
 const HERO_COMPACT_MIN = 1_000_000;
 const GAIN_BADGE =
-  "inline-flex shrink-0 items-center whitespace-nowrap py-1 font-mono font-semibold text-sm tabular-nums";
+  "inline-flex shrink-0 items-center whitespace-pre py-1 font-mono font-semibold text-sm tabular-nums";
 // Text only: functional colours never fill an area (DESIGN.md).
 const GAIN_TONE = {
   flat: "text-muted-foreground",
@@ -67,7 +67,7 @@ function GainBadge({ gain, compact = false }: { gain: Gain | null; compact?: boo
   );
 }
 
-// Net-worth hero: trend chart as background with number / 24h / three metrics floating over it.
+// Net-worth hero: number / 24h / three metrics, then the trend chart in its own band below them.
 export function PortfolioHero({
   series,
   totalUsd,
@@ -119,21 +119,10 @@ export function PortfolioHero({
   const showCompact = (compactOverride ?? isNarrow) && shownUsd >= HERO_COMPACT_MIN;
 
   return (
-    // overflow-hidden wraps only the chart, not the root: on the root it would clip the floating
-    // net worth (the privacy blur overflows the left edge).
-    <div className="relative min-h-60 pt-1">
-      {/* TrendPanel decides all four states. */}
-      <div className="absolute inset-0 overflow-hidden">
-        <TrendPanel
-          series={chartSeries}
-          loading={loading}
-          decorate={nothingYet}
-          onActive={scrub.onActive}
-        />
-      </div>
-
-      {/* Number layer floats over the chart and ignores pointers (hover passes to the chart). */}
-      <div className="pointer-events-none relative z-10">
+    // overflow-hidden wraps only the chart, not the root: on the root it would clip the net worth
+    // (the privacy blur overflows the left edge).
+    <div className="pt-1">
+      <div>
         {/* While scrubbing the title shows that moment, since the big number is the scrubbed value. */}
         {/* No caption at rest: the figure under the page title needs none. The line keeps its height
             so the number doesn't jump when a scrub label appears. */}
@@ -143,13 +132,12 @@ export function PortfolioHero({
         {/* select-text: the total is the number most worth copying. inline-flex + items-start puts the 24h delta at the top right. */}
         <div className="mt-2 inline-flex flex-wrap items-start gap-3">
           {/* Rolling and integer/decimal split use AmountTicker (shared with both drawers). Clicking the
-              total toggles compact (pointer-events-auto overrides the layer's none); it sits in the
-              non-scrub upper half. */}
+              total toggles compact. */}
           <button
             type="button"
             onClick={() => setCompactOverride((v) => !(v ?? isNarrow))}
             aria-label={showCompact ? t("showFullAmount") : t("showCompactAmount")}
-            className="pointer-events-auto flex w-fit cursor-pointer select-text items-baseline text-left"
+            className="flex w-fit cursor-pointer select-text items-baseline text-left"
           >
             {syncing ? (
               // First sync: skeleton instead of drawing "unknown" as $0 (see index.tsx's pending check).
@@ -168,6 +156,13 @@ export function PortfolioHero({
           {/* Hide the 24h pill while scrubbing: it's "today's change" beside a historical value. */}
           {scrub.point ? null : <GainBadge gain={gain24h} compact={showCompact} />}
         </div>
+        {scrub.point || gain24h?.coveredUsd == null ? null : (
+          <p className="mt-1 text-muted-foreground text-xs">
+            {t.rich("gainCovers", {
+              amount: () => <Sensitive>{usd(gain24h.coveredUsd ?? 0)}</Sensitive>,
+            })}
+          </p>
+        )}
 
         <div className="mt-8 flex flex-wrap gap-12">
           {/* Best / worst position by PnL amount (not percent). Amounts go through usd() to follow the
@@ -206,10 +201,19 @@ export function PortfolioHero({
         </div>
       </div>
 
+      {/* TrendPanel decides all four states; the band is kept while it loads so nothing moves. */}
+      <div className={cn(TREND_BAND, "mt-6 overflow-hidden")}>
+        <TrendPanel
+          series={chartSeries}
+          loading={loading}
+          decorate={nothingYet}
+          onActive={scrub.onActive}
+        />
+      </div>
       {spanDays >= 1 && (
-        <span className="absolute right-0 bottom-2 z-10 font-mono text-muted-foreground text-xs tracking-wide">
+        <p className="mt-2 text-right font-mono text-muted-foreground text-xs tracking-wide">
           {spanDays}D
-        </span>
+        </p>
       )}
     </div>
   );

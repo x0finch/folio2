@@ -20,3 +20,9 @@ export const PlatformUpstream = Context.Service<PlatformUpstream>("upstream/Plat
 export class FetchMemo extends Context.Service<FetchMemo, Map<string, unknown>>()(
   "upstream/FetchMemo",
 ) {}
+
+// The wallets (`walletOf` keys) a fetch is asked to read again; the others' last known rows stand.
+// Optional: without it every wallet is read. Only upstreams that read by wallet honour it.
+export class FetchOnly extends Context.Service<FetchOnly, ReadonlySet<string>>()(
+  "upstream/FetchOnly",
+) {}

@@ -4,7 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslations } from "use-intl";
 import { storeCurrency, usePreferCurrency } from "@/lib/hooks/use-prefer-currency";
 import { assistantSettingsQuery, syncAssistantSettings } from "@/lib/queries/assistant";
-import { currencyPreferenceQuery } from "@/lib/queries/preferences";
+import { loadChosenCurrency } from "@/lib/queries/preferences";
 
 // Row content shared by items and the trigger: logo (base64 data URI in SUPPORTED_CURRENCIES) + localized label.
 function CurrencyRow({
@@ -35,11 +35,11 @@ export function CurrencySwitcher() {
 
   // Order matters: the code is the shell's `useSuspenseQuery` key, so fetch the new rate into the
   // cache before writing the code, else the shell suspends into a skeleton flash.
-  // Without a rate the server falls back to USD wholesale (reads don't go out; the rate is warmed
-  // hourly). The code is still written; tell the user so the click doesn't look dead.
+  // A missing rate is fetched on the spot; if the upstream has none the server falls back to USD
+  // wholesale. The code is still written; tell the user so the click doesn't look dead.
   const setCurrency = useMutation({
     mutationFn: async (code: string) => {
-      const preference = await queryClient.ensureQueryData(currencyPreferenceQuery(code));
+      const preference = await loadChosenCurrency(queryClient, code);
       storeCurrency(code);
       if (preference.currency.code !== code) toast.message(t("noRateYet", { code }));
       // The assistant reports in the display currency; one never seen here is synced when first used.

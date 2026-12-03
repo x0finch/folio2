@@ -40,7 +40,43 @@ export interface ImportState {
   knownTokens?: Set<string>;
   /** The user's account-tag links as `accountId tagId`, read before this import's first one: `attach` is silent too. */
   knownLinks?: Set<string>;
+  /** The user's accounts as the import matches them, read before its first account; grows with each one it creates. */
+  accountsHere?: AccountHere[];
 }
+
+interface AccountHere {
+  readonly id: string;
+  readonly connectorId: string;
+  readonly label: string;
+  readonly createdAt: number;
+  /** What it reads from, as a file can show it (`safeView`); undefined for a connector with no upstream (manual). */
+  readonly identity: string | undefined;
+  /** Already stands for an account of this file. */
+  claimed: boolean;
+}
+
+/**
+ * Which account here a file's account is, surviving a rename: the same id (the file is this user's own), else
+ * the same wallet or key, else for a manual account the same creation time. A file from before creation times
+ * were exported falls back to the label (in `importAccount`). One account here stands for one in the file
+ * while another is left; a key the file holds twice still never becomes two accounts here.
+ */
+const findAccountHere = (
+  here: readonly AccountHere[],
+  record: { id: string; connectorId: string; label: string; createdAt?: number },
+  identity: string | undefined,
+): AccountHere | undefined => {
+  const sameKind = here.filter((a) => a.connectorId === record.connectorId);
+  const byId = sameKind.find((a) => a.id === record.id);
+  if (byId) return byId;
+  const candidates = sameKind.filter((a) =>
+    identity !== undefined
+      ? a.identity === identity
+      : record.createdAt !== undefined && a.createdAt === record.createdAt,
+  );
+  const free = candidates.filter((a) => !a.claimed);
+  return free.find((a) => a.label === record.label) ?? free[0] ?? candidates[0];
+};
 
 /** What one record did here: added a row, matched one already here, or was skipped. */
 export type Landing = "created" | "matched" | "skipped";
@@ -186,23 +222,63 @@ export const SECTIONS = [
     ),
     import: (r, state) =>
       Effect.gen(function* () {
-        const fields = categorizeFields(
-          (yield* ConnectorRegistry).specs[r.connectorId as ConnectorId] ?? [],
-        );
+        const connectors = yield* ConnectorRegistry;
+        const db = yield* Database;
+        const specs = connectors.specs[r.connectorId as ConnectorId] ?? [];
+        const fields = categorizeFields(specs);
         // Masked semi values come back as `semi_<key>` placeholders awaiting re-entry; secrets were never in the file.
         const stored: Record<string, string> = {};
         for (const [k, v] of Object.entries(r.creds ?? {})) {
           if (fields.public.includes(k)) stored[k] = v;
           else if (fields.semi.includes(k)) stored[SEMI_PREFIX + k] = v;
         }
-        const landed = yield* (yield* Database).transfer.importAccount({
+        // Compared as the file shows them, so a real key here matches its masked self in the file.
+        const identityOf = (connectorId: string, creds: Record<string, string>) =>
+          connectors.identity(
+            connectorId,
+            safeView(connectors.specs[connectorId as ConnectorId] ?? [], creds),
+          );
+        if (!state.accountsHere) {
+          const [accounts, raw] = yield* Effect.all([
+            db.accounts.list(),
+            db.accounts.listRawCreds(),
+          ]);
+          const credsOf = new Map(raw.map((c) => [c.id, c.creds]));
+          state.accountsHere = accounts.map((a) => ({
+            id: a.id,
+            connectorId: a.connectorId,
+            label: a.label,
+            createdAt: a.createdAt,
+            identity: identityOf(a.connectorId, readStoredCreds(credsOf.get(a.id)) ?? {}),
+            claimed: false,
+          }));
+        }
+        const identity = identityOf(r.connectorId, stored);
+        const here = findAccountHere(state.accountsHere, r, identity);
+        if (here) {
+          here.claimed = true;
+          state.accounts.set(r.id, { id: here.id, created: false });
+          return "matched";
+        }
+        const landed = yield* db.transfer.importAccount({
           connectorId: r.connectorId as ConnectorId,
           platform: r.platform,
           label: r.label,
           creds: JSON.stringify(stored),
           archivedAt: r.archivedAt,
+          createdAt: r.createdAt,
         });
         state.accounts.set(r.id, landed);
+        if (landed.created) {
+          state.accountsHere.push({
+            id: landed.id,
+            connectorId: r.connectorId,
+            label: r.label,
+            createdAt: r.createdAt ?? Number.NaN,
+            identity,
+            claimed: true,
+          });
+        }
         return landing(landed.created);
       }),
   }),

@@ -99,11 +99,11 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-function mount() {
+function mount(locale: "en" | "zh" = "en") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const tree = () => (
     <QueryClientProvider client={client}>
-      <IntlProvider locale="en" messages={messages.en} timeZone="UTC">
+      <IntlProvider locale={locale} messages={messages[locale]} timeZone="UTC">
         <Insights />
       </IntlProvider>
     </QueryClientProvider>
@@ -152,12 +152,14 @@ describe("trend card", () => {
     await waitFor(() => expect(screen.getByTestId("chart").dataset.mount).toBe("2"));
   });
 
-  it('fewer than two points: "No data yet.", no chart', async () => {
+  it("fewer than two points: says what the chart waits for, no chart", async () => {
     h.history.mockImplementation(async () =>
       raw({ rows: [{ accountId: "a1", takenAt: T0, totalUsd: 100 }] }),
     );
     mount();
-    await waitFor(() => expect(screen.getAllByText("No data yet.").length).toBeGreaterThan(0));
+    await waitFor(() =>
+      expect(screen.getAllByText(messages.en.Insights.trendWaiting).length).toBeGreaterThan(0),
+    );
     expect(screen.queryByTestId("chart")).toBeNull();
   });
 });
@@ -177,6 +179,17 @@ describe("distribution card", () => {
     expect(legend()).toEqual(["Binance60%$600.00", "Ethereum40%$400.00"]);
     fireEvent.click(screen.getByRole("tab", { name: "By account" }));
     expect(legend()).toEqual(["Hot70%$700.00", "Cold30%$300.00"]);
+  });
+
+  it("by chain in Chinese: manual holdings read 手动 (the platform name is a word, not a brand)", () => {
+    const manual = { id: "manual", name: "Manual" };
+    h.overview.mockImplementation(() => ({
+      ...overview(),
+      holdings: [...overview().holdings, holding("btc-m", "BTC", 1_000, manual, cold)],
+    }));
+    mount("zh");
+    fireEvent.click(screen.getByRole("tab", { name: messages.zh.Insights.byChain }));
+    expect(legend()[0]).toMatch(/^手动/);
   });
 
   it("the total is token holdings, and what net worth adds (DeFi, perps) is stated", () => {

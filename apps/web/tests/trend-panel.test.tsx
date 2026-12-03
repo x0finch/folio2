@@ -1,11 +1,12 @@
-import { act, cleanup, render, renderHook, screen } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { Profiler, type ReactNode } from "react";
 import { IntlProvider } from "use-intl";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { HistoryPoint } from "@/lib/core/history";
 import { useChartScrub } from "@/lib/hooks/use-chart-scrub";
 import { messages } from "@/lib/i18n/messages";
 import { TrendPanel } from "@/routes/_authed/-home/hero/trend-panel";
+import { scrubAcross } from "./helpers/scrub";
 
 afterEach(cleanup);
 
@@ -26,7 +27,7 @@ function renderPanel(props: Partial<Parameters<typeof TrendPanel>[0]> = {}) {
   return container;
 }
 
-const note = () => screen.queryByText(/once it's ready/i);
+const note = () => screen.queryByText(/two different hours/i);
 const chartWrapper = (c: HTMLElement) =>
   c.querySelector("[data-slot=sparkline]:not([aria-hidden])");
 const decoration = (c: HTMLElement) => c.querySelector("[class*='pointer-events-none']");
@@ -69,6 +70,101 @@ describe("four states", () => {
     const c = renderPanel({ series: two, decorate: true });
     expect(chartWrapper(c)).toBeTruthy();
     expect(note()).toBeNull();
+  });
+});
+
+describe("scale and time", () => {
+  const curveHeight = (c: HTMLElement) =>
+    (chartWrapper(c)?.firstElementChild as HTMLElement | null)?.style.height;
+
+  it("a small move is drawn small: $29,709 → $30,146 takes 19px of the 128px band, not all of it", () => {
+    // 437 is 14.5% of the 10% floor (3,014.6): 128 × 437 / 3,014.6 ≈ 18.6.
+    const c = renderPanel({
+      series: [
+        { t: T0 - DAY, total: 29_709 },
+        { t: T0, total: 30_146 },
+      ],
+    });
+    expect(curveHeight(c)).toBe("19px");
+  });
+
+  it("a move past a tenth of the value fills the band", () => {
+    const c = renderPanel({
+      series: [
+        { t: T0 - DAY, total: 100 },
+        { t: T0, total: 200 },
+      ],
+    });
+    expect(curveHeight(c)).toBe("128px");
+  });
+
+  it("samples keep their place in the window: the 30-day window opens on an empty stretch", () => {
+    const reported: (HistoryPoint | null)[] = [];
+    const c = renderPanel({
+      series: two,
+      since: T0 - 30 * DAY,
+      onActive: (p) => reported.push(p),
+    });
+    const summary = chartWrapper(c)?.querySelector("svg")?.getAttribute("aria-label") ?? "";
+    // The summary names the first and last sample drawn; the empty start adds none. Home reads
+    // the window's first day (2023-10-15, 30 days before T0) with no value: nothing was held yet.
+    expect(summary).toContain("from $100.00 to $110.00");
+    const slider = c.querySelector("input[type=range]") as HTMLInputElement;
+    fireEvent.keyDown(slider, { key: "Home" });
+    fireEvent.change(slider, { target: { value: "0" } });
+    expect(slider.getAttribute("aria-valuetext")).toBe("Oct 15");
+    expect(reported.filter((p) => p !== null)).toEqual([]);
+    // The last slot is the live sample.
+    fireEvent.change(slider, { target: { value: slider.max } });
+    expect(reported.at(-1)).toEqual({ t: T0, total: 110 });
+  });
+});
+
+describe("scrub readout", () => {
+  it("a window start that drifts between renders does not make reporting re-render forever", () => {
+    // A second passes between clock reads: the caller's window start, and so every slot, moves
+    // between renders, by less than the readout's minute.
+    let tick = 0;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => {
+      // Each render reads the clock once; past this, rendering never stopped.
+      if (tick > 200) throw new Error("rendered without end");
+      return T0 + 1_000 * tick++;
+    });
+    let commits = 0;
+    function Drawer() {
+      const scrub = useChartScrub();
+      return (
+        <>
+          <p>{scrub.label}</p>
+          <TrendPanel
+            series={[
+              { t: T0 - 20 * DAY, total: 100 },
+              { t: T0 - 10 * DAY, total: 200 },
+              { t: T0 - 2 * DAY, total: 300 },
+            ]}
+            since={Date.now() - 30 * DAY}
+            onActive={scrub.onActive}
+          />
+        </>
+      );
+    }
+    try {
+      render(
+        <Profiler id="drawer" onRender={() => commits++}>
+          <IntlProvider locale="en" messages={messages.en} timeZone="UTC" now={new Date(T0)}>
+            <Drawer />
+          </IntlProvider>
+        </Profiler>,
+      );
+      commits = 0;
+      scrubAcross(screen.getByRole("slider", { name: "Portfolio value" }), [0.5, 0.7, 0.6]);
+      // Slot 71 of 120, from Oct 15 22:13 (T0 − 30d) to Nov 12 22:13 (the last sample), 5h38m47s
+      // apart: Nov 1, 15:09.
+      expect(screen.getByText("Nov 1, 03:09 PM")).toBeTruthy();
+      expect(commits).toBeLessThan(40);
+    } finally {
+      clock.mockRestore();
+    }
   });
 });
 

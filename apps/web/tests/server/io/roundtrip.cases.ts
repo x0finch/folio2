@@ -1,6 +1,9 @@
+import { registry as connectorRegistry, getConnector } from "@folio/connectors";
 import { beforeEach, describe, expect, it } from "vitest";
+import { sealCreds, toInputSpec } from "@/lib/server/creds";
 import { exportText, importText, storedBackup } from "../_kit/backup";
 import { dbFor } from "../_kit/db-effect";
+import { readOverview } from "../_kit/run";
 import { freshUser } from "../_kit/user";
 
 describe("io/roundtrip", () => {
@@ -16,6 +19,17 @@ describe("io/roundtrip", () => {
   });
 
   const BINANCE_KEY = "ABCDEFGH12345678";
+  const BINANCE_SECRET = "the-binance-secret";
+
+  // As the add-account form stores them: the secret sealed with SECRETS_KEY, the key in plain text.
+  const sealedBinanceCreds = async () =>
+    JSON.stringify(
+      await sealCreds(
+        getConnector(connectorRegistry, "binance")?.account.creds.map(toInputSpec) ?? [],
+        { apiKey: BINANCE_KEY, secret: BINANCE_SECRET },
+        process.env.SECRETS_KEY ?? "",
+      ),
+    );
 
   async function seedSource() {
     const src = dbFor(SRC);
@@ -37,7 +51,7 @@ describe("io/roundtrip", () => {
       connectorId: "binance",
       platform: "binance",
       label: "Binance",
-      creds: JSON.stringify({ apiKey: BINANCE_KEY, secret: "v1:sealed" }),
+      creds: await sealedBinanceCreds(),
     });
     const old = await src.accounts.create({
       connectorId: "evm",
@@ -168,7 +182,13 @@ describe("io/roundtrip", () => {
     it("the file holds no secret: neither the sealed secret nor the full semi key", async () => {
       await seedSource();
       const text = await exportText(SRC);
-      expect(text).not.toContain("v1:sealed");
+      const [sealed] = (await dbFor(SRC).accounts.listRawCreds()).flatMap((c) => {
+        const secret = (JSON.parse(c.creds ?? "{}") as { secret?: string }).secret;
+        return secret ? [secret] : [];
+      });
+      expect(sealed).toBeDefined();
+      expect(text).not.toContain(sealed);
+      expect(text).not.toContain(BINANCE_SECRET);
       expect(text).not.toContain(BINANCE_KEY);
     });
 
@@ -209,6 +229,65 @@ describe("io/roundtrip", () => {
         },
         unknown: 0,
       });
+    });
+
+    const NOTHING_ADDED = {
+      tokens: 0,
+      portfolios: 0,
+      accounts: 0,
+      memberships: 0,
+      tags: 0,
+      accountTags: 0,
+      snapshots: 0,
+      activities: 0,
+      tabPins: 0,
+      settings: 0,
+    };
+
+    it("into the user who exported it, keys sealed and all: nothing is added and net worth stays", async () => {
+      await seedSource();
+      const before = await storedBackup(SRC);
+      const worth = (await readOverview(SRC)).totalUsd;
+
+      const out = await importText(SRC, await exportText(SRC));
+
+      expect(out).toMatchObject({ kind: "ok", added: NOTHING_ADDED });
+      expect(await storedBackup(SRC)).toEqual(before);
+      expect((await readOverview(SRC)).totalUsd).toBe(worth);
+    });
+
+    it("an older file (v4, no creation times) after every account was renamed: still matched, by id", async () => {
+      await seedSource();
+      const file = (await exportText(SRC))
+        .trimEnd()
+        .split("\n")
+        .slice(0, -1)
+        .map((line) => {
+          const record = JSON.parse(line) as Record<string, unknown>;
+          if (record.type === "meta") record.version = 4;
+          if (record.type === "account") delete record.createdAt;
+          return JSON.stringify(record);
+        })
+        .join("\n");
+      const src = dbFor(SRC);
+      for (const a of await src.accounts.list())
+        await src.accounts.rename(a.id, `${a.label} renamed`);
+      const before = await storedBackup(SRC);
+
+      expect(await importText(SRC, file)).toMatchObject({ kind: "ok", added: NOTHING_ADDED });
+      expect(await storedBackup(SRC)).toEqual(before);
+    });
+
+    it("into another user twice, renamed there in between: matched by key, address and creation time", async () => {
+      await seedSource();
+      const file = await exportText(SRC);
+      await importText(DST, file);
+      const dst = dbFor(DST);
+      for (const a of await dst.accounts.list()) await dst.accounts.rename(a.id, `My ${a.label}`);
+      const before = await storedBackup(DST);
+
+      expect(await importText(DST, file)).toMatchObject({ kind: "ok", added: NOTHING_ADDED });
+      expect(await storedBackup(DST)).toEqual(before);
     });
 
     it("into a user with data: matched rows keep their place, new ones land as in the file, settings stay", async () => {
@@ -303,7 +382,7 @@ describe("io/roundtrip", () => {
 
         await expectRefused(
           withLineBefore(file, "end", bad),
-          `line ${line} (settings): valuationMode: InvalidValue`,
+          `line ${line} is damaged: a settings record has a field with a value that isn't allowed (valuationMode)`,
         );
       });
 
@@ -344,7 +423,23 @@ describe("io/roundtrip", () => {
 
           await expectRefused(
             lines.join("\n"),
-            `line ${snapshot + 1}: not a valid record (not JSON)`,
+            `line ${snapshot + 1} is damaged: it isn't a record Folio can read`,
+          );
+        });
+
+        it("a line damaged into another valid record: refused with its line number, not as cut short", async () => {
+          await seedSource();
+          const lines = (await exportText(SRC)).trimEnd().split("\n");
+          const member = lines.findIndex((l) => l.includes('"type":"portfolioMember"'));
+          // As the tester's file had it: the type name overwritten, the line still JSON.
+          lines[member] = (lines[member] ?? "").replace(
+            '"portfolioMember"',
+            '"portfolioMe#%garbage"',
+          );
+
+          await expectRefused(
+            lines.join("\n"),
+            `line ${member + 1} is damaged: it isn't a record Folio can read`,
           );
         });
 

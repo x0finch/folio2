@@ -1,7 +1,7 @@
 import { type SQL, sql } from "drizzle-orm";
 import { type Drizzle, rowsOf } from "../connect";
 import { accountDailyTotals, accounts, snapshots } from "../schema";
-import { expandDayPoints, queryDailyCloses } from "./daily-totals";
+import { expandDayPoints, queryDailyOpensAndCloses } from "./daily-totals";
 
 // Long-window (1y / all) chart data: capped in SQL so the row count sent to the browser doesn't
 // grow with history; reconstruction and min-max downsampling happen in the browser. Buckets are
@@ -135,7 +135,7 @@ export async function querySampledSteps(
 }
 
 /**
- * Daily closes only (see `queryDailyCloses`), plus carry-in and caller-supplied `extra` steps,
+ * Daily closes only, plus carry-in and caller-supplied `extra` steps,
  * through `querySampledSteps`. Carry-in takes part in candidate picking so stale accounts stay in.
  */
 export async function querySampledTotalsInScope(
@@ -269,7 +269,7 @@ export async function querySampledPointsByAccount(
   );
 }
 
-/** Carry-in plus one daily close per account. */
+/** Carry-in plus each account's daily open and close (see `queryDailyOpensAndCloses`). */
 export async function queryDailyTotalsInScope(
   db: Drizzle,
   userId: string,
@@ -277,7 +277,7 @@ export async function queryDailyTotalsInScope(
   since?: number,
 ): Promise<HistoryMinMaxAccountRow[]> {
   if (accountIds.length === 0) return [];
-  const windowRows = await queryDailyCloses(db, userId, accountIds, since);
+  const windowRows = await queryDailyOpensAndCloses(db, userId, accountIds, since);
   // Carry-in must come before windowRows: when both land exactly on `since`, the browser's stable
   // sort lets the later real row win. Reversed, the stale carry-in value would render.
   const carryIn = since != null ? await queryCarryInTotals(db, userId, accountIds, since) : [];

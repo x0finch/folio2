@@ -287,8 +287,10 @@ describe.skipIf(!canReadPlans)("long windows read the rollup, not snapshots", ()
     }
     // Carry-in is one snapshot row per account, however long the history.
     expect(rowsRead(large.plans.portfolio, "snapshots")).toBe(ACCOUNTS);
-    // Portfolio daily line: at most 1 row per account per day plus one carry-in row.
-    expect(large.portfolio.result.length).toBeLessThanOrEqual(ACCOUNTS * (WINDOW_DAYS + 2));
+    // Portfolio daily line: at most an open and a close per account per day plus one carry-in row.
+    expect(large.portfolio.result.length).toBeLessThanOrEqual(
+      ACCOUNTS * (2 * (WINDOW_DAYS + 1) + 1),
+    );
     // Single-account daily line: at most 4 points per day.
     expect(large.single.result.length).toBeLessThanOrEqual(4 * (WINDOW_DAYS + 1));
   }, 120_000);
@@ -337,7 +339,7 @@ describe("golden: daily rollup vs hourly snapshots", () => {
     const hourly = await snapshotsOf(USER).listTotals(since); // input of the old path
     const daily = await snapshotsOf(USER).listDailyTotals(ids, since);
 
-    expect(daily.length).toBeLessThanOrEqual(ids.length * 32);
+    expect(daily.length).toBeLessThanOrEqual(ids.length * 2 * 32);
     expect(hourly.length).toBeGreaterThan(daily.length * 10);
     expect(lastPerDay(timeline(daily))).toEqual(lastPerDay(timeline(hourly)));
 

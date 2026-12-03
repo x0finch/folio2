@@ -129,6 +129,7 @@ interface ValidatorIssue {
   readonly message?: string;
   readonly path?: readonly unknown[];
   readonly maximum?: unknown;
+  readonly expected?: unknown;
   readonly params?: { readonly code?: unknown; readonly [key: string]: unknown };
 }
 
@@ -159,6 +160,9 @@ const inputFailureOfIssue = (issue: ValidatorIssue): InputFailure => {
   const own = ownCode(issue);
   if (own) return { ...own, ...base };
   if (issue.code === "too_small") return { code: "required", ...base };
+  if (issue.code === "invalid_type" && issue.expected === "number") {
+    return { code: "notNumber", ...base };
+  }
   if (issue.code === "too_big" && typeof issue.maximum === "number") {
     return { code: "tooLong", ...base, params: { max: issue.maximum } };
   }

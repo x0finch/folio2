@@ -49,7 +49,7 @@ export function TokenRowContent({
           {aside}
         </div>
         {item.amount != null && (
-          <span className="text-muted-foreground text-xs tabular-nums">
+          <span className="block truncate text-muted-foreground text-xs tabular-nums">
             {/* Masks the holding amount, keeps the symbol (public token name). */}
             <Sensitive>{formatNumber(item.amount)}</Sensitive> {item.symbol}
           </span>

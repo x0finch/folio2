@@ -19,8 +19,12 @@ import { invalidateFor } from "@/lib/queries/refresh";
 export interface CompleteTarget {
   accountId: string;
   connectorId: ConnectorId;
+  /** The account's own name, the form's title. */
+  label: string;
   credsSafe: Record<string, string>; // safeView projection: semi fields masked
   missingCreds: readonly string[];
+  /** Adding the credentials an imported account lacks: a key unlike the exported one is questioned once. */
+  completing: boolean;
 }
 
 // One MorphingModal for both steps (grid ↔ form); `viewId = step` drives the morph.
@@ -147,10 +151,7 @@ export function AddAccountModal({
       >
         {completing && completeFor ? (
           <ViewShell>
-            <ModalHeader
-              title={labelOf(completeFor.connectorId)}
-              onClose={() => onCompleteClose?.()}
-            />
+            <ModalHeader title={completeFor.label} onClose={() => onCompleteClose?.()} />
             {/* key remounts to clear field state per account; non-public specs are filtered inside. */}
             <CredentialForm
               key={completeFor.accountId}
@@ -158,6 +159,7 @@ export function AddAccountModal({
               specs={specsQuery.data?.[completeFor.connectorId] ?? []}
               hint={completeFor.credsSafe}
               missing={completeFor.missingCreds}
+              warnOnMismatch={completeFor.completing}
               onDone={handleCompleteDone}
             />
           </ViewShell>

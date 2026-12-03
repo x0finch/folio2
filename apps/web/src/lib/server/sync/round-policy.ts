@@ -106,20 +106,44 @@ export const outcomeOf = (
   return { status: "failed", failure: namedFailure(r.failure ?? GENERIC_FAILURE) };
 };
 
+/** How long after an upstream's rate-limit hold ends its follow-up attempt runs. */
+const FOLLOW_UP_AFTER_HOLD_MS = 5_000;
+
+/**
+ * The longest wait the upstream asked for among what it refused; undefined when it refused nothing
+ * for a rate limit with a known Retry-After.
+ */
+const retryAfterOf = (r: AccountSyncResult): number | undefined => {
+  const waits = r.ok
+    ? (r.unread ?? []).flatMap((u) => (u.retryAfterMs === undefined ? [] : [u.retryAfterMs]))
+    : r.retryAfterMs === undefined
+      ? []
+      : [r.retryAfterMs];
+  return waits.length === 0 ? undefined : Math.max(...waits);
+};
+
 /**
  * What the account keeps of a sync's outcome until the next one: `null` for a clean sync,
- * `undefined` to leave it as it is (a skip learns nothing about the upstream).
+ * `undefined` to leave it as it is (a skip learns nothing about the upstream). With `followUp`,
+ * a rate limit that said how long to wait gets `retryAt`: when its one follow-up attempt runs.
  */
-export const issueOf = (r: AccountSyncResult, at: number): AccountSyncIssue | null | undefined => {
+export const issueOf = (
+  r: AccountSyncResult,
+  at: number,
+  { followUp }: { followUp: boolean },
+): AccountSyncIssue | null | undefined => {
   if (r.skipped) return undefined;
-  if (!r.ok) return { at, failure: namedFailure(r.failure ?? GENERIC_FAILURE) };
+  const wait = followUp ? retryAfterOf(r) : undefined;
+  const retry = wait === undefined ? {} : { retryAt: at + wait + FOLLOW_UP_AFTER_HOLD_MS };
+  if (!r.ok) return { at, failure: namedFailure(r.failure ?? GENERIC_FAILURE), ...retry };
   const [first] = r.unread ?? [];
   if (!first) return null;
   return {
     at,
     failure: namedFailure(first.failure),
-    wallets: (r.unread ?? []).map(({ name, since }) =>
-      since === undefined ? { name } : { name, since },
+    wallets: (r.unread ?? []).map(({ name, wallet, since }) =>
+      since === undefined ? { name, wallet } : { name, wallet, since },
     ),
+    ...retry,
   };
 };

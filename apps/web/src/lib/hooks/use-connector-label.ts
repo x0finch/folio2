@@ -16,3 +16,15 @@ export function useConnectorLabel(): (connectorId: string) => string {
     return catalog?.[connectorId]?.label ?? connectorLabelFallback(connectorId);
   };
 }
+
+/**
+ * A balance platform's name in the user's language: the platform of a manual row is `manual`, a
+ * generic word with a translation; chains and venues keep their own names.
+ */
+export function usePlatformName(): (platform: { id: string; name: string }) => string {
+  const t = useTranslations("Connectors");
+  return ({ id, name }) => {
+    const key = `name.${id}` as Parameters<typeof t>[0];
+    return t.has(key) ? t(key) : name;
+  };
+}

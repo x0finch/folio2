@@ -51,7 +51,10 @@ vi.mock("@folio/ui", async (orig) => ({
   ...(await orig<object>()),
   toast: { error: toastError, success: toastSuccess, message: toastMessage },
 }));
-vi.mock("@/routes/_authed/-home/hero/trend-panel", () => ({ TrendPanel: () => null }));
+vi.mock("@/routes/_authed/-home/hero/trend-panel", () => ({
+  TrendPanel: () => null,
+  TREND_BAND: "relative h-32",
+}));
 vi.mock("@/components/holdings-cards", () => ({
   AccountHoldingsCards: ({ accountNote }: { accountNote?: { title: string }[] }) => (
     <div data-testid="holdings-cards">{accountNote?.map((n) => n.title).join(",")}</div>
@@ -181,7 +184,7 @@ describe("header", () => {
   it("archived: shows the archived badge and date, no 24h or share", () => {
     mount(row({ archivedAt: SEALED }));
     expect(screen.getByText("Archived")).toBeTruthy();
-    expect(screen.getByText(/Sealed Jan 2, 25/)).toBeTruthy();
+    expect(screen.getByText(/Sealed Jan 2, 2025/)).toBeTruthy();
     expect(screen.queryByText(/of total/)).toBeNull();
     expect(screen.queryByText(/1\.50%/)).toBeNull();
   });
@@ -194,7 +197,7 @@ describe("header", () => {
 
   it("archived manual account → shows the archive date, not 'live'", () => {
     mount(row({ connectorId: "manual", archivedAt: SEALED }));
-    expect(screen.getByText(/Sealed Jan 2, 25/)).toBeTruthy();
+    expect(screen.getByText(/Sealed Jan 2, 2025/)).toBeTruthy();
     expect(screen.queryByText(/Live/)).toBeNull();
   });
 

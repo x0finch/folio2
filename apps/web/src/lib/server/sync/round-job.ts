@@ -1,5 +1,6 @@
 import { Database, type DbRequest, type SyncRoundRecord } from "@folio/db";
-import { Sweep } from "@folio/sync";
+import type { OracleServices } from "@folio/oracle";
+import { type AccountSyncResult, Sweep, type SyncDepError } from "@folio/sync";
 import { getLogger } from "@logtape/logtape";
 import { Clock, Effect, Option, Schema, Stream } from "effect";
 import { SYNC_ROUND_TIMEOUT_MS, SYNC_ROUND_TTL_MS } from "@/lib/server/jobs/constants";
@@ -52,24 +53,50 @@ const settle = (
     }),
   );
 
+/**
+ * Syncs the scope's accounts and records what each kept of its outcome. The round's report
+ * expires; the account keeps what went wrong until a clean sync. With `followUp`, a rate limit
+ * that said how long to wait queues one more attempt for after the wait, with the issue.
+ */
+const syncAndRecord = (
+  userId: string,
+  scope: Parameters<typeof makeSyncServicesLayer>[0],
+  followUp: boolean,
+  then: (result: AccountSyncResult) => Effect.Effect<void, never, Database | DbRequest>,
+): Effect.Effect<void, SyncDepError, Database | DbRequest | OracleServices> =>
+  Sweep.syncUserStream(userId).pipe(
+    Stream.runForEach((result) =>
+      Effect.gen(function* () {
+        const issue = issueOf(result, yield* Clock.currentTimeMillis, { followUp });
+        if (issue !== undefined) {
+          const retryAt = issue?.retryAt;
+          const jobs =
+            retryAt === undefined
+              ? []
+              : [
+                  {
+                    body: bodyOf(
+                      jobOf(syncFollowUpJob, { userId, accountId: result.accountId, retryAt }),
+                    ),
+                    runAt: retryAt,
+                  },
+                ];
+          yield* (yield* Database).accounts.recordSyncIssue(result.accountId, issue, jobs);
+        }
+        yield* then(result);
+      }),
+    ),
+    Effect.provide(makeSyncServicesLayer(scope)),
+  );
+
 /** Syncs `ids` with bounded concurrency; an id no longer listed (archived or deleted) settles skipped. */
 const syncAccounts = (job: RoundRef, ids: readonly string[]) =>
   Effect.gen(function* () {
     const reported = new Set<string>();
-    yield* Sweep.syncUserStream(job.userId).pipe(
-      Stream.runForEach((result) =>
-        Effect.gen(function* () {
-          reported.add(result.accountId);
-          // The round's report expires; the account keeps what went wrong until a clean sync.
-          const issue = issueOf(result, yield* Clock.currentTimeMillis);
-          if (issue !== undefined) {
-            yield* (yield* Database).accounts.recordSyncIssue(result.accountId, issue);
-          }
-          yield* settle(job, result.accountId, outcomeOf(result));
-        }),
-      ),
-      Effect.provide(makeSyncServicesLayer({ only: new Set(ids) })),
-    );
+    yield* syncAndRecord(job.userId, { only: new Set(ids) }, true, (result) => {
+      reported.add(result.accountId);
+      return settle(job, result.accountId, outcomeOf(result));
+    });
     yield* Effect.forEach(
       ids.filter((id) => !reported.has(id)),
       (id) => settle(job, id, { status: "skipped" }),
@@ -164,5 +191,47 @@ export const legacySyncAccountJob = defineJob({
   payload: { ...SyncRoundPayload, accountId: Schema.NonEmptyString },
   run: runRound,
   onGiveUp: giveUpRound,
+  timeoutMs: SYNC_ROUND_TIMEOUT_MS,
+});
+
+const SyncFollowUpPayload = {
+  userId: Schema.NonEmptyString,
+  accountId: Schema.NonEmptyString,
+  /** The `retryAt` of the issue that queued it: any other issue means a sync ran since. */
+  retryAt: Schema.Number,
+};
+
+/**
+ * The one attempt a rate limit with a known wait queues for after it: it reads again only the
+ * wallets left unread, keeps the others' rows, and never queues another, so a key that stays
+ * limited waits for the next round instead of looping.
+ */
+const runFollowUp = (
+  job: Schema.Struct.Type<typeof SyncFollowUpPayload>,
+): Effect.Effect<void, Error> =>
+  Effect.gen(function* () {
+    const issue = yield* (yield* Database).accounts.getSyncIssue(job.accountId);
+    if (issue?.retryAt !== job.retryAt) {
+      log.info("sync follow-up skipped: synced since", { accountId: job.accountId });
+      return;
+    }
+    const keys = (issue.wallets ?? []).flatMap((w) => (w.wallet === undefined ? [] : [w.wallet]));
+    yield* syncAndRecord(
+      job.userId,
+      {
+        only: new Set([job.accountId]),
+        wallets: keys.length > 0 ? new Map([[job.accountId, new Set(keys)]]) : undefined,
+      },
+      false,
+      () => Effect.void,
+    );
+  }).pipe((work) => forUser(job.userId, work));
+
+export const syncFollowUpJob = defineJob({
+  kind: "sync-follow-up",
+  payload: SyncFollowUpPayload,
+  run: runFollowUp,
+  // A failed run would retry on the job's own backoff, past the moment the issue names.
+  maxAttempts: 1,
   timeoutMs: SYNC_ROUND_TIMEOUT_MS,
 });

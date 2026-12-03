@@ -422,7 +422,7 @@ export const makeSnapshotStore = (client: DbClient["Service"], userId: string) =
         );
       }),
 
-    /** Mid windows: carry-in plus one daily close per account; shaped like `listTotals`. */
+    /** Mid windows: carry-in plus each account's daily open and close; shaped like `listTotals`. */
     listDailyTotals: (
       accountIds: readonly string[],
       since?: number,

@@ -4,9 +4,11 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { IntlProvider } from "use-intl";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { BalancePrivacyProvider } from "@/lib/hooks/use-balance-privacy";
+import { useRelativeSyncedAt } from "@/lib/hooks/use-relative-synced-at";
 import { messages } from "@/lib/i18n/messages";
 import type { AccountHoldings, AccountListItem } from "@/lib/queries/accounts";
-import { accountKeys, tagKeys } from "@/lib/queries/keys";
+import { accountKeys, syncKeys, tagKeys } from "@/lib/queries/keys";
+import type { SyncRoundView } from "@/lib/server/sync/status";
 import { readableNumbers } from "./helpers/readable-text";
 
 // Accounts page list. The sheet and add-account modal have their own tests and are stubbed here;
@@ -84,6 +86,7 @@ vi.mock("@/lib/server/connectors", () => ({
 vi.mock("@/lib/server/holdings", () => ({ getTokenValueHistory: vi.fn(never) }));
 vi.mock("@/lib/server/manual-tokens", () => ({ getManualAccount: vi.fn(never) }));
 vi.mock("@/lib/server/portfolio", () => ({ getSnapshots: vi.fn(never) }));
+vi.mock("@/lib/server/sync", () => ({ getSyncRound: vi.fn(never) }));
 
 const { Accounts } = await import("@/routes/_authed/-accounts");
 
@@ -111,9 +114,10 @@ const holdingRow = (id: string, totalUsd: number, takenAt: number | null = NOW -
 function mount(
   accounts: AccountListItem[],
   tagLinks: AccountTagLink[] = [],
-  opts: { hide?: boolean } = {},
+  opts: { hide?: boolean; round?: SyncRoundView } = {},
 ) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  if (opts.round) client.setQueryData(syncKeys.round("p1"), opts.round);
   client.setQueryData(accountKeys.list("p1"), accounts);
   client.setQueryData(tagKeys.list("p1"), [{ id: "t1", name: "cold", portfolioId: "p1" }]);
   client.setQueryData(tagKeys.accountLinks("p1"), tagLinks);
@@ -204,7 +208,7 @@ describe("list", () => {
     await screen.findByText("Big");
     expect(within(rowButton("Big")).getByText("75.0%")).toBeTruthy();
     // Sync times, the archive date and the section count are not amounts.
-    const notAmounts = ["1 hour ago", "Jan 2, 25", "Archived (1)"];
+    const notAmounts = ["1 hour ago", "Jan 2, 2025", "Archived (1)"];
     expect(readableNumbers(container, notAmounts)).toEqual([]);
   });
 
@@ -219,7 +223,7 @@ describe("list", () => {
     expect(within(archived).getByText("Old one")).toBeTruthy();
     expect(within(archived).queryByText("Live one")).toBeNull();
     // Archived rows show a static date, not relative time.
-    expect(within(archived).getByText("Sealed Jan 2, 25")).toBeTruthy();
+    expect(within(archived).getByText("Sealed Jan 2, 2025")).toBeTruthy();
   });
 
   it("no accounts → empty state, whose 'Add one' opens the add-account modal", async () => {
@@ -255,7 +259,7 @@ describe("list", () => {
     await screen.findByText("My CEX");
     expect(within(rowButton("My CEX")).getByText("Click to add credentials")).toBeTruthy();
     expect(within(rowButton("Cash")).getByText("Live")).toBeTruthy();
-    expect(within(rowButton("Old one")).getByText("Sealed Jan 2, 25")).toBeTruthy();
+    expect(within(rowButton("Old one")).getByText("Sealed Jan 2, 2025")).toBeTruthy();
   });
 });
 
@@ -314,7 +318,7 @@ describe("row status line", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Click to add credentials" }));
 
     expect(screen.getByTestId("add-modal").textContent).toContain(
-      `complete:${JSON.stringify({ accountId: "x", connectorId: "binance", credsSafe: { apiKey: "ab…yz" } })}`,
+      `complete:${JSON.stringify({ accountId: "x", connectorId: "binance", label: "Binance", credsSafe: { apiKey: "ab…yz" }, completing: true })}`,
     );
     expect(screen.queryByTestId("sheet")).toBeNull();
   });
@@ -335,6 +339,56 @@ describe("row status line", () => {
 
     expect(screen.getByTestId("add-modal").textContent).toContain('complete:{"accountId":"x"');
     expect(screen.queryByTestId("sheet")).toBeNull();
+  });
+
+  it("while the round has not settled the account, its row says syncing, not 'Synced now'", async () => {
+    // The snapshot is written a moment before the round settles the account.
+    holdingsView.current = () => ({ rows: [holdingRow("x", 500, NOW)] });
+    const round = {
+      roundId: "r1",
+      state: "running",
+      trigger: "manual",
+      startedAt: NOW - 5_000,
+      finishedAt: null,
+      total: 1,
+      settled: 0,
+      synced: 0,
+      failed: [],
+      needsKeys: 0,
+      skipped: 0,
+      current: "Main",
+      unresolved: 0,
+      error: null,
+      statuses: { x: "pending" },
+    } satisfies SyncRoundView;
+    mount([acct({ id: "x", label: "Main" })], [], { round });
+
+    expect(await within(rowButton("Main")).findByText("Syncing…")).toBeTruthy();
+    expect(within(rowButton("Main")).queryByText(/Synced/)).toBeNull();
+  });
+
+  it("a label that mounts later reads the same clock as the rows already on screen", async () => {
+    vi.useFakeTimers({ now: NOW, toFake: ["Date", "setInterval", "clearInterval"] });
+    try {
+      holdingsView.current = () => ({ rows: [holdingRow("x", 500, NOW - 14_000)] });
+      mount([acct({ id: "x", label: "Main" })]);
+      expect(await within(rowButton("Main")).findByText("Synced 14 seconds ago")).toBeTruthy();
+
+      // The sync pill's panel opens seven seconds later and reads the same snapshot.
+      vi.setSystemTime(NOW + 7_000);
+      function PillLabel() {
+        return <span data-testid="pill">{useRelativeSyncedAt()(NOW - 14_000)}</span>;
+      }
+      render(
+        <IntlProvider locale="en" messages={messages.en} timeZone="UTC" now={new Date(NOW)}>
+          <PillLabel />
+        </IntlProvider>,
+      );
+      expect(screen.getByTestId("pill").textContent).toBe("21 seconds ago");
+      expect(within(rowButton("Main")).getByText("Synced 21 seconds ago")).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("key rejected → the row says how old its data is and why, and that line opens the creds modal", async () => {

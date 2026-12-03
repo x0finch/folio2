@@ -4,13 +4,14 @@ import { pricesJob } from "@/lib/server/prices/job";
 import { pruneNotesJob } from "@/lib/server/sync/note-retention";
 import { refIndexJob } from "@/lib/server/sync/ref-index";
 import { catalogueJob, defiLogosJob, fxJob, platformsJob } from "@/lib/server/sync/reference";
-import { legacySyncAccountJob, syncRoundJob } from "@/lib/server/sync/round-job";
+import { legacySyncAccountJob, syncFollowUpJob, syncRoundJob } from "@/lib/server/sync/round-job";
 import type { AnyJobDefinition, BoundJob, JobOf } from "./define";
 
 /** Every job kind the worker runs. A stored body whose kind is not here is dropped. */
 export const JOBS = [
   syncRoundJob,
   legacySyncAccountJob,
+  syncFollowUpJob,
   pricesJob,
   dailyPricesJob,
   fxJob,
