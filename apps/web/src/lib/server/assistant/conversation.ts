@@ -1,12 +1,17 @@
 import { CONVERSATION, FIRST_RUN, MAIN_THREAD, MESSAGE, readTimeline } from "@folio/bot";
-import { APPROVALS_NAMESPACE, answerApproval } from "@folio/bot/capabilities";
+import { APPROVALS_NAMESPACE, answerApproval, redactSecrets } from "@folio/bot/capabilities";
 import { parseModelRef } from "@folio/bot-effect-ai";
 import { Database } from "@folio/db";
 import { Clock, Effect, Option } from "effect";
 import { z } from "zod";
 import { wakeCurrentAssistant } from "@/lib/server/runtime";
 import { serverFn } from "@/lib/server/server-fn";
-import { conversationItems, pendingApprovals, replyOnItsWay } from "./conversation-view";
+import {
+  conversationItems,
+  type LetterPayload,
+  pendingApprovals,
+  replyOnItsWay,
+} from "./conversation-view";
 import { OWNER_PAUSE_REASON } from "./readiness";
 import { asHandlerFailure, readyAssistant } from "./state";
 import { CURRENT_USER, currentUserTimelineStore } from "./store";
@@ -31,20 +36,26 @@ export const SendMessageInput = z.object({
   private: z.boolean().optional(),
 });
 
-/** Queues the owner's letter and wakes the assistant to answer it now. */
+/**
+ * Queues the owner's letter and wakes the assistant to answer it now. A secret in it is cut out
+ * before anything is stored; a letter outside private mode erases the private exchanges before it.
+ */
 export const handleSendMessage = serverFn("sendMessage")(function* (
   data: z.infer<typeof SendMessageInput>,
 ) {
   const bot = yield* readyAssistant;
   const id = `owner:${crypto.randomUUID()}`;
+  const { text, removed } = redactSecrets(data.text);
+  if (data.private !== true) yield* (yield* Database).assistant.erasePrivate();
   yield* bot.receive({
     id,
     provenance: "owner",
     kind: MESSAGE,
-    text: data.text,
+    text,
     source: CONVERSATION,
     model: data.model,
     private: data.private,
+    ...(removed > 0 && { payload: { secretsRemoved: removed } satisfies LetterPayload }),
   });
   yield* wakeCurrentAssistant;
   return { id };

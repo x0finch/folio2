@@ -99,6 +99,9 @@ export const SEED_PRICES: Readonly<Record<string, CannedPrice>> = Object.fromEnt
   ]),
 );
 
+/** USD per unit of the fiat currencies an owner may pick. */
+const FX_USD_PER_UNIT: Record<string, number> = { EUR: 1.08, GBP: 1.27, JPY: 0.0067, CNY: 0.14 };
+
 const priceOn = (token: SeedToken, daysAgo: number): number => {
   if (daysAgo === 0) return token.usd;
   if (daysAgo === 1) return token.usd / (1 + token.change24hPct / 100);
@@ -196,5 +199,14 @@ export const seedPortfolio = async (
     now - HISTORY_DAYS * DAY_MS - PAST_OFFSET_MS,
     manual.id,
   );
+  // As the fx job leaves them: USD per unit, read however old.
+  for (const [code, usdPerUnit] of Object.entries(FX_USD_PER_UNIT))
+    await exec(
+      "INSERT INTO user_cache (user_id, k, v, expires_at) VALUES (?, ?, ?, ?)",
+      userId,
+      `fx:${code}`,
+      JSON.stringify(usdPerUnit),
+      now,
+    );
   return ids;
 };

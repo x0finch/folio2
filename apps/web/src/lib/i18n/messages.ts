@@ -543,8 +543,10 @@ const en = {
     profileEmpty: "Your assistant hasn't written this yet.",
     profilePlaceholder: "How your assistant should understand you",
     privateMode: "Private mode",
-    privatePlaceholder: "Private message · not remembered",
+    privatePlaceholder: "Private message · not remembered, cleared when you next write normally",
     privateMark: "Private",
+    secretRemovedMark:
+      "{count, plural, one {A secret was removed before saving: rotate it} other {# secrets were removed before saving: rotate them}}",
   },
   Portfolio: {
     selectorLabel: "Portfolio",
@@ -1208,8 +1210,9 @@ const zh: Messages = {
     profilePlaceholder: "助理应该怎样理解你",
     profileEmpty: "助理还没写这部分。",
     privateMode: "隐私模式",
-    privatePlaceholder: "隐私消息 · 不会被记住",
+    privatePlaceholder: "隐私消息 · 不会被记住,下次正常发消息时清除",
     privateMark: "隐私",
+    secretRemovedMark: "保存前已移除 {count} 个密钥,请尽快更换",
   },
   Portfolio: {
     selectorLabel: "投资组合",

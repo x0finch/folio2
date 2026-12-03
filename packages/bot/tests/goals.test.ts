@@ -74,8 +74,8 @@ describe("its goals are not its own", () => {
       Effect.gen(function* () {
         const rig = makeRig([goals()]);
         yield* Effect.flatMap(rig.boot(), (bot) => bot.drain);
-        expect(goalsIn(rig)).toContain("No goals are confirmed yet");
-        expect(goalsIn(rig)).toContain("Ask your owner");
+        expect(goalsIn(rig)).toContain("No goals are set yet");
+        expect(goalsIn(rig)).toContain("ask what they want from you");
       }),
     ));
 
@@ -276,7 +276,7 @@ describe("its goals change when its owner asks, unless they say no", () => {
           (candidate) => candidate.name === PROPOSE_GOALS,
         );
         expect(tool?.description).toContain("unless they object");
-        expect(tool?.description).toContain("otherwise they must approve it");
+        expect(tool?.description).toContain("otherwise it waits for their yes");
       }),
     ));
 });

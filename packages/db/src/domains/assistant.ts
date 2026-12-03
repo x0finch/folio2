@@ -709,6 +709,32 @@ export const makeAssistantStore = (client: DbClient["Service"], userId: string) 
         });
       }),
 
+    /**
+     * Erases the private exchanges that are settled: the owner's private letters no run will take
+     * again, and the private messages no longer on their way.
+     */
+    erasePrivate: (): Effect.Effect<void> =>
+      client.transaction(async (tx) => {
+        await tx
+          .delete(assistantEvents)
+          .where(
+            and(
+              eq(assistantEvents.userId, userId),
+              eq(assistantEvents.private, true),
+              inArray(assistantEvents.status, ["done", "dead", "cancelled"]),
+            ),
+          );
+        await tx
+          .delete(assistantMessages)
+          .where(
+            and(
+              eq(assistantMessages.userId, userId),
+              eq(assistantMessages.private, true),
+              inArray(assistantMessages.status, ["sent", "failed", "unknown", "dropped"]),
+            ),
+          );
+      }),
+
     /** Forgets the assistant's whole store; settings and keys stay. */
     deleteAll: (): Effect.Effect<void> =>
       client.transaction(async (tx) => {

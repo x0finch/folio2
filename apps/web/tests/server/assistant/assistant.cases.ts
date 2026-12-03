@@ -1,4 +1,4 @@
-import { Brain, BrainError, type BrainInput, MESSAGE, WAKE } from "@folio/bot";
+import { Brain, BrainError, type BrainInput, MESSAGE, PRIVATE_RUN_SUMMARY, WAKE } from "@folio/bot";
 import {
   GOALS_KEY,
   GOALS_NAMESPACE,
@@ -7,6 +7,7 @@ import {
   PROFILE_SECTION_TITLE,
   PROPOSE_GOALS,
   REMEMBER,
+  SECRET_REMOVED,
 } from "@folio/bot/capabilities";
 import { callTool, makeScriptedBrain, type Script, say } from "@folio/bot/testing";
 import { ModelSource, parseModelRef } from "@folio/bot-effect-ai";
@@ -693,8 +694,7 @@ describe("assistant/assistant", () => {
       expect(seen.get(ALICE)).toMatchObject({
         overview: {
           net_worth_usd: 100_000,
-          display_currency: "USD",
-          net_worth_in_display_currency: 100_000,
+          currency: { code: "USD", usd_per_unit: 1 },
         },
         holdings: {
           holdings: [{ symbol: "BTC", amount: 2, value_usd: 100_000, share_of_net_worth_pct: 100 }],
@@ -969,6 +969,8 @@ describe("assistant/assistant", () => {
 
     it("reports in the currency the owner set, and in the time zone they set", async () => {
       await setUpAlice();
+      await seedManualAccount(ALICE, "Cold", { symbol: "BTC", unitPrice: 50_000, amount: 2 });
+      await db(ALICE).cache.put("fx:EUR", 1.25, 60 * 60_000);
       await call(ALICE, handleSetAssistantCurrency({ code: "EUR" }));
       await call(ALICE, handleSetTimeZone({ timeZone: "Europe/Berlin" }));
       expect(SetTimeZoneInput.safeParse({ timeZone: "Mars/Olympus_Mons" }).success).toBe(false);
@@ -986,7 +988,12 @@ describe("assistant/assistant", () => {
         }),
       );
       await tick();
-      expect(overview).toMatchObject({ display_currency: "EUR" });
+      expect(overview).toMatchObject({
+        currency: { code: "EUR", usd_per_unit: 1.25 },
+        net_worth_usd: 100_000,
+        net_worth_eur: 80_000,
+        as_of: expect.stringContaining("(Europe/Berlin)"),
+      });
       expect(await call(BOB, handleGetAssistantSettings())).toEqual({
         defaultModel: null,
         timeZone: "UTC",
@@ -1022,6 +1029,21 @@ describe("assistant/assistant", () => {
     const pictureOf = (input: BrainInput | undefined, title: string) =>
       input?.picture.find((section) => section.title === title)?.body ?? "";
     const memoryScreen = (user = ALICE) => call(user, handleGetMemory({}));
+    /** Every row the assistant keeps for a user. */
+    const storedFor = async (user: string) => {
+      const tables = [
+        "assistant_events",
+        "assistant_messages",
+        "assistant_runs",
+        "assistant_docs",
+        "assistant_doc_versions",
+        "assistant_memories",
+      ];
+      const rows = await Promise.all(
+        tables.map((table) => sql(`SELECT * FROM ${table} WHERE user_id = ?`, user)),
+      );
+      return Object.fromEntries(tables.map((table, i) => [table, rows[i]]));
+    };
 
     const introduced = async () => {
       await setUpAlice();
@@ -1196,6 +1218,68 @@ describe("assistant/assistant", () => {
       await call(ALICE, handleSendMessage({ text: "And now?" }));
       await tick();
       expect(JSON.stringify(scripted.inputs.at(-1)?.picture)).not.toContain("buying a house");
+      // Once the owner writes normally again, nothing of the private exchange is left anywhere.
+      expect(JSON.stringify(await storedFor(ALICE))).not.toMatch(/house|between us/);
+      const after = await call(ALICE, handleGetConversation({ limit: 50 }));
+      expect(after.items.map((item) => item.text)).not.toContain("I'm buying a house");
+    });
+
+    it("a private run can set nothing up for later: no wake-up, no message, no goals", async () => {
+      await introduced();
+      scripted.script((input) =>
+        Effect.succeed({
+          text: "Noted.",
+          usage: { inputTokens: 0, outputTokens: 0 },
+          summary: `Owner plans to buy a house. Tools: ${input.tools.map((t) => t.name).join(",")}`,
+        }),
+      );
+      await call(ALICE, handleSendMessage({ text: "Plan: sell BTC in March", private: true }));
+      await tick();
+      const tools = scripted.inputs.at(-1)?.tools.map((tool) => tool.name) ?? [];
+      expect(tools).not.toEqual(
+        expect.arrayContaining([
+          expect.stringMatching(/^(remember|forget|wake_me|cancel_wake|notify|propose_goals)$/),
+        ]),
+      );
+      const runs = await sql<{ summary: string }>(
+        "SELECT summary FROM assistant_runs WHERE user_id = ? AND private = true",
+        ALICE,
+      );
+      expect(runs.map((run) => run.summary)).toEqual([PRIVATE_RUN_SUMMARY]);
+    });
+
+    describe("a secret the owner pastes", () => {
+      it("is cut out before the letter is stored, the model is told, and the letter is marked", async () => {
+        await introduced();
+        const key = "sk-ant-api03-Zq8xY2vB7nK4mP1rT6wE9sA3dF5gH0jL";
+        scripted.script(say("Rotate that key."));
+        await call(ALICE, handleSendMessage({ text: `Is this safe to share? ${key}` }));
+        await tick();
+        expect(JSON.stringify(scripted.inputs.at(-1))).toContain(
+          `Is this safe to share? ${SECRET_REMOVED}`,
+        );
+        expect(JSON.stringify(await storedFor(ALICE))).not.toContain(
+          "Zq8xY2vB7nK4mP1rT6wE9sA3dF5gH0jL",
+        );
+        const thread = await call(ALICE, handleGetConversation({ limit: 50 }));
+        expect(thread.items.find((item) => item.kind === "letter")).toMatchObject({
+          text: `Is this safe to share? ${SECRET_REMOVED}`,
+          secretsRemoved: 1,
+        });
+      });
+
+      it("leaves addresses and ordinary words alone", async () => {
+        await introduced();
+        const text = "My wallet 0x52908400098527886E0F7030069857D2E4169EE7 holds ETH";
+        scripted.script(say("Got it."));
+        await call(ALICE, handleSendMessage({ text }));
+        await tick();
+        const thread = await call(ALICE, handleGetConversation({ limit: 50 }));
+        expect(thread.items.find((item) => item.kind === "letter")).toMatchObject({
+          text,
+          secretsRemoved: 0,
+        });
+      });
     });
   });
 });

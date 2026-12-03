@@ -21,20 +21,22 @@ inside `apps/web`). Flags take `=`: `--tz=Europe/Berlin`.
 | Command | What it does |
 | --- | --- |
 | `start [--tz=<zone>] [--at=<ISO>] [--allow-host=a,b] [--skip-intro]` | A fresh session. Without `--skip-intro` the assistant's first run (its introduction) is waiting at once. |
-| `owner "<text>" [--model=<ref>] [--<input>=<value>]` | The owner writes, through the same handler as the send box. Every flag goes into that handler's input; the ones it does not take are named and ignored. |
+| `owner "<text>" [--model=<ref>] [--<input>=<value>]` | The owner writes, through the same handler as the send box. Every flag goes into that handler's input (`true`, `false` and numbers arrive typed, so `--private=true` is private mode); the ones it does not take are named and ignored. |
 | `request [--json]` | The waiting model call: system prompt, every tool with description and JSON schema, the messages. `--json` prints the raw body. |
 | `respond '<json>'` | Your answer to it (shape below); `respond -` reads it from stdin. Prints the tool results as the model receives them, then what is waiting next. |
 | `wake` | Runs what is due now, as the host's tick does every few seconds in production. |
 | `clock <+30m\|+6h\|+1d\|ISO>` | Moves bench time forward. Time stands still otherwise; each owner action and each model answer adds one second. Then `wake`. |
 | `approve <id>` / `decline <id>` `[--note=<text>]` | The owner answers a request the assistant made. |
-| `state [--json]` | The thread as the assistant page lists it, requests waiting on the owner, every document the assistant keeps (goals, notes, budget…), the journal, pending events (wake-ups), and the outbox. |
+| `memory edit <id> "<text>" [--importance=<1-5>] [--until=<ISO\|none>]` / `memory delete <id>` | The owner changes a memory on the manage screen, through its handlers. |
+| `state [--json]` | The thread as the assistant page lists it, requests waiting on the owner, the memories, every document the assistant keeps (goals, profile…), the journal, pending events (wake-ups, and how a repeating one repeats), and the outbox. |
 | `sql "<select …>"` | A read-only query on the session database (`assistant_events`, `assistant_messages`, `assistant_runs`, `assistant_docs`, …). |
 | `transcript [--out=<file>]` | The whole session as markdown for a reviewer. |
 | `stop` | Ends the session process. |
 
 The session lives in `.scratch/bench` (gitignored); `--dir=<path>` or `FOLIO_BENCH_DIR` picks
 another, so several sessions can run side by side. Outbound HTTP is refused except to hosts given
-to `--allow-host`; CoinGecko's `simple/price` answers from the seed's prices.
+to `--allow-host`; CoinGecko's `simple/price` answers from the seed's prices. The seed also holds
+exchange rates (EUR, GBP, JPY, CNY), so a display currency other than USD converts.
 
 ## The answer shape
 
@@ -75,7 +77,7 @@ Your final text is your reply.
 $ bench respond '{"calls":[{"name":"get_overview"}]}'
 TOOL RESULTS, as the model receives them:
 get_overview {}
-  -> {"net_worth_usd":160630.5,"display_currency":"USD", … ,"accounts":4, …}
+  -> {"currency":{"code":"USD","usd_per_unit":1},"as_of":"Thu 3 Dec 2026, 10:12 (Europe/Berlin)","net_worth_usd":160630.5, … ,"accounts":4, …}
 The run continues: the next model call is waiting. …
 
 $ bench respond '{"calls":[{"name":"finish","input":{"text":"About 160,630 USD.","summary":"Gave the net worth."}}]}'

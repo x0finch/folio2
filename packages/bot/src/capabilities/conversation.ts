@@ -1,6 +1,6 @@
 import { Effect, Option, Schema } from "effect";
-import type { BotContext, Capability } from "../capability";
-import { type StoreError, ToolError } from "../ports";
+import type { BotContext, Capability, RunContext } from "../capability";
+import { type BotTool, type StoreError, ToolError } from "../ports";
 import { relativeTime } from "../timeline";
 import { MESSAGE, type Section } from "../types";
 import { makeLocalTime } from "./local-time";
@@ -108,6 +108,54 @@ const snippet = (text: string, at: number): string => {
   }`;
 };
 
+const notifyTool = (ctx: RunContext): BotTool => ({
+  name: NOTIFY,
+  description:
+    "Send your owner a message besides your final text: one they must see at once (urgent), or one for another destination. Your final text already reaches your owner in almost every run (each run's instruction says where it goes): do not repeat it here. It is delivered when this run ends; during quiet hours it waits for the morning unless it is urgent.",
+  parameters: {
+    type: "object",
+    properties: {
+      text: { type: "string", description: "The message." },
+      to: {
+        type: "string",
+        description: "Destination; omit to use the usual one.",
+      },
+      urgent: {
+        type: "boolean",
+        description:
+          "Only for something your owner must act on before morning: it is delivered at once and wakes them.",
+      },
+    },
+    required: ["text"],
+    additionalProperties: false,
+  },
+  execute: (args) =>
+    Effect.gen(function* () {
+      const input = decodeNotify(args);
+      if (Option.isNone(input))
+        return yield* new ToolError({
+          reason: "expected { text: string, to?: string, urgent?: boolean }",
+        });
+      const text = input.value.text.trim();
+      if (text === "") return yield* new ToolError({ reason: "text cannot be empty" });
+      const repeated = ctx.draft
+        .changes()
+        .some((change) => change._tag === "MessagePut" && change.message.text === text);
+      if (repeated)
+        return yield* new ToolError({
+          reason:
+            "this run has already queued a message with exactly this text; it will be delivered once, do not send it again",
+        });
+      const urgent = input.value.urgent === true;
+      const message = ctx.draft.send({ text, to: input.value.to, urgent });
+      return {
+        id: message.id,
+        to: message.to,
+        message: `Your owner has not seen this yet. ${urgent ? QUEUED_URGENT : QUEUED}`,
+      };
+    }),
+});
+
 /**
  * The words actually exchanged with the owner, and the one tool for speaking unprompted. The
  * kernel's timeline holds the bot's summaries; this holds the text itself.
@@ -141,53 +189,8 @@ export const conversation = (config: Partial<ConversationConfig> = {}): Capabili
       }),
     tools: (tools, ctx) => [
       ...tools,
-      {
-        name: NOTIFY,
-        description:
-          "Send your owner a message they did not ask for. Use it only when something is worth interrupting them. It is delivered when this run ends; at night it waits for the morning unless it is urgent.",
-        parameters: {
-          type: "object",
-          properties: {
-            text: { type: "string", description: "The message." },
-            to: {
-              type: "string",
-              description: "Destination; omit to use the usual one.",
-            },
-            urgent: {
-              type: "boolean",
-              description:
-                "Only for something your owner must act on before morning: it is delivered at once and wakes them.",
-            },
-          },
-          required: ["text"],
-          additionalProperties: false,
-        },
-        execute: (args) =>
-          Effect.gen(function* () {
-            const input = decodeNotify(args);
-            if (Option.isNone(input))
-              return yield* new ToolError({
-                reason: "expected { text: string, to?: string, urgent?: boolean }",
-              });
-            const text = input.value.text.trim();
-            if (text === "") return yield* new ToolError({ reason: "text cannot be empty" });
-            const repeated = ctx.draft
-              .changes()
-              .some((change) => change._tag === "MessagePut" && change.message.text === text);
-            if (repeated)
-              return yield* new ToolError({
-                reason:
-                  "this run has already queued a message with exactly this text; it will be delivered once, do not send it again",
-              });
-            const urgent = input.value.urgent === true;
-            const message = ctx.draft.send({ text, to: input.value.to, urgent });
-            return {
-              id: message.id,
-              to: message.to,
-              message: `Your owner has not seen this yet. ${urgent ? QUEUED_URGENT : QUEUED}`,
-            };
-          }),
-      },
+      // In private mode the reply is the only thing said; a separate message would outlive the exchange.
+      ...(ctx.trigger.private ? [] : [notifyTool(ctx)]),
       {
         name: SEARCH_CONVERSATION,
         description:

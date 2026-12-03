@@ -105,6 +105,8 @@ export function Conversation({ status }: { status: AssistantStatus }) {
           model: model ?? null,
           failure: null,
           private: isPrivateLetter,
+          // The server's copy replaces this on refetch, secrets cut out.
+          secretsRemoved: 0,
         };
         return {
           ...data,
@@ -249,6 +251,11 @@ export function ThreadItem({ item }: { item: ConversationItem }) {
             {own ? item.text : <Sensitive className="max-w-full">{item.text}</Sensitive>}
           </MessageBubbleContent>
         </MessageBubble>
+        {item.kind === "letter" && item.secretsRemoved > 0 ? (
+          <MessageFooter className="text-xs" data-secret-removed>
+            {t("secretRemovedMark", { count: item.secretsRemoved })}
+          </MessageFooter>
+        ) : null}
         {item.kind === "letter" && item.failure ? (
           <MessageFooter className="text-xs" data-failure={item.failure.cause}>
             {item.failure.retryAt === null

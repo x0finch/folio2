@@ -70,6 +70,8 @@ const toJson = Option.liftThrowable((value: unknown): string | undefined => JSON
 const render = (value: unknown): string => Option.getOrUndefined(toJson(value)) ?? String(value);
 
 const TEXT_GOES_TO_OWNER = "Your final text is sent to your owner; leave it empty to say nothing.";
+const OUTCOME_GOES_TO_OWNER =
+  "Your owner already saw the request and what became of it. Your final text is sent to them: write only what they do not know yet (it failed, or what changes now), and leave it empty to say nothing.";
 
 const ORIGINAL = Symbol("approval/original");
 interface Guarded extends BotTool {
@@ -77,8 +79,12 @@ interface Guarded extends BotTool {
 }
 const isGuarded = (tool: BotTool): tool is Guarded => ORIGINAL in tool;
 
-const describe = (request: Request): string =>
+const describe = (request: Pick<Request, "tool" | "args">): string =>
   `"${request.tool}" with arguments ${render(request.args ?? {})}`;
+
+/** The request as the owner reads it: the tool's own words when it has them. */
+const forOwner = (tool: BotTool, args: unknown): string =>
+  tool.requestText?.(args) ?? `run ${describe({ tool: tool.name, args })}`;
 
 const readRequest = (ctx: RunContext, id: string): Effect.Effect<Request | undefined, StoreError> =>
   Effect.map(ctx.doc(APPROVALS_NAMESPACE, id), (doc) =>
@@ -224,12 +230,13 @@ export const approval = (config: Partial<ApprovalConfig> = {}): Capability => {
       yield* writeRequest(ctx, id, request);
       ctx.draft.send({
         text: [
-          `I need your approval to run ${describe(request)}.`,
+          `I would like to ${forOwner(tool, args)}`,
+          "",
           ...(outside
             ? ["This request arose from outside data, not from anything you asked me."]
             : []),
           `Request id: ${id}`,
-          `It will not run unless you approve before ${local.format(expiresAt)}.`,
+          `Nothing happens unless you approve before ${local.format(expiresAt)}.`,
         ].join("\n"),
         system: true,
       });
@@ -265,8 +272,9 @@ export const approval = (config: Partial<ApprovalConfig> = {}): Capability => {
       yield* writeRequest(ctx, id, request);
       ctx.draft.send({
         text: [
-          `As you asked, I will run ${describe(request)}.`,
-          `It will happen at ${when} unless you say no.`,
+          `Following your message, I will ${forOwner(tool, args)}`,
+          "",
+          `This happens at ${when} unless you say no.`,
           `Request id: ${id}`,
         ].join("\n"),
         system: true,
@@ -286,14 +294,17 @@ export const approval = (config: Partial<ApprovalConfig> = {}): Capability => {
       };
     });
 
-  /** The brain hears an outcome in a run of its own, as something its owner allowed. */
-  const report = (ctx: RunContext, lines: ReadonlyArray<string>) =>
+  /**
+   * The brain hears an outcome in a run of its own: from `owner` when the owner answered, from
+   * `self` when the request went ahead because nobody did.
+   */
+  const report = (ctx: RunContext, lines: ReadonlyArray<string>, from: "owner" | "self") =>
     ctx.draft.insertEvent({
       kind: APPROVAL_RESULT,
       dueAt: ctx.now,
       thread: ctx.trigger.thread,
       text: lines.join("\n"),
-      provenance: "owner",
+      provenance: from,
     });
 
   const guard = (tool: BotTool, ctx: RunContext, nextId: () => string): Guarded => ({
@@ -360,6 +371,7 @@ export const approval = (config: Partial<ApprovalConfig> = {}): Capability => {
             report(
               ctx,
               reactTo.map((verdict) => verdict.line),
+              "owner",
             );
           const handling: Handling = {
             _tag: "Skip",
@@ -369,15 +381,16 @@ export const approval = (config: Partial<ApprovalConfig> = {}): Capability => {
         }),
       [APPROVAL_RESULT]: (events) =>
         Effect.sync((): Handling => {
-          // Only this capability writes these, as `owner`, for what the owner allowed; anything else is forged.
+          // Only this capability writes these, for what the owner allowed or let go ahead; no tool
+          // inserts this kind, so one from outside is forged.
           const lines = events.flatMap((event) =>
-            event.provenance === "owner" && event.text !== undefined ? [event.text] : [],
+            event.provenance !== "outside" && event.text !== undefined ? [event.text] : [],
           );
           return lines.length === 0
-            ? { _tag: "Skip", summary: `${APPROVAL_RESULT}: ignored, not from the owner` }
+            ? { _tag: "Skip", summary: `${APPROVAL_RESULT}: ignored, it came from outside` }
             : {
                 _tag: "Run",
-                instruction: [...lines, TEXT_GOES_TO_OWNER].join("\n"),
+                instruction: [...lines, OUTCOME_GOES_TO_OWNER].join("\n"),
                 deliver: true,
               };
         }),
@@ -389,7 +402,7 @@ export const approval = (config: Partial<ApprovalConfig> = {}): Capability => {
             if (line !== undefined) lines.push(line);
           }
           // Skipped like an explicit approval, so a brain failure can never run the tool twice.
-          if (lines.length > 0) report(ctx, lines);
+          if (lines.length > 0) report(ctx, lines, "self");
           const handling: Handling = {
             _tag: "Skip",
             summary: `${APPROVAL_AUTO}: ${lines.length === 0 ? "nothing was due" : lines.join("; ")}`,

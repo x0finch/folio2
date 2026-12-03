@@ -98,6 +98,26 @@ const run = async (bench: Bench, body: CommandBody, dir: string): Promise<string
       );
       return [`Answer ${result}.`, renderOutcome(outcome)].join("\n\n");
     }
+    case "memory": {
+      const [action, id, ...words] = body.args;
+      if (id === undefined) throw new BenchInputError("memory needs edit or delete, and an id");
+      if (action === "delete") {
+        await bench.memoryDelete(id);
+        return `Memory ${id} deleted.`;
+      }
+      if (action !== "edit") throw new BenchInputError(`unknown memory action: ${action}`);
+      const until = flags.until;
+      await bench.memoryEdit(id, words.join(" "), {
+        importance: typeof flags.importance === "number" ? flags.importance : undefined,
+        expiresAt:
+          until === undefined || until === true
+            ? undefined
+            : until === "none" || until === false
+              ? null
+              : Date.parse(String(until)),
+      });
+      return `Memory ${id} edited.`;
+    }
     case "state": {
       const state = await bench.state();
       return flags.json === true ? JSON.stringify(state, null, 2) : renderState(state);

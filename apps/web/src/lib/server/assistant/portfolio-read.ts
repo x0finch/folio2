@@ -1,5 +1,6 @@
 import { Effect } from "effect";
 import { type HistoryRange, toPortfolioCurve } from "@/lib/core/history";
+import { MANUAL_CONNECTOR_ID } from "@/lib/core/manual";
 import {
   assemblePortfolioSnapshotData,
   floorToHour,
@@ -15,6 +16,7 @@ import { handleGetPortfolioHistory } from "@/lib/server/portfolio/get-history";
 import { handleGetSnapshots } from "@/lib/server/portfolio/snapshots";
 import { handleGetValuationSettings } from "@/lib/server/settings/valuation";
 import { handleGetTokenEnrichment } from "@/lib/server/tokens/enrichment";
+import type { AccountSync } from "./tool-output";
 
 // The owner's portfolio as the home page computes it: the same handlers, then the same pure
 // assembly the browser runs. Cache reads only; display metadata (platform names, logos) is left
@@ -52,11 +54,19 @@ export const readOverview = Effect.gen(function* () {
       now: anchor,
     }),
   );
-  const lastSyncAt = snapshotsNow.reduce<number | null>(
-    (latest, snapshot) => (latest === null ? snapshot.takenAt : Math.max(latest, snapshot.takenAt)),
-    null,
+  const takenAt = new Map(snapshotsNow.map((snapshot) => [snapshot.accountId, snapshot.takenAt]));
+  const accountSyncs: ReadonlyArray<AccountSync> = active.map((account) => ({
+    label: account.label,
+    manual: account.connectorId === MANUAL_CONNECTOR_ID,
+    syncedAt: takenAt.get(account.id) ?? null,
+  }));
+  // The market's own 24h move per token, the same figure get_token_price reports.
+  const priceMoves = new Map(
+    enrichment.enriched.flatMap(([, token]) =>
+      token.price?.change24h == null ? [] : [[token.id, token.price.change24h] as const],
+    ),
   );
-  return { overview, accounts: active.length, lastSyncAt };
+  return { overview, accounts: accountSyncs, priceMoves };
 });
 
 /** Net worth over `range`, ending at the live total, as the home chart draws it. */

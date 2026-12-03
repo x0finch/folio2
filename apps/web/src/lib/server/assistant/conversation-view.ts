@@ -36,6 +36,8 @@ export type ConversationItem =
       readonly failure: LetterFailure | null;
       /** Written in private mode: nothing of it reaches the assistant's memory. */
       readonly private: boolean;
+      /** How many secrets were cut out of it before it was stored. */
+      readonly secretsRemoved: number;
     }
   | {
       readonly kind: "message";
@@ -72,6 +74,16 @@ const letterFailure = (
 
 const REQUEST_ID = /^Request id: (\S+)$/m;
 
+/** What an owner's letter carries besides its text. */
+export interface LetterPayload {
+  readonly secretsRemoved: number;
+}
+
+const secretsRemovedFrom = (payload: unknown): number => {
+  const count = (payload as Partial<LetterPayload> | null | undefined)?.secretsRemoved;
+  return typeof count === "number" && count > 0 ? count : 0;
+};
+
 export const conversationItems = (
   letters: ReadonlyArray<AssistantEvent>,
   messages: ReadonlyArray<AssistantMessage>,
@@ -97,6 +109,7 @@ export const conversationItems = (
         model: event.model ?? null,
         failure: letterFailure(event, runs),
         private: event.private === true,
+        secretsRemoved: secretsRemovedFrom(event.payload),
       }),
     ),
     // A dropped message never reached the owner.

@@ -671,6 +671,42 @@ These replace `ai.memory`. In `ai.kernel.provenance`, change "notes" to "memorie
 | BENCH-2 | What `request` shows is exactly the body the production assistant sends the provider for the same state (no bench-built prompt) | A prompt finding is about a prompt that does not ship | apps/web/bench/session.ts, model-gate.ts | handler (PGlite) | tests/server/bench.test.ts "asks the model exactly what the production assistant asks…" |
 | BENCH-3 | The bench never ships and no request reaches it: nothing under `src` imports it | Dev-only code with a fake provider and global patches in the image | apps/web/bench/ | guard (source scan) | tests/server/bench.test.ts "is never part of the app…" |
 
+### Added after the first bench runs
+
+
+| id | promise | impact | where | layer | protected by |
+| --- | --- | --- | --- | --- | --- |
+| P1.1 | A run nobody asked for (wake, approval result, outside data under an open policy) delivers its final text to the owner as an unprompted message; each run's instruction says where its text goes | High | packages/bot/src/bot.ts (defaultInstruction, delivers) | kernel | kernel.test.ts "delivers an unattended run's text"; kernel-on-postgres provenance case |
+| P1.2 | Only outside data under a closed policy keeps its text from the owner, and the instruction says so | Med | bot.ts | kernel | kernel.test.ts closed-policy case |
+| P1.3 | A final text equal to a message already sent by notify in the same run is not sent twice | Med | bot.ts | kernel | kernel.test.ts notify dedupe |
+| P2.1 | wake_me takes repeat: an interval (>= 60 min) or a clock time in the owner's zone, on every day, chosen weekdays or a day of the month, with an optional end | High | capabilities/schedule.ts | capability | schedule.test.ts "it repeats what recurs" |
+| P2.2 | Each occurrence sets the next when its run ends; a retried run never sets it twice (deterministic id) | High | schedule.ts afterRun | capability | schedule.test.ts retry case |
+| P2.3 | cancel_wake by series or occurrence id ends the series, also from inside its own run | Med | schedule.ts | capability | schedule.test.ts daily-in-Berlin case |
+| P2.4 | The picture and list_wakes show each pending wake with how it repeats; the running repeating wake is named with how to stop it | Med | schedule.ts recall | capability | schedule.test.ts; bench.test.ts repeating case |
+| P2.5 | Persona says a recurring wish is a repeating wake-up, a lasting fact a memory, a standing brief the goals | Med | persona.ts, tool descriptions | prompt | replay a |
+| P3.1 | A secret in the owner's message is cut out before anything is stored; the model sees [secret removed] | High | conversation.ts handleSendMessage, memory.ts redactSecrets | handler | assistant.cases "a secret the owner pastes" (stored rows) |
+| P3.2 | Addresses, xpubs and ordinary words are left alone | Med | memory.ts SECRET_SHAPES | capability | assistant.cases "leaves addresses…"; memory.test.ts |
+| P3.3 | The owner's bubble shows "A secret was removed before saving: rotate it" / "保存前已移除 N 个密钥,请尽快更换" | Med | conversation-view.ts, conversation.tsx, messages.ts | UI | assistant.cases (secretsRemoved); browser check |
+| P3.4 | Persona tells the model the key was not kept and to advise rotating it | Med | persona.ts | prompt | replay c |
+| P4.1 | A private run offers no tool that persists text (remember, forget, wake_me, cancel_wake, notify, propose_goals) | High | memory.ts, schedule.ts, conversation.ts, goals.ts | capability | memory.test.ts; assistant.cases "a private run can set nothing up" |
+| P4.2 | A private run's summary is a fixed neutral line | High | bot.ts PRIVATE_RUN_SUMMARY | kernel | memory.test.ts; assistant.cases (assistant_runs row) |
+| P4.3 | Once the owner writes outside private mode, settled private letters and replies are erased (one transaction) | High | db assistant.erasePrivate, handleSendMessage | db + handler | assistant.cases private case (no table holds it) |
+| P5.1 | Every money tool returns USD plus the same figures in the owner's currency (or one asked for) with the rate, in one shared shape; a missing rate says USD only | High | tool-output.ts inCurrency, folio-tools.ts | tool | assistant-views.test.ts; assistant.cases EUR case |
+| P5.2 | Persona: speak in the owner's currency, never convert from memory | Med | persona.ts | prompt | replay |
+| P6.1 | Amounts carry no float noise (12 significant digits) | Low | tool-output.ts | tool | assistant-views.test.ts |
+| P6.2 | Times are local to the owner's zone with an age ("22 h ago") | Med | tool-output.ts | tool | assistant-views.test.ts |
+| P6.3 | Overview reports each account's sync time and the oldest synced one; manual accounts read "kept by hand, valued now" | Med | tool-output.ts, portfolio-read.ts | tool | assistant-views.test.ts |
+| P6.4 | Token price says when it was taken and how long ago (no undefined "stale" flag) | Med | tool-output.ts | tool | assistant-views.test.ts; replay a |
+| P6.5 | One 24h definition each: price_change_24h_pct (market) in both tools; value_change_24h_* (holding's worth) only in holdings, named apart | Med | tool-output.ts, portfolio-read.ts | tool | assistant-views.test.ts |
+| P6.6 | History is one closing point per local day, at most 60 | Med | tool-output.ts | tool | assistant-views.test.ts |
+| P6.7 | Holdings say DeFi and perp count in net worth but in no token's amount | Low | tool-output.ts | tool | assistant-views.test.ts |
+| P7 | Memory, goals and wakes each have one job, boundaries stated once; propose_goals is a full replacement; forget vs replaces; partial correction; importance 5 vs 4 | Med | memory.ts, goals.ts, schedule.ts | prompt | (wording, no test) |
+| P8 | No-goals text, silence principle, adviser line on "what should I do" | Med | goals.ts, persona.ts | prompt | (wording, no test) |
+| P9.1 | An auto-proceeded approval is journalled as the bot's own, an answered one as the owner's | Low | approval.ts | capability | approval.test.ts |
+| P9.2 | The approval notice reads as a sentence; the card is localised | Med | approval.ts, approval-card.tsx | capability + UI | approval.test.ts; browser check |
+| P9.3 | The summary contract asks for what was done and decided, no figures | Low | bot-effect-ai constants.ts | prompt | (wording, no test) |
+| P10 | Bench: typed flag values (--private=true), memory edit/delete via the manage-screen handlers, state lists memories and repeating wakes, run report says "queued for delivery", seed has fx rates | Med | apps/web/bench | tooling | bench.test.ts repeating/memory case |
+
 ## Product bugs found by this audit
 
 | what a user would see | status |

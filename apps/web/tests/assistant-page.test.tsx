@@ -552,7 +552,9 @@ describe("a conversation", () => {
     fireEvent.click(toggle);
     expect(toggle.getAttribute("aria-pressed")).toBe("true");
     const box = screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
-    expect(box.placeholder).toBe("Private message · not remembered");
+    expect(box.placeholder).toBe(
+      "Private message · not remembered, cleared when you next write normally",
+    );
     fireEvent.change(box, { target: { value: "Between us" } });
     fireEvent.keyDown(box, { key: "Enter" });
     await waitFor(() =>

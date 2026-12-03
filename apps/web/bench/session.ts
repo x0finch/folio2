@@ -10,6 +10,13 @@ import {
 } from "@/lib/server/assistant/conversation";
 import { type AssistantHost, makeAssistantHost } from "@/lib/server/assistant/host";
 import { handleSaveModelKey } from "@/lib/server/assistant/keys";
+import {
+  DeleteMemoryInput,
+  handleDeleteMemory,
+  handleGetMemory,
+  handleUpdateMemory,
+  UpdateMemoryInput,
+} from "@/lib/server/assistant/memory";
 import { handleSetDefaultModel } from "@/lib/server/assistant/models";
 import { DEFAULT_TIME_ZONE } from "@/lib/server/assistant/readiness";
 import { handleGetAssistantStatus, handleSetTimeZone } from "@/lib/server/assistant/settings";
@@ -97,6 +104,13 @@ export type LogEntry =
   | { readonly type: "answer"; readonly at: number; readonly id: string; readonly decision: string }
   | { readonly type: "clock"; readonly at: number; readonly to: number }
   | { readonly type: "wake"; readonly at: number }
+  | {
+      readonly type: "memory";
+      readonly at: number;
+      readonly action: "edit" | "delete";
+      readonly id: string;
+      readonly text?: string;
+    }
   | { readonly type: "request"; readonly at: number; readonly request: ModelRequest }
   | { readonly type: "response"; readonly at: number; readonly reply: DriverReply }
   | { readonly type: "run"; readonly at: number; readonly run: RunReport };
@@ -368,12 +382,43 @@ export const openBench = async (options: BenchOptions) => {
       return { result, ...(await settle()) };
     },
 
+    /** The owner edits one memory on the manage screen; what is not given stays as it was. */
+    memoryEdit: async (
+      id: string,
+      text: string,
+      change: { readonly importance?: number; readonly expiresAt?: number | null },
+    ) => {
+      const { memories } = await runForUser(userId, handleGetMemory({}));
+      const existing = memories.find((memory) => memory.id === id);
+      if (existing === undefined) throw new BenchInputError(`no memory ${id}`);
+      const parsed = UpdateMemoryInput.safeParse({
+        id,
+        text,
+        importance: change.importance ?? existing.importance,
+        expiresAt: change.expiresAt === undefined ? existing.expiresAt : change.expiresAt,
+      });
+      if (!parsed.success) throw new BenchInputError(parsed.error.issues[0]?.message ?? "invalid");
+      clock.advance(STEP_MS);
+      record({ type: "memory", at: clock.now(), action: "edit", id, text });
+      await runForUser(userId, handleUpdateMemory(parsed.data));
+    },
+
+    /** The owner deletes one memory on the manage screen. */
+    memoryDelete: async (id: string) => {
+      const parsed = DeleteMemoryInput.safeParse({ id });
+      if (!parsed.success) throw new BenchInputError("memory delete needs an id");
+      clock.advance(STEP_MS);
+      record({ type: "memory", at: clock.now(), action: "delete", id });
+      await runForUser(userId, handleDeleteMemory(parsed.data));
+    },
+
     /** What the owner could see now, and what the assistant keeps. */
     state: async () => {
-      const [status, conversation, journal, docs, events, messages] = await Promise.all([
+      const [status, conversation, journal, memory, docs, events, messages] = await Promise.all([
         runForUser(userId, handleGetAssistantStatus()),
         runForUser(userId, handleGetConversation({ limit: RECENT_RUNS })),
         runForUser(userId, handleGetTimeline({ limit: JOURNAL_ENTRIES })),
+        runForUser(userId, handleGetMemory({})),
         Effect.runPromise(store.docs(userId)),
         Effect.runPromise(store.events(userId, { status: "pending" })),
         Effect.runPromise(store.messages(userId)),
@@ -383,6 +428,7 @@ export const openBench = async (options: BenchOptions) => {
         status,
         conversation,
         journal,
+        memories: memory.memories,
         docs,
         scheduled: events,
         outbox: messages.filter((message) => message.status !== "sent"),

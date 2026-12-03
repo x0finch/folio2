@@ -17,7 +17,9 @@ import {
   HISTORY_MAX_POINTS,
   historyOutput,
   holdingsOutput,
+  inCurrency,
   overviewOutput,
+  type Reading,
   tokenPriceOutput,
 } from "@/lib/server/assistant/tool-output";
 import {
@@ -321,6 +323,16 @@ describe("a reply on its way", () => {
 });
 
 describe("tool output", () => {
+  const HOUR = 3_600_000;
+  // 3 Dec 2026, 09:00 in Berlin.
+  const NOW = Date.UTC(2026, 11, 3, 8);
+  const reading = (currency = "USD", usdPerUnit: number | null = 1): Reading => ({
+    now: NOW,
+    timeZone: "Europe/Berlin",
+    currency,
+    usdPerUnit: usdPerUnit ?? undefined,
+  });
+
   it("measures the distance to liquidation from the mark price, on either side", () => {
     expect(distanceToLiquidationPct(position("long", 1, 2_000))).toBe(20);
     expect(distanceToLiquidationPct(position("short", -2, 3_000))).toBe(20);
@@ -328,45 +340,88 @@ describe("tool output", () => {
     expect(distanceToLiquidationPct(position("long", 0, 2_000))).toBeNull();
   });
 
-  it("reports net worth in USD and the display currency, with the 24h change", () => {
-    const out = overviewOutput(
-      { overview: overview(), accounts: 2, lastSyncAt: 0 },
-      { currency: "EUR", usdPerUnit: 1.25 },
+  it("gives every USD figure a twin in the owner's currency at the rate it names, or says it has none", () => {
+    const out = inCurrency(
+      { net_worth_usd: 100_000, rows: [{ value_usd: 50, share_pct: 50 }] },
+      reading("EUR", 1.25),
     );
-    expect(out).toMatchObject({
+    expect(out).toEqual({
+      currency: {
+        code: "EUR",
+        usd_per_unit: 1.25,
+        note: expect.stringContaining("*_eur"),
+      },
       net_worth_usd: 100_000,
-      net_worth_in_display_currency: 80_000,
-      change_24h_usd: -500,
-      change_24h_pct: -0.5,
-      last_sync_at: "1970-01-01T00:00:00.000Z",
+      net_worth_eur: 80_000,
+      rows: [{ value_usd: 50, value_eur: 40, share_pct: 50 }],
     });
-    expect(
-      overviewOutput(
-        { overview: overview(), accounts: 2, lastSyncAt: null },
-        { currency: "EUR", usdPerUnit: undefined },
-      ).net_worth_in_display_currency,
-    ).toBeNull();
+    // A coin as the currency needs more than cents: 100,000 USD at 64,000 USD a BTC.
+    expect(inCurrency({ net_worth_usd: 100_000 }, reading("BTC", 64_000))).toMatchObject({
+      net_worth_btc: 1.5625,
+    });
+    expect(inCurrency({ net_worth_usd: 100_000 }, reading("EUR", null))).toEqual({
+      currency: { code: "EUR", usd_per_unit: null, note: expect.stringContaining("USD only") },
+      net_worth_usd: 100_000,
+    });
+    expect(inCurrency({ net_worth_usd: 1 }, reading())).toEqual({
+      currency: { code: "USD", usd_per_unit: 1 },
+      net_worth_usd: 1,
+    });
   });
 
-  it("lists holdings with shares, DeFi per protocol and perp positions", () => {
-    const out = holdingsOutput(overview(), 10);
+  it("reports net worth with its 24h change, and the age of the oldest synced account, not of one kept by hand", () => {
+    const out = overviewOutput(
+      {
+        overview: overview(),
+        accounts: [
+          { label: "Cold storage", manual: true, syncedAt: NOW },
+          { label: "Binance", manual: false, syncedAt: NOW - 22 * HOUR },
+          { label: "Wallet", manual: false, syncedAt: NOW - HOUR },
+        ],
+      },
+      reading(),
+    );
+    expect(out).toMatchObject({
+      as_of: "Thu 3 Dec 2026, 09:00 (Europe/Berlin)",
+      net_worth_usd: 100_000,
+      net_worth_change_24h_usd: -500,
+      net_worth_change_24h_pct: -0.5,
+      accounts: 3,
+      sync: {
+        oldest_synced: "Wed 2 Dec 2026, 11:00 (Europe/Berlin), 22 h ago",
+        accounts: [
+          { account: "Binance", synced: "Wed 2 Dec 2026, 11:00 (Europe/Berlin), 22 h ago" },
+          { account: "Wallet", synced: "Thu 3 Dec 2026, 08:00 (Europe/Berlin), 1 h ago" },
+          { account: "Cold storage", synced: "kept by hand, valued now" },
+        ],
+      },
+    });
+  });
+
+  it("lists holdings with shares, both 24h moves, DeFi per protocol and perp positions", () => {
+    const view = overview();
+    const [btc] = view.holdings;
+    if (btc) btc.totalAmount = 1.0699999999999998;
+    const out = holdingsOutput(view, 10, new Map([["btc", 2.345]]));
     expect(out.holdings).toEqual([
       {
         token_id: "btc",
         symbol: "BTC",
         name: "Bitcoin",
-        amount: 1.5,
+        amount: 1.07,
         priced: true,
         unit_price_usd: 50_000,
         value_usd: 75_000,
         share_of_net_worth_pct: 75,
-        change_24h_usd: 1_000,
-        change_24h_pct: 1.35,
+        value_change_24h_usd: 1_000,
+        value_change_24h_pct: 1.35,
+        price_change_24h_pct: 2.35,
         accounts: ["Cold"],
       },
     ]);
+    expect(out.note).toContain("in no token's amount");
     expect(out.defi).toEqual([
-      { account: "Perps", protocol: "Aave", value_usd: 5, change_24h_usd: null },
+      { account: "Perps", protocol: "Aave", value_usd: 5, value_change_24h_usd: null },
     ]);
     expect(out.perp[0]?.positions[0]).toMatchObject({
       side: "long",
@@ -401,48 +456,69 @@ describe("tool output", () => {
     expect(holdingsOutput(overview(), 10).unpriced_note).toBeUndefined();
   });
 
-  it("summarises history in a bounded number of points", () => {
-    const series = Array.from({ length: 500 }, (_, i) => ({ t: i * 3_600_000, total: 100 + i }));
-    const out = historyOutput("30d", series);
-    expect(out.points.length).toBeLessThanOrEqual(HISTORY_MAX_POINTS);
-    expect(out).toMatchObject({ range: "30d", start_usd: expect.any(Number), max_usd: 599 });
-    expect(historyOutput("7d", [])).toMatchObject({
+  it("summarises history as one closing point per local day, bounded in number", () => {
+    // Two points on 1 Dec in Berlin (a sync and the day's close), one on 2 Dec, and now.
+    const series = [
+      { t: Date.UTC(2026, 11, 1, 6), total: 100 },
+      { t: Date.UTC(2026, 11, 1, 22, 59), total: 100 },
+      { t: Date.UTC(2026, 11, 2, 22, 59), total: 120 },
+      { t: NOW, total: 110 },
+    ];
+    const out = historyOutput("7d", series, reading());
+    expect(out).toMatchObject({
+      start_usd: 100,
+      end_usd: 110,
+      change_usd: 10,
+      change_pct: 10,
+      min_usd: 100,
+      max_usd: 120,
+      points: [
+        { day: "2026-12-01", net_worth_usd: 100 },
+        { day: "2026-12-02", net_worth_usd: 120 },
+        { day: "2026-12-03", net_worth_usd: 110 },
+      ],
+    });
+    const long = Array.from({ length: 500 }, (_, i) => ({ t: i * 24 * HOUR, total: 100 + i }));
+    expect(historyOutput("all", long, reading()).points.length).toBeLessThanOrEqual(
+      HISTORY_MAX_POINTS,
+    );
+    expect(historyOutput("7d", [], reading())).toMatchObject({
       start_usd: null,
       change_pct: null,
       points: [],
     });
   });
 
-  it("finds a token by id first, else by symbol in any case", () => {
+  it("finds a token by id first, else by symbol in any case, with when its price was taken", () => {
     const tokens = [
       {
         id: "eth-1",
         symbol: "ETH",
         name: "Ether",
         hasLogo: false,
-        price: { unitPrice: 3_000, change24h: 2.345, asOf: 0, stale: false },
+        price: { unitPrice: 3_000, change24h: 2.345, asOf: NOW - 3 * HOUR, stale: true },
       },
       { id: "eth-2", symbol: "eth", name: "Bridged", hasLogo: false },
     ];
-    expect(tokenPriceOutput(tokens, "eth-2").matches.map((m) => m.token_id)).toEqual(["eth-2"]);
-    expect(tokenPriceOutput(tokens, "Eth").matches).toEqual([
+    expect(tokenPriceOutput(tokens, "eth-2", reading()).matches.map((m) => m.token_id)).toEqual([
+      "eth-2",
+    ]);
+    expect(tokenPriceOutput(tokens, "Eth", reading()).matches).toEqual([
       {
         token_id: "eth-1",
         symbol: "ETH",
         name: "Ether",
         price_usd: 3_000,
-        change_24h_pct: 2.35,
-        price_as_of: "1970-01-01T00:00:00.000Z",
-        price_stale: false,
+        price_change_24h_pct: 2.35,
+        price_as_of: "Thu 3 Dec 2026, 06:00 (Europe/Berlin), 3 h ago",
       },
       {
         token_id: "eth-2",
         symbol: "eth",
         name: "Bridged",
         price_usd: null,
-        change_24h_pct: null,
+        price_change_24h_pct: null,
         price_as_of: null,
-        price_stale: null,
       },
     ]);
   });

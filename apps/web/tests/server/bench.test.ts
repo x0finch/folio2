@@ -11,7 +11,7 @@ import { handleSetTimeZone } from "@/lib/server/assistant/settings";
 import { attachAssistant } from "@/lib/server/platform/assistant";
 import { installBenchClock } from "../../bench/bench-clock";
 import type { ModelRequest } from "../../bench/model-gate";
-import { renderRequest } from "../../bench/render";
+import { renderRequest, renderState } from "../../bench/render";
 import { seedPortfolio } from "../../bench/seed";
 import { type Bench, openBench, STEP_MS } from "../../bench/session";
 import { sql } from "./_kit/database";
@@ -148,6 +148,52 @@ describe("bot bench", () => {
     bench = await open("bench-same");
     await bench.owner(QUESTION);
     expect(bench.request()).toEqual(sent[0]);
+  });
+
+  it("shows a repeating wake-up and the memories, and edits and deletes memories as the manage screen does", async () => {
+    bench = await open("bench-keeps");
+    await bench.owner("Every morning tell me how ETH is doing");
+    const finish = (text: string) => ({
+      name: "finish",
+      input: { text, summary: "Set up the morning ETH note." },
+    });
+    await bench.respond(
+      JSON.stringify({
+        calls: [
+          { name: "remember", input: { text: "Wants a morning ETH note.", importance: 3 } },
+          { name: "remember", input: { text: "Holds ETH long term.", importance: 3 } },
+          {
+            name: "wake_me",
+            input: { note: "Tell the owner how ETH is doing.", repeat: { at: "08:00" } },
+          },
+        ],
+      }),
+    );
+    await bench.respond(JSON.stringify({ calls: [finish("Every morning at 08:00.")] }));
+
+    const state = await bench.state();
+    expect(state.scheduled).toEqual([
+      expect.objectContaining({
+        kind: "wake",
+        dueAt: Date.parse("2026-12-04T07:00:00Z"),
+      }),
+    ]);
+    expect(renderState(state)).toContain("(self), repeats every day at 08:00: Tell the owner");
+    const [kept, dropped] = state.memories.toSorted((a, b) => a.text.localeCompare(b.text));
+    await bench.memoryEdit(kept?.id ?? "", "Holds ETH for ten years.", { importance: 4 });
+    await bench.memoryDelete(dropped?.id ?? "");
+    expect((await bench.state()).memories).toMatchObject([
+      { text: "Holds ETH for ten years.", importance: 4 },
+    ]);
+
+    // The next morning it wakes on its own and its final text reaches the owner.
+    await bench.clock(Date.parse("2026-12-04T07:00:00Z") - bench.now());
+    expect((await bench.wake()).waiting?.newRun).toBe(true);
+    const ended = await bench.respond(JSON.stringify({ calls: [finish("ETH is up 2%.")] }));
+    expect(ended.ended.at(-1)?.messages).toMatchObject([{ text: "ETH is up 2%." }]);
+    expect((await bench.state()).scheduled).toEqual([
+      expect.objectContaining({ dueAt: Date.parse("2026-12-05T07:00:00Z") }),
+    ]);
   });
 
   // The build bundles only what `src` reaches, so this keeps the bench out of the image and off

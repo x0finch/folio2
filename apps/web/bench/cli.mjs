@@ -25,6 +25,8 @@ const USAGE = `Usage: pnpm --filter @folio/web bench <command> [args] [--flag[=v
   clock <+6h|+30m|+1d|ISO>
                          move bench time forward (then \`wake\`)
   approve <id> [--note=<text>] / decline <id> [--note=<text>]
+  memory edit <id> "<text>" [--importance=<1-5>] [--until=<ISO time|none>]
+  memory delete <id>     the owner changes a memory on the manage screen
   state [--json]         what the owner can see and what the assistant keeps
   sql "<select ...>"     a read-only query on the session database
   transcript [--out=<file>]
@@ -32,6 +34,13 @@ const USAGE = `Usage: pnpm --filter @folio/web bench <command> [args] [--flag[=v
   stop                   end the session process
 
   --dir=<path> (any command) picks the session directory; default $FOLIO_BENCH_DIR or .scratch/bench.`;
+
+// A handler's input is typed, so `--private=true` must reach it as a boolean.
+const typed = (value) => {
+  if (value === "true") return true;
+  if (value === "false") return false;
+  return /^-?\d+(\.\d+)?$/.test(value) ? Number(value) : value;
+};
 
 const parse = (argv) => {
   const args = [];
@@ -43,7 +52,7 @@ const parse = (argv) => {
     }
     const eq = token.indexOf("=");
     if (eq === -1) flags[token.slice(2)] = true;
-    else flags[token.slice(2, eq)] = token.slice(eq + 1);
+    else flags[token.slice(2, eq)] = typed(token.slice(eq + 1));
   }
   return { args, flags };
 };

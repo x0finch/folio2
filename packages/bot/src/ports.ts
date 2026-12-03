@@ -70,6 +70,11 @@ export interface BotTool {
    * lets that capability proceed without an answer when the owner asked for the action themself.
    */
   readonly needsApproval?: boolean | "unless-revoked" | undefined;
+  /**
+   * What a request to run it does, as the owner reads it: a phrase that completes "I would like to"
+   * and "I will", e.g. "set your goals to: …". Absent, the owner sees the tool's name and arguments.
+   */
+  readonly requestText?: ((args: unknown) => string) | undefined;
   readonly execute: (args: unknown) => Effect.Effect<unknown, ToolError | StoreError>;
 }
 

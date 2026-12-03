@@ -1,8 +1,8 @@
 import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 import { describe, expect, it } from "vitest";
-import { type Bot, type BotMemory, type BrainInput, WAKE } from "../src";
-import { conversation } from "../src/capabilities/conversation";
+import { type Bot, type BotMemory, type BrainInput, PRIVATE_RUN_SUMMARY, WAKE } from "../src";
+import { conversation, NOTIFY } from "../src/capabilities/conversation";
 import { goals, PROPOSE_GOALS } from "../src/capabilities/goals";
 import {
   FORGET,
@@ -15,7 +15,7 @@ import {
   REMEMBER,
   SEARCH_MEMORIES,
 } from "../src/capabilities/memory";
-import { schedule } from "../src/capabilities/schedule";
+import { CANCEL_WAKE, schedule, WAKE_ME } from "../src/capabilities/schedule";
 import { callTool, type Script, SILENT, say } from "../src/testing";
 import { HOUR, MINUTE, makeRig, OWNER, run } from "./rig";
 
@@ -469,7 +469,7 @@ describe("in private mode it neither reads nor keeps", () => {
   it("has no memories and no way to keep anything, and later runs never see what was said", () =>
     run(
       Effect.gen(function* () {
-        const rig = makeRig([memory(), conversation(), goals()]);
+        const rig = makeRig([memory(), conversation(), goals(), schedule()]);
         yield* seed(rig, kept("name", "Owner wants to be called Hua.", { importance: 5 }));
         const bot = yield* rig.boot();
         yield* bot.drain;
@@ -479,7 +479,9 @@ describe("in private mode it neither reads nor keeps", () => {
         expect(sectionOf(privateRun, MEMORY_SECTION_TITLE)).toBeUndefined();
         expect(sectionOf(privateRun, PRIVATE_SECTION_TITLE)).toContain("private mode");
         const tools = privateRun?.tools.map((tool) => tool.name) ?? [];
-        for (const name of [...MEMORY_TOOLS, PROPOSE_GOALS]) expect(tools).not.toContain(name);
+        for (const name of [...MEMORY_TOOLS, PROPOSE_GOALS, WAKE_ME, CANCEL_WAKE, NOTIFY])
+          expect(tools).not.toContain(name);
+        expect((yield* rig.store.runs(OWNER, 1))[0]?.summary).toBe(PRIVATE_RUN_SUMMARY);
         expect(JSON.stringify(privateRun?.picture)).not.toContain("Hua");
         expect(yield* rig.store.messages(OWNER)).toMatchObject([
           { text: "I won't remember this.", private: true },
@@ -511,22 +513,6 @@ describe("in private mode it neither reads nor keeps", () => {
           { private: false, letters: ["m1"] },
           { private: true, letters: ["p1"] },
         ]);
-      }),
-    ));
-
-  it("keeps a wake-up it set in private mode private too", () =>
-    run(
-      Effect.gen(function* () {
-        const rig = makeRig([memory(), schedule()]);
-        const bot = yield* rig.boot();
-        yield* bot.drain;
-        rig.brain.script(calls([], ["wake_me", { in_minutes: 60, note: "ask about the DOGE" }]));
-        yield* ask(bot, "p1", "remind me about my DOGE in an hour", { private: true });
-        yield* TestClock.adjust(HOUR);
-        yield* bot.drain;
-        const woke = rig.brain.inputs.at(-1);
-        expect(woke?.trigger).toMatchObject({ kind: WAKE, private: true });
-        expect(sectionOf(woke, MEMORY_SECTION_TITLE)).toBeUndefined();
       }),
     ));
 });

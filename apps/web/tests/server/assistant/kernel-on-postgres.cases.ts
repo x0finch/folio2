@@ -271,6 +271,7 @@ describe("assistant/kernel-on-postgres", () => {
           });
           expect(rig.transport.delivered()).toMatchObject([
             { text: "a webhook says ETH fell", provenance: "outside", reply: false },
+            { text: "ok", provenance: "outside", reply: false },
           ]);
         }),
       ));

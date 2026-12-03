@@ -1,3 +1,5 @@
+import type { BotEvent } from "@folio/bot";
+import { describeRepeat } from "@folio/bot/capabilities";
 import type { ModelRequest } from "./model-gate";
 import type { Answered, BenchState, LogEntry, Outcome, RunReport, ToolResult } from "./session";
 
@@ -20,6 +22,15 @@ const local = (at: number, timeZone: string): string => {
     minute: "2-digit",
   }).format(at);
   return `${weekday} ${stamp} ${timeZone}`;
+};
+
+// A run's messages are read the moment it ends, before the outbox has delivered them.
+const deliveryOf = (status: string): string =>
+  status === "pending" || status === "sending" ? "queued for delivery" : status;
+
+const repeatOf = (event: BotEvent, timeZone: string): string => {
+  const repeats = describeRepeat(event, timeZone);
+  return repeats === undefined ? "" : `, repeats ${repeats}`;
 };
 
 const pretty = (value: unknown): string => JSON.stringify(value, null, 2);
@@ -104,7 +115,7 @@ const renderRun = (run: RunReport): string => {
       ? ["  sent nothing"]
       : run.messages.map(
           (message) =>
-            `  ${message.system === true ? "system notice" : "message"} to ${message.to} (${message.status}):\n${indent(message.text, 4)}`,
+            `  ${message.system === true ? "system notice" : "message"} to ${message.to} (${deliveryOf(message.status)}):\n${indent(message.text, 4)}`,
         );
   return [
     `RUN ENDED ${run.id} (${run.kind}): ${run.status}${run.error ? ` - ${run.error}` : ""}`,
@@ -176,7 +187,11 @@ export const renderState = (state: BenchState): string => {
   );
   const scheduled = state.scheduled.map(
     (event) =>
-      `${event.id}: ${event.kind} due ${when(event.dueAt)}${event.dueAt <= state.at ? " (due now)" : ""} (${event.provenance})${event.text ? `: ${event.text}` : ""}`,
+      `${event.id}: ${event.kind} due ${when(event.dueAt)}${event.dueAt <= state.at ? " (due now)" : ""} (${event.provenance})${repeatOf(event, zone)}${event.text ? `: ${event.text}` : ""}`,
+  );
+  const memories = state.memories.map(
+    (memory) =>
+      `${memory.id} (importance ${memory.importance}, ${memory.source}${memory.expiresAt === null ? "" : `, until ${when(memory.expiresAt)}`}): ${memory.text}`,
   );
   const outbox = state.outbox.map(
     (message) =>
@@ -187,9 +202,10 @@ export const renderState = (state: BenchState): string => {
     `assistant: ${state.status.state}${state.status.pausedBecause ? ` (${state.status.pausedBecause})` : ""} · tokens today ${state.status.tokensToday} of ${state.status.dailyTokenBudget}${state.waiting ? " · a model call is waiting" : ""}`,
     section("THREAD (as the assistant page lists it)", thread),
     section("WAITING ON THE OWNER (approve / decline <id>)", approvals),
+    section("MEMORIES (memory edit / delete <id>)", memories),
     section("WHAT THE ASSISTANT KEEPS (documents by namespace/key)", docs),
     section("JOURNAL (newest first)", journal),
-    section("SCHEDULED AND PENDING EVENTS", scheduled),
+    section("SCHEDULED AND PENDING EVENTS (wake-ups, repeating ones included)", scheduled),
     section("OUTBOX (not yet delivered)", outbox),
   ].join("\n\n");
 };
@@ -231,6 +247,14 @@ export const renderTranscript = (log: ReadonlyArray<LogEntry>, state: BenchState
         break;
       case "wake":
         out.push(`## Wake, ${at}`);
+        break;
+      case "memory":
+        out.push(
+          entry.action === "delete"
+            ? `## Owner deletes memory ${entry.id}, ${at}`
+            : `## Owner edits memory ${entry.id}, ${at}`,
+          ...(entry.text === undefined ? [] : ["", `> ${entry.text}`]),
+        );
         break;
       case "request": {
         const { request } = entry;
