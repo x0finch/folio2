@@ -289,12 +289,7 @@ function DetailBody({
 
       {/* Reserved even while loading, so the async chart doesn't resize the list. */}
       <div className={cn(TREND_BAND, "mt-4")}>
-        <TrendPanel
-          series={series}
-          since={since}
-          loading={historyQuery.isPending}
-          onActive={scrub.onActive}
-        />
+        <TrendPanel series={series} loading={historyQuery.isPending} onActive={scrub.onActive} />
       </div>
 
       <div className="mt-2 flex items-center justify-between gap-3">

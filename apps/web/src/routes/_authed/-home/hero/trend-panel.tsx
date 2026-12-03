@@ -28,16 +28,12 @@ const HIDDEN_VALUE = "•••";
 // Empty state when the curve can't be drawn. A flat line would claim "unchanged" when there is
 // only one observation (same rule as 24h PnL showing `—`, not 0); blank space reads as broken. A
 // new account's first sync lands here.
-function TrendEmpty({
-  waitingFor = "trendNeedsSecondSync",
-}: {
-  waitingFor?: "trendNeedsSecondSync" | "trendNeedsLongerHistory";
-}) {
+function TrendEmpty() {
   const t = useTranslations("Overview");
   // Bottom-left, where a curve would start.
   return (
     <div className="absolute inset-0 flex items-end pb-2">
-      <p className="text-muted-foreground text-xs">{t(waitingFor)}</p>
+      <p className="text-muted-foreground text-xs">{t("trendNeedsSecondSync")}</p>
     </div>
   );
 }
@@ -48,14 +44,9 @@ type Slot = { t: number; total: number | null };
 
 const minuteOf = (p: HistoryPoint | null) => (p == null ? null : Math.floor(p.t / MINUTE_MS));
 
-// The window on an even time grid: slots before the first sample stay empty, so two samples from
-// the last two days sit at the right end of a 30-day window instead of spanning it.
-function timeSlots(series: readonly HistoryPoint[], since: number | undefined): Slot[] {
-  const first = series[0];
-  const start = since != null && since < first.t ? since : first.t;
-  const grid = onTimeGrid([{ t: start, total: first.total }, ...series], TIME_SLOTS);
-  return grid.map((p) => (p.t < first.t ? { t: p.t, total: null } : p));
-}
+// The time the samples span, on an even grid: a young account's line fills the band instead of
+// sitting at the right end of a mostly empty window.
+const timeSlots = (series: readonly HistoryPoint[]): Slot[] => onTimeGrid(series, TIME_SLOTS);
 
 // Height of the curve within the band: a move smaller than MIN_SPAN_SHARE of the value is drawn
 // that much shorter, from the bottom up. A flat series keeps the full band (drawn mid-height).
@@ -71,11 +62,9 @@ function curveHeight(values: readonly number[]): number {
 // sample index. No readout bubble: the caller swaps its big number for the reported point.
 function ValueTrend({
   series,
-  since,
   onActive,
 }: {
   series: readonly HistoryPoint[];
-  since?: number;
   onActive?: (point: HistoryPoint | null) => void;
 }) {
   const t = useTranslations("Overview");
@@ -94,7 +83,7 @@ function ValueTrend({
   const engage = () => {
     engaged.current = true;
   };
-  const slots = timeSlots(series, since);
+  const slots = timeSlots(series);
   // A sample inspected before the window changed may no longer exist.
   const active = open && index !== null && index < slots.length ? index : null;
   const slot = active === null ? null : slots[active];
@@ -181,14 +170,11 @@ const BASELINE_HEIGHT = 8;
 // decided here so each surface applies the same thresholds.
 export function TrendPanel({
   series,
-  since,
   loading = false,
   decorate = false,
   onActive,
 }: {
   series: readonly HistoryPoint[];
-  /** Start of the window shown: samples are placed in time within it. */
-  since?: number;
   /** Still loading: render nothing, else the empty copy would flash before the chart covers it. */
   loading?: boolean;
   /** "Nothing yet": draw a flat baseline instead of explaining. Only allowed when no real number
@@ -199,13 +185,11 @@ export function TrendPanel({
 }) {
   const t = useTranslations("Overview");
   if (loading) return null;
-  // One point can't make a line, nor can samples that all land in one slot of the window (a first
-  // day in a 30-day window would be a lone dot at the right edge); the threshold lives only here.
+  // One point can't make a line, and samples from a single hour are one reading taken twice.
   if (series.length >= 2) {
-    const drawn = timeSlots(series, since).filter((p) => p.total != null).length;
-    if (drawn >= 2) return <ValueTrend series={series} since={since} onActive={onActive} />;
     const hours = new Set(series.map((p) => Math.floor(p.t / HOUR_MS))).size;
-    return <TrendEmpty waitingFor={hours >= 2 ? "trendNeedsLongerHistory" : undefined} />;
+    if (hours >= 2) return <ValueTrend series={series} onActive={onActive} />;
+    return <TrendEmpty />;
   }
   if (decorate) {
     return (
