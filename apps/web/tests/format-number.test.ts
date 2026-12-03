@@ -160,6 +160,13 @@ describe("formatMoney — crypto (₿/Ξ prefix + high precision)", () => {
   it("negative: minus before the symbol", () => {
     expect(formatMoney(-50000, { currency: BTC, rate: 100000 })).toBe("-₿0.5");
   });
+
+  it("compact (a donut's centre): four places, so ₿4.04833333 fits the ring's hole as ₿4.0483", () => {
+    expect(formatMoney(404_833.333, { currency: BTC, rate: 100000, compact: true })).toBe(
+      "₿4.0483",
+    );
+    expect(formatMoney(404_833.333, { currency: BTC, rate: 100000 })).toBe("₿4.04833333");
+  });
 });
 
 describe("holdingDisplayUsd: the display currency's own coin reads as its amount", () => {

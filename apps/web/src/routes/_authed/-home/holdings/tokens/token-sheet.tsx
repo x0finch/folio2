@@ -13,12 +13,12 @@ import {
 } from "@folio/ui";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useMemo } from "react";
 import { useTranslations } from "use-intl";
 import { AccountName } from "@/components/account-name";
 import { AmountTicker } from "@/components/amount-ticker";
 import { AvatarStack } from "@/components/avatar-stack";
-import { type Range, RangeTabs, rangeSince } from "@/components/range-tabs";
+import { RangeTabs, useRangeWindow } from "@/components/range-tabs";
 import { Sensitive } from "@/components/sensitive";
 import { collapseToSlots } from "@/components/tag-badges";
 import { formatNumber, signedUsd } from "@/lib/core/format-number";
@@ -205,8 +205,7 @@ function TokenSheetContent({ holding }: { holding: Holding }) {
   const accountGroups = groupByAccount(named);
 
   // Holding-value history by holding key + window, feeding the header chart; keepPrevious avoids flashing on window switch.
-  const [range, setRange] = useState<Range>("30d");
-  const since = rangeSince(range, Date.now());
+  const { range, since, setRange } = useRangeWindow();
   const historyQuery = useQuery({
     ...holdingHistoryQuery({ portfolioId: selectedId, holdingKey: holding.key, range, since }),
     placeholderData: keepPreviousData,

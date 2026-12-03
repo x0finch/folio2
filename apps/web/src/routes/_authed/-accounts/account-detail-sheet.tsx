@@ -34,7 +34,7 @@ import { IconButton } from "@/components/icon-button";
 import { ManualTokensPanel } from "@/components/manual-tokens-panel";
 import { Portal } from "@/components/portal";
 import { PortfolioPickerModal } from "@/components/portfolio-picker-modal";
-import { type Range, RangeTabs, rangeSince } from "@/components/range-tabs";
+import { RangeTabs, useRangeWindow } from "@/components/range-tabs";
 import { Sensitive } from "@/components/sensitive";
 import { TagBadges } from "@/components/tag-badges";
 import { signedUsd } from "@/lib/core/format-number";
@@ -181,10 +181,9 @@ function DetailBody({
     return counts;
   }, [tagLinks]);
 
-  const [range, setRange] = useState<Range>("30d");
   // Archived accounts anchor the window at the seal time: anchored at now, a year-old archive has
   // no points in the default 30D window and the chart wouldn't render.
-  const since = rangeSince(range, sealedAt ?? Date.now());
+  const { range, since, setRange } = useRangeWindow(sealedAt);
   const gone = writes.deleteMut.isPending || writes.deleteMut.isSuccess;
   const historyQuery = useQuery({
     ...accountHistoryQuery({

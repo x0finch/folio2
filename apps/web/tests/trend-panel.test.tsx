@@ -1,11 +1,12 @@
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
-import type { ReactNode } from "react";
+import { Profiler, type ReactNode } from "react";
 import { IntlProvider } from "use-intl";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { HistoryPoint } from "@/lib/core/history";
 import { useChartScrub } from "@/lib/hooks/use-chart-scrub";
 import { messages } from "@/lib/i18n/messages";
 import { TrendPanel } from "@/routes/_authed/-home/hero/trend-panel";
+import { scrubAcross } from "./helpers/scrub";
 
 afterEach(cleanup);
 
@@ -116,6 +117,54 @@ describe("scale and time", () => {
     // The last slot is the live sample.
     fireEvent.change(slider, { target: { value: slider.max } });
     expect(reported.at(-1)).toEqual({ t: T0, total: 110 });
+  });
+});
+
+describe("scrub readout", () => {
+  it("a window start that drifts between renders does not make reporting re-render forever", () => {
+    // A second passes between clock reads: the caller's window start, and so every slot, moves
+    // between renders, by less than the readout's minute.
+    let tick = 0;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => {
+      // Each render reads the clock once; past this, rendering never stopped.
+      if (tick > 200) throw new Error("rendered without end");
+      return T0 + 1_000 * tick++;
+    });
+    let commits = 0;
+    function Drawer() {
+      const scrub = useChartScrub();
+      return (
+        <>
+          <p>{scrub.label}</p>
+          <TrendPanel
+            series={[
+              { t: T0 - 20 * DAY, total: 100 },
+              { t: T0 - 10 * DAY, total: 200 },
+              { t: T0 - 2 * DAY, total: 300 },
+            ]}
+            since={Date.now() - 30 * DAY}
+            onActive={scrub.onActive}
+          />
+        </>
+      );
+    }
+    try {
+      render(
+        <Profiler id="drawer" onRender={() => commits++}>
+          <IntlProvider locale="en" messages={messages.en} timeZone="UTC" now={new Date(T0)}>
+            <Drawer />
+          </IntlProvider>
+        </Profiler>,
+      );
+      commits = 0;
+      scrubAcross(screen.getByRole("slider", { name: "Portfolio value" }), [0.5, 0.7, 0.6]);
+      // Slot 71 of 120, from Oct 15 22:13 (T0 − 30d) to Nov 12 22:13 (the last sample), 5h38m47s
+      // apart: Nov 1, 15:09.
+      expect(screen.getByText("Nov 1, 03:09 PM")).toBeTruthy();
+      expect(commits).toBeLessThan(40);
+    } finally {
+      clock.mockRestore();
+    }
   });
 });
 

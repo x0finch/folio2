@@ -9,6 +9,8 @@ const COMPACT_THRESHOLD = 100_000_000; // at or above this, M/B/T when compact
 const SCIENTIFIC_THRESHOLD = 1e15;
 const DEFAULT_MAX_FRACTION_DIGITS = 2;
 const CRYPTO_FRACTION_DIGITS = 8;
+// Where a short reading is asked for (a donut's centre, an axis), eight places fill the space.
+const CRYPTO_COMPACT_FRACTION_DIGITS = 4;
 
 type NumberLike = number | bigint | string | null | undefined;
 
@@ -148,7 +150,7 @@ export const toDisplayAmount = (usd: number, rate: number): number => usd / rate
 
 /**
  * Converts by `rate`, then fiat uses Intl currency style and crypto a `₿`/`Ξ` prefix with high
- * precision (never compact).
+ * precision (four places when `compact`, never a suffix).
  */
 export const formatMoney = (
   value: number,
@@ -165,7 +167,7 @@ export const formatMoney = (
     const sym = currency.symbol ?? currency.code;
     const body = formatNumber(Math.abs(converted), {
       compact: false,
-      maxFractionDigits: CRYPTO_FRACTION_DIGITS,
+      maxFractionDigits: compact ? CRYPTO_COMPACT_FRACTION_DIGITS : CRYPTO_FRACTION_DIGITS,
     });
     return `${converted < 0 ? "-" : ""}${sym}${body}`;
   }

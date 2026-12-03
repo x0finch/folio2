@@ -13,6 +13,7 @@ const TIME_SLOTS = 120;
 // tightly, so $29,709 → $30,146 would otherwise climb the whole band like a doubling.
 const MIN_SPAN_SHARE = 0.1;
 const MIN_CURVE_HEIGHT = 8;
+const MINUTE_MS = 60_000;
 
 /** The box a trend is drawn in, below the figures it explains: nothing else is laid over it. */
 export const TREND_BAND = "relative h-32";
@@ -34,6 +35,8 @@ function TrendEmpty() {
 }
 
 type Slot = { t: number; total: number | null };
+
+const minuteOf = (p: HistoryPoint | null) => (p == null ? null : Math.floor(p.t / MINUTE_MS));
 
 // The window on an even time grid: slots before the first sample stay empty, so two samples from
 // the last two days sit at the right end of a 30-day window instead of spanning it.
@@ -85,11 +88,13 @@ function ValueTrend({
   const active = open && index !== null && index < slots.length ? index : null;
   const slot = active === null ? null : slots[active];
   const point = slot?.total == null ? null : { t: slot.t, total: slot.total };
-  // Callers rebuild the series each render, so the point is compared by value, not identity.
+  // Callers rebuild the series each render, so the point is compared by value, not identity, and
+  // to the readout's minute: a slot that drifted by milliseconds is the point already reported, so
+  // reporting it (which re-renders the caller) can never feed itself.
   const reported = useRef<HistoryPoint | null>(null);
   useEffect(() => {
     const last = reported.current;
-    if (last?.t === point?.t && last?.total === point?.total) return;
+    if (last?.total === point?.total && minuteOf(last) === minuteOf(point)) return;
     reported.current = point;
     onActive?.(point);
   });

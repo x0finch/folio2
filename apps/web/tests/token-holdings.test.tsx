@@ -1,6 +1,7 @@
 import { type Currency, SUPPORTED_CURRENCIES } from "@folio/oracle-basic";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { Profiler } from "react";
 import { IntlProvider } from "use-intl";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Holding, HoldingSource } from "@/lib/core/portfolio";
@@ -8,6 +9,7 @@ import { BalancePrivacyProvider } from "@/lib/hooks/use-balance-privacy";
 import { CurrencyProvider } from "@/lib/hooks/use-prefer-currency";
 import { messages } from "@/lib/i18n/messages";
 import { readableNumbers } from "./helpers/readable-text";
+import { scrubAcross } from "./helpers/scrub";
 import { tabPanel } from "./helpers/tabs";
 
 const { getTokenValueHistory } = vi.hoisted(() => ({
@@ -237,6 +239,52 @@ describe("token detail drawer", () => {
     openRow("Bitcoin");
     await waitFor(() => expect(chartDrawn(baseElement)).toBeTruthy());
     expect(screen.queryByText(/two different hours/i)).toBeNull();
+  });
+
+  it("scrubbing the chart settles on the hovered point: no update loop, a bounded number of renders", async () => {
+    const T0 = Date.UTC(2026, 10, 30, 12, 0);
+    // A clock that moves a minute between reads: a window start read on every render drifts by
+    // more than the readout's resolution, which the chart cannot absorb.
+    let tick = 0;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => T0 + 60_000 * tick++);
+    const errors = vi.spyOn(console, "error");
+    getTokenValueHistory.mockImplementation(async () =>
+      jsonResponse({
+        rows: [
+          { accountId: "a1", takenAt: T0 - 20 * DAY, totalUsd: 4_000 },
+          { accountId: "a1", takenAt: T0 - 10 * DAY, totalUsd: 5_000 },
+          { accountId: "a1", takenAt: T0 - 2 * DAY, totalUsd: 6_000 },
+        ],
+      }),
+    );
+    let commits = 0;
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <Profiler id="drawer" onRender={() => commits++}>
+        <QueryClientProvider client={client}>
+          <IntlProvider locale="en" messages={messages.en} timeZone="UTC">
+            <HomeViewStateProvider>
+              <TokenHoldings holdings={[btc]} />
+            </HomeViewStateProvider>
+          </IntlProvider>
+        </QueryClientProvider>
+      </Profiler>,
+    );
+    openRow("Bitcoin");
+    const slider = await waitFor(() => screen.getByRole("slider", { name: "Portfolio value" }));
+    commits = 0;
+    try {
+      scrubAcross(slider, [0.5, 0.7, 0.9, 0.6, 1]);
+      await act(async () => {});
+      // The last slot is the last sample, 2 days before T0.
+      expect(screen.getByText(/Nov 28/)).toBeTruthy();
+      expect(errors.mock.calls.flat().join(" ")).not.toMatch(/Maximum update depth/);
+      // Each move costs a few commits (inspector, readout); a loop costs hundreds.
+      expect(commits).toBeLessThan(40);
+    } finally {
+      clock.mockRestore();
+      errors.mockRestore();
+    }
   });
 });
 
