@@ -14,7 +14,8 @@
     "typecheck": "tsc --noEmit",
     "gen:icons": "node scripts/gen-icons.mjs",
     "test:e2e": "playwright test",
-    "test:e2e:ui": "playwright test --ui"
+    "test:e2e:ui": "playwright test --ui",
+    "bench": "node bench/cli.mjs"
   },
   "dependencies": {
     "@better-auth/passkey": "^1.6.25",

@@ -1,0 +1,409 @@
+import { type BotMessage, FIRST_RUN_ID, type RunRecord } from "@folio/bot";
+import { Clock, Effect } from "effect";
+import {
+  AnswerApprovalInput,
+  handleAnswerApproval,
+  handleGetConversation,
+  handleGetTimeline,
+  handleSendMessage,
+  SendMessageInput,
+} from "@/lib/server/assistant/conversation";
+import { type AssistantHost, makeAssistantHost } from "@/lib/server/assistant/host";
+import { handleSaveModelKey } from "@/lib/server/assistant/keys";
+import { handleSetDefaultModel } from "@/lib/server/assistant/models";
+import { DEFAULT_TIME_ZONE } from "@/lib/server/assistant/readiness";
+import { handleGetAssistantStatus, handleSetTimeZone } from "@/lib/server/assistant/settings";
+import { postgresBotStore } from "@/lib/server/assistant/store";
+import { attachAssistant } from "@/lib/server/platform/assistant";
+import { runForUser } from "@/lib/server/runtime";
+import { type BenchClock, installBenchClock } from "./bench-clock";
+import {
+  BENCH_MODEL_ORIGIN,
+  BENCH_MODEL_REF,
+  type DriverReply,
+  type ModelGate,
+  type ModelRequest,
+  makeModelGate,
+  type ToolCall,
+} from "./model-gate";
+import { SEED_PRICES, seedPortfolio } from "./seed";
+
+// One bench session: a seeded owner, the production assistant host on the production brain, and
+// the model provider replaced by whoever drives the bench. Each command returns what it did as
+// data; `render.ts` turns that into what the driver reads.
+
+const BENCH_USER = "bench-owner";
+/** What a model call, an owner's action or an answer costs in bench time. */
+export const STEP_MS = 1_000;
+const RECENT_RUNS = 50;
+const JOURNAL_ENTRIES = 20;
+const BENCH_KEY = "sk-ant-bench-driver-0000";
+
+type Rows = ReadonlyArray<Record<string, unknown>>;
+
+export interface BenchOptions {
+  readonly startAt: number;
+  readonly userId?: string | undefined;
+  readonly timeZone?: string | undefined;
+  readonly allowHosts?: ReadonlyArray<string> | undefined;
+  readonly skipIntro?: boolean | undefined;
+  /** Raw SQL on the bench database, `?` placeholders, for the seed. */
+  readonly exec: (text: string, ...params: unknown[]) => Promise<Rows>;
+  /** A query that cannot write. */
+  readonly readOnly: (text: string) => Promise<Rows>;
+  /** Called with every transcript entry as it happens, so a session survives its process. */
+  readonly onLog?: ((entry: LogEntry) => void) | undefined;
+}
+
+export interface RunReport {
+  readonly id: string;
+  readonly kind: string;
+  readonly status: string;
+  readonly summary: string;
+  readonly error?: string | undefined;
+  readonly toolCalls: RunRecord["toolCalls"];
+  readonly messages: ReadonlyArray<Pick<BotMessage, "to" | "text" | "status" | "system">>;
+}
+
+export interface ToolResult {
+  readonly name: string;
+  readonly input: unknown;
+  /** What the model receives; absent when the run ended before the results went back. */
+  readonly content?: string | undefined;
+  readonly isError?: boolean | undefined;
+}
+
+/** Where the session stands after a command: a model call waiting on the driver, or nothing running. */
+export interface Outcome {
+  readonly at: number;
+  readonly waiting?: { readonly request: ModelRequest; readonly newRun: boolean } | undefined;
+  readonly ended: ReadonlyArray<RunReport>;
+}
+
+export interface Answered extends Outcome {
+  readonly results: ReadonlyArray<ToolResult>;
+  /** What else the brain told the model after the tool results, e.g. a demand to finish. */
+  readonly appended: ReadonlyArray<{ readonly role: string; readonly text: string }>;
+}
+
+export type LogEntry =
+  | {
+      readonly type: "start";
+      readonly at: number;
+      readonly timeZone: string;
+      readonly accounts: ReadonlyArray<string>;
+    }
+  | { readonly type: "owner"; readonly at: number; readonly text: string; readonly flags: object }
+  | { readonly type: "answer"; readonly at: number; readonly id: string; readonly decision: string }
+  | { readonly type: "clock"; readonly at: number; readonly to: number }
+  | { readonly type: "wake"; readonly at: number }
+  | { readonly type: "request"; readonly at: number; readonly request: ModelRequest }
+  | { readonly type: "response"; readonly at: number; readonly reply: DriverReply }
+  | { readonly type: "run"; readonly at: number; readonly run: RunReport };
+
+export class BenchInputError extends Error {}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const REPLY_KEYS = new Set(["text", "calls"]);
+const CALL_KEYS = new Set(["name", "input"]);
+
+/** The driver's answer, checked: `{"text"?: string, "calls"?: [{"name": string, "input"?: object}]}`. */
+const parseReply = (raw: string): DriverReply => {
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    throw new BenchInputError("the answer is not JSON");
+  }
+  if (!isRecord(value)) throw new BenchInputError("the answer must be a JSON object");
+  const extra = Object.keys(value).filter((key) => !REPLY_KEYS.has(key));
+  if (extra.length > 0)
+    throw new BenchInputError(`unknown field(s) ${extra.join(", ")}; use text and calls`);
+  const { text, calls } = value;
+  if (text !== undefined && typeof text !== "string")
+    throw new BenchInputError("text must be a string");
+  if (calls !== undefined && !Array.isArray(calls))
+    throw new BenchInputError("calls must be an array");
+  const parsed: Array<ToolCall> = (calls ?? []).map((call: unknown, index: number) => {
+    if (!isRecord(call) || typeof call.name !== "string")
+      throw new BenchInputError(`calls[${index}] needs a name`);
+    const unknown = Object.keys(call).filter((key) => !CALL_KEYS.has(key));
+    if (unknown.length > 0)
+      throw new BenchInputError(`calls[${index}] has unknown field(s) ${unknown.join(", ")}`);
+    if (call.input !== undefined && !isRecord(call.input))
+      throw new BenchInputError(`calls[${index}].input must be an object`);
+    return { name: call.name, input: (call.input as Record<string, unknown>) ?? {} };
+  });
+  if ((text ?? "") === "" && parsed.length === 0)
+    throw new BenchInputError("an answer needs text, calls, or both");
+  return { text, calls: parsed };
+};
+
+interface ToolResultBlock {
+  readonly type: "tool_result";
+  readonly tool_use_id: string;
+  readonly content?: unknown;
+  readonly is_error?: boolean;
+}
+
+const isToolResult = (block: unknown): block is ToolResultBlock =>
+  isRecord(block) && block.type === "tool_result" && typeof block.tool_use_id === "string";
+
+const textOf = (content: unknown): string => {
+  if (typeof content === "string") return content;
+  if (Array.isArray(content))
+    return content
+      .map((part) => {
+        if (typeof part === "string") return part;
+        return isRecord(part) && typeof part.text === "string" ? part.text : JSON.stringify(part);
+      })
+      .join("\n");
+  return JSON.stringify(content);
+};
+
+export const openBench = async (options: BenchOptions) => {
+  const userId = options.userId ?? BENCH_USER;
+  const clock: BenchClock = installBenchClock(options.startAt);
+  const previousFetch = globalThis.fetch;
+  const previousBaseUrl = process.env.ANTHROPIC_BASE_URL;
+  const gate: ModelGate = makeModelGate({
+    passthrough: previousFetch,
+    allowHosts: options.allowHosts ?? [],
+    prices: SEED_PRICES,
+    now: clock.now,
+  });
+  globalThis.fetch = gate.fetch;
+  process.env.ANTHROPIC_BASE_URL = BENCH_MODEL_ORIGIN;
+
+  const log: Array<LogEntry> = [];
+  const record = (entry: LogEntry) => {
+    log.push(entry);
+    options.onLog?.(entry);
+  };
+  const store = postgresBotStore();
+
+  await options.exec(
+    'INSERT INTO "user" (id, name, email, email_verified, created_at, updated_at) VALUES (?, ?, ?, false, now(), now())',
+    userId,
+    "Bench Owner",
+    `${userId}@bench.invalid`,
+  );
+  const accounts = await seedPortfolio(userId, clock.now(), options.exec);
+  if (options.timeZone !== undefined)
+    await runForUser(userId, handleSetTimeZone({ timeZone: options.timeZone }));
+  record({
+    type: "start",
+    at: clock.now(),
+    timeZone: options.timeZone ?? DEFAULT_TIME_ZONE,
+    accounts: Object.keys(accounts),
+  });
+  await runForUser(userId, handleSaveModelKey({ provider: "anthropic", key: BENCH_KEY }));
+  await runForUser(userId, handleSetDefaultModel({ ref: BENCH_MODEL_REF }));
+
+  const host: AssistantHost = makeAssistantHost();
+  attachAssistant(host);
+  const bot = await Effect.runPromise(host.bot(userId));
+  if (options.skipIntro === true) await Effect.runPromise(bot.cancel(FIRST_RUN_ID));
+
+  const seenRuns = new Set<string>();
+  const newRuns = async (): Promise<ReadonlyArray<RunReport>> => {
+    const runs = (await Effect.runPromise(store.runs(userId, RECENT_RUNS))).toReversed();
+    const fresh = runs.filter((run) => !seenRuns.has(run.id));
+    if (fresh.length === 0) return [];
+    const messages = await Effect.runPromise(store.messages(userId));
+    return fresh.map((run) => {
+      seenRuns.add(run.id);
+      const report: RunReport = {
+        id: run.id,
+        kind: run.kind,
+        status: run.status,
+        summary: run.summary,
+        error: run.error,
+        toolCalls: run.toolCalls,
+        messages: messages
+          .filter((message) => run.messageIds.includes(message.id))
+          .map(({ to, text, status, system }) => ({ to, text, status, system })),
+      };
+      record({ type: "run", at: clock.now(), run: report });
+      return report;
+    });
+  };
+  await newRuns();
+
+  // Runs what is due, as the host's tick would, on bench time; a kick during a drain runs another.
+  let draining: Promise<void> | undefined;
+  let again = false;
+  const kick = (): void => {
+    if (draining !== undefined) {
+      again = true;
+      return;
+    }
+    draining = (async () => {
+      do {
+        again = false;
+        await Effect.runPromise(
+          host.wake(userId).pipe(Effect.provideService(Clock.Clock, clock.effectClock)),
+        );
+      } while (again);
+    })().finally(() => {
+      draining = undefined;
+    });
+  };
+
+  let lastRequest: ModelRequest | undefined;
+  const settle = async (): Promise<Outcome> => {
+    const running = draining;
+    const waitingFor =
+      gate.pending() ??
+      (running === undefined
+        ? undefined
+        : await Promise.race([gate.nextCall(), running.then(() => undefined)]));
+    const ended = await newRuns();
+    if (waitingFor === undefined) return { at: clock.now(), ended };
+    const newRun = waitingFor.messages.length === 1;
+    if (waitingFor !== lastRequest)
+      record({ type: "request", at: clock.now(), request: waitingFor });
+    lastRequest = waitingFor;
+    return { at: clock.now(), waiting: { request: waitingFor, newRun }, ended };
+  };
+
+  const refuseWhileWaiting = (what: string) => {
+    if (gate.pending() !== undefined)
+      throw new BenchInputError(`a model call is waiting for your answer; respond before ${what}`);
+  };
+
+  return {
+    userId,
+    now: clock.now,
+
+    /** The owner writes, as the page's send box does; `flags` go into the handler's input as is. */
+    owner: async (text: string, flags: Record<string, unknown> = {}) => {
+      const parsed = SendMessageInput.safeParse({ ...flags, text });
+      if (!parsed.success) throw new BenchInputError(parsed.error.issues[0]?.message ?? "invalid");
+      const ignored = Object.keys(flags).filter((key) => !(key in parsed.data));
+      clock.advance(STEP_MS);
+      record({ type: "owner", at: clock.now(), text, flags });
+      await runForUser(userId, handleSendMessage(parsed.data));
+      kick();
+      return { ignored, ...(await settle()) };
+    },
+
+    /** The host's first pass after the owner set the assistant up: the introduction, if owed. */
+    begin: async () => {
+      kick();
+      return settle();
+    },
+
+    /** Runs whatever is due now, as the host's next tick would. */
+    wake: async () => {
+      refuseWhileWaiting("waking");
+      record({ type: "wake", at: clock.now() });
+      kick();
+      return settle();
+    },
+
+    /** Moves bench time; nothing runs until `wake`. */
+    clock: async (deltaMs: number) => {
+      refuseWhileWaiting("moving the clock");
+      if (!(deltaMs > 0)) throw new BenchInputError("the clock only moves forward");
+      clock.advance(deltaMs);
+      record({ type: "clock", at: clock.now(), to: clock.now() });
+      const due = (await Effect.runPromise(store.events(userId, { status: "pending" }))).filter(
+        (event) => event.dueAt <= clock.now(),
+      );
+      return { at: clock.now(), due };
+    },
+
+    /** The model call waiting on the driver, exactly as the production brain sent it. */
+    request: (): ModelRequest => {
+      const pending = gate.pending();
+      if (pending === undefined) throw new BenchInputError("no model call is waiting");
+      return pending;
+    },
+
+    respond: async (raw: string): Promise<Answered> => {
+      const asked = gate.pending();
+      if (asked === undefined) throw new BenchInputError("no model call is waiting");
+      const reply = parseReply(raw);
+      clock.advance(STEP_MS);
+      record({ type: "response", at: clock.now(), reply });
+      const ids = gate.answer(reply);
+      const outcome = await settle();
+      const next = outcome.waiting;
+      const sameRun = next !== undefined && !next.newRun;
+      // The model's own turn sits right after what it was asked; what follows is new to it.
+      const appended = sameRun ? next.request.messages.slice(asked.messages.length + 1) : [];
+      const blocks = appended.flatMap((message) =>
+        Array.isArray(message.content) ? message.content.filter(isToolResult) : [],
+      );
+      const results: Array<ToolResult> = (reply.calls ?? []).map((call, index) => {
+        const block = blocks.find((candidate) => candidate.tool_use_id === ids[index]);
+        return block === undefined
+          ? { name: call.name, input: call.input }
+          : {
+              name: call.name,
+              input: call.input,
+              content: textOf(block.content),
+              isError: block.is_error === true,
+            };
+      });
+      const others = appended.flatMap((message) => {
+        const parts = Array.isArray(message.content)
+          ? message.content.filter((block) => !isToolResult(block))
+          : [message.content];
+        return parts.length === 0 ? [] : [{ role: message.role, text: textOf(parts) }];
+      });
+      return { ...outcome, results, appended: others };
+    },
+
+    /** The owner answers a request the assistant made. */
+    answer: async (id: string, decision: "approve" | "deny", note?: string) => {
+      const input = AnswerApprovalInput.parse({ id, decision, note });
+      clock.advance(STEP_MS);
+      record({ type: "answer", at: clock.now(), id, decision });
+      const { result } = await runForUser(userId, handleAnswerApproval(input));
+      kick();
+      return { result, ...(await settle()) };
+    },
+
+    /** What the owner could see now, and what the assistant keeps. */
+    state: async () => {
+      const [status, conversation, journal, docs, events, messages] = await Promise.all([
+        runForUser(userId, handleGetAssistantStatus()),
+        runForUser(userId, handleGetConversation({ limit: RECENT_RUNS })),
+        runForUser(userId, handleGetTimeline({ limit: JOURNAL_ENTRIES })),
+        Effect.runPromise(store.docs(userId)),
+        Effect.runPromise(store.events(userId, { status: "pending" })),
+        Effect.runPromise(store.messages(userId)),
+      ]);
+      return {
+        at: clock.now(),
+        status,
+        conversation,
+        journal,
+        docs,
+        scheduled: events,
+        outbox: messages.filter((message) => message.status !== "sent"),
+        waiting: gate.pending() !== undefined,
+      };
+    },
+
+    sql: (text: string) => options.readOnly(text),
+
+    log: (): ReadonlyArray<LogEntry> => log,
+
+    close: async () => {
+      if (gate.pending() !== undefined) await Effect.runPromise(bot.stop);
+      await draining;
+      globalThis.fetch = previousFetch;
+      if (previousBaseUrl === undefined) delete process.env.ANTHROPIC_BASE_URL;
+      else process.env.ANTHROPIC_BASE_URL = previousBaseUrl;
+      clock.restore();
+    },
+  };
+};
+
+export type Bench = Awaited<ReturnType<typeof openBench>>;
+export type BenchState = Awaited<ReturnType<Bench["state"]>>;

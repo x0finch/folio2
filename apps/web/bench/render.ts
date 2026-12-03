@@ -1,0 +1,276 @@
+import type { ModelRequest } from "./model-gate";
+import type { Answered, BenchState, LogEntry, Outcome, RunReport, ToolResult } from "./session";
+
+// Plain text for the driver and markdown for a reviewer. Nothing here decides anything: it lays
+// out what a command returned, and leaves nothing of a request out.
+
+const KNOWN_REQUEST_KEYS = new Set(["system", "tools", "messages"]);
+
+const iso = (at: number): string => new Date(at).toISOString().replace(".000Z", "Z");
+
+// Swedish formatting is ISO order (2026-12-03 10:12); the weekday is English.
+const local = (at: number, timeZone: string): string => {
+  const weekday = new Intl.DateTimeFormat("en-GB", { timeZone, weekday: "short" }).format(at);
+  const stamp = new Intl.DateTimeFormat("sv-SE", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(at);
+  return `${weekday} ${stamp} ${timeZone}`;
+};
+
+const pretty = (value: unknown): string => JSON.stringify(value, null, 2);
+
+const systemText = (system: ModelRequest["system"]): string => {
+  if (system === undefined) return "(none)";
+  if (typeof system === "string") return system;
+  return system.map((block) => block.text ?? pretty(block)).join("\n\n");
+};
+
+const block = (part: unknown): string => {
+  if (typeof part === "string") return part;
+  if (typeof part !== "object" || part === null) return pretty(part);
+  const value = part as Record<string, unknown>;
+  switch (value.type) {
+    case "text":
+      return String(value.text);
+    case "tool_use":
+      return `[tool call ${String(value.id)}] ${String(value.name)} ${JSON.stringify(value.input)}`;
+    case "tool_result": {
+      const content = Array.isArray(value.content)
+        ? value.content.map(block).join("\n")
+        : typeof value.content === "string"
+          ? value.content
+          : pretty(value.content);
+      const failed = value.is_error === true ? " (error)" : "";
+      return `[tool result ${String(value.tool_use_id)}${failed}] ${content}`;
+    }
+    default:
+      return pretty(value);
+  }
+};
+
+const messageText = (content: unknown): string =>
+  Array.isArray(content) ? content.map(block).join("\n") : block(content);
+
+const renderMessages = (messages: ModelRequest["messages"], from = 0): string =>
+  messages
+    .slice(from)
+    .map(
+      (message, index) => `[${from + index + 1}] ${message.role}:\n${messageText(message.content)}`,
+    )
+    .join("\n\n");
+
+const renderTools = (tools: ModelRequest["tools"]): string =>
+  (tools ?? [])
+    .map(
+      (tool) =>
+        `--- ${tool.name} ---\n${tool.description ?? "(no description)"}\ninput schema: ${JSON.stringify(tool.input_schema)}`,
+    )
+    .join("\n\n");
+
+const otherKeys = (request: ModelRequest): string =>
+  Object.entries(request)
+    .filter(([key]) => !KNOWN_REQUEST_KEYS.has(key))
+    .map(([key, value]) => `${key}: ${JSON.stringify(value)}`)
+    .join(" · ");
+
+/** The whole request, laid out; `--json` prints the same body raw. */
+export const renderRequest = (request: ModelRequest): string =>
+  [
+    "MODEL CALL: the Anthropic Messages request the production brain sent. Answer with `respond`.",
+    otherKeys(request),
+    "",
+    "=== SYSTEM ===",
+    systemText(request.system),
+    "",
+    `=== TOOLS (${request.tools?.length ?? 0}) ===`,
+    renderTools(request.tools),
+    "",
+    `=== MESSAGES (${request.messages.length}) ===`,
+    renderMessages(request.messages),
+  ].join("\n");
+
+const renderRun = (run: RunReport): string => {
+  const tools =
+    run.toolCalls.length === 0
+      ? "no tools"
+      : run.toolCalls.map((call) => `${call.name}${call.ok ? "" : " (failed)"}`).join(", ");
+  const said =
+    run.messages.length === 0
+      ? ["  sent nothing"]
+      : run.messages.map(
+          (message) =>
+            `  ${message.system === true ? "system notice" : "message"} to ${message.to} (${message.status}):\n${indent(message.text, 4)}`,
+        );
+  return [
+    `RUN ENDED ${run.id} (${run.kind}): ${run.status}${run.error ? ` - ${run.error}` : ""}`,
+    `  used ${tools}`,
+    `  summary for later: ${run.summary}`,
+    ...said,
+  ].join("\n");
+};
+
+const indent = (text: string, spaces: number): string =>
+  text
+    .split("\n")
+    .map((line) => `${" ".repeat(spaces)}${line}`)
+    .join("\n");
+
+export const renderOutcome = (outcome: Outcome): string => {
+  const lines = outcome.ended.map(renderRun);
+  if (outcome.waiting !== undefined)
+    lines.push(
+      outcome.waiting.newRun
+        ? "A NEW RUN is waiting for the model. Read it with `request`."
+        : "The run continues: the next model call is waiting. Read it with `request` (or answer from the results above).",
+    );
+  else lines.push("Nothing is running.");
+  return lines.join("\n\n");
+};
+
+const renderResult = (result: ToolResult): string => {
+  const head = `${result.name} ${JSON.stringify(result.input)}`;
+  if (result.content === undefined)
+    return `${head}\n  -> (not sent back to the model: the run ended after this step)`;
+  return `${head}\n  -> ${result.isError === true ? "ERROR " : ""}${result.content}`;
+};
+
+export const renderAnswered = (answered: Answered): string =>
+  [
+    ...(answered.results.length > 0
+      ? ["TOOL RESULTS, as the model receives them:", ...answered.results.map(renderResult)]
+      : []),
+    ...answered.appended.map(
+      (message) => `THE BRAIN ADDED (${message.role}):\n${indent(message.text, 2)}`,
+    ),
+    renderOutcome(answered),
+  ].join("\n\n");
+
+const section = (title: string, body: ReadonlyArray<string>): string =>
+  [`=== ${title} ===`, ...(body.length === 0 ? ["(none)"] : body)].join("\n");
+
+export const renderState = (state: BenchState): string => {
+  const zone = state.status.timeZone;
+  const when = (at: number) => local(at, zone);
+  const thread = state.conversation.items.map((item) => {
+    if (item.kind === "letter") return `[${when(item.at)}] OWNER (${item.status}): ${item.text}`;
+    const who = item.system ? "SYSTEM" : "ASSISTANT";
+    const settled = item.approval ? ` [request ${item.approval.status}]` : "";
+    return `[${when(item.at)}] ${who} (${item.status})${settled}: ${item.text}`;
+  });
+  const approvals = state.conversation.approvals.map(
+    (approval) =>
+      `${approval.id}: ${approval.tool} ${approval.args}${approval.proceedsAt === null ? "" : ` (proceeds unless declined at ${when(approval.proceedsAt)})`}${approval.expiresAt === null ? "" : ` (expires ${when(approval.expiresAt)})`}`,
+  );
+  const docs = state.docs.map(
+    (doc) =>
+      `${doc.namespace}/${doc.key} v${doc.version} (${doc.provenance}, ${when(doc.updatedAt)}):\n${indent(doc.body, 2)}`,
+  );
+  const journal = state.journal.map(
+    (entry) =>
+      `[${when(entry.at)}] ${entry.kind} (${entry.provenance}, ${entry.status}): ${entry.summary}`,
+  );
+  const scheduled = state.scheduled.map(
+    (event) =>
+      `${event.id}: ${event.kind} due ${when(event.dueAt)}${event.dueAt <= state.at ? " (due now)" : ""} (${event.provenance})${event.text ? `: ${event.text}` : ""}`,
+  );
+  const outbox = state.outbox.map(
+    (message) =>
+      `${message.id} to ${message.to} (${message.status}, due ${when(message.dueAt)}): ${message.text}`,
+  );
+  return [
+    `NOW ${when(state.at)} (${iso(state.at)})`,
+    `assistant: ${state.status.state}${state.status.pausedBecause ? ` (${state.status.pausedBecause})` : ""} · tokens today ${state.status.tokensToday} of ${state.status.dailyTokenBudget}${state.waiting ? " · a model call is waiting" : ""}`,
+    section("THREAD (as the assistant page lists it)", thread),
+    section("WAITING ON THE OWNER (approve / decline <id>)", approvals),
+    section("WHAT THE ASSISTANT KEEPS (documents by namespace/key)", docs),
+    section("JOURNAL (newest first)", journal),
+    section("SCHEDULED AND PENDING EVENTS", scheduled),
+    section("OUTBOX (not yet delivered)", outbox),
+  ].join("\n\n");
+};
+
+// Four backticks: a prompt or a reply may hold a three-backtick block of its own.
+const fence = (text: string): string => `\`\`\`\`\n${text}\n\`\`\`\``;
+
+/**
+ * The session for a reviewer. Each request is shown once in full where a run starts; later calls
+ * of the same run show only the messages that are new, and a system prompt or tool list only when
+ * it differs from the one shown before.
+ */
+export const renderTranscript = (log: ReadonlyArray<LogEntry>, state: BenchState): string => {
+  const zone = state.status.timeZone;
+  const out: Array<string> = ["# Bench transcript", ""];
+  let shownSystem: string | undefined;
+  let shownTools: string | undefined;
+  let previous: ModelRequest | undefined;
+  for (const entry of log) {
+    const at = local(entry.at, zone);
+    switch (entry.type) {
+      case "start":
+        out.push(
+          `## Session started, ${at}`,
+          "",
+          `Owner's time zone ${entry.timeZone}; seeded accounts: ${entry.accounts.join(", ")}.`,
+        );
+        break;
+      case "owner":
+        out.push(`## Owner, ${at}`, "", `> ${entry.text.split("\n").join("\n> ")}`);
+        if (Object.keys(entry.flags).length > 0)
+          out.push("", `flags: ${JSON.stringify(entry.flags)}`);
+        break;
+      case "answer":
+        out.push(`## Owner ${entry.decision}s request ${entry.id}, ${at}`);
+        break;
+      case "clock":
+        out.push(`## Clock moved to ${at}`);
+        break;
+      case "wake":
+        out.push(`## Wake, ${at}`);
+        break;
+      case "request": {
+        const { request } = entry;
+        const system = systemText(request.system);
+        const tools = renderTools(request.tools);
+        const continues =
+          previous !== undefined && request.messages.length > previous.messages.length;
+        out.push(`### Model call, ${at}`, "", otherKeys(request), "");
+        out.push(
+          system === shownSystem
+            ? "System prompt: unchanged."
+            : `System prompt:\n\n${fence(system)}`,
+        );
+        out.push(
+          "",
+          tools === shownTools
+            ? "Tools: unchanged."
+            : `Tools (${request.tools?.length ?? 0}):\n\n${fence(tools)}`,
+        );
+        const from = continues && previous ? previous.messages.length : 0;
+        out.push(
+          "",
+          from === 0 ? "Messages:" : `New messages (after the ${from} shown before):`,
+          "",
+          fence(renderMessages(request.messages, from)),
+        );
+        shownSystem = system;
+        shownTools = tools;
+        previous = request;
+        break;
+      }
+      case "response":
+        out.push(`### Driver answered, ${at}`, "", fence(pretty(entry.reply)));
+        break;
+      case "run":
+        out.push(fence(renderRun(entry.run)));
+        break;
+    }
+    out.push("");
+  }
+  out.push("## Final state", "", fence(renderState(state)));
+  return out.join("\n");
+};
