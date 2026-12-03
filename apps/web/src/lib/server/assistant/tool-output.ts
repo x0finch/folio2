@@ -24,6 +24,11 @@ const MINUTES_PER_HOUR = 60;
 const HOURS_PER_DAY = 24;
 /** A 24h change is only given for data from the last day; older data would read as today's move. */
 const FRESH_MS = HOURS_PER_DAY * MINUTES_PER_HOUR * MS_PER_MINUTE;
+/**
+ * A 24h change compares with the last sync at least a day old; with hourly syncs it is a day and
+ * an hour old. One much older (a gap in syncing) would label a longer span as 24h.
+ */
+const BASELINE_SLACK_MS = 3 * MINUTES_PER_HOUR * MS_PER_MINUTE;
 const USD_SUFFIX = "_usd";
 
 const usd = (value: number): number => Math.round(value * CENTS) / CENTS;
@@ -49,7 +54,7 @@ const isStale = (at: number | null, now: number): boolean => at === null || now 
 const stamp = (at: number, reading: Reading): string =>
   `${localOf(reading).format(at)}, ${ageText(reading.now - at)}`;
 
-const NO_STALE_CHANGE = "a 24h change needs data from the last day";
+const NO_STALE_CHANGE = "a 24h change needs data from the last day and from about 24 h ago";
 
 /** When and where a tool reads: the owner's zone, and the currency they want figures in. */
 export interface Reading {
@@ -113,25 +118,39 @@ export interface AccountSync {
   readonly manual: boolean;
   /** When its latest snapshot was taken; null before its first sync. */
   readonly syncedAt: number | null;
+  /** When the snapshot a 24h change compares with was taken; null when there is none. */
+  readonly baselineAt?: number | null | undefined;
 }
+
+/** A 24h change would span much more than a day: the account has no value from about 24 h ago. */
+const oldBaseline = (account: AccountSync, now: number): boolean =>
+  !account.manual &&
+  account.baselineAt != null &&
+  now - account.baselineAt > FRESH_MS + BASELINE_SLACK_MS;
 
 const syncedText = (account: AccountSync, reading: Reading): string =>
   account.syncedAt === null ? "never" : stamp(account.syncedAt, reading);
 
-/** Synced accounts whose data is older than a day; accounts kept by hand are valued now. */
+/**
+ * Synced accounts a 24h change cannot be honest for: their data is older than a day, or their last
+ * sync before 24 h ago is much older than that. Accounts kept by hand are valued now.
+ */
 const staleAccounts = (accounts: ReadonlyArray<AccountSync>, now: number) =>
-  accounts.filter((account) => !account.manual && isStale(account.syncedAt, now));
+  accounts.filter(
+    (account) => !account.manual && (isStale(account.syncedAt, now) || oldBaseline(account, now)),
+  );
 
 /** Which accounts are behind, and by how much. */
 const staleParts = (stale: ReadonlyArray<AccountSync>, reading: Reading): ReadonlyArray<string> =>
-  stale.map(
-    (account) =>
-      `${account.label} last synced ${account.syncedAt === null ? "never" : ageText(reading.now - account.syncedAt)}`,
+  stale.map((account) =>
+    isStale(account.syncedAt, reading.now)
+      ? `${account.label} last synced ${account.syncedAt === null ? "never" : ageText(reading.now - account.syncedAt)}`
+      : `${account.label} has no value from about 24 h ago: its last sync before then is ${ageText(reading.now - (account.baselineAt ?? reading.now))}`,
   );
 
 /** Why a 24h change is left out, in one sentence whatever the number of causes. */
 const unknownBecause = (causes: ReadonlyArray<string>): string =>
-  `Not given, as ${NO_STALE_CHANGE}: ${causes.join("; ")}. refresh_holdings syncs and waits for fresh data.`;
+  `Not given, as ${NO_STALE_CHANGE}: ${causes.join("; ")}. refresh_holdings syncs and waits for fresh data; get_period_change compares any two times from the stored history.`;
 
 const staleReason = (stale: ReadonlyArray<AccountSync>, reading: Reading): string =>
   unknownBecause(staleParts(stale, reading));
@@ -191,7 +210,7 @@ export const distanceToLiquidationPct = (position: PerpPosition): number | null 
 };
 
 const HOLDINGS_NOTE =
-  "Token rows are wallet and exchange balances. DeFi positions are under defi and perp accounts under perp: both count in net worth but in no token's amount. value_change_24h is what the holding's worth did in 24h, buys and sells included; price_change_24h_pct is the market price's own move, as get_token_price reports it. A 24h figure is null, with change_24h_unknown saying why, when the data behind it is older than a day.";
+  "Token rows are wallet and exchange balances. DeFi positions are under defi and perp accounts under perp: both count in net worth but in no token's amount. value_change_24h is what the holding's worth did since the last sync at least 24 h ago (given only when that sync is from about 24 h ago), buys and sells included; price_change_24h_pct is the market price's own move, as get_token_price reports it. A 24h figure is null, with change_24h_unknown saying why, when the data behind it is older than a day or there is no value from about 24 h ago. For any other span, get_period_change.";
 
 /** What Folio reads of a DeFi position: its net value only. */
 const DEFI_NOT_KNOWN =

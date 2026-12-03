@@ -253,6 +253,28 @@ describe.each(PROVIDERS)("the brain on %s", (provider) => {
       if (provider === "anthropic") expect(shown?.isError).toBe(true);
     });
 
+    it("does not let the same answer finish as if it had worked: the model sees the failure first", async () => {
+      fake.script(
+        {
+          calls: [
+            { name: "broken", input: {} },
+            { name: FINISH_TOOL, input: { text: "Done, alert set.", summary: "Set it." } },
+          ],
+        },
+        finishes("I could not set it: the exchange is down.", "The broken tool failed."),
+      );
+      const result = await run({
+        tools: [
+          tool("broken", () => Effect.fail(new ToolError({ reason: "the exchange is down" }))),
+        ],
+      });
+      expect(result.text).toBe("I could not set it: the exchange is down.");
+      const [, refused] = fake.requests[1]?.toolResults ?? [];
+      expect(refused?.content).toContain(
+        "Not finished: broken failed in this same answer. Read its result",
+      );
+    });
+
     it("fails the whole run as retryable when the store is what failed", async () => {
       const later = vi.fn(() => Effect.succeed("never"));
       fake.script(

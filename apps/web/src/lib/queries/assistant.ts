@@ -5,6 +5,9 @@ import {
   getConversation,
   getMemory,
   getModelKeys,
+  getPins,
+  getSeries,
+  getSeriesPoints,
   getSkills,
   getSkillVersions,
   getTasks,
@@ -68,6 +71,22 @@ export const skillVersionsQuery = (id: string) =>
     staleTime: STALE_TIME.assistant,
   });
 
+export type SeriesItem = Awaited<ReturnType<typeof getSeries>>[number];
+
+export const seriesQuery = () =>
+  queryOptions({
+    queryKey: assistantKeys.series(),
+    queryFn: () => getSeries(),
+    staleTime: STALE_TIME.assistant,
+  });
+
+export const seriesPointsQuery = (name: string) =>
+  queryOptions({
+    queryKey: assistantKeys.seriesPoints(name),
+    queryFn: () => getSeriesPoints({ data: { name } }),
+    staleTime: STALE_TIME.assistant,
+  });
+
 export type TasksView = Awaited<ReturnType<typeof getTasks>>;
 export type TaskItem = TasksView["tasks"][number];
 export type TaskRun = TaskItem["history"][number];
@@ -119,10 +138,11 @@ export const conversationBusy = (page: ConversationPage | undefined): boolean =>
 
 /**
  * Pages run newest first: the first holds the latest messages, each next one the messages before
- * it. Polled only while the assistant owes an answer, or until `pollUntil` after the owner answered
- * a request (that answer is not a letter, so `busy` cannot see it).
+ * it. With the event stream up (`live`) the events refetch it, and a slow poll only backs them up;
+ * without it, polled fast while the assistant owes an answer, or until `pollUntil` after the owner
+ * answered a request (that answer is not a letter, so `busy` cannot see it), and slowly otherwise.
  */
-export const conversationQuery = (pollUntil = 0) =>
+export const conversationQuery = (pollUntil = 0, live = false) =>
   infiniteQueryOptions({
     queryKey: assistantKeys.conversation(),
     queryFn: ({ pageParam }) =>
@@ -132,9 +152,18 @@ export const conversationQuery = (pollUntil = 0) =>
       last.items.length < CONVERSATION_PAGE ? undefined : last.items[0]?.at,
     staleTime: STALE_TIME.assistant,
     refetchInterval: (query) =>
-      conversationBusy(query.state.data?.pages[0]) || Date.now() < pollUntil
+      (conversationBusy(query.state.data?.pages[0]) || Date.now() < pollUntil) && !live
         ? POLL_INTERVAL.assistant
-        : false,
+        : POLL_INTERVAL.assistantSlow,
+  });
+
+export type PinView = Awaited<ReturnType<typeof getPins>>[number];
+
+export const pinsQuery = () =>
+  queryOptions({
+    queryKey: assistantKeys.pins(),
+    queryFn: () => getPins(),
+    staleTime: STALE_TIME.assistant,
   });
 
 const browserTimeZone = (): string | undefined => {

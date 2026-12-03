@@ -1,7 +1,17 @@
 import { Effect, Layer } from "effect";
-import { BotStore } from "../ports";
+import { mergePoints, selectPoints, summarize } from "../draft";
+import { BotStore, StoreError } from "../ports";
 import { matchesEvent, matchesMessage, rankMemories } from "../query";
-import type { BotDoc, BotEvent, BotMemory, BotMessage, Change, RunRecord } from "../types";
+import type {
+  BotDoc,
+  BotEvent,
+  BotMemory,
+  BotMessage,
+  BotSeries,
+  Change,
+  RunRecord,
+  SeriesPoint,
+} from "../types";
 
 interface Tables {
   readonly events: Map<string, BotEvent>;
@@ -10,6 +20,8 @@ interface Tables {
   readonly docs: Map<string, BotDoc>;
   readonly history: Array<BotDoc>;
   readonly memories: Map<string, BotMemory>;
+  readonly series: Map<string, BotSeries>;
+  readonly points: Map<string, ReadonlyArray<SeriesPoint>>;
 }
 
 const docKey = (owner: string, namespace: string, key: string) => `${owner}\n${namespace}\n${key}`;
@@ -27,6 +39,8 @@ export const makeMemoryStore = (): BotStore["Service"] => {
     docs: new Map(),
     history: [],
     memories: new Map(),
+    series: new Map(),
+    points: new Map(),
   };
 
   const apply = (change: Change, duplicates: Array<string>) => {
@@ -59,6 +73,24 @@ export const makeMemoryStore = (): BotStore["Service"] => {
       case "MemoryDelete":
         tables.memories.delete(rowKey(change.owner, change.id));
         return;
+      case "SeriesPut": {
+        const key = rowKey(change.series.owner, change.series.name);
+        tables.series.set(key, change.series);
+        if (!tables.points.has(key)) tables.points.set(key, []);
+        return;
+      }
+      case "SeriesDelete":
+        tables.series.delete(rowKey(change.owner, change.name));
+        tables.points.delete(rowKey(change.owner, change.name));
+        return;
+      case "PointsPut": {
+        const key = rowKey(change.owner, change.series);
+        tables.points.set(
+          key,
+          mergePoints(tables.points.get(key) ?? [], change.points, change.keep),
+        );
+        return;
+      }
       case "MemoryTouch":
         for (const id of change.ids) {
           const key = rowKey(change.owner, id);
@@ -74,7 +106,18 @@ export const makeMemoryStore = (): BotStore["Service"] => {
 
   return BotStore.of({
     commit: (changes) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
+        // As the database's foreign key: points of a series that will not exist refuse the commit.
+        const defined = new Set(
+          [...tables.series.values()].map((series) => rowKey(series.owner, series.name)),
+        );
+        for (const change of changes) {
+          if (change._tag === "SeriesPut")
+            defined.add(rowKey(change.series.owner, change.series.name));
+          if (change._tag === "SeriesDelete") defined.delete(rowKey(change.owner, change.name));
+          if (change._tag === "PointsPut" && !defined.has(rowKey(change.owner, change.series)))
+            return yield* new StoreError({ op: "commit", detail: `no series ${change.series}` });
+        }
         const duplicates: Array<string> = [];
         for (const change of changes) apply(change, duplicates);
         return duplicates;
@@ -107,14 +150,30 @@ export const makeMemoryStore = (): BotStore["Service"] => {
       ),
     memories: (owner, query) =>
       Effect.sync(() => rankMemories(ofOwner(tables.memories.values(), owner), query)),
+    series: (owner) =>
+      Effect.sync(() =>
+        ofOwner(tables.series.values(), owner)
+          .map((series) => summarize(series, tables.points.get(rowKey(owner, series.name)) ?? []))
+          .toSorted((a, b) => a.name.localeCompare(b.name)),
+      ),
+    points: (owner, series, query) =>
+      Effect.sync(() => selectPoints(tables.points.get(rowKey(owner, series)) ?? [], query)),
     owners: Effect.sync(() => [
       ...new Set([...tables.events.values()].map((event) => event.owner)),
     ]),
     deleteOwner: (owner) =>
       Effect.sync(() => {
-        for (const table of [tables.events, tables.messages, tables.docs, tables.memories]) {
+        for (const table of [
+          tables.events,
+          tables.messages,
+          tables.docs,
+          tables.memories,
+          tables.series,
+        ]) {
           for (const [key, row] of table) if (row.owner === owner) table.delete(key);
         }
+        for (const key of tables.points.keys())
+          if (key.startsWith(`${owner}\n`)) tables.points.delete(key);
         for (const list of [tables.runs, tables.history] as Array<Array<{ owner: string }>>) {
           list.splice(0, list.length, ...list.filter((row) => row.owner !== owner));
         }

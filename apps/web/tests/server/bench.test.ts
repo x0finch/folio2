@@ -11,7 +11,7 @@ import { handleSetTimeZone } from "@/lib/server/assistant/settings";
 import { attachAssistant } from "@/lib/server/platform/assistant";
 import { installBenchClock } from "../../bench/bench-clock";
 import type { ModelRequest } from "../../bench/model-gate";
-import { renderRequest, renderState } from "../../bench/render";
+import { renderAnswered, renderRequest, renderState } from "../../bench/render";
 import { seedPortfolio } from "../../bench/seed";
 import { type Bench, openBench, STEP_MS } from "../../bench/session";
 import { sql } from "./_kit/database";
@@ -94,8 +94,15 @@ describe("bot bench", () => {
       { kind: "message", status: "ok", messages: [{ text: reply, status: "sent" }] },
     ]);
     const { conversation } = await bench.state();
-    expect(conversation.items.map((item) => [item.kind, item.text, item.status])).toEqual([
+    expect(
+      conversation.items.map((item) => [
+        item.kind,
+        item.kind === "run" ? item.calls.map((call) => call.name).join(" ") : item.text,
+        item.status,
+      ]),
+    ).toEqual([
       ["letter", QUESTION, "done"],
+      ["run", "get_overview", "ok"],
       ["message", reply, "sent"],
     ]);
   });
@@ -186,7 +193,9 @@ describe("bot bench", () => {
     ]);
     expect(renderState(state)).toContain("(self), repeats every day at 08:00: Tell the owner");
     expect(state.tasks.map((task) => task.id)).toEqual(["t1", "look-around"]);
-    expect(renderState(state)).toContain("t1: next Fri 2026-12-04 08:00 Europe/Berlin");
+    expect(renderState(state)).toContain(
+      "t1: next Fri 2026-12-04 08:00 Europe/Berlin, repeats every day at 08:00: Tell the owner",
+    );
     const [kept, dropped] = state.memories.toSorted((a, b) => a.text.localeCompare(b.text));
     await bench.memoryEdit(kept?.id ?? "", "Holds ETH for ten years.", { importance: 4 });
     await bench.memoryDelete(dropped?.id ?? "");
@@ -235,6 +244,63 @@ describe("bot bench", () => {
       price_change_24h_pct: expect.closeTo(10, 6),
       price_as_of: expect.stringContaining("just now"),
     });
+  });
+
+  it("takes a move given before the clock moves days ahead as the market the clock arrives at", async () => {
+    bench = await open("bench-market-later");
+    await bench.prices({ ETH: 3_751 });
+    await bench.clock(3 * DAY_MS);
+    await bench.owner("How is ETH?");
+    expect((await ask("get_token_price", { token: "ETH" })).matches[0]).toMatchObject({
+      price_usd: 3_751,
+      price_change_24h_pct: expect.closeTo(10, 6),
+    });
+  });
+
+  it("says how a tool went when the model finished in the same answer, and lists the series it keeps", async () => {
+    bench = await open("bench-series");
+    await bench.owner("Track the fear and greed index");
+    const define = {
+      name: "define_series",
+      input: {
+        name: "fear-greed",
+        unit: "points",
+        description: "The fear and greed index.",
+        source: "the index page",
+      },
+    };
+    const finish = { name: "finish", input: { text: "Tracking it.", summary: "Defined it." } };
+    // A tool that failed beside finish keeps the run going, so the model reads why.
+    const refused = await bench.respond(
+      JSON.stringify({
+        calls: [
+          define,
+          { name: "record_points", input: { series: "fear-greed", points: [{ value: 52 }] } },
+          finish,
+        ],
+      }),
+    );
+    expect(refused.waiting?.newRun).toBe(false);
+    expect(renderAnswered(refused)).toContain(
+      '-> ERROR {"error":"Not finished: record_points failed',
+    );
+    const done = await bench.respond(
+      JSON.stringify({
+        calls: [
+          {
+            name: "record_points",
+            input: { series: "fear-greed", source: "the index page", points: [{ value: 52 }] },
+          },
+          finish,
+        ],
+      }),
+    );
+    expect(renderAnswered(done)).toContain(
+      'record_points {"series":"fear-greed","source":"the index page","points":[{"value":52}]}\n  -> ran ok; not sent back: the run ended with this answer',
+    );
+    expect(renderState(await bench.state())).toContain(
+      "=== SERIES (as the Data tab lists them; the last 10 points) ===\nfear-greed (points, 1 point(s)): The fear and greed index.\n  source: the index page\n  [Thu 2026-12-03",
+    );
   });
 
   it("syncs what an account holds on its canned upstream, the way the shipped adapters read it", async () => {

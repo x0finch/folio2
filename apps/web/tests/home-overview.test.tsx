@@ -30,6 +30,7 @@ vi.mock("@/routes/_authed/-home/header-sync", () => ({
     return <div>SYNC</div>;
   },
 }));
+vi.mock("@/routes/_authed/-home/assistant-pins", () => ({ OverviewPin: () => null }));
 vi.mock("@/routes/_authed/-home/hero", () => ({ HeroIsland: () => <>{h.hero.current()}</> }));
 vi.mock("@/routes/_authed/-home/holdings", () => ({
   HoldingsIsland: () => <>{h.holdings.current()}</>,

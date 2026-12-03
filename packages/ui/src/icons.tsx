@@ -9,6 +9,7 @@ import {
   Bell as BellGlyph,
   ChartBar as ChartBarGlyph,
   ChatRoundDots as ChatRoundDotsGlyph,
+  ChatRound as ChatRoundGlyph,
   CheckCircle as CheckCircleGlyph,
   Check as CheckGlyph,
   ChevronDown as ChevronDownGlyph,
@@ -16,13 +17,17 @@ import {
   ChevronLeft as ChevronLeftGlyph,
   ChevronRight as ChevronRightGlyph,
   Edit as EditGlyph,
+  File as FileGlyph,
   Fingerprint as FingerprintGlyph,
   FolderMove as FolderMoveGlyph,
+  Globe2 as Globe2Glyph,
   HelpCircle as HelpCircleGlyph,
   Home as HomeGlyph,
+  Image as ImageGlyph,
   Incognito as IncognitoGlyph,
   InfoCircle as InfoCircleGlyph,
   Key as KeyGlyph,
+  Lightbulb as LightbulbGlyph,
   ListCheck as ListCheckGlyph,
   Loader as LoaderGlyph,
   Logout as LogoutGlyph,
@@ -32,6 +37,7 @@ import {
   MoreH as MoreHGlyph,
   Notebook as NotebookGlyph,
   Pause as PauseGlyph,
+  PenLine as PenLineGlyph,
   Pin as PinGlyph,
   PlayCircle as PlayCircleGlyph,
   Play as PlayGlyph,
@@ -42,12 +48,14 @@ import {
   Reply as ReplyGlyph,
   Search as SearchGlyph,
   SearchMinus as SearchMinusGlyph,
+  Settings4 as Settings4Glyph,
   Settings as SettingsGlyph,
   Sliders as SlidersGlyph,
   Stickynote as StickynoteGlyph,
   Stop as StopGlyph,
   Sun as SunGlyph,
   Tag as TagGlyph,
+  TerminalSquare as TerminalSquareGlyph,
   Trash as TrashGlyph,
   Wallet as WalletGlyph,
   Xmark as XmarkGlyph,
@@ -92,6 +100,7 @@ export const ArrowDown = boxed(ArrowDownGlyph);
 export const ArrowLeft = boxed(ArrowLeftGlyph);
 export const ArrowUp = boxed(ArrowUpGlyph);
 export const BarChart3 = boxed(ChartBarGlyph);
+export const Brain = boxed(LightbulbGlyph);
 export const Bell = boxed(BellGlyph);
 export const Check = boxed(CheckGlyph);
 export const ChatDots = boxed(ChatRoundDotsGlyph);
@@ -105,9 +114,12 @@ export const CircleCheck = boxed(CheckCircleGlyph);
 export const CircleHelp = boxed(HelpCircleGlyph);
 export const CornerDownLeft = boxed(ReplyGlyph);
 export const Ellipsis = boxed(MoreHGlyph);
+export const FileText = boxed(FileGlyph);
 export const Fingerprint = boxed(FingerprintGlyph);
 export const FolderInput = boxed(FolderMoveGlyph);
+export const Globe2 = boxed(Globe2Glyph);
 export const Home = boxed(HomeGlyph);
+export const ImageIcon = boxed(ImageGlyph);
 export const Incognito = boxed(IncognitoGlyph);
 export const Info = boxed(InfoCircleGlyph);
 export const Key = boxed(KeyGlyph);
@@ -115,12 +127,14 @@ export const ListChecks = boxed(ListCheckGlyph);
 export const Loader2 = boxed(LoaderGlyph);
 export const LoaderCircle = boxed(LoaderGlyph);
 export const LogOut = boxed(LogoutGlyph);
+export const MessageSquare = boxed(ChatRoundGlyph);
 export const Monitor = boxed(MonitorGlyph);
 export const Moon = boxed(MoonGlyph);
 export const MoreVertical = boxed(MoreGlyph);
 export const Notebook = boxed(NotebookGlyph);
 export const Pause = boxed(PauseGlyph);
 export const Pencil = boxed(EditGlyph);
+export const PencilLine = boxed(PenLineGlyph);
 export const Pin = boxed(PinGlyph);
 export const Play = boxed(PlayGlyph);
 export const PlayCircle = boxed(PlayCircleGlyph);
@@ -132,10 +146,12 @@ export const SearchX = boxed(SearchMinusGlyph);
 export const Settings = boxed(SettingsGlyph);
 export const Settings2 = boxed(SlidersGlyph);
 export const Square = boxed(StopGlyph);
+export const SquareTerminal = boxed(TerminalSquareGlyph);
 export const StickyNote = boxed(StickynoteGlyph);
 export const Sun = boxed(SunGlyph);
 export const Tag = boxed(TagGlyph);
 export const Trash2 = boxed(TrashGlyph);
 export const TriangleAlert = boxed(AlertTriangleGlyph);
 export const Wallet = boxed(WalletGlyph);
+export const Wrench = boxed(Settings4Glyph);
 export const X = boxed(XmarkGlyph);

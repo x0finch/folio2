@@ -40,6 +40,8 @@ export const POLL_INTERVAL = {
   pending: 1_000,
   /** The assistant has a message to answer: a reply takes seconds, so this is often enough to feel live. */
   assistant: 2_000,
+  /** The assistant page without its event stream: what it does on its own still shows up. */
+  assistantSlow: 30_000,
   /** A follow-up sync's due time has passed and its outcome isn't in yet. */
   followUp: 3_000,
 } as const;

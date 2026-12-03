@@ -7,6 +7,7 @@ import {
   Fiber,
   PubSub,
   Result,
+  type Scope,
   Semaphore,
   Stream,
 } from "effect";
@@ -25,6 +26,7 @@ import {
   TEXT_GOES_NOWHERE,
   TEXT_GOES_TO_OWNER,
   TIMELINE_SCAN_RUNS,
+  traceOf,
 } from "./constants";
 import { makeDraft, storeContext } from "./draft";
 import {
@@ -122,7 +124,8 @@ export interface Bot {
   readonly timeline: (limit: number) => Effect.Effect<ReadonlyArray<TimelineEntry>, StoreError>;
   readonly exportAll: Effect.Effect<BotExport, StoreError>;
   readonly remove: Effect.Effect<void, StoreError>;
-  readonly signals: Stream.Stream<BotSignal>;
+  /** The signals from the moment this returns: nothing published after it is missed. */
+  readonly subscribe: Effect.Effect<Stream.Stream<BotSignal>, never, Scope.Scope>;
 }
 
 interface BotState {
@@ -408,7 +411,10 @@ export const makeBotWith =
           const limits: Limits = { ...baseLimits, ...handling.limits };
           const trigger: Trigger = {
             ...pendingTrigger,
-            instruction: handling.instruction + lateNote(lateByMs),
+            instruction:
+              handling.lateness === "stated"
+                ? handling.instruction
+                : handling.instruction + lateNote(lateByMs),
           };
           const emit = (part: BrainPart) => signal({ _tag: "Part", runId, part });
           const offeredToOutside = (tool: BotTool): boolean =>
@@ -426,7 +432,17 @@ export const makeBotWith =
                     yield* emit({ type: "tool-call", name: tool.name });
                     const outcome = yield* Effect.result(tool.execute(args));
                     const ok = Result.isSuccess(outcome);
-                    calls.push({ name: tool.name, ok });
+                    calls.push({
+                      name: tool.name,
+                      ok,
+                      // A private run keeps nothing of what was said, its tools' words included.
+                      ...(!isPrivate && {
+                        args: traceOf(args),
+                        result: traceOf(
+                          Result.isSuccess(outcome) ? outcome.success : outcome.failure.message,
+                        ),
+                      }),
+                    });
                     yield* emit({ type: "tool-result", name: tool.name, ok });
                     if (Result.isFailure(outcome)) return yield* Effect.fail(outcome.failure);
                     return outcome.success;
@@ -825,7 +841,7 @@ export const makeBotWith =
           memories: store.memories(owner),
         }),
         remove: store.deleteOwner(owner),
-        signals: Stream.fromPubSub(hub),
+        subscribe: Effect.map(PubSub.subscribe(hub), Stream.fromSubscription),
       };
     });
 

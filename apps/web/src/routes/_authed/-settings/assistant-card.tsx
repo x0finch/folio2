@@ -28,6 +28,12 @@ import {
 } from "@/lib/server/assistant";
 import { ModelPicker } from "@/routes/_authed/-assistant/model-picker";
 import { ASSISTANT_SECTION_ID, takePendingReveal } from "./assistant-anchor";
+import {
+  AssistantExport,
+  AssistantName,
+  AssistantReset,
+  AssistantRightNow,
+} from "./assistant-control";
 import { type KeyTarget, ModelKeyModal } from "./model-key-modal";
 import { SettingRow } from "./setting-row";
 import { SettingsSection } from "./settings-section";
@@ -53,10 +59,14 @@ export function AssistantCard() {
       >
         <ModelKeys />
         <DefaultModel />
+        {status ? <AssistantName status={status} /> : null}
+        {status ? <AssistantRightNow status={status} /> : null}
         <Locale />
         <SettingRow label={t("tokensToday")}>
           {status ? <TokensToday status={status} /> : <Skeleton className="h-5 w-24" />}
         </SettingRow>
+        <AssistantExport />
+        <AssistantReset />
       </SettingsSection>
     </div>
   );
@@ -108,7 +118,7 @@ function TokensToday({ status }: { status: AssistantStatus }) {
   );
 }
 
-function ModelKeys() {
+export function ModelKeys() {
   const t = useTranslations("Settings");
   const queryClient = useQueryClient();
   const { currency } = usePreferCurrency();
@@ -264,7 +274,7 @@ function RemoveKeyModal({
   );
 }
 
-function DefaultModel() {
+export function DefaultModel() {
   const t = useTranslations("Settings");
   const queryClient = useQueryClient();
   const { currency } = usePreferCurrency();

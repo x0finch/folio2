@@ -1,3 +1,4 @@
+import { FIRST_RUN, MESSAGE, type RunStatus, type TimelineEntry } from "@folio/bot";
 import { type BrainCause, brainCause } from "@folio/bot-effect-ai";
 import type { AssistantDoc, AssistantEvent, AssistantMessage, AssistantRun } from "@folio/db";
 
@@ -38,6 +39,8 @@ export type ConversationItem =
       readonly private: boolean;
       /** How many secrets were cut out of it before it was stored. */
       readonly secretsRemoved: number;
+      /** A run has taken it: it is being answered, not waiting its turn. */
+      readonly claimed: boolean;
     }
   | {
       readonly kind: "message";
@@ -51,10 +54,64 @@ export type ConversationItem =
       /** The system notice of a request that is settled: the page shows the decision in its place. */
       readonly approval: SettledApproval | null;
       readonly private: boolean;
+    }
+  | {
+      /** What one run did: the tools it used, and for a run it started itself, that it ran at all. */
+      readonly kind: "run";
+      readonly id: string;
+      readonly at: number;
+      readonly endedAt: number;
+      /** The event kind that started it (`message`, `wake`, `first-run`, `dream`…). */
+      readonly trigger: string;
+      /** Started by the assistant itself, not by the owner's letter. */
+      readonly self: boolean;
+      readonly status: RunStatus;
+      readonly calls: ReadonlyArray<RunCall>;
+      /** Messages of its own it sent; zero is "nothing to tell you". */
+      readonly said: number;
+      readonly note: string | null;
+      readonly private: boolean;
     };
 
-/** Letters before replies at the same millisecond: a reply never precedes what it answers. */
-const KIND_ORDER = { letter: 0, message: 1 } as const;
+/** One call a run made, as the owner reads it: arguments and result as kept JSON, cut when long. */
+interface RunCall {
+  readonly name: string;
+  readonly ok: boolean;
+  readonly args: string | null;
+  readonly result: string | null;
+}
+
+/** Letters before what was done about them, and that before the reply, at the same millisecond. */
+const KIND_ORDER = { letter: 0, run: 1, message: 2 } as const;
+
+/** What woke a run: the owner's letter, or the assistant itself (a wake-up, its introduction, a dream). */
+const runItem = (entry: TimelineEntry): ConversationItem => ({
+  kind: "run",
+  id: `run:${entry.runId}:${entry.at}`,
+  at: entry.at,
+  endedAt: entry.endedAt,
+  trigger: entry.kind,
+  self: !(entry.kind === MESSAGE && entry.provenance === "owner"),
+  status: entry.status,
+  calls: entry.toolCalls.map((call) => ({
+    name: call.name,
+    ok: call.ok,
+    args: call.args ?? null,
+    result: call.result ?? null,
+  })),
+  said: entry.sent.filter((message) => !message.system).length,
+  // Its note to self says what a run that sent nothing made of what it saw; a private one says nothing.
+  note: entry.private ? null : entry.summary,
+  private: entry.private,
+});
+
+/**
+ * A run shows in the thread when the owner has something to see in it: what it used, or that it
+ * woke by itself. A reply that used no tool is just the reply, and so is the introduction.
+ */
+const shownRun = (entry: TimelineEntry): boolean =>
+  entry.toolCalls.length > 0 ||
+  !((entry.kind === MESSAGE && entry.provenance === "owner") || entry.kind === FIRST_RUN);
 
 const causeOf = (error: string | undefined): BrainCause | "internal" =>
   (error === undefined ? undefined : brainCause(error)) ?? "internal";
@@ -92,6 +149,8 @@ export const conversationItems = (
     /** Newest first, as the store lists them. */
     readonly runs?: ReadonlyArray<AssistantRun>;
     readonly approvals?: ReadonlyArray<AssistantDoc>;
+    /** The assistant's timeline, newest first, as `readTimeline` reads it. */
+    readonly timeline?: ReadonlyArray<TimelineEntry>;
   } = {},
 ): ConversationItem[] => {
   const runs = context.runs ?? [];
@@ -110,6 +169,7 @@ export const conversationItems = (
         failure: letterFailure(event, runs),
         private: event.private === true,
         secretsRemoved: secretsRemovedFrom(event.payload),
+        claimed: event.claimedAt !== undefined,
       }),
     ),
     // A dropped message never reached the owner.
@@ -129,6 +189,7 @@ export const conversationItems = (
           private: message.private === true,
         };
       }),
+    ...(context.timeline ?? []).filter(shownRun).map(runItem),
   ];
   const ordered = all.toSorted((a, b) => a.at - b.at || KIND_ORDER[a.kind] - KIND_ORDER[b.kind]);
   const { before } = page;

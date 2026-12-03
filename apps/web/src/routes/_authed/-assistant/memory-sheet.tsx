@@ -41,7 +41,9 @@ import {
   setProfile,
   updateMemory,
 } from "@/lib/server/assistant";
+import { DataTab } from "./data-tab";
 import { dateInputValue, defaultEndDate, endOfLocalDay } from "./memory-view";
+import { PinsTab } from "./pins-tab";
 import { ICON_BUTTON, TEXTAREA_CLASS } from "./sheet-styles";
 import { SkillsTab } from "./skills-tab";
 import { TasksTab } from "./tasks-tab";
@@ -55,7 +57,7 @@ const DEFAULT_IMPORTANCE = "3";
 const SOURCES: ReadonlyArray<MemorySource> = ["owner", "bot", "manual"];
 const ALL_FILTER: MemoryFilter = { query: "", source: "all", durability: "all" };
 
-type Tab = "memories" | "goals" | "profile" | "skills" | "tasks";
+type Tab = "memories" | "goals" | "profile" | "skills" | "tasks" | "data" | "pins";
 
 export function MemorySheet({
   open,
@@ -104,6 +106,7 @@ function MemorySkeleton() {
 
 export function MemoryBody({ heading = true }: { heading?: boolean }) {
   const t = useTranslations("Assistant");
+  const tb = useTranslations("Bot");
   const [tab, setTab] = useState<Tab>("memories");
   // Typing keeps the last list on screen until the new one arrives.
   const [filter, setFilter] = useState<MemoryFilter>(ALL_FILTER);
@@ -112,13 +115,21 @@ export function MemoryBody({ heading = true }: { heading?: boolean }) {
   return (
     <div className="flex flex-col gap-6">
       {heading ? <h2 className="font-semibold text-lg">{t("memory")}</h2> : null}
-      <Tabs value={tab} onValueChange={(next) => setTab(next as Tab)} variant="pill">
-        <TabsList className="bg-transparent p-0">
+      {/* Six tabs outgrow a phone's width: the strip scrolls in place, with arrows and fades. */}
+      <Tabs
+        value={tab}
+        onValueChange={(next) => setTab(next as Tab)}
+        variant="pill"
+        className="min-w-0 max-w-full"
+      >
+        <TabsList className="bg-transparent p-0" wrapperClassName="min-w-0 max-w-full">
           <TabsTrigger value="memories">{t("memoryTabs.memories")}</TabsTrigger>
           <TabsTrigger value="goals">{t("memoryTabs.goals")}</TabsTrigger>
           <TabsTrigger value="profile">{t("memoryTabs.profile")}</TabsTrigger>
           <TabsTrigger value="skills">{t("skillsTab")}</TabsTrigger>
           <TabsTrigger value="tasks">{t("tasks.tab")}</TabsTrigger>
+          <TabsTrigger value="data">{t("dataTab")}</TabsTrigger>
+          <TabsTrigger value="pins">{tb("pins.tab")}</TabsTrigger>
         </TabsList>
         <TabsContent value="memories">
           <Memories
@@ -156,6 +167,20 @@ export function MemoryBody({ heading = true }: { heading?: boolean }) {
           {tab === "tasks" ? (
             <Suspense fallback={<MemorySkeleton />}>
               <TasksTab />
+            </Suspense>
+          ) : null}
+        </TabsContent>
+        <TabsContent value="data">
+          {tab === "data" ? (
+            <Suspense fallback={<MemorySkeleton />}>
+              <DataTab />
+            </Suspense>
+          ) : null}
+        </TabsContent>
+        <TabsContent value="pins">
+          {tab === "pins" ? (
+            <Suspense fallback={<MemorySkeleton />}>
+              <PinsTab />
             </Suspense>
           ) : null}
         </TabsContent>

@@ -8,4 +8,5 @@ export * from "./memory";
 export * from "./owner-edits";
 export * from "./quiet-hours";
 export * from "./schedule";
+export * from "./series";
 export * from "./skills";

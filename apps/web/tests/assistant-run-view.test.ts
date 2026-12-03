@@ -1,0 +1,202 @@
+import type { TimelineEntry } from "@folio/bot";
+import { describe, expect, it } from "vitest";
+import {
+  EMPTY_THREAD,
+  pendingLetters,
+  reduceThread,
+  sendFailureOf,
+  type ThreadState,
+} from "@/lib/queries/assistant-thread";
+import { conversationItems } from "@/lib/server/assistant/conversation-view";
+import {
+  phrasesOf,
+  runOutcome,
+  TRACE_PREVIEW_CHARS,
+  tracePreview,
+  traceText,
+} from "@/routes/_authed/-assistant/run-view";
+
+// The pure parts of the thread: which runs it shows and where, how a call reads, and the page's own
+// letters and live run between what it sent and what the server lists.
+
+const entry = (over: Partial<TimelineEntry> = {}): TimelineEntry => ({
+  runId: "r1",
+  at: 2_000,
+  kind: "message",
+  provenance: "owner",
+  status: "ok",
+  letters: [],
+  summary: "Answered.",
+  sent: [],
+  private: false,
+  toolCalls: [],
+  endedAt: 3_000,
+  ...over,
+});
+
+describe("runs in the thread", () => {
+  const kindsOf = (timeline: TimelineEntry[]) =>
+    conversationItems([], [], { limit: 50 }, { timeline }).map((item) =>
+      item.kind === "run" ? `${item.trigger}${item.self ? "*" : ""}` : item.kind,
+    );
+
+  it("shows a run that used a tool or woke by itself, not a plain reply or the introduction", () => {
+    expect(
+      kindsOf([
+        entry({ runId: "plain" }),
+        entry({ runId: "tools", at: 1, toolCalls: [{ name: "get_overview", ok: true }] }),
+        entry({ runId: "wake", at: 2, kind: "wake", provenance: "self" }),
+        entry({ runId: "intro", at: 3, kind: "first-run", provenance: "self" }),
+        entry({
+          runId: "intro-tools",
+          at: 4,
+          kind: "first-run",
+          provenance: "self",
+          toolCalls: [{ name: "get_overview", ok: true }],
+        }),
+      ]),
+    ).toEqual(["message", "wake*", "first-run*"]);
+  });
+
+  it("sits after the letter it answers and before its reply, at the same moment", () => {
+    const items = conversationItems(
+      [
+        {
+          id: "l1",
+          kind: "message",
+          provenance: "owner",
+          status: "done",
+          createdAt: 5,
+          dueAt: 5,
+          attempts: 1,
+          text: "Hi",
+        } as Parameters<typeof conversationItems>[0][number],
+      ],
+      [
+        {
+          id: "m1",
+          text: "Hello.",
+          status: "sent",
+          createdAt: 5,
+          sentAt: 5,
+          reply: true,
+        } as Parameters<typeof conversationItems>[1][number],
+      ],
+      { limit: 50 },
+      { timeline: [entry({ at: 5, toolCalls: [{ name: "x", ok: true }] })] },
+    );
+    expect(items.map((item) => item.kind)).toEqual(["letter", "run", "message"]);
+  });
+
+  it("counts only what it said itself, and keeps nothing of a private run's note", () => {
+    const [run] = conversationItems(
+      [],
+      [],
+      { limit: 50 },
+      {
+        timeline: [
+          entry({
+            kind: "wake",
+            provenance: "self",
+            private: true,
+            summary: "secret",
+            sent: [
+              { id: "a", to: "owner", text: "x", status: "sent", system: true },
+              { id: "b", to: "owner", text: "y", status: "sent", system: false },
+            ],
+          }),
+        ],
+      },
+    );
+    expect(run).toMatchObject({ kind: "run", said: 1, note: null, private: true });
+  });
+});
+
+describe("a call, as the owner reads it", () => {
+  it("counts calls by what they did, an unknown tool by its own name", () => {
+    expect(
+      phrasesOf([
+        { name: "http_get" },
+        { name: "get_holdings" },
+        { name: "http_get" },
+        { name: "zap" },
+        { name: "zip" },
+      ]),
+    ).toEqual([
+      { phrase: "pages", tool: "http_get", count: 2 },
+      { phrase: "holdings", tool: "get_holdings", count: 1 },
+      { phrase: "used", tool: "zap", count: 1 },
+      { phrase: "used", tool: "zip", count: 1 },
+    ]);
+  });
+
+  it("says how a run ended only when it ended otherwise than expected", () => {
+    expect(runOutcome({ status: "ok", self: false, said: 0 })).toBeNull();
+    expect(runOutcome({ status: "ok", self: true, said: 0 })).toBe("quiet");
+    expect(runOutcome({ status: "ok", self: true, said: 1 })).toBeNull();
+    expect(runOutcome({ status: "stopped", self: true, said: 0 })).toBe("stopped");
+    expect(runOutcome({ status: "failed", self: false, said: 0 })).toBe("unfinished");
+  });
+
+  it("reads arguments one field per line, a string as itself, a cut trace as kept", () => {
+    expect(traceText('{"url":"https://a.example","days":3}')).toBe(
+      "url: https://a.example\ndays: 3",
+    );
+    expect(traceText('"just text"')).toBe("just text");
+    expect(traceText("[1,2]")).toBe("[\n  1,\n  2\n]");
+    expect(traceText("{}")).toBeNull();
+    expect(traceText(null)).toBeNull();
+    expect(traceText('{"cut":"abc…')).toBe('{"cut":"abc…');
+  });
+
+  it("previews a long trace up to a break, and says it was cut", () => {
+    expect(tracePreview("short")).toEqual({ shown: "short", cut: false });
+    const long = "word ".repeat(100);
+    const { shown, cut } = tracePreview(long);
+    expect(cut).toBe(true);
+    expect(shown.length).toBeLessThanOrEqual(TRACE_PREVIEW_CHARS + 1);
+    expect(shown.endsWith("word…")).toBe(true);
+  });
+});
+
+describe("the page's own letters and live run", () => {
+  const sent = (state: ThreadState, id: string) =>
+    reduceThread(state, {
+      type: "send",
+      letter: { id, at: 1, text: id, model: undefined, private: false },
+    });
+
+  it("keeps a sent letter until the server lists it, a failed one with its cause until retried or dropped", () => {
+    let state = sent(sent(EMPTY_THREAD, "a"), "b");
+    state = reduceThread(state, { type: "sent", id: "a", serverId: "owner:a" });
+    state = reduceThread(state, { type: "fail", id: "b", failure: "offline" });
+    expect(pendingLetters(state, new Set()).map((l) => [l.id, l.status, l.failure])).toEqual([
+      ["a", "sent", null],
+      ["b", "failed", "offline"],
+    ]);
+    expect(pendingLetters(state, new Set(["owner:a"])).map((l) => l.id)).toEqual(["b"]);
+    state = reduceThread(state, { type: "retry", id: "b" });
+    expect(state.outgoing[1]).toMatchObject({ status: "sending", failure: null });
+    state = reduceThread(state, { type: "discard", id: "b" });
+    expect(state.outgoing.map((l) => l.id)).toEqual(["a"]);
+  });
+
+  it("follows a run from start to end, tool by tool", () => {
+    let state = reduceThread(EMPTY_THREAD, {
+      type: "live",
+      event: { type: "run-started", kind: "wake" },
+    });
+    state = reduceThread(state, { type: "live", event: { type: "tool", name: "get_overview" } });
+    state = reduceThread(state, { type: "live", event: { type: "tool", name: "pin" } });
+    expect(state.run).toEqual({ kind: "wake", tools: ["get_overview", "pin"] });
+    expect(reduceThread(state, { type: "live", event: { type: "message" } })).toBe(state);
+    expect(reduceThread(state, { type: "live", event: { type: "run-ended" } }).run).toBeNull();
+  });
+
+  it("tells why a send failed", () => {
+    expect(sendFailureOf(new Error("x"), false)).toBe("offline");
+    expect(sendFailureOf(new TypeError("Failed to fetch"), true)).toBe("offline");
+    expect(sendFailureOf(new Error("too many are waiting; try again shortly"), true)).toBe("full");
+    expect(sendFailureOf(new Error("Internal"), true)).toBe("refused");
+  });
+});

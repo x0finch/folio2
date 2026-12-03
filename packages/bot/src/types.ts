@@ -71,6 +71,10 @@ export interface Usage {
 export interface ToolCallRecord {
   readonly name: string;
   readonly ok: boolean;
+  /** The arguments as JSON, cut to `TOOL_TRACE_MAX_CHARS`; absent in a private run. */
+  readonly args?: string | undefined;
+  /** What came back (the failure's reason when it failed), as JSON, cut the same way. */
+  readonly result?: string | undefined;
 }
 
 export type RunStatus = "ok" | "skipped" | "failed" | "stopped";
@@ -132,6 +136,37 @@ export interface BotMemory {
   readonly lastUsedAt?: number | undefined;
 }
 
+/**
+ * A named series of numbers the bot keeps over time: what it measures and where each value comes
+ * from, in words, so a later run and the owner can trust or question it.
+ */
+export interface BotSeries {
+  readonly owner: string;
+  /** Its id: lowercase letters, digits, `-` and `_`. */
+  readonly name: string;
+  readonly unit: string;
+  readonly description: string;
+  /** Where its values come from, in words: a tool and field, or a page. */
+  readonly source: string;
+  readonly provenance: Provenance;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+export interface SeriesPoint {
+  readonly at: number;
+  readonly value: number;
+  /** Where this value was read, as the bot stated it. */
+  readonly source?: string | undefined;
+}
+
+/** A series as listed: its definition with how many points it holds and the newest. */
+export interface SeriesSummary extends BotSeries {
+  readonly points: number;
+  readonly first?: SeriesPoint | undefined;
+  readonly last?: SeriesPoint | undefined;
+}
+
 /** One write. A run's changes reach the store together, in a single `commit`. */
 export type Change =
   | { readonly _tag: "EventInsert"; readonly event: BotEvent }
@@ -147,6 +182,20 @@ export type Change =
   | { readonly _tag: "RunPut"; readonly run: RunRecord }
   | { readonly _tag: "MemoryPut"; readonly memory: BotMemory }
   | { readonly _tag: "MemoryDelete"; readonly owner: string; readonly id: string }
+  | { readonly _tag: "SeriesPut"; readonly series: BotSeries }
+  /** Removes the series and every point of it. */
+  | { readonly _tag: "SeriesDelete"; readonly owner: string; readonly name: string }
+  /**
+   * Adds points to a series, replacing any at the same time; then only its newest `keep` points
+   * remain.
+   */
+  | {
+      readonly _tag: "PointsPut";
+      readonly owner: string;
+      readonly series: string;
+      readonly points: ReadonlyArray<SeriesPoint>;
+      readonly keep: number;
+    }
   /** Only marks them used: a run never rewrites a memory it merely read. */
   | {
       readonly _tag: "MemoryTouch";

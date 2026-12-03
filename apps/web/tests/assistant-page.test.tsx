@@ -55,6 +55,8 @@ const status = (over: Partial<AssistantStatus> = {}): AssistantStatus => ({
   timeZone: "UTC",
   tokensToday: 0,
   dailyTokenBudget: 200_000,
+  name: null,
+  working: false,
   ...over,
 });
 
@@ -406,6 +408,7 @@ describe("a conversation", () => {
     items: [letter({ id: "l0", text: "Hi" }), reply({ id: "m0", text: "Hello." })],
     running: false,
     waiting: 0,
+    working: false,
     delivering: false,
     approvals: [],
     ...over,

@@ -7,6 +7,8 @@ import { handleListAccounts } from "@/lib/server/accounts/list";
 import { handleGetConversation, handleGetTimeline } from "@/lib/server/assistant/conversation";
 import { handleGetModelKeys } from "@/lib/server/assistant/keys";
 import { handleGetMemory } from "@/lib/server/assistant/memory";
+import { handleGetPins } from "@/lib/server/assistant/pins";
+import { handleGetSeries, handleGetSeriesPoints } from "@/lib/server/assistant/series";
 import {
   handleGetAssistantSettings,
   handleGetAssistantStatus,
@@ -257,7 +259,14 @@ const cases = (f: Fixture): Case[] => [
     fn: "getSkillVersions",
     run: () => handleGetSkillVersions({ id: "s1" }),
   },
+  { name: "getPins", fn: "getPins", run: () => handleGetPins() },
   { name: "getTasks", fn: "getTasks", run: () => handleGetTasks() },
+  { name: "getSeries", fn: "getSeries", run: () => handleGetSeries() },
+  {
+    name: "getSeriesPoints",
+    fn: "getSeriesPoints",
+    run: () => handleGetSeriesPoints({ name: "fear-greed" }),
+  },
 ];
 
 // getProviderKeyStatus reads only env (not Effect): called directly, also under the offline fetch.

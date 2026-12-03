@@ -15,6 +15,8 @@ import { Route as ApiSyncRouteImport } from './routes/api/sync'
 import { Route as ApiImportRouteImport } from './routes/api/import'
 import { Route as ApiHealthRouteImport } from './routes/api/health'
 import { Route as ApiExportRouteImport } from './routes/api/export'
+import { Route as ApiAssistantExportRouteImport } from './routes/api/assistant-export'
+import { Route as ApiAssistantEventsRouteImport } from './routes/api/assistant-events'
 import { Route as AuthedChar123PageChar125RouteImport } from './routes/_authed/{-$page}'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiLogoTokenIdRouteImport } from './routes/api/logo/token/$id'
@@ -49,6 +51,16 @@ const ApiHealthRoute = ApiHealthRouteImport.update({
 const ApiExportRoute = ApiExportRouteImport.update({
   id: '/api/export',
   path: '/api/export',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiAssistantExportRoute = ApiAssistantExportRouteImport.update({
+  id: '/api/assistant-export',
+  path: '/api/assistant-export',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiAssistantEventsRoute = ApiAssistantEventsRouteImport.update({
+  id: '/api/assistant-events',
+  path: '/api/assistant-events',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AuthedChar123PageChar125Route =
@@ -87,6 +99,8 @@ export interface FileRoutesByFullPath {
   '/': typeof AuthedRouteWithChildren
   '/login': typeof LoginRoute
   '/{-$page}': typeof AuthedChar123PageChar125Route
+  '/api/assistant-events': typeof ApiAssistantEventsRoute
+  '/api/assistant-export': typeof ApiAssistantExportRoute
   '/api/export': typeof ApiExportRoute
   '/api/health': typeof ApiHealthRoute
   '/api/import': typeof ApiImportRoute
@@ -101,6 +115,8 @@ export interface FileRoutesByTo {
   '/': typeof AuthedRouteWithChildren
   '/login': typeof LoginRoute
   '/{-$page}': typeof AuthedChar123PageChar125Route
+  '/api/assistant-events': typeof ApiAssistantEventsRoute
+  '/api/assistant-export': typeof ApiAssistantExportRoute
   '/api/export': typeof ApiExportRoute
   '/api/health': typeof ApiHealthRoute
   '/api/import': typeof ApiImportRoute
@@ -116,6 +132,8 @@ export interface FileRoutesById {
   '/_authed': typeof AuthedRouteWithChildren
   '/login': typeof LoginRoute
   '/_authed/{-$page}': typeof AuthedChar123PageChar125Route
+  '/api/assistant-events': typeof ApiAssistantEventsRoute
+  '/api/assistant-export': typeof ApiAssistantExportRoute
   '/api/export': typeof ApiExportRoute
   '/api/health': typeof ApiHealthRoute
   '/api/import': typeof ApiImportRoute
@@ -132,6 +150,8 @@ export interface FileRouteTypes {
     | '/'
     | '/login'
     | '/{-$page}'
+    | '/api/assistant-events'
+    | '/api/assistant-export'
     | '/api/export'
     | '/api/health'
     | '/api/import'
@@ -146,6 +166,8 @@ export interface FileRouteTypes {
     | '/'
     | '/login'
     | '/{-$page}'
+    | '/api/assistant-events'
+    | '/api/assistant-export'
     | '/api/export'
     | '/api/health'
     | '/api/import'
@@ -160,6 +182,8 @@ export interface FileRouteTypes {
     | '/_authed'
     | '/login'
     | '/_authed/{-$page}'
+    | '/api/assistant-events'
+    | '/api/assistant-export'
     | '/api/export'
     | '/api/health'
     | '/api/import'
@@ -174,6 +198,8 @@ export interface FileRouteTypes {
 export interface RootRouteChildren {
   AuthedRoute: typeof AuthedRouteWithChildren
   LoginRoute: typeof LoginRoute
+  ApiAssistantEventsRoute: typeof ApiAssistantEventsRoute
+  ApiAssistantExportRoute: typeof ApiAssistantExportRoute
   ApiExportRoute: typeof ApiExportRoute
   ApiHealthRoute: typeof ApiHealthRoute
   ApiImportRoute: typeof ApiImportRoute
@@ -227,6 +253,20 @@ declare module '@tanstack/react-router' {
       path: '/api/export'
       fullPath: '/api/export'
       preLoaderRoute: typeof ApiExportRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/assistant-export': {
+      id: '/api/assistant-export'
+      path: '/api/assistant-export'
+      fullPath: '/api/assistant-export'
+      preLoaderRoute: typeof ApiAssistantExportRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/assistant-events': {
+      id: '/api/assistant-events'
+      path: '/api/assistant-events'
+      fullPath: '/api/assistant-events'
+      preLoaderRoute: typeof ApiAssistantEventsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_authed/{-$page}': {
@@ -288,6 +328,8 @@ const AuthedRouteWithChildren =
 const rootRouteChildren: RootRouteChildren = {
   AuthedRoute: AuthedRouteWithChildren,
   LoginRoute: LoginRoute,
+  ApiAssistantEventsRoute: ApiAssistantEventsRoute,
+  ApiAssistantExportRoute: ApiAssistantExportRoute,
   ApiExportRoute: ApiExportRoute,
   ApiHealthRoute: ApiHealthRoute,
   ApiImportRoute: ApiImportRoute,

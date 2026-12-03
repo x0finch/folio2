@@ -201,6 +201,13 @@ const run = async (bench: Bench, body: CommandBody, dir: string): Promise<string
       const outcome = await bench.task(action, id);
       return [`Task ${id}: ${action} done.`, renderOutcome(outcome)].join("\n\n");
     }
+    case "pin": {
+      const [action, key] = body.args;
+      if (action !== "dismiss" || key === undefined)
+        throw new BenchInputError("pin needs dismiss and a pin key");
+      await bench.pinDismiss(key);
+      return `Pin ${key} dismissed.`;
+    }
     case "state": {
       const state = await bench.state();
       return flags.json === true ? JSON.stringify(state, null, 2) : renderState(state);

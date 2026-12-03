@@ -122,6 +122,8 @@ const makeRun =
       let finished: typeof FinishArgs.Type | undefined;
       let storeFailure: StoreError | undefined;
       const used: Array<string> = [];
+      // Tools that failed in the model's current answer: a finish beside them is premature.
+      let failedInAnswer: Array<string> = [];
 
       const handlerOf = (tool: BotTool) => (args: unknown) =>
         Effect.gen(function* () {
@@ -130,7 +132,10 @@ const makeRun =
           return yield* tool.execute(args).pipe(
             // An `undefined` result has no JSON form to hand back to the model.
             Effect.map((result) => result ?? null),
-            Effect.catchTag("bot/ToolError", (error) => Effect.fail({ error: error.reason })),
+            Effect.catchTag("bot/ToolError", (error) => {
+              failedInAnswer.push(tool.name);
+              return Effect.fail({ error: error.reason });
+            }),
             // The toolkit would hand this to the model as one more tool failure; the loop reads
             // it back after the step and fails the run instead.
             Effect.catchTag("bot/StoreError", (error) => {
@@ -148,6 +153,10 @@ const makeRun =
         Effect.gen(function* () {
           const parsed = decodeFinish(args);
           if (Option.isNone(parsed)) return yield* Effect.fail(FINISH_REJECTED);
+          if (failedInAnswer.length > 0)
+            return yield* Effect.fail({
+              error: `Not finished: ${[...new Set(failedInAnswer)].join(", ")} failed in this same answer. Read its result, then call ${FINISH_TOOL} with text that matches what happened.`,
+            });
           finished = parsed.value;
           return FINISH_ACK;
         });
@@ -233,6 +242,7 @@ const makeRun =
         if (totalTokens(usage) >= limits.maxTokens)
           return yield* cutShort(`token limit (${limits.maxTokens}) reached`);
 
+        failedInAnswer = [];
         const response = yield* call(prompt, demanded);
         modelCalls += 1;
         usage = add(usage, response.usage);

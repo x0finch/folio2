@@ -11,7 +11,7 @@ import {
   isTimeZone,
   parseSpentTokens,
 } from "./readiness";
-import { readAssistant } from "./state";
+import { isWorking, readAssistant } from "./state";
 
 export const handleGetAssistantSettings = serverFn("getAssistantSettings")(function* () {
   const settings = yield* (yield* Database).assistant.settings();
@@ -63,5 +63,8 @@ export const handleGetAssistantStatus = serverFn("getAssistantStatus")(function*
     timeZone,
     tokensToday: parseSpentTokens(spent?.body),
     dailyTokenBudget: ASSISTANT_DAILY_TOKENS,
+    name: settings.name,
+    /** A run is in progress: Stop has something to stop. */
+    working: state === "active" || state === "paused" ? yield* isWorking : false,
   };
 });

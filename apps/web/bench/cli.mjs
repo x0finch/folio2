@@ -31,6 +31,7 @@ const USAGE = `Usage: pnpm --filter @folio/web bench <command> [args] [--flag[=v
                          what a synced account holds from now on, read at its next sync
   task <run|pause|resume|remove> <id>
                          the owner presses a button on the Tasks tab
+  pin dismiss <key>      the owner takes a pin down (Overview or the Pins tab)
   approve <id> [--note=<text>] / decline <id> [--note=<text>]
   memory edit <id> "<text>" [--importance=<1-5>] [--until=<ISO time|none>]
   memory delete <id>     the owner changes a memory on the manage screen

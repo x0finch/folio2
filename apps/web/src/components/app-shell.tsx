@@ -62,9 +62,12 @@ export function AppShell({
   userName,
   selector,
   onNavIntent,
+  assistantName = null,
   children,
 }: {
   userName: string;
+  /** What the owner named their assistant: its nav entry and page title read it once set. */
+  assistantName?: string | null;
   // Renders nothing with fewer than two portfolios.
   selector?: ReactNode;
   // The shell only reports nav intent; the route layer does the prefetching, keeping
@@ -78,7 +81,8 @@ export function AppShell({
   const seg = pathname.split("/")[1] ?? "";
   const activeKey: PageKey = isPageSlug(seg) ? seg : DEFAULT_PAGE;
   const activeNav = NAVS.find((n) => n.key === activeKey) ?? NAVS[0];
-  const pageTitle = t(activeNav.key);
+  const navLabel = (key: PageKey) => (key === "assistant" && assistantName) || t(key);
+  const pageTitle = navLabel(activeNav.key);
   const initial = userName.trim().charAt(0).toUpperCase() || "?";
 
   return (
@@ -107,7 +111,7 @@ export function AppShell({
                 {/* Flex must be on this inner span: SharedLayoutBg wraps children in a non-flex div. */}
                 <span className="flex items-center gap-3 [&_svg]:size-4">
                   <Icon />
-                  {t(key)}
+                  <span className="truncate">{navLabel(key)}</span>
                 </span>
               </Link>
             ))}

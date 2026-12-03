@@ -5,6 +5,7 @@ import {
   boolean,
   customType,
   doublePrecision,
+  foreignKey,
   index,
   integer,
   pgTable,
@@ -546,6 +547,43 @@ export const assistantDocVersions = pgTable(
   (t) => [index("assistant_doc_versions_user_doc_idx").on(t.userId, t.namespace, t.key, t.seq)],
 );
 
+// Numbers the assistant keeps over time. Points are rows, not a document body: a document keeps
+// every version, so appending one point would copy the whole series again.
+export const assistantSeries = pgTable(
+  "assistant_series",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    unit: text("unit").notNull(),
+    description: text("description").notNull(),
+    source: text("source").notNull(),
+    provenance: text("provenance").notNull(),
+    createdAt: epochMs("created_at").notNull(),
+    updatedAt: epochMs("updated_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.name] })],
+);
+
+export const assistantSeriesPoints = pgTable(
+  "assistant_series_points",
+  {
+    userId: text("user_id").notNull(),
+    series: text("series").notNull(),
+    at: epochMs("at").notNull(),
+    value: doublePrecision("value").notNull(),
+    source: text("source"),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.series, t.at] }),
+    foreignKey({
+      columns: [t.userId, t.series],
+      foreignColumns: [assistantSeries.userId, assistantSeries.name],
+    }).onDelete("cascade"),
+  ],
+);
+
 export const assistantSettings = pgTable("assistant_settings", {
   userId: text("user_id")
     .primaryKey()
@@ -556,6 +594,8 @@ export const assistantSettings = pgTable("assistant_settings", {
   timeZone: text("time_zone"),
   // ISO 4217 code the assistant reports in besides USD; null reads as USD.
   currency: text("currency"),
+  // What the owner calls the assistant; null until they name it.
+  name: text("name"),
   updatedAt: epochMs("updated_at").notNull(),
 });
 

@@ -1,5 +1,6 @@
 import { Brain, BrainError, type BrainInput, MESSAGE, PRIVATE_RUN_SUMMARY, WAKE } from "@folio/bot";
 import {
+  DEFINE_SERIES,
   GOALS_KEY,
   GOALS_NAMESPACE,
   GOALS_SECTION_TITLE,
@@ -9,6 +10,7 @@ import {
   PROFILE_SECTION_TITLE,
   PROPOSE_GOALS,
   READ_SKILL,
+  RECORD_POINTS,
   REMEMBER,
   SECRET_REMOVED,
   SKILLS_SECTION_TITLE,
@@ -20,6 +22,7 @@ import { decrypt } from "@folio/connectors-basic";
 import { configure, type LogRecord, reset } from "@logtape/logtape";
 import { Effect, Layer, Option } from "effect";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { COMPUTE } from "@/lib/server/assistant/compute";
 import {
   handleAnswerApproval,
   handleGetConversation,
@@ -29,6 +32,7 @@ import {
   handleSendMessage,
   SendMessageInput,
 } from "@/lib/server/assistant/conversation";
+import type { ConversationItem } from "@/lib/server/assistant/conversation-view";
 import { makeAssistantHost } from "@/lib/server/assistant/host";
 import {
   handleGetModelKeys,
@@ -46,6 +50,11 @@ import {
 } from "@/lib/server/assistant/memory";
 import { folioModelSourceLayer } from "@/lib/server/assistant/model-keys";
 import { handleListModels, handleSetDefaultModel } from "@/lib/server/assistant/models";
+import {
+  handleDeleteSeries,
+  handleGetSeries,
+  handleGetSeriesPoints,
+} from "@/lib/server/assistant/series";
 import {
   handleGetAssistantSettings,
   handleGetAssistantStatus,
@@ -84,9 +93,12 @@ import { clearJobs } from "../_kit/ledger";
 import { json, stubOutbound } from "../_kit/outbound";
 import { consumeJob, takeRoundJobs } from "../_kit/queue";
 import { call, callExit, failureOf } from "../_kit/run";
-import { seedManualAccount } from "../_kit/seed";
+import { seedAccount, seedManualAccount, seedSnapshot } from "../_kit/seed";
 import { freshUser } from "../_kit/user";
 import { enableAssistant } from "./_rig";
+
+/** A thread item's words; a run line has none of its own. */
+const textOf = (item: ConversationItem) => (item.kind === "run" ? null : item.text);
 
 describe("assistant/assistant", () => {
   // The assistant wired into Folio, through the production host, store, model source and tools; only
@@ -439,7 +451,7 @@ describe("assistant/assistant", () => {
       scripted.script(say("Hi, I am your Folio assistant."));
       await tick();
       const read = await call(ALICE, handleGetConversation({ limit: 50 }));
-      expect(read.items.map((item) => [item.kind, item.text, item.status])).toEqual([
+      expect(read.items.map((item) => [item.kind, textOf(item), item.status])).toEqual([
         ["message", "Hi, I am your Folio assistant.", "sent"],
       ]);
       expect(read).toMatchObject({ running: false, waiting: 0, delivering: false });
@@ -455,7 +467,7 @@ describe("assistant/assistant", () => {
       expect(waiting).toMatchObject({ running: false, waiting: 1 });
       await tick();
       const read = await call(ALICE, handleGetConversation({ limit: 50 }));
-      expect(read.items.map((item) => [item.kind, item.text, item.status])).toEqual([
+      expect(read.items.map((item) => [item.kind, textOf(item), item.status])).toEqual([
         ["message", "Hi, I am your Folio assistant.", "sent"],
         ["letter", "What do I hold?", "done"],
         ["message", "You hold nothing yet.", "sent"],
@@ -531,8 +543,8 @@ describe("assistant/assistant", () => {
         await call(ALICE, handleSendMessage({ text: "Quick question" }));
         await vi.waitFor(async () =>
           expect(
-            (await call(ALICE, handleGetConversation({ limit: 50 }))).items.map(
-              (item) => item.text,
+            (await call(ALICE, handleGetConversation({ limit: 50 }))).items.map((item) =>
+              textOf(item),
             ),
           ).toEqual(["Hello.", "Quick question", "Right away."]),
         );
@@ -613,7 +625,7 @@ describe("assistant/assistant", () => {
       expect(status.fix).toContain("Anthropic");
       const notice = (await call(ALICE, handleGetConversation({ limit: 50 }))).items.at(-1);
       expect(notice).toMatchObject({ kind: "message", system: true });
-      expect(notice?.text).toContain("no API key for anthropic");
+      expect(notice && textOf(notice)).toContain("no API key for anthropic");
 
       scripted.script(say("Yes, I am back."));
       await call(ALICE, handleSaveModelKey({ provider: "anthropic", key: ANTHROPIC_KEY }));
@@ -903,9 +915,9 @@ describe("assistant/assistant", () => {
       await call(ALICE, handleResumeAssistant());
       await tick();
       expect((await statusOf(ALICE)).state).toBe("active");
-      expect((await call(ALICE, handleGetConversation({ limit: 50 }))).items.at(-1)?.text).toBe(
-        "Back.",
-      );
+      expect(
+        (await call(ALICE, handleGetConversation({ limit: 50 }))).items.map(textOf).at(-1),
+      ).toBe("Back.");
     });
 
     it("takes an answer to a request once, and shows its life as a timeline", async () => {
@@ -1342,10 +1354,12 @@ describe("assistant/assistant", () => {
       expect((await memoryScreen()).memories.map((m) => m.text)).toEqual(["Alice reports in EUR."]);
 
       const thread = await call(ALICE, handleGetConversation({ limit: 50 }));
-      expect(thread.items.slice(-2).map((item) => [item.kind, item.text, item.private])).toEqual([
-        ["letter", "I'm buying a house", true],
-        ["message", "That stays between us.", true],
-      ]);
+      expect(thread.items.slice(-2).map((item) => [item.kind, textOf(item), item.private])).toEqual(
+        [
+          ["letter", "I'm buying a house", true],
+          ["message", "That stays between us.", true],
+        ],
+      );
 
       scripted.script(say("Fine."));
       await call(ALICE, handleSendMessage({ text: "And now?" }));
@@ -1354,7 +1368,7 @@ describe("assistant/assistant", () => {
       // Once the owner writes normally again, nothing of the private exchange is left anywhere.
       expect(JSON.stringify(await storedFor(ALICE))).not.toMatch(/house|between us/);
       const after = await call(ALICE, handleGetConversation({ limit: 50 }));
-      expect(after.items.map((item) => item.text)).not.toContain("I'm buying a house");
+      expect(after.items.map((item) => textOf(item))).not.toContain("I'm buying a house");
     });
 
     it("a private run can set nothing up for later: no wake-up, no message, no goals", async () => {
@@ -1711,6 +1725,119 @@ describe("assistant/assistant", () => {
           "- ended, with the memory it served, task [t1]: send the weekly summary",
         );
       });
+    });
+  });
+
+  describe("numbers over time", () => {
+    const DAY = 24 * 60 * 60 * 1000;
+    const HOUR = 60 * 60 * 1000;
+    const outs: Array<unknown> = [];
+    const steps =
+      (calls: ReadonlyArray<[string, Record<string, unknown>]>): Script =>
+      (input) =>
+        Effect.as(
+          Effect.forEach(calls, ([name, args]) =>
+            Effect.map(callTool(input, name, args), (out) => outs.push(out)),
+          ),
+          { text: "", usage: { inputTokens: 0, outputTokens: 0 }, summary: "Worked." },
+        );
+    beforeEach(() => {
+      outs.length = 0;
+    });
+
+    it("keeps a series in the store, computes over it, shows it on the Data screen, and the owner's delete reaches the next run", async () => {
+      await setUpAlice();
+      scripted.script(
+        steps([
+          [
+            DEFINE_SERIES,
+            {
+              name: "fear-greed",
+              unit: "points",
+              description: "The fear and greed index.",
+              source: "http_get of the index page",
+            },
+          ],
+          [
+            RECORD_POINTS,
+            {
+              series: "fear-greed",
+              source: "index page",
+              points: [
+                { value: 40, at: "2026-01-01" },
+                { value: 44, at: "2026-01-02" },
+                { value: 47 },
+              ],
+            },
+          ],
+          [
+            COMPUTE,
+            { code: "return round(mean(series['fear-greed']), 2);", series: ["fear-greed"] },
+          ],
+        ]),
+      );
+      await tick();
+      expect(outs[2]).toEqual({ result: 43.67 });
+      expect(await call(ALICE, handleGetSeries())).toMatchObject([
+        {
+          name: "fear-greed",
+          unit: "points",
+          points: 3,
+          last: { value: 47 },
+          recent: [{ value: 40 }, { value: 44 }, { value: 47 }],
+        },
+      ]);
+      expect(await call(BOB, handleGetSeries())).toEqual([]);
+      expect(
+        (await call(ALICE, handleGetSeriesPoints({ name: "fear-greed" }))).map((p) => p.value),
+      ).toEqual([47, 44, 40]);
+
+      await call(ALICE, handleDeleteSeries({ name: "fear-greed" }));
+      expect(await call(ALICE, handleGetSeries())).toEqual([]);
+      expect(
+        failureOf(await callExit(ALICE, handleDeleteSeries({ name: "fear-greed" }))),
+      ).toMatchObject({ _tag: "db/InvalidInput" });
+      scripted.script(say("Fine."));
+      await call(ALICE, handleSendMessage({ text: "Anything new?" }));
+      await tick();
+      expect(
+        scripted.inputs.at(-1)?.picture.find((s) => s.title === OWNER_EDITS_SECTION_TITLE)?.body,
+      ).toContain("- deleted series [fear-greed] (The fear and greed index.) and all its points");
+      expect(
+        await sql(
+          "SELECT count(*)::int AS n FROM assistant_series_points WHERE user_id = ?",
+          ALICE,
+        ),
+      ).toEqual([{ n: 0 }]);
+    });
+
+    it("compares the portfolio at two moments from the stored syncs, per holding", async () => {
+      await setUpAlice();
+      const binance = await seedAccount(ALICE, "Binance", "binance");
+      const now = Date.now();
+      await seedSnapshot(ALICE, binance.id, now - 8 * DAY, [
+        { tokenId: "token-btc", amount: 1, usdValue: 50_000 },
+        { tokenId: "token-eth", amount: 10, usdValue: 30_000 },
+      ]);
+      await seedSnapshot(ALICE, binance.id, now - 3 * HOUR, [
+        { tokenId: "token-btc", amount: 1, usdValue: 60_000 },
+        { tokenId: "token-eth", amount: 10, usdValue: 27_000 },
+      ]);
+      scripted.script(
+        steps([
+          ["get_period_change", { from: "7d", to: "2h" }],
+          ["get_period_change", { from: "now" }],
+        ]),
+      );
+      await tick();
+      expect(outs[0]).toMatchObject({
+        net_worth: { from_usd: 80_000, to_usd: 87_000, change_usd: 7_000, change_pct: 8.75 },
+        holdings: [
+          { token_id: "token-btc", value_change_usd: 10_000, price_change_pct: 20 },
+          { token_id: "token-eth", value_change_usd: -3_000, price_change_pct: -10 },
+        ],
+      });
+      expect(outs[1]).toEqual({ failed: "from must be before to" });
     });
   });
 });

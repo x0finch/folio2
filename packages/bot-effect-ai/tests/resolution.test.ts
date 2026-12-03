@@ -355,7 +355,20 @@ describe("a brain run through the kernel", () => {
           { inputTokens: 100, outputTokens: 10 },
         ]);
         expect(runs.map((run) => run.model)).toEqual(Array(3).fill(refOf("anthropic")));
-        expect(runs[1]?.toolCalls).toEqual([{ name: "wake_me", ok: true }]);
+        expect(runs[1]?.toolCalls).toEqual([
+          {
+            name: "wake_me",
+            ok: true,
+            args: JSON.stringify({ in_minutes: 30, note: "check the ETH long again" }),
+            result: JSON.stringify({
+              id: "t1",
+              due_at: "Thu 1 Jan 1970, 00:30 (UTC)",
+              note: "check the ETH long again",
+              moved_to_minimum: false,
+              message: "You will wake at Thu 1 Jan 1970, 00:30 (UTC).",
+            }),
+          },
+        ]);
         expect(openrouter.requests).toHaveLength(0);
       }).pipe(Effect.provide(layer)),
     );

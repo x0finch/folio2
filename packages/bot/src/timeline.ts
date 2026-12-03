@@ -1,6 +1,6 @@
 import { Effect } from "effect";
 import type { BotStore, StoreError } from "./ports";
-import type { Provenance, RunStatus, Section } from "./types";
+import type { Provenance, RunStatus, Section, ToolCallRecord } from "./types";
 
 export interface TimelineLetter {
   readonly id: string;
@@ -29,6 +29,9 @@ export interface TimelineEntry {
   readonly sent: ReadonlyArray<TimelineMessage>;
   readonly model?: string | undefined;
   readonly private: boolean;
+  /** What it did, in order: never part of the picture a later run reads, only of what the owner sees. */
+  readonly toolCalls: ReadonlyArray<ToolCallRecord>;
+  readonly endedAt: number;
 }
 
 /** A rough size without a tokenizer; the brain's own limits are the real guard. */
@@ -66,6 +69,8 @@ export const readTimeline = (
         })),
       model: run.model,
       private: run.private === true,
+      toolCalls: run.toolCalls,
+      endedAt: run.endedAt,
     }));
   });
 

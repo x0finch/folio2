@@ -58,5 +58,22 @@ export const DEFAULT_LIMITS: Limits = {
 
 export const LATE_NOTICE_MS = 60_000;
 
+/** How much of a tool call's arguments and result the run record keeps for the owner to read. */
+export const TOOL_TRACE_MAX_CHARS = 4_000;
+export const TRACE_CUT = "…";
+
+/** JSON of `value`, cut to `TOOL_TRACE_MAX_CHARS` with `TRACE_CUT` at the end when longer. */
+export const traceOf = (value: unknown): string => {
+  let text: string;
+  try {
+    text = JSON.stringify(value ?? null) ?? "null";
+  } catch {
+    text = String(value);
+  }
+  return text.length <= TOOL_TRACE_MAX_CHARS
+    ? text
+    : `${text.slice(0, TOOL_TRACE_MAX_CHARS)}${TRACE_CUT}`;
+};
+
 export const backoffMs = (baseMs: number, attempt: number): number =>
   baseMs * 2 ** (Math.max(attempt, 1) - 1);

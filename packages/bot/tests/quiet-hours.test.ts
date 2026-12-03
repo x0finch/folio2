@@ -36,8 +36,11 @@ const speak =
       return SILENT;
     });
 
-const RULE =
-  "You can wake and check on things at any hour. A message you send unprompted during quiet hours waits until they end (07:00), unless you mark it urgent.";
+const RULE = [
+  "You can wake and check on things at any hour, but your owner hears nothing unprompted during quiet hours: a message that does not answer them waits until 07:00, unless you mark it urgent (notify with urgent).",
+  "Urgent is only for what your owner asked to hear at once whatever the hour, or must act on before morning; never for news, a routine report or something that can wait. At most 1 urgent message a night breaks through; later ones wait for the morning.",
+  "What your owner told you decides beyond that: if they said not to be woken, mark nothing urgent; if they asked to be told at any hour, it is urgent. A report they asked for at a set time comes at that time.",
+].join(" ");
 
 const texts = (rig: ReturnType<typeof makeRig>) =>
   rig.transport.delivered().map((message) => message.text);
@@ -197,6 +200,34 @@ describe("it respects its owner's night", () => {
         yield* TestClock.adjust(5 * HOUR);
         yield* bot.drain;
         expect(texts(rig).at(-1)).toBe("funding flipped");
+      }),
+    ));
+
+  it("lets one urgent message a night through and holds the next until morning", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig([quietHours(), speaker]);
+        const bot = yield* bootAtNoon(rig);
+        rig.brain.script(
+          speak({ text: "BTC fell 12% today", urgent: true }),
+          speak({ text: "BTC fell another 5%", urgent: true }),
+          speak({ text: "BTC fell again", urgent: true }),
+        );
+        // 02:00 and 03:00 on the first night, then 23:00 on the next.
+        yield* bot.receive({ id: "w1", kind: WAKE, provenance: "self", dueAt: 26 * HOUR });
+        yield* bot.receive({ id: "w2", kind: WAKE, provenance: "self", dueAt: 27 * HOUR });
+        yield* TestClock.adjust(14 * HOUR);
+        yield* bot.drain;
+        yield* TestClock.adjust(HOUR);
+        yield* bot.drain;
+        expect(texts(rig)).toEqual(["BTC fell 12% today"]);
+        yield* TestClock.adjust(4 * HOUR);
+        yield* bot.drain;
+        expect(texts(rig)).toEqual(["BTC fell 12% today", "BTC fell another 5%"]);
+        yield* bot.receive({ id: "w3", kind: WAKE, provenance: "self", dueAt: 47 * HOUR });
+        yield* TestClock.adjust(16 * HOUR);
+        yield* bot.drain;
+        expect(texts(rig).at(-1)).toBe("BTC fell again");
       }),
     ));
 

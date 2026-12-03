@@ -5,6 +5,7 @@ import type {
   EventQuery,
   MemoryQuery,
   MessageQuery,
+  PointQuery,
   StoreError,
   Trigger,
 } from "./ports";
@@ -19,6 +20,8 @@ import type {
   Provenance,
   RunRecord,
   Section,
+  SeriesPoint,
+  SeriesSummary,
 } from "./types";
 
 /** What a capability can see of one bot at one moment. */
@@ -38,6 +41,11 @@ export interface BotContext {
   readonly memories: (
     query?: ContextMemoryQuery,
   ) => Effect.Effect<ReadonlyArray<BotMemory>, StoreError>;
+  readonly series: () => Effect.Effect<ReadonlyArray<SeriesSummary>, StoreError>;
+  readonly points: (
+    series: string,
+    query?: PointQuery,
+  ) => Effect.Effect<ReadonlyArray<SeriesPoint>, StoreError>;
 }
 
 export type ContextMemoryQuery = Omit<MemoryQuery, "now"> & {
@@ -102,6 +110,17 @@ export interface Draft {
   readonly restoreMemory: (memory: BotMemory) => void;
   readonly deleteMemory: (id: string) => void;
   readonly touchMemories: (ids: ReadonlyArray<string>) => void;
+  readonly putSeries: (series: NewSeries) => Effect.Effect<SeriesSummary, StoreError>;
+  readonly deleteSeries: (name: string) => void;
+  /** Adds points to a series; only its newest `keep` are kept. */
+  readonly putPoints: (series: string, points: ReadonlyArray<SeriesPoint>, keep: number) => void;
+}
+
+export interface NewSeries {
+  readonly name: string;
+  readonly unit: string;
+  readonly description: string;
+  readonly source: string;
 }
 
 export interface RunContext extends BotContext {
@@ -138,6 +157,8 @@ export type Handling =
       readonly limits?: Partial<Limits> | undefined;
       /** Never deliver the brain's text, whatever the trigger. */
       readonly silent?: boolean | undefined;
+      /** The instruction already says how late each event is; the kernel adds no note of its own. */
+      readonly lateness?: "stated" | undefined;
       /**
        * Send the brain's final text to the owner as an unprompted message even though the trigger
        * is not an owner message. `silent` wins.

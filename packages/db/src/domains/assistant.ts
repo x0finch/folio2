@@ -9,6 +9,7 @@ import {
   inArray,
   isNotNull,
   isNull,
+  lt,
   lte,
   or,
   type SQL,
@@ -24,6 +25,8 @@ import {
   assistantMemories,
   assistantMessages,
   assistantRuns,
+  assistantSeries,
+  assistantSeriesPoints,
   assistantSettings,
   modelKeys,
 } from "../schema";
@@ -54,6 +57,8 @@ interface Removal {
   /** A task (a wake-up) by its id, with what the owner did to it. */
   readonly task?: string;
   readonly change?: "removed" | "paused" | "resumed" | "ended";
+  /** A series the owner deleted, by its name. */
+  readonly series?: string;
 }
 type AssistantEventStatus = "pending" | "done" | "dead" | "cancelled";
 type AssistantMessageStatus = "pending" | "sending" | "sent" | "failed" | "unknown" | "dropped";
@@ -110,7 +115,12 @@ export interface AssistantRun {
   readonly status: AssistantRunStatus;
   readonly error?: string | undefined;
   readonly usage: { readonly inputTokens: number; readonly outputTokens: number };
-  readonly toolCalls: ReadonlyArray<{ readonly name: string; readonly ok: boolean }>;
+  readonly toolCalls: ReadonlyArray<{
+    readonly name: string;
+    readonly ok: boolean;
+    readonly args?: string | undefined;
+    readonly result?: string | undefined;
+  }>;
   readonly messageIds: ReadonlyArray<string>;
   readonly summary: string;
   readonly model?: string | undefined;
@@ -142,6 +152,36 @@ export interface AssistantMemory {
   readonly lastUsedAt?: number | undefined;
 }
 
+interface AssistantSeries {
+  readonly owner: string;
+  readonly name: string;
+  readonly unit: string;
+  readonly description: string;
+  readonly source: string;
+  readonly provenance: AssistantProvenance;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+export interface AssistantSeriesPoint {
+  readonly at: number;
+  readonly value: number;
+  readonly source?: string | undefined;
+}
+
+export interface AssistantSeriesSummary extends AssistantSeries {
+  readonly points: number;
+  readonly first?: AssistantSeriesPoint | undefined;
+  readonly last?: AssistantSeriesPoint | undefined;
+}
+
+export interface AssistantPointQuery {
+  readonly from?: number | undefined;
+  readonly to?: number | undefined;
+  /** Only the newest this many of what matches. */
+  readonly last?: number | undefined;
+}
+
 export interface AssistantMemoryQuery {
   /** Leaves out what expired at or before it; absent keeps everything. */
   readonly now?: number | undefined;
@@ -167,6 +207,15 @@ export type AssistantChange =
   | { readonly _tag: "RunPut"; readonly run: AssistantRun }
   | { readonly _tag: "MemoryPut"; readonly memory: AssistantMemory }
   | { readonly _tag: "MemoryDelete"; readonly owner: string; readonly id: string }
+  | { readonly _tag: "SeriesPut"; readonly series: AssistantSeries }
+  | { readonly _tag: "SeriesDelete"; readonly owner: string; readonly name: string }
+  | {
+      readonly _tag: "PointsPut";
+      readonly owner: string;
+      readonly series: string;
+      readonly points: ReadonlyArray<AssistantSeriesPoint>;
+      readonly keep: number;
+    }
   | {
       readonly _tag: "MemoryTouch";
       readonly owner: string;
@@ -191,12 +240,14 @@ export interface AssistantSettingsView {
   readonly defaultModel: string | null;
   readonly timeZone: string | null;
   readonly currency: string | null;
+  readonly name: string | null;
 }
 
 export interface AssistantSettingsPatch {
   readonly defaultModel?: string | null;
   readonly timeZone?: string | null;
   readonly currency?: string | null;
+  readonly name?: string | null;
 }
 
 /** A stored key as the app opens it; `sealedKey` never leaves the server. */
@@ -212,7 +263,12 @@ export interface ModelKeyRow {
 
 export type ModelKeyInput = Omit<ModelKeyRow, "updatedAt">;
 
-const NO_SETTINGS: AssistantSettingsView = { defaultModel: null, timeZone: null, currency: null };
+const NO_SETTINGS: AssistantSettingsView = {
+  defaultModel: null,
+  timeZone: null,
+  currency: null,
+  name: null,
+};
 
 const json = (value: unknown): string | null =>
   value === undefined ? null : (JSON.stringify(value) ?? null);
@@ -327,6 +383,12 @@ const toDoc = (row: DocRow): AssistantDoc => ({
   updatedAt: row.updatedAt,
 });
 
+const toPoint = (row: typeof assistantSeriesPoints.$inferSelect): AssistantSeriesPoint => ({
+  at: row.at,
+  value: row.value,
+  source: optional(row.source),
+});
+
 type MemoryRow = Omit<typeof assistantMemories.$inferSelect, "search">;
 
 const toMemory = (row: MemoryRow): AssistantMemory => ({
@@ -386,11 +448,15 @@ const ownerOf = (change: AssistantChange): string => {
     case "DocDelete":
     case "MemoryDelete":
     case "MemoryTouch":
+    case "SeriesDelete":
+    case "PointsPut":
       return change.owner;
     case "RunPut":
       return change.run.owner;
     case "MemoryPut":
       return change.memory.owner;
+    case "SeriesPut":
+      return change.series.owner;
   }
 };
 
@@ -522,6 +588,66 @@ const apply = async (tx: Drizzle, userId: string, change: AssistantChange): Prom
         .delete(assistantMemories)
         .where(and(eq(assistantMemories.userId, userId), eq(assistantMemories.id, change.id)));
       return false;
+    case "SeriesPut": {
+      const { name, unit, description, source, provenance, createdAt, updatedAt } = change.series;
+      const columns = { unit, description, source, provenance, updatedAt };
+      await tx
+        .insert(assistantSeries)
+        .values({ userId, name, createdAt, ...columns })
+        .onConflictDoUpdate({
+          target: [assistantSeries.userId, assistantSeries.name],
+          set: columns,
+        });
+      return false;
+    }
+    case "SeriesDelete":
+      await tx
+        .delete(assistantSeries)
+        .where(and(eq(assistantSeries.userId, userId), eq(assistantSeries.name, change.name)));
+      return false;
+    case "PointsPut": {
+      if (change.points.length === 0) return false;
+      // One upsert may not touch a row twice: the last value given for a time wins.
+      const byAt = new Map(change.points.map((point) => [point.at, point]));
+      await tx
+        .insert(assistantSeriesPoints)
+        .values(
+          [...byAt.values()].map((point) => ({
+            userId,
+            series: change.series,
+            at: point.at,
+            value: point.value,
+            source: point.source ?? null,
+          })),
+        )
+        .onConflictDoUpdate({
+          target: [
+            assistantSeriesPoints.userId,
+            assistantSeriesPoints.series,
+            assistantSeriesPoints.at,
+          ],
+          set: {
+            value: sql`excluded.value`,
+            source: sql`excluded.source`,
+          },
+        });
+      const ofSeries = and(
+        eq(assistantSeriesPoints.userId, userId),
+        eq(assistantSeriesPoints.series, change.series),
+      );
+      const [cut] = await tx
+        .select({ at: assistantSeriesPoints.at })
+        .from(assistantSeriesPoints)
+        .where(ofSeries)
+        .orderBy(desc(assistantSeriesPoints.at))
+        .offset(change.keep - 1)
+        .limit(1);
+      if (cut !== undefined)
+        await tx
+          .delete(assistantSeriesPoints)
+          .where(and(ofSeries, lt(assistantSeriesPoints.at, cut.at)));
+      return false;
+    }
     case "MemoryTouch":
       if (change.ids.length === 0) return false;
       await tx
@@ -858,9 +984,115 @@ export const makeAssistantStore = (client: DbClient["Service"], userId: string) 
           assistantDocs,
           assistantDocVersions,
           assistantMemories,
+          assistantSeriesPoints,
+          assistantSeries,
         ]) {
           await tx.delete(table).where(eq(table.userId, userId));
         }
+      }),
+
+    /** Every series with its point count and its first and last points, by name. */
+    series: (): Effect.Effect<AssistantSeriesSummary[]> =>
+      Effect.gen(function* () {
+        const [defined, stats] = yield* Effect.all([
+          client.query((db) =>
+            db
+              .select()
+              .from(assistantSeries)
+              .where(eq(assistantSeries.userId, userId))
+              .orderBy(asc(assistantSeries.name)),
+          ),
+          client.query((db) =>
+            db
+              .select({
+                series: assistantSeriesPoints.series,
+                count: sql<number>`count(*)`,
+                firstAt: sql<number>`min(${assistantSeriesPoints.at})`,
+                lastAt: sql<number>`max(${assistantSeriesPoints.at})`,
+              })
+              .from(assistantSeriesPoints)
+              .where(eq(assistantSeriesPoints.userId, userId))
+              .groupBy(assistantSeriesPoints.series),
+          ),
+        ]);
+        const ends = stats.flatMap((row) => [Number(row.firstAt), Number(row.lastAt)]);
+        const endPoints =
+          ends.length === 0
+            ? []
+            : yield* client.query((db) =>
+                db
+                  .select()
+                  .from(assistantSeriesPoints)
+                  .where(
+                    and(
+                      eq(assistantSeriesPoints.userId, userId),
+                      inArray(assistantSeriesPoints.at, ends),
+                    ),
+                  ),
+              );
+        const pointAt = (series: string, at: number) => {
+          const row = endPoints.find((point) => point.series === series && point.at === at);
+          return row === undefined ? undefined : toPoint(row);
+        };
+        return defined.map((row) => {
+          const stat = stats.find((candidate) => candidate.series === row.name);
+          return {
+            owner: row.userId,
+            name: row.name,
+            unit: row.unit,
+            description: row.description,
+            source: row.source,
+            provenance: row.provenance as AssistantProvenance,
+            createdAt: row.createdAt,
+            updatedAt: row.updatedAt,
+            points: Number(stat?.count ?? 0),
+            first: stat === undefined ? undefined : pointAt(row.name, Number(stat.firstAt)),
+            last: stat === undefined ? undefined : pointAt(row.name, Number(stat.lastAt)),
+          };
+        });
+      }),
+
+    /** One series' points, oldest first. */
+    points: (
+      series: string,
+      query: AssistantPointQuery = {},
+    ): Effect.Effect<AssistantSeriesPoint[]> =>
+      Effect.map(
+        client.query((db) =>
+          db
+            .select()
+            .from(assistantSeriesPoints)
+            .where(
+              whereAll([
+                eq(assistantSeriesPoints.userId, userId),
+                eq(assistantSeriesPoints.series, series),
+                query.from === undefined ? undefined : gte(assistantSeriesPoints.at, query.from),
+                query.to === undefined ? undefined : lte(assistantSeriesPoints.at, query.to),
+              ]),
+            )
+            .orderBy(desc(assistantSeriesPoints.at))
+            .limit(query.last ?? Number.MAX_SAFE_INTEGER),
+        ),
+        (rows) => rows.map(toPoint).toReversed(),
+      ),
+
+    /** The owner deletes a series and its points, noted in `note` for the next run. */
+    deleteOwnSeries: (name: string, note: RemovalNote): Effect.Effect<boolean> =>
+      Effect.gen(function* () {
+        const at = yield* Clock.currentTimeMillis;
+        return yield* client.transaction(async (tx) => {
+          const removed = await tx
+            .delete(assistantSeries)
+            .where(and(eq(assistantSeries.userId, userId), eq(assistantSeries.name, name)))
+            .returning({ description: assistantSeries.description });
+          await noteRemovals(
+            tx,
+            userId,
+            note,
+            removed.map((series) => ({ at, text: series.description, series: name })),
+          );
+          return removed.length > 0;
+        });
       }),
 
     settings: (): Effect.Effect<AssistantSettingsView> =>
@@ -871,6 +1103,7 @@ export const makeAssistantStore = (client: DbClient["Service"], userId: string) 
               defaultModel: assistantSettings.defaultModel,
               timeZone: assistantSettings.timeZone,
               currency: assistantSettings.currency,
+              name: assistantSettings.name,
             })
             .from(assistantSettings)
             .where(eq(assistantSettings.userId, userId)),

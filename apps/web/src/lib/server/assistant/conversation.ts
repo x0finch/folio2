@@ -13,11 +13,12 @@ import {
   replyOnItsWay,
 } from "./conversation-view";
 import { OWNER_PAUSE_REASON } from "./readiness";
-import { asHandlerFailure, readyAssistant } from "./state";
+import { asHandlerFailure, isWorking, readyAssistant } from "./state";
 import { CURRENT_USER, currentUserTimelineStore } from "./store";
 
 // The owner's side of the conversation: writing to the assistant, reading the thread, answering its
 // requests, pausing it. Reads come straight from the store, so reading never wakes an assistant.
+// The thread shows what each run did, so it reads the timeline the way `getTimeline` does.
 
 const TEXT_MAX_CHARS = 8_000;
 const NOTE_MAX_CHARS = 2_000;
@@ -25,6 +26,8 @@ const PAGE_DEFAULT = 50;
 const PAGE_MAX = 200;
 /** Recent runs, read for why a letter waits on a retry: a waiting letter's failed run is among the latest. */
 const RUNS_FOR_FAILURES = 20;
+/** Runs whose doings the thread shows; older ones are in the timeline, not the thread. */
+const THREAD_RUNS = 500;
 
 export const SendMessageInput = z.object({
   text: z.string().trim().min(1).max(TEXT_MAX_CHARS),
@@ -73,13 +76,16 @@ export const handleGetConversation = serverFn("getConversation")(function* (
 ) {
   const store = (yield* Database).assistant;
   const now = yield* Clock.currentTimeMillis;
-  const [letters, messages, approvals, runs, introduction] = yield* Effect.all([
+  const timelineStore = yield* currentUserTimelineStore;
+  const [letters, messages, approvals, runs, introduction, timeline] = yield* Effect.all([
     store.events({ kind: MESSAGE, thread: MAIN_THREAD }),
     store.messages({ thread: MAIN_THREAD }),
     store.docs(APPROVALS_NAMESPACE),
     store.runs(RUNS_FOR_FAILURES),
     store.events({ kind: FIRST_RUN }),
+    readTimeline(timelineStore, CURRENT_USER, THREAD_RUNS),
   ]);
+  const working = yield* isWorking;
   const ownLetters = letters.filter((event) => event.provenance === "owner");
   const pending = ownLetters.filter((event) => event.status === "pending");
   // Owed until its first run ends: the host creates the assistant (and that run) on its next tick.
@@ -88,14 +94,16 @@ export const handleGetConversation = serverFn("getConversation")(function* (
       ? messages.length === 0
       : introduction.some((event) => event.status === "pending" && event.dueAt <= now);
   return {
-    items: conversationItems(ownLetters, messages, data, { runs, approvals }),
+    items: conversationItems(ownLetters, messages, data, { runs, approvals, timeline }),
     // The introduction is owed as much as a reply: nobody asked, but the owner is waiting for it.
     running: pending.some((event) => event.claimedAt !== undefined) || introducing,
     waiting: pending.filter((event) => event.claimedAt === undefined).length,
+    /** A run is in progress, whatever started it: what the owner writes now waits behind it. */
+    working,
     delivering: replyOnItsWay(messages, now),
     approvals: pendingApprovals(approvals),
   };
-});
+}, asHandlerFailure);
 
 export const AnswerApprovalInput = z.object({
   id: z.string().min(1),

@@ -12,6 +12,8 @@ import type {
   Provenance,
   RunRecord,
   Section,
+  SeriesPoint,
+  SeriesSummary,
   Usage,
 } from "./types";
 
@@ -152,6 +154,15 @@ export interface MemoryQuery {
   readonly limit?: number | undefined;
 }
 
+export interface PointQuery {
+  /** Points at or after this time. */
+  readonly from?: number | undefined;
+  /** Points at or before this time. */
+  readonly to?: number | undefined;
+  /** Only the newest this many of what matches. */
+  readonly last?: number | undefined;
+}
+
 export class BotStore extends Context.Service<
   BotStore,
   {
@@ -195,6 +206,14 @@ export class BotStore extends Context.Service<
       owner: string,
       query?: MemoryQuery,
     ) => Effect.Effect<ReadonlyArray<BotMemory>, StoreError>;
+    /** Every series the bot keeps, by name, with its point count and first and last points. */
+    readonly series: (owner: string) => Effect.Effect<ReadonlyArray<SeriesSummary>, StoreError>;
+    /** One series' points, oldest first. */
+    readonly points: (
+      owner: string,
+      series: string,
+      query?: PointQuery,
+    ) => Effect.Effect<ReadonlyArray<SeriesPoint>, StoreError>;
     readonly owners: Effect.Effect<ReadonlyArray<string>, StoreError>;
     readonly deleteOwner: (owner: string) => Effect.Effect<void, StoreError>;
   }

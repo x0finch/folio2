@@ -10,13 +10,17 @@ import {
   ownerEdits,
   quietHours,
   schedule,
+  series,
   skills,
 } from "@folio/bot/capabilities";
 import { Database } from "@folio/db";
 import { Effect } from "effect";
 import { forUser } from "@/lib/server/runtime";
+import { compute } from "./compute";
 import { folioTools } from "./folio-tools";
+import { identity } from "./identity";
 import { persona } from "./persona";
+import { dismissedPinLine, PINS_NAMESPACE, pins } from "./pins";
 import { DEFAULT_TIME_ZONE } from "./readiness";
 import { webReading } from "./web";
 
@@ -119,12 +123,16 @@ const nextLocal = (timeZone: string, minutesOfDay: number) => {
 const assistantCapabilities = (book: ZoneBook, owner: string): ReadonlyArray<Capability> => [
   zoneRefresh(book),
   persona(),
+  identity(),
   folioTools(),
+  pins(),
   webReading(),
   goals(),
   zoned(book, owner, (timeZone) => memory({ timeZone })),
   skills(),
-  ownerEdits(),
+  zoned(book, owner, (timeZone) => series({ timeZone })),
+  compute(() => book.get(owner)),
+  ownerEdits({ removedDocs: { [PINS_NAMESPACE]: dismissedPinLine } }),
   zoned(book, owner, (timeZone) => conversation({ timeZone })),
   zoned(book, owner, (timeZone) => schedule({ timeZone })),
   zoned(book, owner, (timeZone) => quietHours({ timeZone })),

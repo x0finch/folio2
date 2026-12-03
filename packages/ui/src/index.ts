@@ -1,3 +1,4 @@
+export { AgentActivity, type AgentActivityItem } from "./components/agents/agent-activity";
 export { ThinkingShimmer } from "./components/agents/loading-states/thinking-shimmer";
 export {
   Message,

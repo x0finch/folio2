@@ -9,6 +9,7 @@ import {
   MESSAGE,
   makeBot,
   makeHost,
+  ToolError,
   Transport,
   WAKE,
 } from "../src";
@@ -181,6 +182,58 @@ describe("it exists between runs", () => {
           title: "Probe",
           body: "value=42",
         });
+      }),
+    ));
+  it("keeps each tool call's arguments and result for its owner to read, long ones cut, a private run's none", () =>
+    run(
+      Effect.gen(function* () {
+        const lookup: Capability = {
+          name: "lookup",
+          tools: (tools) => [
+            ...tools,
+            {
+              name: "lookup",
+              description: "returns a long text",
+              parameters: {},
+              execute: (args) =>
+                (args as { fail?: boolean }).fail
+                  ? Effect.fail(new ToolError({ reason: "no such page" }))
+                  : Effect.succeed({ text: "x".repeat(5_000) }),
+            },
+          ],
+        };
+        const rig = makeRig([lookup]);
+        const bot = yield* rig.boot();
+        yield* bot.drain;
+        const both = (input: Parameters<typeof callTool>[0]) =>
+          Effect.andThen(
+            Effect.andThen(callTool(input, "lookup", { q: "BTC" }), () =>
+              callTool(input, "lookup", { fail: true }),
+            ),
+            () => Effect.succeed(SILENT),
+          );
+        rig.brain.script(both, both);
+        yield* bot.receive({ id: "m1", provenance: "owner", text: "look" });
+        yield* bot.drain;
+        yield* bot.receive({ id: "m2", provenance: "owner", text: "secret", private: true });
+        yield* bot.drain;
+        const [privateRun, openRun] = yield* rig.store.runs(OWNER, 2);
+        const [read, failed] = openRun?.toolCalls ?? [];
+        expect(read).toMatchObject({ name: "lookup", ok: true, args: '{"q":"BTC"}' });
+        // 4,000 characters of JSON, then the cut mark.
+        expect(read?.result?.length).toBe(4_001);
+        expect(read?.result?.startsWith('{"text":"xxx')).toBe(true);
+        expect(read?.result?.endsWith("x…")).toBe(true);
+        expect(failed).toEqual({
+          name: "lookup",
+          ok: false,
+          args: '{"fail":true}',
+          result: '"no such page"',
+        });
+        expect(privateRun?.toolCalls).toEqual([
+          { name: "lookup", ok: true },
+          { name: "lookup", ok: false },
+        ]);
       }),
     ));
 });

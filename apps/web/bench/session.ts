@@ -19,7 +19,9 @@ import {
   UpdateMemoryInput,
 } from "@/lib/server/assistant/memory";
 import { handleSetDefaultModel } from "@/lib/server/assistant/models";
+import { DismissPinInput, handleDismissPin, handleGetPins } from "@/lib/server/assistant/pins";
 import { DEFAULT_TIME_ZONE } from "@/lib/server/assistant/readiness";
+import { handleGetSeries } from "@/lib/server/assistant/series";
 import { handleGetAssistantStatus, handleSetTimeZone } from "@/lib/server/assistant/settings";
 import {
   handleDeleteSkill,
@@ -66,6 +68,8 @@ import { SEED_COINS, seedBook, seedPortfolio } from "./seed";
 const BENCH_USER = "bench-owner";
 /** What a model call, an owner's action or an answer costs in bench time. */
 export const STEP_MS = 1_000;
+/** The tool every run of the provider brain ends with; its call is not a tool the run records. */
+const FINISH_CALL = "finish";
 const RECENT_RUNS = 50;
 const JOURNAL_ENTRIES = 20;
 const BENCH_KEY = "sk-ant-bench-driver-0000";
@@ -120,6 +124,8 @@ export interface ToolResult {
   /** What the model receives; absent when the run ended before the results went back. */
   readonly content?: string | undefined;
   readonly isError?: boolean | undefined;
+  /** How a call the model never saw the result of went, from the ended run's record. */
+  readonly ran?: "ok" | "failed" | undefined;
 }
 
 /** Where the session stands after a command: a model call waiting on the driver, or nothing running. */
@@ -189,6 +195,7 @@ export type LogEntry =
       readonly action: TaskAction;
       readonly id: string;
     }
+  | { readonly type: "pin"; readonly at: number; readonly action: "dismiss"; readonly key: string }
   /** Production's hourly sweep, run once for the ticks the clock passed, and the jobs it queued. */
   | { readonly type: "sweep"; readonly at: number; readonly accounts: ReadonlyArray<string> }
   | { readonly type: "request"; readonly at: number; readonly request: ModelRequest }
@@ -282,6 +289,8 @@ export const openBench = async (options: BenchOptions) => {
       ],
     ]),
   );
+  /** Quotes `prices` gave since the clock last moved. */
+  const moved = new Set<{ at: number; usd: number }>();
   // Pages the web answers with, by exact URL; `page` sets one.
   const pages = new Map<string, CannedPage>();
   const quoteNow = (symbol: string, series: ReadonlyArray<{ at: number; usd: number }>) => {
@@ -511,6 +520,10 @@ export const openBench = async (options: BenchOptions) => {
       refuseWhileWaiting("moving the clock");
       if (!(deltaMs > 0)) throw new BenchInputError("the clock only moves forward");
       clock.advance(deltaMs);
+      // A move given since the last clock move is the market the clock arrives at, so a later 24h
+      // change compares it with the price before it, not with itself.
+      for (const quote of moved) quote.at = clock.now();
+      moved.clear();
       record({ type: "clock", at: clock.now(), to: clock.now() });
       const tick = lastSweepTick(clock.now());
       let swept: ReadonlyArray<string> | undefined;
@@ -539,7 +552,11 @@ export const openBench = async (options: BenchOptions) => {
           `unknown coin(s) ${unknown.join(", ")}; the seed has ${[...quotes.keys()].join(", ")}`,
         );
       const now = clock.now();
-      for (const [symbol, usd] of Object.entries(moves)) quotes.get(symbol)?.push({ at: now, usd });
+      for (const [symbol, usd] of Object.entries(moves)) {
+        const quote = { at: now, usd };
+        quotes.get(symbol)?.push(quote);
+        moved.add(quote);
+      }
       const quoted = [...market.bySymbol()].map(([symbol, quote]) => ({ symbol, ...quote }));
       record({ type: "prices", at: now, quotes: quoted });
       return quoted;
@@ -602,10 +619,19 @@ export const openBench = async (options: BenchOptions) => {
       const blocks = appended.flatMap((message) =>
         Array.isArray(message.content) ? message.content.filter(isToolResult) : [],
       );
+      // The run's record lists this answer's calls last, finish aside.
+      const recorded = [...(outcome.ended.at(-1)?.toolCalls ?? [])];
+      const unsent = (reply.calls ?? []).filter((call) => call.name !== FINISH_CALL);
+      const tail = recorded.slice(Math.max(0, recorded.length - unsent.length));
       const results: Array<ToolResult> = (reply.calls ?? []).map((call, index) => {
         const block = blocks.find((candidate) => candidate.tool_use_id === ids[index]);
+        const done = call.name === FINISH_CALL ? undefined : tail[unsent.indexOf(call)];
         return block === undefined
-          ? { name: call.name, input: call.input }
+          ? {
+              name: call.name,
+              input: call.input,
+              ...(done?.name === call.name && { ran: done.ok ? "ok" : "failed" }),
+            }
           : {
               name: call.name,
               input: call.input,
@@ -651,6 +677,17 @@ export const openBench = async (options: BenchOptions) => {
       clock.advance(STEP_MS);
       record({ type: "memory", at: clock.now(), action: "edit", id, text });
       await runForUser(userId, handleUpdateMemory(parsed.data));
+    },
+
+    /** The owner takes a pin down, on the Overview or the Pins tab. */
+    pinDismiss: async (key: string) => {
+      const parsed = DismissPinInput.safeParse({ key });
+      if (!parsed.success) throw new BenchInputError("pin dismiss needs a pin key");
+      const pins = await runForUser(userId, handleGetPins());
+      if (!pins.some((pin) => pin.key === key)) throw new BenchInputError(`no pin ${key}`);
+      clock.advance(STEP_MS);
+      record({ type: "pin", at: clock.now(), action: "dismiss", key });
+      await runForUser(userId, handleDismissPin(parsed.data));
     },
 
     /** The owner deletes one memory on the manage screen. */
@@ -731,6 +768,8 @@ export const openBench = async (options: BenchOptions) => {
         messages,
         tasks,
         accounts,
+        series,
+        pins,
       ] = await Promise.all([
         runForUser(userId, handleGetAssistantStatus()),
         runForUser(userId, handleGetConversation({ limit: RECENT_RUNS })),
@@ -742,6 +781,8 @@ export const openBench = async (options: BenchOptions) => {
         Effect.runPromise(store.messages(userId)),
         runForUser(userId, handleGetTasks()),
         syncSummary(),
+        runForUser(userId, handleGetSeries()),
+        runForUser(userId, handleGetPins()),
       ]);
       return {
         at: clock.now(),
@@ -753,6 +794,8 @@ export const openBench = async (options: BenchOptions) => {
         // Skills are listed on their own; the rest is what the screens do not show.
         docs: docs.filter((doc) => doc.namespace !== SKILLS_NAMESPACE),
         tasks: tasks.tasks,
+        series,
+        pins,
         accounts,
         scheduled: events,
         outbox: messages.filter((message) => message.status !== "sent"),

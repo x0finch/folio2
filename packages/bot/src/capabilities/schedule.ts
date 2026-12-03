@@ -1,6 +1,6 @@
 import { Effect, Option, Schema } from "effect";
 import type { Capability, Draft, Handling, RunContext } from "../capability";
-import { TEXT_GOES_NOWHERE, TEXT_GOES_TO_OWNER } from "../constants";
+import { LATE_NOTICE_MS, TEXT_GOES_NOWHERE, TEXT_GOES_TO_OWNER } from "../constants";
 import { type StoreError, ToolError } from "../ports";
 import { type BotEvent, WAKE } from "../types";
 import { type LocalTime, MS_PER_MINUTE, makeLocalTime, parseClockTime } from "./local-time";
@@ -45,13 +45,19 @@ const MAX_EPOCH_MS = 8.64e15;
 const ENDS_WITH_OFFSET = /T[\d:.]+(?:Z|[+-]\d{2}(?::?\d{2})?)$/i;
 
 const lookAroundNote = (hours: number) =>
-  `This is your regular look around, which the system sets every ${hours} h whatever else is planned. Check whether anything needs your owner: data gone stale, a memory to act on, something you promised. Set a wake-up if something should happen at a known time.`;
+  `This is your regular look around, which the system sets every ${hours} h whatever else is planned. Check whether anything needs your owner: data gone stale, a memory to act on, something you promised. A memory whose task your owner paused is not one to act on: its job waits for them to resume it. Set a wake-up if something should happen at a known time.`;
 
 const SELF_WOKEN = "You woke yourself up. Your notes to self:";
 const ON_REQUEST =
   "You woke up to do what your owner asked of you. Your notes, each with the memory that holds their request:";
 const TEXT_IS_REQUESTED =
   "Your final text is what your owner asked for: it is sent to them as soon as this run ends, and it does not count as an unprompted message. Send it even when little has changed, unless the request itself is gone.";
+const TEXT_IS_WATCH =
+  'This wake-up repeats on an interval to keep watch for your owner. Your final text reaches them as a message they did not ask for at this moment: write it only when what they asked to hear about has happened (and not when you already told them of it), otherwise finish with empty text. It waits out quiet hours like any unprompted message; to break through, notify urgent as "Your owner\'s local time" allows.';
+/** What a paused task means, wherever the bot sees one. */
+export const PAUSED_BY_OWNER = "paused by your owner";
+const PAUSED_MEANING =
+  "A task paused by your owner does not run, and its job is not yours to do any other way (from a look around, or because its memory still asks for it) until they resume it; do not cancel it or set it again.";
 const CANCEL_REASON = "cancelled by the bot";
 export const ENDED_WITH_MEMORY = "its memory was deleted";
 /** Short ids tasks go by: the brain and the owner's screen both use them. */
@@ -76,6 +82,8 @@ const LAST_SAFE_DAY_OF_MONTH = 28;
 const MAX_DAYS_SEARCHED = 400;
 const MINUTES_PER_DAY = 24 * 60;
 const MINUTES_PER_HALF_DAY = MINUTES_PER_DAY / 2;
+/** Runs averaged to tell what a repeating wake-up would cost. */
+const RECENT_RUNS_FOR_COST = 20;
 
 const RepeatArgs = Schema.Struct({
   every_minutes: Schema.optional(Schema.Finite),
@@ -227,6 +235,10 @@ const nextOccurrence = (
 };
 
 /** How a stored wake-up repeats, in words; undefined for a one-off. */
+/** A task's repeat in words, as `wake_me` says it back. */
+export const describeTaskRepeat = (repeat: TaskRepeat, timeZone: string): string =>
+  describeRule(repeat, makeLocalTime(timeZone));
+
 export const describeRepeat = (event: BotEvent, timeZone: string): string | undefined => {
   const repeating = repeatingOf(event);
   return repeating && describeRule(repeating.repeat, makeLocalTime(timeZone));
@@ -238,7 +250,7 @@ const describe = (event: BotEvent, local: LocalTime) => {
   const skill = skillIdOf(event);
   return {
     id: wakeId(event),
-    due_at: isPaused(event) ? "paused by your owner" : local.format(event.dueAt),
+    due_at: isPaused(event) ? PAUSED_BY_OWNER : local.format(event.dueAt),
     note: event.text ?? "",
     ...(repeating !== undefined && { repeats: describeRule(repeating.repeat, local) }),
     ...(memory !== undefined && { serves_memory: memory }),
@@ -491,8 +503,27 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
             : [
                 `It repeats ${describeRule(rule, local)}; each run sets the next one, until it is cancelled.`,
               ]),
+          ...(rule?.everyMinutes === undefined ? [] : [yield* cadenceNote(rule.everyMinutes, ctx)]),
         ].join(" "),
       };
+    });
+
+  /** How often an interval wake-up runs, how late it can notice, and what it spends a day. */
+  const cadenceNote = (everyMinutes: number, ctx: RunContext) =>
+    Effect.map(ctx.runs(RECENT_RUNS_FOR_COST), (runs) => {
+      const perDay = MINUTES_PER_DAY / everyMinutes;
+      const spent = runs.filter((run) => run.status === "ok" && run.private !== true);
+      const average =
+        spent.length === 0
+          ? undefined
+          : spent.reduce((sum, run) => sum + run.usage.inputTokens + run.usage.outputTokens, 0) /
+            spent.length;
+      return [
+        `That is about ${Math.round(perDay * 10) / 10} runs a day, so something that happens is noticed up to ${everyMinutes} minutes later: tell your owner this cadence.`,
+        average === undefined
+          ? "Each run spends tokens from your daily budget (get_my_status)."
+          : `At your recent ${Math.round(average)} tokens a run that is about ${Math.round(perDay * average)} tokens a day from your budget (get_my_status shows it); pick a longer interval if it does not fit.`,
+      ].join(" ");
     });
 
   const cancelWake = (args: unknown, ctx: RunContext) =>
@@ -617,15 +648,24 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
               : `${WAKE}: skipped ${missed.length} missed occurrence(s)`,
         } satisfies Handling;
       }
-      const requested = live.some((event) => {
+      const serves = (event: BotEvent) => {
         const memory = memoryOf(event);
         return memory !== undefined && kept.has(memory);
-      });
+      };
+      // An interval keeps watch; a report comes at a time of day, or once, when it was asked for.
+      const watching = (event: BotEvent) => repeatingOf(event)?.repeat.everyMinutes !== undefined;
+      const requested = live.some((event) => serves(event) && !watching(event));
+      const watch = !requested && live.some((event) => serves(event) && watching(event));
       const have = new Set(ctx.allTools().map((tool) => tool.name));
       const lines = live.map((event) => {
         const memory = memoryOf(event);
         const skillId = skillIdOf(event);
+        const late = ctx.now - event.dueAt;
         const parts = [`- ${event.text ?? ""}`];
+        if (late >= LATE_NOTICE_MS)
+          parts.push(
+            `  [${wakeId(event)}] was due ${local.format(event.dueAt)}: this one runs ${Math.round(late / MS_PER_MINUTE)} minutes late.`,
+          );
         if (memory !== undefined) {
           const held = kept.get(memory);
           parts.push(
@@ -674,13 +714,20 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
       return {
         _tag: "Run",
         instruction: [
-          requested ? ON_REQUEST : SELF_WOKEN,
+          requested || watch ? ON_REQUEST : SELF_WOKEN,
           ...lines,
           ...skipped,
-          !delivers ? TEXT_GOES_NOWHERE : requested ? TEXT_IS_REQUESTED : TEXT_GOES_TO_OWNER,
+          !delivers
+            ? TEXT_GOES_NOWHERE
+            : requested
+              ? TEXT_IS_REQUESTED
+              : watch
+                ? TEXT_IS_WATCH
+                : TEXT_GOES_TO_OWNER,
         ].join("\n"),
         deliver: delivers,
         requested: delivers && requested,
+        lateness: "stated",
       } satisfies Handling;
     });
 
@@ -714,9 +761,10 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
                     const serves = memory === undefined ? "" : ` (serves memory ${memory})`;
                     const skill = skillIdOf(wake);
                     const follows = skill === undefined ? "" : ` (follows skill ${skill})`;
-                    const when = isPaused(wake) ? "paused by your owner" : local.format(wake.dueAt);
+                    const when = isPaused(wake) ? PAUSED_BY_OWNER : local.format(wake.dueAt);
                     return `- ${when} [${wakeId(wake)}]${repeats}${serves}${follows} ${wake.text ?? ""}`;
                   })),
+              ...(wakes.some(isPaused) ? [PAUSED_MEANING] : []),
               `Besides these, the system wakes you every ${fallbackMs / MS_PER_MINUTE / 60} h for a look around${lookAround === undefined ? "" : `; the next is ${local.format(lookAround.dueAt)}`}.`,
             ].join("\n"),
           },
@@ -734,6 +782,7 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
 For anything that recurs ("every morning", "on Sundays") pass repeat, with repeat.until when it has a known end: that one wake-up comes back on every occurrence until it is cancelled, so never re-schedule it by hand. An occurrence whose day has passed (the server was down) is skipped, not sent late. A one-off follow-up goes in a separate wake-up.
 A standing job your owner asks for is three pieces, set up in the same turn: the wish in a memory (remember), how to do it in a skill (write_skill), and this wake-up for when, naming both. memory: the id of the memory that holds the request; its report then reaches them as something they asked for. skill: the id of the skill to follow; the woken run is handed its current text, so a correction to the skill changes every later occurrence. When either is gone the run is told so; while your owner has the skill disabled, its occurrences are skipped.
 Write the note for a later you who remembers nothing of this run: a line on what the job is (the skill holds the steps). When your owner gave no time ("every morning"), pick a sensible one after their quiet hours and tell them which.
+To keep watch for something your owner asked to hear about promptly ("tell me if…"), do not leave it to the look around, which comes only every ${fallbackMs / MS_PER_MINUTE / 60} h: set a repeating wake-up with every_minutes (at least ${minRepeatMinutes}) naming the memory, at the cadence the request needs and your budget allows, and tell them how often you check, which is how late they may hear.
 Give in_minutes or at for the first time; with a repeat and neither, the first is the rule's next time. The soonest is ${minMinutes} minutes from now. Returns the id (short, such as t3: your owner sees the same id on their Tasks screen, so use it as it is), the time, and how it repeats.`,
               parameters: {
                 type: "object",

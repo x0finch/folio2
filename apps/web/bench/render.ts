@@ -1,5 +1,5 @@
 import type { BotEvent } from "@folio/bot";
-import { describeRepeat } from "@folio/bot/capabilities";
+import { describeRepeat, describeTaskRepeat } from "@folio/bot/capabilities";
 import type { ModelRequest } from "./model-gate";
 import type { Answered, BenchState, LogEntry, Outcome, RunReport, ToolResult } from "./session";
 
@@ -7,6 +7,7 @@ import type { Answered, BenchState, LogEntry, Outcome, RunReport, ToolResult } f
 // out what a command returned, and leaves nothing of a request out.
 
 const KNOWN_REQUEST_KEYS = new Set(["system", "tools", "messages"]);
+const SERIES_POINTS_SHOWN = 10;
 
 const iso = (at: number): string => new Date(at).toISOString().replace(".000Z", "Z");
 
@@ -146,7 +147,7 @@ export const renderOutcome = (outcome: Outcome): string => {
 const renderResult = (result: ToolResult): string => {
   const head = `${result.name} ${JSON.stringify(result.input)}`;
   if (result.content === undefined)
-    return `${head}\n  -> (not sent back to the model: the run ended after this step)`;
+    return `${head}\n  -> ${result.ran === undefined ? "" : `ran ${result.ran}; `}not sent back: the run ended with this answer`;
   return `${head}\n  -> ${result.isError === true ? "ERROR " : ""}${result.content}`;
 };
 
@@ -169,6 +170,8 @@ export const renderState = (state: BenchState): string => {
   const when = (at: number) => local(at, zone);
   const thread = state.conversation.items.map((item) => {
     if (item.kind === "letter") return `[${when(item.at)}] OWNER (${item.status}): ${item.text}`;
+    if (item.kind === "run")
+      return `[${when(item.at)}] RUN ${item.trigger}${item.self ? " (by itself)" : ""} (${item.status}): ${item.calls.length === 0 ? "no tools" : item.calls.map((call) => `${call.name}${call.ok ? "" : " (failed)"}`).join(", ")}; ${item.said === 0 ? "said nothing" : `said ${item.said}`}`;
     const who = item.system ? "SYSTEM" : "ASSISTANT";
     const settled = item.approval ? ` [request ${item.approval.status}]` : "";
     return `[${when(item.at)}] ${who} (${item.status})${settled}: ${item.text}`;
@@ -208,16 +211,27 @@ export const renderState = (state: BenchState): string => {
       const why = run.why === null || run.why === "" ? "" : ` (${run.why})`;
       return `\n    [${when(run.at)}] ${run.outcome}${by}${why}${sent}`;
     });
-    const repeats = task.repeats === null ? "once" : JSON.stringify(task.repeats);
+    const repeats = task.repeats === null ? "once" : describeTaskRepeat(task.repeats, zone);
     return `${task.id}${task.routine ? " (the system's look around)" : ""}: ${next}, repeats ${repeats}: ${task.note.split("\n")[0]}${memory}${skill}${history.length === 0 ? "\n  not run yet" : `\n  history:${history.join("")}`}`;
   });
+  const series = state.series.map(
+    (kept) =>
+      `${kept.name} (${kept.unit}, ${kept.points} point(s)): ${kept.description}\n  source: ${kept.source}${kept.recent
+        .slice(-SERIES_POINTS_SHOWN)
+        .map((point) => `\n  [${when(point.at)}] ${point.value}`)
+        .join("")}`,
+  );
+  const pins = state.pins.map(
+    (pin) =>
+      `${pin.key} (${pin.place === "overview" ? "on the Overview" : `beside ${pin.symbol ?? pin.tokenId}`}, until ${when(pin.until)}): ${pin.text}${pin.why ? `\n  why: ${pin.why}` : ""}`,
+  );
   const outbox = state.outbox.map(
     (message) =>
       `${message.id} to ${message.to} (${message.status}, due ${when(message.dueAt)}): ${message.text}`,
   );
   return [
     `NOW ${when(state.at)} (${iso(state.at)})`,
-    `assistant: ${state.status.state}${state.status.pausedBecause ? ` (${state.status.pausedBecause})` : ""} · tokens today ${state.status.tokensToday} of ${state.status.dailyTokenBudget}${state.waiting ? " · a model call is waiting" : ""}`,
+    `assistant${state.status.name === null ? " (no name yet)" : ` named ${state.status.name}`}: ${state.status.state}${state.status.pausedBecause ? ` (${state.status.pausedBecause})` : ""} · tokens today ${state.status.tokensToday} of ${state.status.dailyTokenBudget}${state.waiting ? " · a model call is waiting" : ""}`,
     section("THREAD (as the assistant page lists it)", thread),
     section("WAITING ON THE OWNER (approve / decline <id>)", approvals),
     section("MEMORIES (memory edit / delete <id>)", memories),
@@ -225,7 +239,9 @@ export const renderState = (state: BenchState): string => {
     section("WHAT THE ASSISTANT KEEPS (documents by namespace/key)", docs),
     section("JOURNAL (newest first)", journal),
     section("TASKS (as the Tasks tab lists them; task run / pause / resume / remove <id>)", tasks),
+    section("PINS (as the Overview and the Pins tab show them; pin dismiss <key>)", pins),
     section("SCHEDULED AND PENDING EVENTS (wake-ups, repeating ones included)", scheduled),
+    section(`SERIES (as the Data tab lists them; the last ${SERIES_POINTS_SHOWN} points)`, series),
     section("SYNCED ACCOUNTS (newest snapshot)", state.accounts),
     section("OUTBOX (not yet delivered)", outbox),
   ].join("\n\n");
@@ -286,6 +302,9 @@ export const renderTranscript = (log: ReadonlyArray<LogEntry>, state: BenchState
         break;
       case "task":
         out.push(`## Owner presses ${entry.action} on task ${entry.id}, ${at}`);
+        break;
+      case "pin":
+        out.push(`## Owner dismisses pin ${entry.key}, ${at}`);
         break;
       case "sweep":
         out.push(`## Hourly sweep synced, ${at}`, "", ...entry.accounts.map((line) => `- ${line}`));

@@ -224,10 +224,17 @@ describe("it knows what was actually said", () => {
 });
 
 describe("it speaks unprompted only on purpose", () => {
-  it("speaks unprompted through notify, to the usual destination or another", () =>
+  it("speaks unprompted through notify, to the usual destination or another that exists", () =>
     run(
       Effect.gen(function* () {
-        const rig = makeRig([conversation()]);
+        const rig = makeRig([
+          conversation({
+            destinations: [
+              { id: "conversation", description: "the conversation" },
+              { id: "email", description: "the owner's inbox" },
+            ],
+          }),
+        ]);
         const bot = yield* rig.boot();
         yield* bot.drain;
         rig.brain.script((input) =>
@@ -243,6 +250,33 @@ describe("it speaks unprompted only on purpose", () => {
           { text: "ETH is 5% from liquidation", to: "conversation", reply: false },
           { text: "see the chart", to: "email", reply: false },
         ]);
+      }),
+    ));
+
+  it("names the destinations that exist, and refuses any other without queueing it", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig([conversation()]);
+        const bot = yield* rig.boot();
+        yield* bot.drain;
+        const results: Array<unknown> = [];
+        rig.brain.script((input) =>
+          Effect.gen(function* () {
+            results.push(
+              input.tools.find((tool) => tool.name === NOTIFY)?.description,
+              yield* callTool(input, NOTIFY, { text: "your weekly summary", to: "email" }),
+            );
+            return SILENT;
+          }),
+        );
+        yield* bot.receive({ id: "w1", kind: "wake", provenance: "self", text: "summary" });
+        yield* bot.drain;
+        expect(results[0]).toContain("The destinations that exist: conversation (");
+        expect(results[1]).toEqual({
+          failed:
+            'there is no destination "email"; the only ones are conversation. Nothing was sent.',
+        });
+        expect(rig.transport.delivered()).toEqual([]);
       }),
     ));
 

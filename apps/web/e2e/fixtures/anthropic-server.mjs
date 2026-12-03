@@ -7,14 +7,32 @@
 //   from the assistant's unprompted first message, which gets a fixed greeting. One that contains
 //   "GOALS:<words>" first asks to change the assistant's goals (an approval the owner then sees). One
 //   that contains "REMEMBER:<word>" first keeps that word as a memory, when the run offers the tool.
+//   One that contains "TOOLS" works through a few tools first (the overview, the holdings, a pin on
+//   the overview), one per turn, so the thread has a run with tool calls to show. One that contains
+//   "NAME:<word>" first saves that word as the assistant's name.
 
 import { createServer } from "node:http";
 
 const PORT = Number(process.env.FAKE_ANTHROPIC_PORT ?? 3098);
 const GREETING = "Hello from the fake model.";
+const LOOKED = "I looked at your portfolio and pinned one line on your overview.";
 const ECHO = /ECHO:([\w-]+)/;
 const GOALS = /GOALS:([\w -]+)/;
 const REMEMBER = /REMEMBER:([\w-]+)/;
+const TOOLS = /\bTOOLS\b/;
+const NAME = /NAME:([\w-]+)/;
+const TOOL_STEPS = [
+  { name: "get_overview", input: {} },
+  { name: "get_holdings", input: { limit: 5 } },
+  {
+    name: "pin",
+    input: {
+      place: "overview",
+      text: "Most of your money sits in one place",
+      why: "Concentration is the main risk I see.",
+    },
+  },
+];
 
 const MODELS = [
   {
@@ -43,6 +61,18 @@ const readBody = async (req) => {
 };
 
 let calls = 0;
+
+const toolUse = (res, body, name, input) =>
+  json(res, 200, {
+    id: `msg_fake_${calls}`,
+    type: "message",
+    role: "assistant",
+    model: body.model,
+    content: [{ type: "tool_use", id: `call_fake_${calls}`, name, input }],
+    stop_reason: "tool_use",
+    stop_sequence: null,
+    usage: { input_tokens: 120, output_tokens: 12 },
+  });
 
 createServer(async (req, res) => {
   const path = new URL(req.url, `http://localhost:${PORT}`).pathname;
@@ -79,6 +109,13 @@ createServer(async (req, res) => {
       ? REMEMBER.exec(first)
       : null;
     calls += 1;
+    const turn = ((body.messages?.length ?? 1) - 1) / 2;
+    const step = TOOLS.test(first) ? TOOL_STEPS[turn] : undefined;
+    const offered = (name) => body.tools?.some((tool) => tool.name === name);
+    if (step && offered(step.name)) return toolUse(res, body, step.name, step.input);
+    const name = NAME.exec(first);
+    if (name && turn === 0 && offered("set_name"))
+      return toolUse(res, body, "set_name", { name: name[1] });
     if (remember && (body.messages?.length ?? 0) === 1) {
       return json(res, 200, {
         id: `msg_fake_${calls}`,
@@ -128,7 +165,7 @@ createServer(async (req, res) => {
           id: `call_fake_${calls}`,
           name: "finish",
           input: {
-            text: echo ? `ECHOED:${echo[1]}` : GREETING,
+            text: echo ? `ECHOED:${echo[1]}` : TOOLS.test(first) ? LOOKED : GREETING,
             summary: echo ? "Echoed the owner's word." : "Greeted the owner.",
           },
         },
