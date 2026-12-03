@@ -686,16 +686,18 @@ export const makeBotWith =
               attempts: message.attempts + 1,
             };
             yield* put(sending);
-            const outcome = yield* transport.send(sending);
+            const report = yield* transport.send(sending);
+            const outcome = typeof report === "string" ? report : report.result;
+            const reason = typeof report === "string" ? `transport: ${report}` : report.reason;
             if (outcome === "delivered") yield* put({ ...sending, status: "sent", sentAt: now });
-            else if (outcome === "unknown") yield* put({ ...sending, status: "unknown" });
+            else if (outcome === "unknown") yield* put({ ...sending, status: "unknown", reason });
             else if (outcome === "retryable" && sending.attempts < policy.maxSendAttempts)
               yield* put({
                 ...sending,
                 status: "pending",
                 dueAt: now + backoffMs(policy.sendRetryBaseMs, sending.attempts),
               });
-            else yield* put({ ...sending, status: "failed", reason: `transport: ${outcome}` });
+            else yield* put({ ...sending, status: "failed", reason });
           }
         }),
       );

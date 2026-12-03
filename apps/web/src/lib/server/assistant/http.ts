@@ -1,9 +1,26 @@
 import type { Provider } from "@folio/bot-effect-ai";
 import { FolioHttpClient } from "@folio/upstreams";
-import { Effect } from "effect";
+import { Effect, Layer } from "effect";
 import { constTrue } from "effect/Function";
-import { HttpClient } from "effect/http";
+import { FetchHttpClient, HttpClient } from "effect/http";
 import { config } from "@/lib/server/platform/config";
+import { guardedFetch } from "@/lib/server/platform/outbound";
+
+/**
+ * The HTTP client for a destination the owner or a page chose: private, loopback and link-local
+ * addresses are refused on every connection, redirects included.
+ */
+export const GuardedHttpClient = Layer.merge(
+  FetchHttpClient.layer,
+  Layer.succeed(FetchHttpClient.Fetch, guardedFetch),
+);
+
+/** Whether a failed request was stopped by the outbound guard, however wrapped. */
+export const isPrivateRefusal = (error: unknown): boolean => {
+  for (let at = error, depth = 0; at instanceof Error && depth < 6; at = at.cause, depth++)
+    if (at.name === "PrivateAddressError") return true;
+  return false;
+};
 
 /**
  * The library's HTTP spans record full URLs and every header, a model key among them; requests to

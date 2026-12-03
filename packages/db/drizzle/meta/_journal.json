@@ -50,6 +50,13 @@
       "when": 1796332417059,
       "tag": "0006_assistant_name",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1796333823560,
+      "tag": "0007_assistant_channels",
+      "breakpoints": true
     }
   ]
 }

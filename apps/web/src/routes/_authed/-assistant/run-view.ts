@@ -26,6 +26,8 @@ type ToolPhrase =
   | "cancelledReminder"
   | "checkedReminders"
   | "notified"
+  | "sentToChannel"
+  | "checkedChannels"
   | "pinned"
   | "unpinned"
   | "named"
@@ -60,6 +62,8 @@ const TOOL_DISPLAY: Readonly<Record<string, ToolDisplay>> = {
   cancel_wake: { phrase: "cancelledReminder", icon: "run" },
   list_wakes: { phrase: "checkedReminders", icon: "read" },
   notify: { phrase: "notified", icon: "message" },
+  send_to_channel: { phrase: "sentToChannel", icon: "message" },
+  channels: { phrase: "checkedChannels", icon: "read" },
   pin: { phrase: "pinned", icon: "write" },
   unpin: { phrase: "unpinned", icon: "write" },
   set_name: { phrase: "named", icon: "write" },

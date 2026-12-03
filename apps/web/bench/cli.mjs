@@ -38,6 +38,11 @@ const USAGE = `Usage: pnpm --filter @folio/web bench <command> [args] [--flag[=v
   skill edit <id> ["<new body>"] [--append=<line>] [--name=<text>] [--description=<text>]
   skill enable|disable|delete <id> / skill restore <id> <version>
                          the owner changes a skill on the manage screen
+  channel connect <telegram|email|webhook> [--url=<url>] [--secret=<text>]
+  channel <default|test|disconnect> <kind>
+                         the owner on the Channels screen in Settings
+  telegram "<text>" [--chat=<id>]
+                         the owner writes from Telegram; it reaches the app through the webhook route
   page <url> <absolute file> [--type=<content type>]
                          the web answers that exact URL with the file (default text/html)
   state [--json]         what the owner can see and what the assistant keeps

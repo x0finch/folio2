@@ -25,7 +25,7 @@ export {
   type RequestOptions,
 } from "./runtime/http";
 export { FolioHttpClient } from "./runtime/http-client";
-export { guardedFetch } from "./runtime/outbound-guard";
+export { guardedFetch, isPrivateAddress } from "./runtime/outbound-guard";
 export {
   make as makeRateLimit,
   type RateLimitOptions,

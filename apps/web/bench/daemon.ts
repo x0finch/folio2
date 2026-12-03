@@ -13,7 +13,14 @@ import {
   renderState,
   renderTranscript,
 } from "./render";
-import { type Bench, BenchInputError, isTaskAction, type LogEntry, openBench } from "./session";
+import {
+  type Bench,
+  BenchInputError,
+  isChannelAction,
+  isTaskAction,
+  type LogEntry,
+  openBench,
+} from "./session";
 
 // The long-lived bench process: one session's database, host and pending model call, held between
 // the driver's shell commands, which reach it over HTTP on localhost (see cli.mjs).
@@ -208,6 +215,24 @@ const run = async (bench: Bench, body: CommandBody, dir: string): Promise<string
       await bench.pinDismiss(key);
       return `Pin ${key} dismissed.`;
     }
+    case "channel": {
+      const [action, kind] = body.args;
+      if (!isChannelAction(action) || kind === undefined)
+        throw new BenchInputError(
+          "channel needs connect, default, test or disconnect, and telegram, email or webhook",
+        );
+      const text = (flag: string | boolean | undefined) =>
+        typeof flag === "string" ? flag : undefined;
+      return bench.channel(action, kind, { url: text(flags.url), secret: text(flags.secret) });
+    }
+    case "telegram": {
+      const chat = typeof flags.chat === "number" ? flags.chat : undefined;
+      const { status, ...outcome } = await bench.telegram(toPositional(body), chat);
+      return [
+        `Telegram posted the message to the app (HTTP ${status}).`,
+        renderOutcome(outcome),
+      ].join("\n\n");
+    }
     case "state": {
       const state = await bench.state();
       return flags.json === true ? JSON.stringify(state, null, 2) : renderState(state);
@@ -246,6 +271,10 @@ export const serve = async (options: DaemonOptions): Promise<void> => {
   // The pro tier's rate gate: keyless spaces calls seconds apart in real time. The canned price
   // source answers the pro host and ignores the key.
   process.env.COINGECKO_PRO_API_KEY = "bench-fake-coingecko-key";
+  // Every channel offered: the canned provider, Telegram and webhook answer in-process.
+  process.env.RESEND_API_KEY = "re_bench_fake_key";
+  process.env.EMAIL_FROM = "Folio <assistant@bench.invalid>";
+  process.env.PUBLIC_URL = "https://folio.bench.invalid";
   validateConfig();
 
   const pg = new PGlite(join(options.dir, "pg"));

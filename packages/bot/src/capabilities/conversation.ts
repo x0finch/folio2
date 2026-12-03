@@ -22,7 +22,13 @@ export interface ConversationConfig {
   readonly timeZone: string;
   /** Where a message can go, as the transport delivers; the first is the default. */
   readonly destinations: ReadonlyArray<Destination>;
+  /** What `notify` tells the brain about reaching the owner anywhere else. */
+  readonly elsewhere: string;
 }
+
+/** For a bot that has no way to reach its owner outside its destinations. */
+export const NOWHERE_ELSE =
+  "There is no other: no email, phone, chat app or other person; when your owner asks for one, tell them it is not available.";
 
 export interface Destination {
   readonly id: string;
@@ -37,6 +43,7 @@ export const DEFAULT_CONVERSATION_CONFIG: ConversationConfig = {
   destinations: [
     { id: CONVERSATION, description: "your conversation with your owner, where they read you" },
   ],
+  elsewhere: NOWHERE_ELSE,
 };
 
 const SNIPPET_CHARS = 200;
@@ -120,9 +127,13 @@ const snippet = (text: string, at: number): string => {
   }`;
 };
 
-const notifyTool = (ctx: RunContext, destinations: ReadonlyArray<Destination>): BotTool => ({
+const notifyTool = (
+  ctx: RunContext,
+  destinations: ReadonlyArray<Destination>,
+  elsewhere: string,
+): BotTool => ({
   name: NOTIFY,
-  description: `Send your owner a message besides your final text: in a run whose final text does not reach them, or for something that must not wait for the end of this run. Your final text already reaches your owner in almost every run (each run's instruction says where it goes): do not repeat it here. It is delivered when this run ends; quiet hours apply as "Your owner's local time" says. The destinations that exist: ${destinations.map((destination) => `${destination.id} (${destination.description})`).join("; ")}. There is no other: no email, phone, chat app or other person; when your owner asks for one, tell them it is not available.`,
+  description: `Send your owner a message besides your final text: in a run whose final text does not reach them, or for something that must not wait for the end of this run. Your final text already reaches your owner in almost every run (each run's instruction says where it goes): do not repeat it here. It is delivered when this run ends; quiet hours apply as "Your owner's local time" says. The destinations that exist: ${destinations.map((destination) => `${destination.id} (${destination.description})`).join("; ")}. ${elsewhere}`,
   parameters: {
     type: "object",
     properties: {
@@ -178,7 +189,7 @@ const notifyTool = (ctx: RunContext, destinations: ReadonlyArray<Destination>): 
  * kernel's timeline holds the bot's summaries; this holds the text itself.
  */
 export const conversation = (config: Partial<ConversationConfig> = {}): Capability => {
-  const { tailChars, maxResults, timeZone, destinations } = {
+  const { tailChars, maxResults, timeZone, destinations, elsewhere } = {
     ...DEFAULT_CONVERSATION_CONFIG,
     ...config,
   };
@@ -210,7 +221,7 @@ export const conversation = (config: Partial<ConversationConfig> = {}): Capabili
     tools: (tools, ctx) => [
       ...tools,
       // In private mode the reply is the only thing said; a separate message would outlive the exchange.
-      ...(ctx.trigger.private ? [] : [notifyTool(ctx, destinations)]),
+      ...(ctx.trigger.private ? [] : [notifyTool(ctx, destinations, elsewhere)]),
       {
         name: SEARCH_CONVERSATION,
         description:

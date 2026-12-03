@@ -132,6 +132,9 @@ export const REFRESH_MAP = {
   /** A pin dismissed by the owner: the pins, wherever they show. */
   "assistant.pins": [assistantKeys.pins()],
 
+  /** A channel connected, tested, made the default or disconnected: the channels list. */
+  "assistant.channels": [assistantKeys.channels()],
+
   /** Reset or renamed: everything it keeps, and every screen that shows its name. */
   "assistant.reset": [assistantKeys.all],
 

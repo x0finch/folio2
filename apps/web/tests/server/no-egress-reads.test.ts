@@ -4,6 +4,7 @@ import { type HistoryRange, rangeSince } from "@/lib/core/history";
 import { floorToHour, GAIN_START_FLOOR_MS, GAIN_WINDOW_MS } from "@/lib/core/portfolio";
 import { handleGetAccountHistory } from "@/lib/server/accounts/history";
 import { handleListAccounts } from "@/lib/server/accounts/list";
+import { handleGetChannels } from "@/lib/server/assistant/channels";
 import { handleGetConversation, handleGetTimeline } from "@/lib/server/assistant/conversation";
 import { handleGetModelKeys } from "@/lib/server/assistant/keys";
 import { handleGetMemory } from "@/lib/server/assistant/memory";
@@ -260,6 +261,7 @@ const cases = (f: Fixture): Case[] => [
     run: () => handleGetSkillVersions({ id: "s1" }),
   },
   { name: "getPins", fn: "getPins", run: () => handleGetPins() },
+  { name: "getChannels", fn: "getChannels", run: () => handleGetChannels() },
   { name: "getTasks", fn: "getTasks", run: () => handleGetTasks() },
   { name: "getSeries", fn: "getSeries", run: () => handleGetSeries() },
   {

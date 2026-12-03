@@ -1,8 +1,7 @@
 import { type Capability, type Draft, ToolError } from "@folio/bot";
-import { Cause, Duration, Effect, Layer, Option, Schema, Stream } from "effect";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
-import { guardedFetch } from "@/lib/server/platform/outbound";
-import { withoutHttpTracing } from "./http";
+import { Cause, Duration, Effect, Option, Schema, Stream } from "effect";
+import { HttpClient, HttpClientRequest } from "effect/http";
+import { GuardedHttpClient, isPrivateRefusal, withoutHttpTracing } from "./http";
 import { pageText } from "./web-text";
 
 // Reading the public web: one GET through the outbound guard, which refuses private, loopback and
@@ -21,11 +20,6 @@ const ACCEPT = "text/html,application/xhtml+xml,application/json,text/plain;q=0.
 
 const decodeArgs = Schema.decodeUnknownOption(
   Schema.Struct({ url: Schema.String.check(Schema.isMaxLength(URL_MAX_CHARS)) }),
-);
-
-const GuardedHttpClient = Layer.merge(
-  FetchHttpClient.layer,
-  Layer.succeed(FetchHttpClient.Fetch, guardedFetch),
 );
 
 const refuse = (reason: string) => new ToolError({ reason });
@@ -107,12 +101,6 @@ const fetchPage = (url: string) =>
     withoutHttpTracing,
     Effect.provide(GuardedHttpClient),
   );
-
-const isPrivateRefusal = (error: unknown): boolean => {
-  for (let at = error, depth = 0; at instanceof Error && depth < 6; at = at.cause, depth++)
-    if (at.name === "PrivateAddressError") return true;
-  return false;
-};
 
 const fetchesIn = new WeakMap<Draft, number>();
 

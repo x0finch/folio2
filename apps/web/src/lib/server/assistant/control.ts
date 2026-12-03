@@ -4,6 +4,7 @@ import { Clock, Effect } from "effect";
 import { z } from "zod";
 import { currentAssistant, wakeCurrentAssistant } from "@/lib/server/runtime";
 import { serverFn } from "@/lib/server/server-fn";
+import { exportedChannels, unregisterChannels } from "./channels";
 import { asHandlerFailure, isWorking, readAssistant, readyAssistant } from "./state";
 
 // The owner's hand on the assistant as a whole: stop what it is doing, name it, forget everything,
@@ -44,14 +45,16 @@ export const ResetAssistantInput = z.object({ confirm: z.literal(true) });
 
 /**
  * Forgets everything the assistant keeps: memories, goals, the picture of the owner, skills, tasks,
- * every document, the series it records, and the conversation with its log. Keys, the default model, the zone, the
- * currency and the name stay; so does a pause. A live assistant then introduces itself again.
+ * every document, the series it records, the conversation with its log, and its channels (Telegram is
+ * told to stop calling first). Keys, the default model, the zone, the currency and the name stay; so
+ * does a pause. A live assistant then introduces itself again.
  */
 export const handleResetAssistant = serverFn("resetAssistant")(function* (
   _data: z.infer<typeof ResetAssistantInput>,
 ) {
   const { kernel, readiness } = yield* readAssistant;
   const store = (yield* Database).assistant;
+  yield* unregisterChannels;
   if (readiness.state !== "ready") {
     yield* store.deleteAll();
     return { reset: true };
@@ -74,12 +77,12 @@ const ASSISTANT_EXPORT_VERSION = 1;
 /**
  * Everything the assistant keeps for its owner, in one document: its settings (never a key), what
  * it remembers, its documents (goals, profile, skills, tasks' state, pins), the series it records
- * with every point, and the log of letters, runs and messages.
+ * with every point, its channels (never a secret), and the log of letters, runs and messages.
  */
 export const assistantExport = Effect.gen(function* () {
   const store = (yield* Database).assistant;
   const exportedAt = yield* Clock.currentTimeMillis;
-  const [settings, events, messages, runs, docs, memories, kept] = yield* Effect.all([
+  const [settings, events, messages, runs, docs, memories, kept, channels] = yield* Effect.all([
     store.settings(),
     store.events(),
     store.messages(),
@@ -87,6 +90,7 @@ export const assistantExport = Effect.gen(function* () {
     store.docs(),
     store.memories(),
     store.series(),
+    exportedChannels,
   ]);
   const series = yield* Effect.forEach(kept, ({ name, unit, description, source, createdAt }) =>
     Effect.map(store.points(name), (points) => ({
@@ -106,6 +110,7 @@ export const assistantExport = Effect.gen(function* () {
     memories,
     docs,
     series,
+    channels,
     events,
     messages,
     runs,

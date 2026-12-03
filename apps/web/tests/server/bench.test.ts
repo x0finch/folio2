@@ -53,6 +53,7 @@ describe("bot bench", () => {
     await bench?.close();
     bench = undefined;
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
   });
 
   const open = (userId: string) =>
@@ -353,6 +354,49 @@ describe("bot bench", () => {
 
   // The build bundles only what `src` reaches, so this keeps the bench out of the image and off
   // every route.
+  it("plays the channels: email sent where asked, Telegram answered where it wrote, a private webhook refused", async () => {
+    vi.stubEnv("RESEND_API_KEY", "re_bench_fake_key");
+    vi.stubEnv("EMAIL_FROM", "Folio <assistant@bench.invalid>");
+    vi.stubEnv("PUBLIC_URL", "https://folio.bench.invalid");
+    bench = await open("bench-channels");
+
+    expect(await bench.channel("connect", "email")).toContain("email is linked");
+    expect(await bench.channel("connect", "telegram")).toContain("sent the code (HTTP 200)");
+    expect(await bench.channel("connect", "webhook", { url: "http://192.168.1.20/hook" })).toMatch(
+      /^Refused: /,
+    );
+
+    await bench.owner("Email me a one-line summary.");
+    await bench.respond(
+      JSON.stringify({
+        calls: [
+          { name: "send_to_channel", input: { text: "Net worth 160,630 USD.", channel: "email" } },
+          { name: "finish", input: { text: "Sent.", summary: "Emailed the summary." } },
+        ],
+      }),
+    );
+    const asked = await bench.telegram("How much BTC do I hold?");
+    expect(asked.status).toBe(200);
+    expect(JSON.stringify(bench.request())).toContain("Your owner wrote this through telegram");
+    await bench.respond(
+      JSON.stringify({
+        calls: [{ name: "finish", input: { text: "1.07 BTC.", summary: "Answered on Telegram." } }],
+      }),
+    );
+
+    const state = await bench.state();
+    expect(state.delivered.map(({ channel, to, text }) => [channel, to, text])).toEqual([
+      ["email", "bench-channels@bench.invalid", expect.stringContaining("Your code")],
+      ["telegram", "7001", expect.stringContaining("now linked")],
+      ["email", "bench-channels@bench.invalid", "Net worth 160,630 USD."],
+      ["telegram", "7001", "1.07 BTC."],
+    ]);
+    const shown = renderState(state);
+    expect(shown).toContain("email: linked (default) · bench-channels@bench.invalid");
+    expect(shown).toContain("webhook: off");
+    expect(shown).toContain("OWNER via telegram (done): How much BTC do I hold?");
+  });
+
   it("is never part of the app: nothing under src imports it", () => {
     const BENCH_IMPORT = /(from|import\()\s*["'][^"']*\/bench\//;
     expect(BENCH_IMPORT.test('import { openBench } from "../../bench/session";')).toBe(true);

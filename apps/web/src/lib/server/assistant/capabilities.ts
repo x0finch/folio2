@@ -2,6 +2,7 @@ import { type BotConfig, type Capability, RUN, SEND } from "@folio/bot";
 import {
   approval,
   budget,
+  channels,
   conversation,
   dreaming,
   goals,
@@ -16,6 +17,7 @@ import {
 import { Database } from "@folio/db";
 import { Effect } from "effect";
 import { forUser } from "@/lib/server/runtime";
+import { folioChannelPort } from "./channel-port";
 import { compute } from "./compute";
 import { folioTools } from "./folio-tools";
 import { identity } from "./identity";
@@ -26,6 +28,14 @@ import { webReading } from "./web";
 
 /** Tokens a day before the assistant slows down; past 1.5 times this it stops until midnight. */
 export const ASSISTANT_DAILY_TOKENS = 200_000;
+
+/** What `notify` says of every other way to reach the owner. */
+const ELSEWHERE =
+  'To reach your owner anywhere else (Telegram, email, a webhook), use send_to_channel with one of the channels listed under "Your channels"; there is no other way and no other person.';
+
+/** Where the owner connects a channel, for a bot that has none yet. */
+const CONNECT_HINT =
+  "They can connect Telegram, email or a webhook in Folio's Settings, under Channels; when they ask for one, tell them so.";
 
 /** The local time the assistant tidies its memory, when its owner is likely asleep. */
 const DREAM_MINUTES_OF_DAY = 3 * 60;
@@ -133,7 +143,8 @@ const assistantCapabilities = (book: ZoneBook, owner: string): ReadonlyArray<Cap
   zoned(book, owner, (timeZone) => series({ timeZone })),
   compute(() => book.get(owner)),
   ownerEdits({ removedDocs: { [PINS_NAMESPACE]: dismissedPinLine } }),
-  zoned(book, owner, (timeZone) => conversation({ timeZone })),
+  zoned(book, owner, (timeZone) => conversation({ timeZone, elsewhere: ELSEWHERE })),
+  channels({ port: folioChannelPort, connectHint: CONNECT_HINT }),
   zoned(book, owner, (timeZone) => schedule({ timeZone })),
   zoned(book, owner, (timeZone) => quietHours({ timeZone })),
   zoned(book, owner, (timeZone) => budget({ dailyTokens: ASSISTANT_DAILY_TOKENS, timeZone })),

@@ -29,6 +29,7 @@ export type {
 } from "./domains/accounts";
 export type {
   AssistantChange,
+  AssistantChannelRow,
   AssistantDoc,
   AssistantEvent,
   AssistantEventQuery,

@@ -616,3 +616,36 @@ export const modelKeys = pgTable(
   },
   (t) => [primaryKey({ columns: [t.userId, t.provider] })],
 );
+
+// Where the assistant reaches its owner outside the app, one row per kind. A row with no `linked_at`
+// is waiting for the owner to prove the destination is theirs (a code sent there, or sent from it).
+export const assistantChannels = pgTable(
+  "assistant_channels",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    kind: text("kind").notNull(),
+    // The verified address, the linked chat, the webhook URL; null until known.
+    target: text("target"),
+    // A name the owner recognises it by (a Telegram bot's username).
+    label: text("label"),
+    // AES-GCM ciphertext under SECRETS_KEY: a bot token or a signing secret.
+    sealedSecret: text("sealed_secret"),
+    secretLast4: text("secret_last4"),
+    // The inbound path id, and the SHA-256 of the secret header an inbound call must carry.
+    hookId: text("hook_id").unique(),
+    hookSecretHash: text("hook_secret_hash"),
+    // SHA-256 of the one-time linking code.
+    linkCodeHash: text("link_code_hash"),
+    linkExpiresAt: epochMs("link_expires_at"),
+    linkedAt: epochMs("linked_at"),
+    isDefault: boolean("is_default").notNull().default(false),
+    createdAt: epochMs("created_at").notNull(),
+    updatedAt: epochMs("updated_at").notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.userId, t.kind] }),
+    uniqueIndex("assistant_channels_user_default_uidx").on(t.userId).where(sql`${t.isDefault}`),
+  ],
+);

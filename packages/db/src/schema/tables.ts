@@ -75,6 +75,7 @@ export const TABLES = {
   assistant_series_points: exempt(ASSISTANT),
   assistant_settings: exempt(ASSISTANT),
   model_keys: exempt(ASSISTANT),
+  assistant_channels: exempt(ASSISTANT),
   session: exempt(AUTH),
   account: exempt(AUTH),
   passkey: exempt(AUTH),
@@ -127,6 +128,9 @@ export const TABLE_BACKUP = {
   assistant_series_points: excluded(NOT_PORTFOLIO_DATA),
   assistant_settings: excluded(NOT_PORTFOLIO_DATA),
   model_keys: excluded("sealed with this instance's SECRETS_KEY; keys never leave the server"),
+  assistant_channels: excluded(
+    "sealed with this instance's SECRETS_KEY, and each one is proven again on a new instance",
+  ),
   session: excluded(AUTH),
   account: excluded(AUTH),
   passkey: excluded(AUTH),
