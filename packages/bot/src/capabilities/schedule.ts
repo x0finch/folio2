@@ -1,8 +1,9 @@
 import { Effect, Option, Schema } from "effect";
 import type { Capability, Draft, Handling, RunContext } from "../capability";
-import { LATE_NOTICE_MS, TEXT_GOES_NOWHERE, TEXT_GOES_TO_OWNER } from "../constants";
+import { CONVERSATION, LATE_NOTICE_MS, TEXT_GOES_NOWHERE, TEXT_GOES_TO_OWNER } from "../constants";
 import { type StoreError, ToolError } from "../ports";
 import { type BotEvent, WAKE } from "../types";
+import type { Channel } from "./channels";
 import { type LocalTime, MS_PER_MINUTE, makeLocalTime, parseClockTime } from "./local-time";
 import { parseUntil } from "./memory";
 import { parseSkill, SKILLS_NAMESPACE, type Skill } from "./skills";
@@ -18,7 +19,12 @@ export interface ScheduleConfig {
   readonly fallbackMs: number;
   /** IANA zone the times shown to the brain, and a repetition's clock time, are read in. */
   readonly timeZone: string;
+  /** The owner's connected channels, when the host has any: a task may deliver to one. */
+  readonly channels?: ((owner: string) => Effect.Effect<ReadonlyArray<Channel>>) | undefined;
 }
+
+/** A task's channel that means the owner's default one, read when it fires. */
+export const DEFAULT_CHANNEL = "default";
 
 export const DEFAULT_MIN_INTERVAL_MS = 5 * MS_PER_MINUTE;
 export const DEFAULT_MIN_REPEAT_MS = 60 * MS_PER_MINUTE;
@@ -99,6 +105,7 @@ const WakeMeArgs = Schema.Struct({
   repeat: Schema.optional(RepeatArgs),
   memory: Schema.optional(Schema.String),
   skill: Schema.optional(Schema.String),
+  channel: Schema.optional(Schema.String),
 });
 const CancelWakeArgs = Schema.Struct({ id: Schema.NonEmptyString });
 
@@ -122,6 +129,8 @@ const Link = Schema.Struct({
   skill: Schema.optional(Schema.String),
   routine: Schema.optional(Schema.Boolean),
   task: Schema.optional(Schema.String),
+  /** Where the woken run's final text goes: a channel id or `DEFAULT_CHANNEL`. */
+  channel: Schema.optional(Schema.String),
   /** Set while the owner has it paused: the time it was due, kept for the resume. */
   paused: Schema.optional(Schema.Struct({ dueAt: Schema.Finite })),
 });
@@ -142,6 +151,8 @@ const linkOf = (event: BotEvent): Link | undefined =>
 export const memoryOf = (event: BotEvent): string | undefined => linkOf(event)?.memory;
 
 const skillIdOf = (event: BotEvent): string | undefined => linkOf(event)?.skill;
+
+const channelOf = (event: BotEvent): string | undefined => linkOf(event)?.channel;
 
 export const isRoutine = (event: BotEvent): boolean => linkOf(event)?.routine === true;
 
@@ -248,6 +259,7 @@ const describe = (event: BotEvent, local: LocalTime) => {
   const repeating = repeatingOf(event);
   const memory = memoryOf(event);
   const skill = skillIdOf(event);
+  const channel = channelOf(event);
   return {
     id: wakeId(event),
     due_at: isPaused(event) ? PAUSED_BY_OWNER : local.format(event.dueAt),
@@ -255,6 +267,7 @@ const describe = (event: BotEvent, local: LocalTime) => {
     ...(repeating !== undefined && { repeats: describeRule(repeating.repeat, local) }),
     ...(memory !== undefined && { serves_memory: memory }),
     ...(skill !== undefined && { follows_skill: skill }),
+    ...(channel !== undefined && { delivers_to: channel }),
   };
 };
 
@@ -292,6 +305,8 @@ export interface TaskView {
   readonly repeats: TaskRepeat | null;
   readonly memory: string | null;
   readonly skill: string | null;
+  /** A channel id or `DEFAULT_CHANNEL`; null delivers to the conversation. */
+  readonly channel: string | null;
   /** The system's regular look around, not something the bot set. */
   readonly routine: boolean;
   readonly paused: boolean;
@@ -304,6 +319,7 @@ export const describeTask = (event: BotEvent): TaskView => ({
   repeats: repeatingOf(event)?.repeat ?? null,
   memory: memoryOf(event) ?? null,
   skill: skillIdOf(event) ?? null,
+  channel: channelOf(event) ?? null,
   routine: isRoutine(event),
   paused: isPaused(event),
 });
@@ -361,6 +377,7 @@ export const wakeNow = (event: BotEvent, now: number): BotEvent => {
     payload: {
       task: wakeId(event),
       ...(link?.memory !== undefined && { memory: link.memory }),
+      ...(link?.channel !== undefined && { channel: link.channel }),
       ...(link?.routine === true && { routine: true }),
     },
   };
@@ -372,7 +389,7 @@ export const wakeNow = (event: BotEvent, now: number): BotEvent => {
  * as each one is handled, so cancelling the pending one ends the series.
  */
 export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
-  const { minIntervalMs, minRepeatMs, maxPending, fallbackMs, timeZone } = {
+  const { minIntervalMs, minRepeatMs, maxPending, fallbackMs, timeZone, channels } = {
     ...DEFAULT_SCHEDULE_CONFIG,
     ...config,
   };
@@ -416,6 +433,33 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
       };
     });
 
+  const connectedChannels = (ctx: RunContext) =>
+    channels === undefined ? Effect.succeed([]) : channels(ctx.owner);
+
+  /** The connected channel a task's choice names now; undefined when it names none. */
+  const channelFor = (choice: string, connected: ReadonlyArray<Channel>): Channel | undefined =>
+    choice === DEFAULT_CHANNEL
+      ? (connected.find((channel) => channel.isDefault) ?? connected[0])
+      : connected.find((channel) => channel.id === choice);
+
+  /** The task's channel: the one named, else the one the owner wrote from; none is the conversation. */
+  const deliveryOf = (named: string | undefined, ctx: RunContext) =>
+    Effect.gen(function* () {
+      const choice =
+        named?.trim() ||
+        ctx.trigger.events.find((event) => event.source !== undefined)?.source ||
+        CONVERSATION;
+      if (choice === CONVERSATION) return undefined;
+      const connected = yield* connectedChannels(ctx);
+      if (channelFor(choice, connected) !== undefined) return choice;
+      return yield* new ToolError({
+        reason:
+          connected.length === 0
+            ? "your owner has connected no channel, so the task can deliver only to this conversation; leave out channel"
+            : `there is no channel "${choice}"; give one of ${[...connected.map((channel) => channel.id), DEFAULT_CHANNEL, CONVERSATION].join(", ")}`,
+      });
+    });
+
   const wakeMe = (args: unknown, ctx: RunContext) =>
     Effect.gen(function* () {
       const parsed = decodeWakeMe(args);
@@ -424,7 +468,8 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
           reason:
             "wake_me needs a non-empty note and either in_minutes (number) or at (ISO time with an offset), or a repeat",
         });
-      const { in_minutes: inMinutes, at, note, repeat, memory, skill } = parsed.value;
+      const { in_minutes: inMinutes, at, note, repeat, memory, skill, channel } = parsed.value;
+      const delivery = yield* deliveryOf(channel, ctx);
       const served =
         memory === undefined
           ? undefined
@@ -488,6 +533,7 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
             ({ series: event.id, anchor: dueAt, repeat: rule } satisfies Repeating)),
           ...(served !== undefined && { memory: served.id }),
           ...(skillDoc !== undefined && { skill: skillDoc.key }),
+          ...(delivery !== undefined && { channel: delivery }),
         },
       };
       ctx.draft.updateEvent(stored);
@@ -504,6 +550,11 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
                 `It repeats ${describeRule(rule, local)}; each run sets the next one, until it is cancelled.`,
               ]),
           ...(rule?.everyMinutes === undefined ? [] : [yield* cadenceNote(rule.everyMinutes, ctx)]),
+          ...(delivery === undefined
+            ? []
+            : [
+                `Each run's final answer is sent to ${delivery}; tell your owner where it arrives.`,
+              ]),
         ].join(" "),
       };
     });
@@ -711,6 +762,21 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
             ];
       // An outside wake-up exists only under a closed policy, whose runs never reach the owner.
       const delivers = live[0]?.provenance !== "outside";
+      const asked = live.map(channelOf).find((choice) => choice !== undefined);
+      const target =
+        asked === undefined || !delivers
+          ? undefined
+          : channelFor(asked, yield* connectedChannels(ctx));
+      const destination =
+        asked === undefined || !delivers
+          ? []
+          : target === undefined
+            ? [
+                `This task was set to deliver to ${asked}, which is no longer connected: your final answer goes to the in-app conversation instead. Tell your owner.`,
+              ]
+            : [
+                `Your final answer will be sent to ${target.id} (${target.description}); do not also send it with send_to_channel.`,
+              ];
       return {
         _tag: "Run",
         instruction: [
@@ -724,8 +790,10 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
               : watch
                 ? TEXT_IS_WATCH
                 : TEXT_GOES_TO_OWNER,
+          ...destination,
         ].join("\n"),
         deliver: delivers,
+        ...(target !== undefined && { deliverTo: target.id }),
         requested: delivers && requested,
         lateness: "stated",
       } satisfies Handling;
@@ -761,8 +829,10 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
                     const serves = memory === undefined ? "" : ` (serves memory ${memory})`;
                     const skill = skillIdOf(wake);
                     const follows = skill === undefined ? "" : ` (follows skill ${skill})`;
+                    const channel = channelOf(wake);
+                    const to = channel === undefined ? "" : ` (delivers to ${channel})`;
                     const when = isPaused(wake) ? PAUSED_BY_OWNER : local.format(wake.dueAt);
-                    return `- ${when} [${wakeId(wake)}]${repeats}${serves}${follows} ${wake.text ?? ""}`;
+                    return `- ${when} [${wakeId(wake)}]${repeats}${serves}${follows}${to} ${wake.text ?? ""}`;
                   })),
               ...(wakes.some(isPaused) ? [PAUSED_MEANING] : []),
               `Besides these, the system wakes you every ${fallbackMs / MS_PER_MINUTE / 60} h for a look around${lookAround === undefined ? "" : `; the next is ${local.format(lookAround.dueAt)}`}.`,
@@ -803,6 +873,12 @@ Give in_minutes or at for the first time; with a repeat and neither, the first i
                     type: "string",
                     description: "The id of the skill the woken run follows.",
                   },
+                  ...(channels !== undefined && {
+                    channel: {
+                      type: "string",
+                      description: `Where the woken run's final answer goes: a channel id from your channels, "${DEFAULT_CHANNEL}" for your owner's default channel at that time, or "${CONVERSATION}" for this app. Leave it out to answer where your owner asked: the channel they wrote from, else this app.`,
+                    },
+                  }),
                   repeat: {
                     type: "object",
                     description: `How it recurs: every_minutes (at least ${minRepeatMinutes}), or at, a 24-hour HH:MM clock time in your owner's zone, every day, or only on days, or on day_of_month.`,

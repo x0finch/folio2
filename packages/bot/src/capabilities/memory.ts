@@ -68,8 +68,19 @@ const ENDS_WITH_OFFSET = /(?:Z|[+-]\d{2}:?\d{2})$/i;
 
 // What a secret looks like, by shape rather than by name: key material and credentials. Each
 // pattern's last group, when it has one, is the secret itself; otherwise the whole match is.
+// Addresses, tx hashes and xpubs are public and the owner discusses them: 0x-hex, bech32 and pure
+// base58 values are never secrets by shape alone, only when a secret's name stands before them.
+const PUBLIC_VALUE = "0x[0-9a-f]{40}(?![0-9a-z])|(?:bc1|tb1)|[xyzt]pub";
 const SECRET_SHAPES: ReadonlyArray<RegExp> = [
-  /\b(?:0x)?[0-9a-f]{64}\b/dgi,
+  // Bare long hex: key material, unless named as a transaction or hash just before it.
+  /(?<![0-9a-z])(?<!\b(?:tx|txid|txn|hash|transaction)\b[^\n]{0,24})(?<!(?:交易|哈希)[^\n]{0,24})(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{32,}(?![0-9a-z])/dgi,
+  // Base64-like: a character base58 lacks keeps addresses out; mixed case and digits keep words out.
+  /(?<![\w+/=-])(?<!(?:https?:\/\/|www\.)\S*)(?!0x)(?=[\w+/-]*[0OIl+/_=-])(?=(?:[a-z\d+/_-]*[A-Z]){2})(?=(?:[A-Z\d+/_-]*[a-z]){2})(?=(?:[A-Za-z+/_-]*\d){3})[\w+/-]{24,}=*(?![\w+/=-])/dg,
+  // A secret's bare name, then `=`, `:` or a space, then a value with a digit and a letter.
+  new RegExp(
+    String.raw`(?<![A-Za-z0-9_])(?:api[ _-]?key|apikey|secret|token|key|password|passphrase|passwd|pwd|密钥|密码|口令|私钥|令牌)(?![A-Za-z])\s*(?:[=:：]|is\b|是|为)?\s*((?!${PUBLIC_VALUE})(?=[^\s,;&'"]*\d)(?=[^\s,;&'"]*[A-Za-z])[^\s,;&'"]{6,})`,
+    "dgi",
+  ),
   /\b[xyzt]prv[1-9A-HJ-NP-Za-km-z]{50,}/dg,
   /\b(?:sk|pk|rk)[-_](?:live|test|ant|proj|or)?[-_]?[A-Za-z0-9_-]{16,}/dg,
   /\b(?:ghp|gho|ghu|ghs|github_pat|xox[abprs]|AKIA|ASIA)[A-Za-z0-9_-]{12,}/dg,

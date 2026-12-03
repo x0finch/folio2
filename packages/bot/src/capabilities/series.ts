@@ -1,9 +1,9 @@
 import { Effect, Option, Schema } from "effect";
 import type { Capability, RunContext } from "../capability";
 import { type BotTool, ToolError } from "../ports";
-import type { Section, SeriesPoint, SeriesSummary } from "../types";
-import { type LocalTime, makeLocalTime } from "./local-time";
-import { parseInstant, secretProblem } from "./memory";
+import type { PointSpan, Section, SeriesPoint, SeriesSummary } from "../types";
+import { type LocalTime, MS_PER_DAY, makeLocalTime } from "./local-time";
+import { endOfLocalDay, parseInstant, secretProblem } from "./memory";
 
 export const DEFINE_SERIES = "define_series";
 export const RECORD_POINTS = "record_points";
@@ -39,6 +39,12 @@ const SERIES_NAME = /^[a-z0-9][a-z0-9_-]{0,47}$/;
 const GAP_FACTOR = 1.5;
 /** Fewer points than this have no usual interval to judge a gap by. */
 const GAP_MIN_POINTS = 3;
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+const NOON_UTC = "T12:00:00Z";
+const NOT_RECORDED = ". Nothing was recorded for it.";
+
+const dayBefore = (date: string): string =>
+  new Date(Date.parse(`${date}${NOON_UTC}`) - MS_PER_DAY).toISOString().slice(0, 10);
 
 const DefineArgs = Schema.Struct({
   name: Schema.String,
@@ -187,6 +193,38 @@ export const series = (config: Partial<SeriesConfig> = {}): Capability => {
       };
     });
 
+  /**
+   * One point as it is stored, or why it is refused. A date is that day's value: stored at its
+   * close, or now while the day is still going, and it replaces whatever that day already holds.
+   */
+  const checkPoint = (
+    point: typeof PointArg.Type,
+    shared: string | undefined,
+    now: number,
+  ): { readonly point: SeriesPoint; readonly day?: PointSpan } | string => {
+    const source = (point.source ?? shared)?.trim();
+    if (source === undefined || source === "")
+      return ` has no source: say where the value was read (a tool and field, or a page)${NOT_RECORDED}`;
+    const problem = textProblem("source", source, maxTextChars);
+    if (problem !== undefined) return `: ${problem}${NOT_RECORDED}`;
+    const date = point.at?.trim();
+    if (date !== undefined && DATE_ONLY.test(date)) {
+      if (date > local.dateKey(now))
+        return `.at is a day after today in your owner's zone; a point records a value already read${NOT_RECORDED}`;
+      const close = endOfLocalDay(date, local);
+      const start = endOfLocalDay(dayBefore(date), local) + 1;
+      return {
+        point: { at: Math.min(close, now), value: point.value, source },
+        day: { from: start, to: close },
+      };
+    }
+    const at = date === undefined ? now : parseInstant(date, now, local);
+    if (typeof at === "string") return `.at: ${at}${NOT_RECORDED}`;
+    if (at > now)
+      return `.at is in the future; a point records a value already read${NOT_RECORDED}`;
+    return { point: { at, value: point.value, source } };
+  };
+
   const record = (args: unknown, ctx: RunContext) =>
     Effect.gen(function* () {
       const parsed = decodeRecord(args);
@@ -201,29 +239,27 @@ export const series = (config: Partial<SeriesConfig> = {}): Capability => {
       if (points.length > maxPointsPerCall)
         return yield* new ToolError({ reason: `at most ${maxPointsPerCall} points per call` });
       const added: Array<SeriesPoint> = [];
+      const days: Array<PointSpan> = [];
+      const refused: Array<string> = [];
       for (const [index, point] of points.entries()) {
-        const source = (point.source ?? parsed.value.source)?.trim();
-        if (source === undefined || source === "")
-          return yield* new ToolError({
-            reason: `points[${index}] has no source: say where the value was read (a tool and field, or a page)`,
-          });
-        const problem = textProblem("source", source, maxTextChars);
-        if (problem !== undefined)
-          return yield* new ToolError({ reason: `points[${index}]: ${problem}` });
-        const at = point.at === undefined ? ctx.now : parseInstant(point.at, ctx.now, local);
-        if (typeof at === "string")
-          return yield* new ToolError({ reason: `points[${index}].at: ${at}` });
-        if (at > ctx.now)
-          return yield* new ToolError({
-            reason: `points[${index}].at is in the future; a point records a value already read`,
-          });
-        added.push({ at, value: point.value, source });
+        const checked = checkPoint(point, parsed.value.source, ctx.now);
+        if (typeof checked === "string") {
+          refused.push(`points[${index}]${checked}`);
+          continue;
+        }
+        added.push(checked.point);
+        if (checked.day !== undefined) days.push(checked.day);
       }
-      ctx.draft.putPoints(found.name, added, maxPoints);
+      if (added.length === 0)
+        return yield* new ToolError({
+          reason: `${refused.map((reason) => reason.replace(NOT_RECORDED, "")).join("; ")}. Nothing was recorded.`,
+        });
+      ctx.draft.putPoints(found.name, added, maxPoints, days);
       const after = (yield* ctx.series()).find((item) => item.name === found.name) ?? found;
       return {
         series: found.name,
         recorded: added.map((point) => pointOf(point, local)),
+        ...(refused.length > 0 && { refused }),
         points: after.points,
         ...(after.points >= maxPoints && {
           note: `The series is at its limit of ${maxPoints} points: each new point drops the oldest.`,
@@ -302,7 +338,7 @@ export const series = (config: Partial<SeriesConfig> = {}): Capability => {
           },
           {
             name: RECORD_POINTS,
-            description: `Add values to a series you defined. Record only a value you read in this run, from a tool result or a page, exactly as it was given (or as compute returned it from those), and say where in source; never a remembered or estimated one. at: when the value was true, "now" or left out for now, a date (YYYY-MM-DD: that day's close in your owner's zone), or a time with a zone offset; a value read with an "as of" time takes that time. A point at the same time as an earlier one replaces it. At most ${maxPointsPerCall} per call.`,
+            description: `Add values to a series you defined. Record only a value you read in this run, from a tool result or a page, exactly as it was given (or as compute returned it from those), and say where in source; never a remembered or estimated one. at: when the value was true, "now" or left out for now, a date (YYYY-MM-DD in your owner's zone: that day's value, today's included), or a time with a zone offset; a value read with an "as of" time takes that time. A dated point replaces every point that day already holds, so a series kept once a day takes dates; a point at the same time as an earlier one replaces it. A point that cannot be recorded is listed in refused and the others are kept. At most ${maxPointsPerCall} per call.`,
             parameters: {
               type: "object",
               properties: {

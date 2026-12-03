@@ -33,37 +33,47 @@ export const identity = (): Capability => ({
     Effect.map(nameOf(ctx.owner), (name) => [
       { title: NAME_SECTION_TITLE, body: name === null ? UNNAMED : named(name) },
     ]),
-  tools: (tools, ctx) => [
-    ...tools,
-    {
-      name: SET_NAME,
-      description: `Saves the name your owner chose for you; it shows in their app beside your messages. Use it only when your owner gives you a name or accepts one you proposed, never to rename yourself on your own. One line, at most ${NAME_MAX_CHARS} characters. Returns the saved name.`,
-      parameters: {
-        type: "object",
-        properties: { name: { type: "string", description: "The name, as your owner wrote it." } },
-        required: ["name"],
-        additionalProperties: false,
-      },
-      // Only the owner names it: a run woken by outside data must not rename it.
-      outside: false,
-      execute: (args) =>
-        Effect.gen(function* () {
-          const { name } = yield* Schema.decodeUnknownEffect(NameArgs)(args ?? {}).pipe(
-            Effect.mapError(() => new ToolError({ reason: "invalid arguments: name is required" })),
-          );
-          const checked = yield* checkedName(name).pipe(
-            Effect.mapError((error) => new ToolError({ reason: `invalid name: ${error.why}` })),
-          );
-          yield* forUser(
-            ctx.owner,
-            Effect.flatMap(Database, (db) => db.assistant.updateSettings({ name: checked })),
-          ).pipe(
-            Effect.mapError(
-              () => new ToolError({ reason: "the name could not be saved right now" }),
-            ),
-          );
-          return { name: checked };
-        }),
-    },
-  ],
+  // What these write stays on the owner's screen, and a private run leaves nothing behind.
+  tools: (tools, ctx) =>
+    ctx.trigger.private
+      ? tools
+      : [
+          ...tools,
+          {
+            name: SET_NAME,
+            description: `Saves the name your owner chose for you; it shows in their app beside your messages. Use it only when your owner gives you a name or accepts one you proposed, never to rename yourself on your own. One line, at most ${NAME_MAX_CHARS} characters. Returns the saved name.`,
+            parameters: {
+              type: "object",
+              properties: {
+                name: { type: "string", description: "The name, as your owner wrote it." },
+              },
+              required: ["name"],
+              additionalProperties: false,
+            },
+            // Only the owner names it: a run woken by outside data must not rename it.
+            outside: false,
+            execute: (args) =>
+              Effect.gen(function* () {
+                const { name } = yield* Schema.decodeUnknownEffect(NameArgs)(args ?? {}).pipe(
+                  Effect.mapError(
+                    () => new ToolError({ reason: "invalid arguments: name is required" }),
+                  ),
+                );
+                const checked = yield* checkedName(name).pipe(
+                  Effect.mapError(
+                    (error) => new ToolError({ reason: `invalid name: ${error.why}` }),
+                  ),
+                );
+                yield* forUser(
+                  ctx.owner,
+                  Effect.flatMap(Database, (db) => db.assistant.updateSettings({ name: checked })),
+                ).pipe(
+                  Effect.mapError(
+                    () => new ToolError({ reason: "the name could not be saved right now" }),
+                  ),
+                );
+                return { name: checked };
+              }),
+          },
+        ],
 });

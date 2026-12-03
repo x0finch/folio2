@@ -153,6 +153,12 @@ export interface BotSeries {
   readonly updatedAt: number;
 }
 
+/** A span of time, both ends included. */
+export interface PointSpan {
+  readonly from: number;
+  readonly to: number;
+}
+
 export interface SeriesPoint {
   readonly at: number;
   readonly value: number;
@@ -210,6 +216,8 @@ export type Change =
       readonly series: string;
       readonly points: ReadonlyArray<SeriesPoint>;
       readonly keep: number;
+      /** Spans, both ends included, whose stored points go before the new ones are added. */
+      readonly replacing?: ReadonlyArray<PointSpan> | undefined;
     }
   | { readonly _tag: "FilePut"; readonly file: BotFile }
   | { readonly _tag: "FileDelete"; readonly owner: string; readonly path: string }

@@ -633,9 +633,17 @@ export const makeBotWith =
           if (handling.silent !== true && speaks && text !== "" && !queued)
             draft.send(
               answersOwner || handling.requested === true
-                ? { text, reply: true }
+                ? {
+                    text,
+                    reply: true,
+                    ...(handling.deliverTo !== undefined && { to: handling.deliverTo }),
+                  }
                 : // The introduction follows the owner switching the bot on: it never waits for quiet hours.
-                  { text, to: policy.replyTo, urgent: first.kind === FIRST_RUN },
+                  {
+                    text,
+                    to: handling.deliverTo ?? policy.replyTo,
+                    urgent: first.kind === FIRST_RUN,
+                  },
             );
           const sent = draft.changes().filter((change) => change._tag === "MessagePut").length;
           const run = record(

@@ -180,7 +180,8 @@ export const readPortfolioNow = Effect.map(readOverview, ({ overview, accounts }
     tokens,
     oldestSyncAt: syncs.length === 0 ? null : Math.min(...syncs),
     missing: synced.filter((account) => account.syncedAt === null).map((a) => a.label),
-  } satisfies PortfolioAt;
+    syncedAt: syncs,
+  } satisfies PortfolioAt & { readonly syncedAt: ReadonlyArray<number> };
 });
 
 /** Every token the owner holds or held, with its cached price. */

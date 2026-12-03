@@ -151,10 +151,11 @@ describe("it keeps numbers over time", () => {
         expect(results.slice(1)).toEqual([
           {
             failed:
-              "points[0] has no source: say where the value was read (a tool and field, or a page)",
+              "points[0] has no source: say where the value was read (a tool and field, or a page). Nothing was recorded.",
           },
           {
-            failed: "points[0].at is in the future; a point records a value already read",
+            failed:
+              "points[0].at is a day after today in your owner's zone; a point records a value already read. Nothing was recorded.",
           },
           {
             failed: 'there is no series "btc-share"; you keep: fear-greed. define_series first.',
@@ -247,6 +248,97 @@ describe("it keeps numbers over time", () => {
         expect(names).toContain(READ_SERIES);
         expect(names).not.toContain(RECORD_POINTS);
         expect(names).not.toContain(DEFINE_SERIES);
+      }),
+    ));
+});
+
+describe("a date-only point is that day's value", () => {
+  const values = (rig: ReturnType<typeof makeRig>) =>
+    Effect.map(rig.store.points(OWNER, "fear-greed"), (points) =>
+      points.map((point) => [point.at, point.value]),
+    );
+  const record = (points: ReadonlyArray<Record<string, unknown>>) =>
+    [RECORD_POINTS, { series: "fear-greed", source: "page", points }] as const;
+
+  it("takes today's date as now, and a later write for the same day replaces it", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig([series()]);
+        const bot = yield* rig.boot();
+        yield* bot.drain;
+        yield* TestClock.adjust(10 * HOUR);
+        const results: Array<unknown> = [];
+        rig.brain.script(
+          steps(results, [DEFINE_SERIES, FEAR_GREED], record([{ value: 5, at: "1970-01-01" }])),
+        );
+        yield* ask(bot, "m1");
+        expect(results[1]).toMatchObject({ recorded: [{ value: 5 }] });
+        expect(yield* values(rig)).toEqual([[10 * HOUR, 5]]);
+
+        yield* TestClock.adjust(5 * HOUR);
+        rig.brain.script(steps(results, record([{ value: 6, at: "1970-01-01" }])));
+        yield* ask(bot, "m2");
+        expect(yield* values(rig)).toEqual([[15 * HOUR, 6]]);
+
+        yield* TestClock.adjust(DAY);
+        rig.brain.script(steps(results, record([{ value: 7, at: "1970-01-01" }])));
+        yield* ask(bot, "m3");
+        expect(yield* values(rig)).toEqual([[DAY - 1, 7]]);
+      }),
+    ));
+
+  it("replaces a point recorded as now with the same day's dated point the next day", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig([series()]);
+        const bot = yield* rig.boot();
+        yield* bot.drain;
+        yield* TestClock.adjust(10 * HOUR);
+        rig.brain.script(steps([], [DEFINE_SERIES, FEAR_GREED], record([{ value: 5 }])));
+        yield* ask(bot, "m1");
+        yield* TestClock.adjust(DAY);
+        rig.brain.script(steps([], record([{ value: 7, at: "1970-01-01" }, { value: 8 }])));
+        yield* ask(bot, "m2");
+        expect(yield* values(rig)).toEqual([
+          [DAY - 1, 7],
+          [DAY + 10 * HOUR, 8],
+        ]);
+      }),
+    ));
+
+  it("records the good points and says which were refused and why", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig([series()]);
+        const bot = yield* rig.boot();
+        yield* bot.drain;
+        const results: Array<unknown> = [];
+        rig.brain.script(
+          steps(
+            results,
+            [DEFINE_SERIES, FEAR_GREED],
+            [
+              RECORD_POINTS,
+              {
+                series: "fear-greed",
+                points: [
+                  { value: 1, source: "page" },
+                  { value: 2, source: "page", at: "1970-01-02" },
+                  { value: 3 },
+                ],
+              },
+            ],
+          ),
+        );
+        yield* ask(bot, "m1");
+        expect(results[1]).toMatchObject({
+          recorded: [{ value: 1 }],
+          refused: [
+            "points[1].at is a day after today in your owner's zone; a point records a value already read. Nothing was recorded for it.",
+            "points[2] has no source: say where the value was read (a tool and field, or a page). Nothing was recorded for it.",
+          ],
+        });
+        expect(yield* values(rig)).toEqual([[0, 1]]);
       }),
     ));
 });

@@ -1315,6 +1315,11 @@ describe("assistant/assistant", () => {
         }),
       );
       expect(failureOf(profile)).toMatchObject({ code: "secret" });
+      const goals = await callExit(
+        ALICE,
+        handleSetGoals({ text: "Rebalance monthly. key=Q7hxk29fLmZ" }),
+      );
+      expect(failureOf(goals)).toMatchObject({ code: "secret" });
 
       let refused: unknown;
       scripted.script((input) =>
@@ -1377,7 +1382,7 @@ describe("assistant/assistant", () => {
       expect(after.items.map((item) => textOf(item))).not.toContain("I'm buying a house");
     });
 
-    it("a private run can set nothing up for later: no wake-up, no message, no goals", async () => {
+    it("a private run can set nothing up for later: no wake-up, no message, no goals, no pin or name", async () => {
       await introduced();
       scripted.script((input) =>
         Effect.succeed({
@@ -1391,7 +1396,9 @@ describe("assistant/assistant", () => {
       const tools = scripted.inputs.at(-1)?.tools.map((tool) => tool.name) ?? [];
       expect(tools).not.toEqual(
         expect.arrayContaining([
-          expect.stringMatching(/^(remember|forget|wake_me|cancel_wake|notify|propose_goals)$/),
+          expect.stringMatching(
+            /^(remember|forget|wake_me|cancel_wake|notify|propose_goals|pin|unpin|set_name)$/,
+          ),
         ]),
       );
       const runs = await sql<{ summary: string }>(
@@ -1535,6 +1542,11 @@ describe("assistant/assistant", () => {
         expect(page?.text).not.toContain("track()");
         expect(api).toMatchObject({ text: '{"btc":91000}' });
         expect(file).toEqual({ failed: expect.stringContaining("only http and https") });
+        expect(
+          scripted.inputs.at(-1)?.tools.find((tool) => tool.name === HTTP_GET)?.description,
+        ).toContain(
+          "Fetching is for reading: a URL that sends a message, places an order or changes something elsewhere is not reading, and you do not fetch it.",
+        );
         // The guard is the request's dispatcher: it checks every connection, redirects included.
         expect(inits.map((init) => (init as { dispatcher?: unknown })?.dispatcher)).toEqual([
           expect.anything(),
@@ -1689,9 +1701,18 @@ describe("assistant/assistant", () => {
         expect(JSON.stringify(scripted.inputs.at(-1))).toContain(
           `Is this safe to share? ${SECRET_REMOVED}`,
         );
-        expect(JSON.stringify(await storedFor(ALICE))).not.toContain(
-          "Zq8xY2vB7nK4mP1rT6wE9sA3dF5gH0jL",
+        scripted.script(say("Rotate both."));
+        await call(
+          ALICE,
+          handleSendMessage({ text: "key=Q7hxk29fLmZ secret=9f8e7d6c5b4a39281706f5e4d3c2b1a0" }),
         );
+        await tick();
+        expect(JSON.stringify(scripted.inputs.at(-1))).toContain(
+          `key=${SECRET_REMOVED} secret=${SECRET_REMOVED}`,
+        );
+        const stored = JSON.stringify(await storedFor(ALICE));
+        for (const value of ["Zq8xY2vB7nK4mP1rT6wE9sA3dF5gH0jL", "Q7hxk29fLmZ", "9f8e7d6c5b4a3928"])
+          expect(stored).not.toContain(value);
         const thread = await call(ALICE, handleGetConversation({ limit: 50 }));
         expect(thread.items.find((item) => item.kind === "letter")).toMatchObject({
           text: `Is this safe to share? ${SECRET_REMOVED}`,
@@ -1756,6 +1777,7 @@ describe("assistant/assistant", () => {
           repeats: { at: 9 * 60, days: ["sun"] },
           memory,
           memoryText: "Wants a summary every Sunday.",
+          channel: null,
           paused: false,
           routine: false,
           history: [],
@@ -1958,6 +1980,37 @@ describe("assistant/assistant", () => {
         ],
       });
       expect(outs[1]).toEqual({ failed: "from must be before to" });
+    });
+
+    it("reads today's close and now from the same valuation, after the price moved since the sync", async () => {
+      await setUpAlice();
+      const btc = await dbFor(ALICE).transfer.importToken({ symbol: "BTC", name: "Bitcoin" }, [
+        { namer: "coingecko", localName: "issued:bitcoin" },
+      ]);
+      const binance = await seedAccount(ALICE, "Binance", "binance");
+      const now = Date.now();
+      await seedSnapshot(ALICE, binance.id, now - 3 * DAY, [
+        { tokenId: btc, amount: 1, usdValue: 90_000, selfPrice: 90_000 },
+      ]);
+      await seedSnapshot(ALICE, binance.id, now - HOUR, [
+        { tokenId: btc, amount: 1, usdValue: 95_000, selfPrice: 95_000 },
+      ]);
+      // The market moved after the last sync: now and today's close must both say so.
+      await sql("UPDATE tokens SET unit_price = 80000, price_as_of = ? WHERE id = ?", now, btc);
+      await call(ALICE, handleUpdateValuationSettings({ mode: "source-first" }));
+      scripted.script(steps([["get_period_change", { from: "2d", daily: true, tokens: ["BTC"] }]]));
+      await tick();
+      const out = outs[0] as {
+        net_worth: { to_usd: number };
+        holdings: Array<{ to: { value_usd: number } }>;
+        daily: Array<{ net_worth_usd: number; tokens: Record<string, { value_usd: number }> }>;
+      };
+      expect(out.net_worth.to_usd).toBe(80_000);
+      expect(out.holdings[0]?.to.value_usd).toBe(80_000);
+      expect(out.daily.at(-1)).toMatchObject({
+        net_worth_usd: 80_000,
+        tokens: { BTC: { value_usd: 80_000, price_usd: 80_000 } },
+      });
     });
   });
 });

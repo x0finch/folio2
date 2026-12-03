@@ -10,8 +10,9 @@ import {
   SEND_TO_CHANNEL,
 } from "../src/capabilities/channels";
 import { quietHours } from "../src/capabilities/quiet-hours";
+import { describeTask, schedule, WAKE_ME } from "../src/capabilities/schedule";
 import { callTool, SILENT, say } from "../src/testing";
-import { HOUR, makeRig, OWNER, run } from "./rig";
+import { HOUR, MINUTE, makeRig, OWNER, run } from "./rig";
 
 const TITLE = "Your channels";
 const NOON = 12 * HOUR;
@@ -310,6 +311,111 @@ describe("it answers where it was asked", () => {
             },
           ],
         });
+      }),
+    ));
+});
+
+describe("a task delivers where it was asked to", () => {
+  const TASK_DUE = 30 * MINUTE;
+
+  /** Sets a task in a first run, fires it, and answers it with `answer`. */
+  const fire = (connected: Array<Channel>, args: Record<string, unknown>, from?: string) =>
+    Effect.gen(function* () {
+      const port = portOf(connected);
+      const rig = makeRig([channels({ port }), schedule({ channels: port.list })]);
+      yield* TestClock.adjust(NOON);
+      const bot = yield* rig.boot();
+      yield* bot.drain;
+      const told: Array<unknown> = [];
+      rig.brain.script(calling([WAKE_ME, { in_minutes: 30, note: "the report", ...args }])(told));
+      yield* bot.receive({
+        id: "ask",
+        provenance: "owner",
+        text: "send me the report",
+        ...(from !== undefined && { source: from }),
+      });
+      yield* bot.drain;
+      const [task] = (yield* rig.store.events(OWNER, { status: "pending", kind: WAKE }))
+        .filter((event) => (event.payload as { routine?: boolean }).routine !== true)
+        .map(describeTask);
+      yield* TestClock.adjust(TASK_DUE);
+      rig.brain.script(say("Here is the report."));
+      yield* bot.drain;
+      const delivered = (yield* rig.store.messages(OWNER)).filter(
+        (m) => m.text === "Here is the report.",
+      );
+      return {
+        told,
+        task,
+        delivered,
+        instruction: rig.brain.inputs.at(-1)?.trigger.instruction ?? "",
+      };
+    });
+
+  it("sends the woken run's final text to the channel it names, once, and says so to the model", () =>
+    run(
+      Effect.gen(function* () {
+        const out = yield* fire([TELEGRAM, EMAIL], { channel: "email" });
+        expect(out.told[0]).toMatchObject({ delivers_to: "email" });
+        expect(out.task?.channel).toBe("email");
+        expect(out.delivered.map((m) => m.to)).toEqual(["email"]);
+        expect(out.instruction).toContain(
+          "Your final answer will be sent to email (email to your owner's own address); do not also send it with send_to_channel.",
+        );
+      }),
+    ));
+
+  it("reads default at the time it fires", () =>
+    run(
+      Effect.gen(function* () {
+        const out = yield* fire([TELEGRAM, EMAIL], { channel: "default" });
+        expect(out.task?.channel).toBe("default");
+        expect(out.delivered.map((m) => m.to)).toEqual(["telegram"]);
+      }),
+    ));
+
+  it("defaults to the channel the owner asked from", () =>
+    run(
+      Effect.gen(function* () {
+        const out = yield* fire([TELEGRAM, EMAIL], {}, "telegram");
+        expect(out.task?.channel).toBe("telegram");
+        expect(out.delivered.map((m) => m.to)).toEqual(["telegram"]);
+      }),
+    ));
+
+  it("refuses a channel that is not connected", () =>
+    run(
+      Effect.gen(function* () {
+        const out = yield* fire([TELEGRAM], { channel: "email" });
+        expect(out.told[0]).toEqual({ failed: expect.stringContaining('no channel "email"') });
+      }),
+    ));
+
+  it("falls back to the conversation when the channel is gone, and tells the model", () =>
+    run(
+      Effect.gen(function* () {
+        const connected = [TELEGRAM, EMAIL];
+        const port = portOf(connected);
+        const rig = makeRig([channels({ port }), schedule({ channels: port.list })]);
+        yield* TestClock.adjust(NOON);
+        const bot = yield* rig.boot();
+        yield* bot.drain;
+        rig.brain.script(
+          calling([WAKE_ME, { in_minutes: 30, note: "the report", channel: "email" }])([]),
+        );
+        yield* bot.receive({ id: "ask", provenance: "owner", text: "mail me the report" });
+        yield* bot.drain;
+        connected.pop();
+        yield* TestClock.adjust(TASK_DUE);
+        rig.brain.script(say("Here is the report."));
+        yield* bot.drain;
+        const sent = (yield* rig.store.messages(OWNER)).filter(
+          (m) => m.text === "Here is the report.",
+        );
+        expect(sent.map((m) => m.to)).toEqual(["conversation"]);
+        expect(rig.brain.inputs.at(-1)?.trigger.instruction).toContain(
+          "This task was set to deliver to email, which is no longer connected: your final answer goes to the in-app conversation instead. Tell your owner.",
+        );
       }),
     ));
 });
