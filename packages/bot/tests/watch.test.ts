@@ -2,7 +2,14 @@ import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 import { describe, expect, it } from "vitest";
 import type { Bot, BrainInput } from "../src";
-import { STOP_WATCHING, WATCH_SOURCE, type WatchReading, watch } from "../src/capabilities/watch";
+import {
+  STOP_WATCHING,
+  WAIT_FOR_CALLS,
+  WATCH_CALL,
+  WATCH_SOURCE,
+  type WatchReading,
+  watch,
+} from "../src/capabilities/watch";
 import { callTool, SILENT, say } from "../src/testing";
 import { MINUTE, makeRig, OWNER, run } from "./rig";
 
@@ -164,6 +171,120 @@ describe("it waits for a source without the brain", () => {
         const reads = fake.state.reads;
         yield* tick(bot, 60);
         expect(fake.state.reads).toBe(reads);
+      }),
+    ));
+});
+
+describe("it waits to be called from outside", () => {
+  const ADDRESS = "https://folio.example/api/assistant-inbox/secret-token";
+  const makeInbox = () => {
+    const state = { opened: [] as Array<string>, closed: [] as Array<string> };
+    return {
+      state,
+      inbox: {
+        open: (id: string) =>
+          Effect.sync(() => {
+            state.opened.push(id);
+            return { url: ADDRESS };
+          }),
+        close: (id: string) =>
+          Effect.sync(() => {
+            state.closed.push(id);
+          }),
+      },
+    };
+  };
+  const call = (bot: Bot, id: string, text: string) =>
+    Effect.andThen(
+      bot.receive({ id, kind: WATCH_CALL, provenance: "outside", payload: { watch: "w1", text } }),
+      bot.drain,
+    );
+  const setUpCalls = (args: Record<string, unknown> = {}, limits: { burstLimit?: number } = {}) =>
+    Effect.gen(function* () {
+      const door = makeInbox();
+      const rig = makeRig([
+        watch({ source: makeSource(items()).source, inbox: door.inbox, ...limits }),
+      ]);
+      const bot = yield* rig.boot();
+      yield* bot.drain;
+      const results: Array<unknown> = [];
+      rig.brain.script(calls(results, WAIT_FOR_CALLS, { note: "tell the user", ...args }));
+      yield* ask(bot, "m1");
+      return { door, rig, bot, results };
+    });
+
+  it("gives an address once, keeps none of it, and wakes the brain with what was sent", () =>
+    run(
+      Effect.gen(function* () {
+        const { door, rig, bot, results } = yield* setUpCalls();
+        expect(results[0]).toMatchObject({ id: "w1", address: ADDRESS });
+        expect(door.state.opened).toEqual(["w1"]);
+        expect(JSON.stringify(yield* rig.store.docs(OWNER, "watches"))).not.toContain(
+          "secret-token",
+        );
+        rig.brain.script(say("A large transfer just left."));
+        yield* call(bot, "c1", "transfer 500 ETH out");
+        const input = rig.brain.inputs.at(-1);
+        expect(input?.trigger.provenance).toBe("outside");
+        expect(input?.trigger.instruction).toContain("transfer 500 ETH out");
+        expect(input?.tools.map((tool) => tool.name)).not.toContain(WAIT_FOR_CALLS);
+        expect(rig.transport.delivered()).toMatchObject([{ text: "A large transfer just left." }]);
+      }),
+    ));
+
+  it("drops a call with none of its terms, or for a watch that is gone, without the brain", () =>
+    run(
+      Effect.gen(function* () {
+        const { rig, bot } = yield* setUpCalls({ only_containing: ["transfer"] });
+        const asked = rig.brain.inputs.length;
+        yield* call(bot, "c1", "price update");
+        yield* bot.receive({
+          id: "c2",
+          kind: WATCH_CALL,
+          provenance: "outside",
+          payload: { watch: "w9", text: "transfer" },
+        });
+        yield* bot.drain;
+        expect(rig.brain.inputs).toHaveLength(asked);
+        expect(yield* rig.store.events(OWNER, { kind: WATCH_CALL })).toHaveLength(0);
+      }),
+    ));
+
+  it("pauses when called more often than the burst limit, then drops what comes", () =>
+    run(
+      Effect.gen(function* () {
+        const { rig, bot } = yield* setUpCalls({}, { burstLimit: 2 });
+        for (const id of ["c1", "c2", "c3"]) {
+          yield* TestClock.adjust(MINUTE);
+          yield* call(bot, id, `alert ${id}`);
+        }
+        expect(rig.brain.inputs.at(-1)?.trigger.instruction).toContain("PAUSED");
+        const asked = rig.brain.inputs.length;
+        yield* call(bot, "c4", "alert c4");
+        expect(rig.brain.inputs).toHaveLength(asked);
+      }),
+    ));
+
+  it("closes the address when the watch is stopped", () =>
+    run(
+      Effect.gen(function* () {
+        const { door, rig, bot } = yield* setUpCalls();
+        rig.brain.script(calls([], STOP_WATCHING, { id: "w1" }));
+        yield* ask(bot, "m2");
+        expect(door.state.closed).toEqual(["w1"]);
+      }),
+    ));
+
+  it("is not offered where the host has no address to be called at", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig([watch({ source: makeSource(items()).source })]);
+        const bot = yield* rig.boot();
+        yield* bot.drain;
+        yield* ask(bot, "m1");
+        expect(rig.brain.inputs.at(-1)?.tools.map((tool) => tool.name)).not.toContain(
+          WAIT_FOR_CALLS,
+        );
       }),
     ));
 });
