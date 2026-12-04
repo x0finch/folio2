@@ -9,10 +9,8 @@ import {
   MessageHeader,
   MessageMarker,
   MessageScroller,
-  ThinkingShimmer,
   toast,
 } from "@folio/ui";
-import { ListChecks, Notebook } from "@folio/ui/icons";
 import {
   useMutation,
   useQuery,
@@ -20,6 +18,7 @@ import {
   useSuspenseInfiniteQuery,
 } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
+import { motion, useReducedMotion } from "motion/react";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import {
   IntlProvider,
@@ -29,9 +28,7 @@ import {
   useNow,
   useTranslations,
 } from "use-intl";
-import { IconButton } from "@/components/icon-button";
 import { Sensitive } from "@/components/sensitive";
-import { storedPreference } from "@/lib/hooks/stored-preference";
 import { useAssistantLive } from "@/lib/hooks/use-assistant-live";
 import { usePreferCurrency } from "@/lib/hooks/use-prefer-currency";
 import {
@@ -57,9 +54,10 @@ import { POLL_INTERVAL } from "@/lib/queries/constants";
 import { invalidateFor } from "@/lib/queries/refresh";
 import { answerApproval, sendMessage, stopAssistant } from "@/lib/server/assistant";
 import { ApprovalCard, SettledApprovalCard } from "./approval-card";
-import { AssistantPanel } from "./assistant-panel";
+import { type AssistantView, ViewBody, ViewSwitch } from "./assistant-panel";
 import { Composer } from "./composer";
 import {
+  bubblesOf,
   threadOf,
   threadTimeZone,
   undelivered,
@@ -78,12 +76,10 @@ const LOAD_EARLIER_PX = 160;
 /** An answered request runs a moment later, outside any letter; the thread is watched this long. */
 const AFTER_ANSWER_POLL_MS = 30_000;
 
-/** Per browser: whether the thread shows what each run did, or only what was said. */
-const activityShown = storedPreference(
-  "folio_assistant_activity",
-  (raw) => (raw === "hidden" ? "hidden" : "shown"),
-  "shown",
-);
+/** The three dots of someone typing: how far each rises, and how long one round takes. */
+const DOT_RISE_PX = -3;
+const DOT_ROUND_S = 1.2;
+const DOT_STAGGER_S = 0.15;
 
 interface Letter {
   readonly text: string;
@@ -127,10 +123,9 @@ function Thread({ status }: { status: AssistantStatus }) {
   const [pollUntil, setPollUntil] = useState(0);
   // Held in the page, which stays alive across tabs: private mode lasts until the owner turns it off.
   const [isPrivate, setPrivate] = useState(false);
-  const [panelOpen, setPanelOpen] = useState(false);
+  const [view, setView] = useState<AssistantView>("chat");
   const [store] = useState<ThreadStore>(createThreadStore);
   const local = useThreadState(store);
-  const showActivity = activityShown.useValue() === "shown";
   const live = useAssistantLive(true, (event) => {
     store.dispatch({ type: "live", event });
     if (event.type === "run-started") return invalidateFor(queryClient, "assistant.state");
@@ -154,13 +149,13 @@ function Thread({ status }: { status: AssistantStatus }) {
     threadOf(thread.data.pages),
     latest?.approvals.map((approval) => approval.id) ?? [],
   );
-  const items = showActivity ? all : all.filter((item) => item.kind !== "run");
+  const items = all;
   const outgoing = pendingLetters(local, new Set(all.map((item) => item.id)));
   // A letter on its way is owed an answer as much as one the server lists.
   const sending = outgoing.some((letter) => letter.status !== "failed");
   const liveRun = live.connected ? local.run : null;
   // One row, never a growing panel: what it is doing now names its latest step, if shown.
-  const liveLabel = useLiveRunLabel(showActivity ? liveRun : null);
+  const liveLabel = useLiveRunLabel(liveRun);
   const working = liveRun !== null || latest?.working === true;
   const name = status.name ?? t("assistant");
 
@@ -243,103 +238,104 @@ function Thread({ status }: { status: AssistantStatus }) {
 
   return (
     <div className="flex h-[calc(100dvh-15rem)] flex-col gap-4 lg:h-[calc(100dvh-7rem)]">
-      {/* The page title already carries its name. */}
-      <div className="flex items-center justify-end gap-3">
-        <div className="flex shrink-0 items-center gap-2">
-          <IconButton
-            role="switch"
-            aria-checked={showActivity}
-            aria-label={tb("run.showActivity")}
-            title={tb("run.showActivity")}
-            className={showActivity ? "text-foreground" : "text-muted-foreground"}
-            onClick={() => activityShown.write(showActivity ? "hidden" : "shown")}
+      <ViewSwitch view={view} onChange={setView} />
+      {view === "chat" ? (
+        <>
+          <MessageScroller
+            className="min-h-0 flex-1"
+            viewportRef={viewportRef}
+            viewportProps={{ onScroll }}
+            busy={busy || liveRun !== null}
+            label={name}
+            // Bottom-anchored: a short thread sits at the bottom, and what is new appears there.
+            contentClassName="flex min-h-full flex-col justify-end gap-6 pt-4"
           >
-            <ListChecks />
-          </IconButton>
-          <IconButton
-            aria-label={t("openPanel")}
-            title={t("openPanel")}
-            className="text-muted-foreground"
-            onClick={() => setPanelOpen(true)}
-          >
-            <Notebook />
-          </IconButton>
-        </div>
-      </div>
-      <AssistantPanel open={panelOpen} onOpenChange={setPanelOpen} />
-      <MessageScroller
-        className="min-h-0 flex-1"
-        viewportRef={viewportRef}
-        viewportProps={{ onScroll }}
-        busy={busy || liveRun !== null}
-        label={name}
-        // Bottom-anchored: a short thread sits at the bottom, and what is new appears there.
-        contentClassName="flex min-h-full flex-col justify-end gap-6 pt-4"
-      >
-        {thread.isFetchingNextPage ? (
-          <p className="text-center text-muted-foreground text-xs">{t("loadingEarlier")}</p>
-        ) : null}
-        {items.length === 0 && outgoing.length === 0 && !busy ? (
-          <p className="text-center text-muted-foreground text-sm">{t("noMessages")}</p>
-        ) : null}
-        <MessageGroup spacing="default" className="gap-6">
-          {items.map((item) => (
-            <ThreadItem key={item.id} item={item} name={name} working={working} />
-          ))}
-          {outgoing.map((letter) => (
-            <OutgoingItem
-              key={letter.id}
-              letter={letter}
-              working={working}
-              onRetry={() => retry(letter)}
-              onDiscard={() => store.dispatch({ type: "discard", id: letter.id })}
-            />
-          ))}
-          {latest?.approvals.map((approval) => (
-            <ApprovalCard
-              key={approval.id}
-              approval={approval}
-              pending={answer.isPending && answer.variables?.id === approval.id}
-              onAnswer={(decision) => answer.mutate({ id: approval.id, decision })}
-            />
-          ))}
-        </MessageGroup>
-        {/* Always there, one row tall: the thinking row coming and going never moves the thread. */}
-        <div
-          className="flex min-h-12 items-start justify-between gap-3 pb-4"
-          data-slot="thread-status"
-        >
-          {busy && !backingOff && status.state === "paused" ? (
-            <p className="text-muted-foreground text-sm" data-slot="held-while-paused">
-              {t("answersWhenResumed")}
-            </p>
-          ) : liveRun || working || sending || (busy && !backingOff) ? (
-            <>
-              <Thinking label={liveLabel ?? t("thinking")} />
-              {stopButton}
-            </>
-          ) : null}
-        </div>
-      </MessageScroller>
-      <StatusLine status={status} />
-      <Composer
-        groups={models.data ?? []}
-        pick={pick}
-        defaultModel={status.defaultModel}
-        onPick={setPick}
-        onSend={(text) => write({ text, model: pick, private: isPrivate })}
-        isPrivate={isPrivate}
-        onPrivateChange={setPrivate}
-      />
+            {thread.isFetchingNextPage ? (
+              <p className="text-center text-muted-foreground text-xs">{t("loadingEarlier")}</p>
+            ) : null}
+            {items.length === 0 && outgoing.length === 0 && !busy ? (
+              <p className="text-center text-muted-foreground text-sm">{t("noMessages")}</p>
+            ) : null}
+            <MessageGroup spacing="default" className="gap-3">
+              {items.map((item) => (
+                <ThreadItem key={item.id} item={item} name={name} working={working} />
+              ))}
+              {outgoing.map((letter) => (
+                <OutgoingItem
+                  key={letter.id}
+                  letter={letter}
+                  working={working}
+                  onRetry={() => retry(letter)}
+                  onDiscard={() => store.dispatch({ type: "discard", id: letter.id })}
+                />
+              ))}
+              {latest?.approvals.map((approval) => (
+                <ApprovalCard
+                  key={approval.id}
+                  approval={approval}
+                  pending={answer.isPending && answer.variables?.id === approval.id}
+                  onAnswer={(decision) => answer.mutate({ id: approval.id, decision })}
+                />
+              ))}
+            </MessageGroup>
+            {/* Always there, one row tall: the thinking row coming and going never moves the thread. */}
+            <div
+              className="flex min-h-12 items-start justify-between gap-3 pb-4"
+              data-slot="thread-status"
+            >
+              {busy && !backingOff && status.state === "paused" ? (
+                <p className="text-muted-foreground text-sm" data-slot="held-while-paused">
+                  {t("answersWhenResumed")}
+                </p>
+              ) : liveRun || working || sending || (busy && !backingOff) ? (
+                <>
+                  <Thinking label={liveLabel ?? t("thinking")} step={liveLabel} />
+                  {stopButton}
+                </>
+              ) : null}
+            </div>
+          </MessageScroller>
+          <StatusLine status={status} />
+          <Composer
+            groups={models.data ?? []}
+            pick={pick}
+            defaultModel={status.defaultModel}
+            onPick={setPick}
+            onSend={(text) => write({ text, model: pick, private: isPrivate })}
+            isPrivate={isPrivate}
+            onPrivateChange={setPrivate}
+          />
+        </>
+      ) : (
+        <ViewBody view={view} />
+      )}
     </div>
   );
 }
 
-function Thinking({ label }: { label: string }) {
+/** Someone typing: three dots in a bubble, with the step it is on beside them when it names one. */
+function Thinking({ label, step }: { label: string; step: string | null }) {
+  const still = useReducedMotion();
   return (
-    <Message from="assistant">
-      <MessageContent>
-        <ThinkingShimmer className="text-muted-foreground text-sm">{label}</ThinkingShimmer>
+    <Message from="assistant" aria-label={label}>
+      <MessageContent className="flex-row items-center gap-3">
+        <MessageBubble variant="soft">
+          <MessageBubbleContent className="flex items-center gap-1 py-1" aria-hidden>
+            {[0, 1, 2].map((dot) => (
+              <motion.span
+                key={dot}
+                className="size-1.5 rounded-full bg-muted-foreground"
+                animate={still ? undefined : { y: [0, DOT_RISE_PX, 0] }}
+                transition={{
+                  duration: DOT_ROUND_S,
+                  repeat: Number.POSITIVE_INFINITY,
+                  delay: dot * DOT_STAGGER_S,
+                }}
+              />
+            ))}
+          </MessageBubbleContent>
+        </MessageBubble>
+        {step ? <span className="text-muted-foreground text-xs">{step}</span> : null}
       </MessageContent>
     </Message>
   );
@@ -362,14 +358,15 @@ export function OutgoingItem({
   return (
     <Message from="user" data-kind="letter" data-outgoing={letter.status}>
       <MessageContent>
-        <MessageHeader className="text-xs">
-          <span>{t("you")}</span>
-          {letter.private ? <span data-private>· {t("privateMark")}</span> : null}
-          {letter.status !== "failed" && working ? (
-            <span data-queued>· {tb("letter.queued")}</span>
-          ) : null}
-        </MessageHeader>
-        <MessageBubble variant="soft">
+        {letter.private || (letter.status !== "failed" && working) ? (
+          <MessageHeader className="text-xs">
+            {letter.private ? <span data-private>{t("privateMark")}</span> : null}
+            {letter.status !== "failed" && working ? (
+              <span data-queued>{tb("letter.queued")}</span>
+            ) : null}
+          </MessageHeader>
+        ) : null}
+        <MessageBubble variant="solid">
           <MessageBubbleContent className="whitespace-pre-wrap break-words">
             {letter.text}
           </MessageBubbleContent>
@@ -419,33 +416,45 @@ export function ThreadItem({
     );
   const own = item.kind === "letter";
   const queued = item.kind === "letter" && item.status === "pending" && !item.claimed && working;
+  const who = own ? t("you") : (name ?? t("assistant"));
+  const marked = queued || item.private || item.channel;
   return (
-    <Message from={own ? "user" : "assistant"} data-kind={own ? "letter" : "message"}>
-      <MessageContent>
-        <MessageHeader className="text-xs">
-          <span>{own ? t("you") : (name ?? t("assistant"))}</span>
-          <time dateTime={new Date(item.at).toISOString()}>{when}</time>
-          {queued ? <span data-queued>· {tb("letter.queued")}</span> : null}
-          {item.private ? <span data-private>· {t("privateMark")}</span> : null}
-          {item.channel ? (
-            <span data-channel={item.channel}>· {t("viaChannel", { channel: item.channel })}</span>
-          ) : null}
-        </MessageHeader>
-        <MessageBubble variant={own ? "soft" : "ghost"}>
-          {/* The assistant talks about the portfolio, so hide balances masks all it says; the
-              reader's own words stay readable and stay plain text. */}
-          {own ? (
+    <Message
+      from={own ? "user" : "assistant"}
+      data-kind={own ? "letter" : "message"}
+      title={`${who} · ${when}`}
+    >
+      <MessageContent className="gap-1.5">
+        {/* A plain exchange carries no label: who spoke is the side it sits on, when is its title. */}
+        {marked ? (
+          <MessageHeader className="text-xs">
+            {queued ? <span data-queued>{tb("letter.queued")}</span> : null}
+            {item.private ? <span data-private>{t("privateMark")}</span> : null}
+            {item.channel ? (
+              <span data-channel={item.channel}>{t("viaChannel", { channel: item.channel })}</span>
+            ) : null}
+          </MessageHeader>
+        ) : null}
+        {/* The assistant talks about the portfolio, so hide balances masks all it says; the
+            reader's own words stay readable and stay plain text. */}
+        {own ? (
+          <MessageBubble variant="solid">
             <MessageBubbleContent className="whitespace-pre-wrap break-words">
               {withSecretsWorded(item.text, t("secretRemoved"))}
             </MessageBubbleContent>
-          ) : (
-            <MessageBubbleContent className="break-words">
-              <Sensitive className="max-w-full">
-                <Markdown text={item.text} />
-              </Sensitive>
-            </MessageBubbleContent>
-          )}
-        </MessageBubble>
+          </MessageBubble>
+        ) : (
+          bubblesOf(item.text).map((bubble, index) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: an answer's paragraphs never reorder
+            <MessageBubble key={index} variant="soft">
+              <MessageBubbleContent className="break-words">
+                <Sensitive className="max-w-full">
+                  <Markdown text={bubble} />
+                </Sensitive>
+              </MessageBubbleContent>
+            </MessageBubble>
+          ))
+        )}
         {item.kind === "letter" && item.secretsRemoved > 0 ? (
           <MessageFooter className="text-xs" data-secret-removed>
             {t("secretRemovedMark", { count: item.secretsRemoved })}

@@ -11,7 +11,7 @@ import { dismissPin } from "@/lib/server/assistant";
 // The lines the assistant pinned where the owner looks anyway. Its words can still be about the
 // owner's money, so hide balances masks them like everything else it says.
 
-export function useDismissPin() {
+function useDismissPin() {
   const t = useTranslations("Bot");
   const queryClient = useQueryClient();
   return useMutation({
@@ -22,7 +22,7 @@ export function useDismissPin() {
 }
 
 /** Until when, as one quiet line; why it was pinned is the assistant's own note and stays hidden. */
-export function PinMeta({ pin }: { pin: PinView }) {
+function PinMeta({ pin }: { pin: PinView }) {
   const t = useTranslations("Bot");
   const format = useFormatter();
   return (

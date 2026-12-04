@@ -24,13 +24,8 @@ import {
   refreshOutput,
   tokenPriceOutput,
 } from "@/lib/server/assistant/tool-output";
-import {
-  newSkillPath,
-  otherFiles,
-  skillFiles,
-  skillParts,
-  skillText,
-} from "@/routes/_authed/-assistant/panel-view";
+import { bubblesOf } from "@/routes/_authed/-assistant/conversation-view";
+import { otherFiles } from "@/routes/_authed/-assistant/panel-view";
 
 // The assistant's pure pieces: what it needs before it runs, how the conversation reads, and the
 // shapes its tools hand the model.
@@ -764,28 +759,27 @@ describe("tool output", () => {
   });
 });
 
-describe("the panel's tabs", () => {
-  const files = ["notes/raw.txt", "skills/weekly.md", "memory/MEMORY.md"].map((path) => ({ path }));
-
-  it("shows skills on their own tab and the rest under Data, the memory page on neither", () => {
-    expect(skillFiles(files).map((file) => file.path)).toEqual(["skills/weekly.md"]);
+describe("what it made", () => {
+  it("lists the files it made for the reader, never its own memory or methods", () => {
+    const files = ["notes/raw.txt", "skills/weekly.md", "memory/MEMORY.md"].map((path) => ({
+      path,
+    }));
     expect(otherFiles(files).map((file) => file.path)).toEqual(["notes/raw.txt"]);
   });
+});
 
-  it("reads a skill as its first line and the rest, and writes it back the same way", () => {
-    expect(skillParts("\n# 每周复盘\n\n1. 看净值\n2. 看涨跌\n")).toEqual({
-      title: "每周复盘",
-      body: "1. 看净值\n2. 看涨跌",
-    });
-    expect(skillText("每周复盘", "1. 看净值")).toBe("每周复盘\n\n1. 看净值\n");
+describe("an answer's bubbles", () => {
+  it("is one bubble per paragraph", () => {
+    expect(bubblesOf("Up 4% this week.\n\nMostly price.\n")).toEqual([
+      "Up 4% this week.",
+      "Mostly price.",
+    ]);
   });
 
-  it("names a new skill's file from its title in any language, never one already taken", () => {
-    expect(newSkillPath("Weekly review", [])).toBe("skills/weekly-review.md");
-    expect(newSkillPath("每周 复盘", [{ path: "skills/每周-复盘.md" }])).toBe(
-      "skills/每周-复盘-2.md",
-    );
-    expect(newSkillPath("../.隐藏/x", [])).toBe("skills/隐藏-x.md");
-    expect(newSkillPath(" ./ ", [])).toBeUndefined();
+  it("keeps a line that introduces a list with the list, and a code block whole", () => {
+    expect(bubblesOf("Two things:\n\n- one\n- two\n\n```\na\n\nb\n```")).toEqual([
+      "Two things:\n\n- one\n- two",
+      "```\na\n\nb\n```",
+    ]);
   });
 });
