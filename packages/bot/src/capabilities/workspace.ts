@@ -4,6 +4,7 @@ import { byteSize } from "../draft";
 import { type BotTool, ToolError } from "../ports";
 import type { BotFileInfo, Section } from "../types";
 import { type LocalTime, makeLocalTime } from "./local-time";
+import { redactSecrets } from "./redact";
 
 export const LIST_FILES = "list_files";
 export const READ_FILE = "read_file";
@@ -94,17 +95,19 @@ export type FileLimits = Pick<WorkspaceConfig, "maxFiles" | "maxTotalBytes" | "m
 
 /**
  * Writes `content` to `path` in the run's draft after checking every limit; nothing is written when
- * one fails. Other tools that keep files (compute, a fetch saved to a file) write through it too.
+ * one fails. Secrets are removed first, as from a message. Other tools that keep files (compute, a
+ * fetch saved to a file) write through it too.
  */
 export const keepFile = (
   ctx: RunContext,
   path: string,
-  content: string,
+  raw: string,
   limits: FileLimits = DEFAULT_WORKSPACE_CONFIG,
 ) =>
   Effect.gen(function* () {
     if (ctx.trigger.private === true)
       return yield* refuse("a private run keeps nothing, files included");
+    const { text: content, removed } = redactSecrets(raw);
     const problem = pathProblem(path) ?? contentProblem(content);
     if (problem !== undefined) return yield* refuse(problem);
     const size = byteSize(content);
@@ -122,7 +125,12 @@ export const keepFile = (
         `your files would take ${sizeText(total)}, over the ${sizeText(limits.maxTotalBytes)} you may keep; delete or shorten some first`,
       );
     const file = ctx.draft.putFile(path, content);
-    return { path, size: file.size, created: existing === undefined };
+    return {
+      path,
+      size: file.size,
+      created: existing === undefined,
+      ...(removed > 0 && { secrets_removed: removed }),
+    };
   });
 
 /**
@@ -316,7 +324,7 @@ export const workspace = (config: Partial<WorkspaceConfig> = {}): Capability => 
   const writeTools = (ctx: RunContext): ReadonlyArray<BotTool> => [
     {
       name: WRITE_FILE,
-      description: `Create a text file in your own space, or replace one whole. Use files for what is too long or too raw for a memory: a page you saved, data you collected, a script you run again with compute (pass its path as script), a report you wrote. Folders are made by the path ("reports/2026-12.md"). Text only. A file is at most ${sizeText(maxFileBytes)}; your files at most ${maxFiles} and ${sizeText(maxTotalBytes)} in all. The user sees your files and can read, download and delete them.`,
+      description: `Create a text file in your own space, or replace one whole. Use files for your memory and skills (see those sections), a page you saved, data you collected, a script you run again with compute (pass its path as script), a report you wrote. Folders are made by the path ("reports/2026-12.md"). Text only. A file is at most ${sizeText(maxFileBytes)}; your files at most ${maxFiles} and ${sizeText(maxTotalBytes)} in all. The user sees your files and can read, download and delete them.`,
       parameters: {
         type: "object",
         properties: { path: pathParam, content: { type: "string" } },

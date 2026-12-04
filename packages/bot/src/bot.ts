@@ -48,7 +48,6 @@ import {
   type BotDoc,
   type BotEvent,
   type BotFile,
-  type BotMemory,
   type BotMessage,
   type Change,
   FIRST_RUN,
@@ -91,7 +90,7 @@ export interface Inbound {
   readonly dueAt?: number | undefined;
   /** The model picked for this conversation; the host remembers the pick, the bot only carries it. */
   readonly model?: string | undefined;
-  /** Private mode: the run it starts neither reads nor keeps memories, and later runs never see it. */
+  /** Private mode: the run it starts keeps nothing, and later runs never see it. */
   readonly private?: boolean | undefined;
 }
 
@@ -106,7 +105,6 @@ export interface BotExport {
   readonly messages: ReadonlyArray<BotMessage>;
   readonly runs: ReadonlyArray<RunRecord>;
   readonly docs: ReadonlyArray<BotDoc>;
-  readonly memories: ReadonlyArray<BotMemory>;
   readonly files: ReadonlyArray<BotFile>;
 }
 
@@ -129,7 +127,7 @@ export interface Bot {
   readonly stop: Effect.Effect<void>;
   readonly pending: Effect.Effect<ReadonlyArray<BotEvent>, StoreError>;
   readonly cancel: (eventId: string) => Effect.Effect<boolean, StoreError>;
-  /** Forgets: cancels what is pending and deletes every document and memory. The log stays. */
+  /** Forgets: cancels what is pending and deletes every document and file. The log stays. */
   readonly reset: Effect.Effect<void, StoreError>;
   /** The bot's life, newest first: the letters, what it made of them, what it said. */
   readonly timeline: (limit: number) => Effect.Effect<ReadonlyArray<TimelineEntry>, StoreError>;
@@ -175,7 +173,7 @@ const defaultInstruction = (
   const texts = events.flatMap((event) => (event.text === undefined ? [] : [event.text]));
   const where = delivers ? TEXT_GOES_TO_OWNER : TEXT_GOES_NOWHERE;
   if (kind === FIRST_RUN)
-    return "This is your first run. Introduce yourself to the user. If no goals are confirmed yet, ask what the user wants from you. Your final text is sent to the user as the introduction.";
+    return "This is your first run. Introduce yourself to the user. If your memory holds nothing yet, ask what the user wants from you. Your final text is sent to the user as the introduction.";
   if (kind === WAKE)
     return [
       "You woke yourself up. Your notes to self:",
@@ -842,7 +840,6 @@ export const makeBotWith =
         Effect.gen(function* () {
           const pending = yield* store.events(owner, { status: "pending" });
           const docs = yield* store.docs(owner);
-          const memories = yield* store.memories(owner);
           const files = yield* store.files(owner);
           yield* store.commit([
             ...files.map((file): Change => ({ _tag: "FileDelete", owner, path: file.path })),
@@ -855,7 +852,6 @@ export const makeBotWith =
                 key: doc.key,
               }),
             ),
-            ...memories.map((memory): Change => ({ _tag: "MemoryDelete", owner, id: memory.id })),
           ]);
         }),
       );
@@ -900,7 +896,6 @@ export const makeBotWith =
           messages: store.messages(owner),
           runs: store.runs(owner, EXPORT_RUN_LIMIT),
           docs: store.docs(owner),
-          memories: store.memories(owner),
           files: Effect.flatMap(store.files(owner), (listed) =>
             Effect.forEach(listed, (info) => store.file(owner, info.path)).pipe(
               Effect.map((found) => found.filter((file) => file !== undefined)),

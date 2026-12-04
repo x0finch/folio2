@@ -13,7 +13,7 @@ import { isMoneyUnit } from "./data-view";
 import { FilesSection } from "./files-section";
 import { ICON_BUTTON } from "./sheet-styles";
 
-// What the assistant keeps besides memories: the numbers it tracks over time (what each is, its
+// What the assistant keeps besides its memory and skills: the numbers it tracks over time (what each is, its
 // latest reading and trend, every reading with where it was read) and its files. The owner can
 // delete either; the next run is told and does not make it again unasked.
 

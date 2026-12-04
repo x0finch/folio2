@@ -7,10 +7,12 @@ import { useErrorText } from "@/lib/hooks/use-error-text";
 import { type FileItem, fileQuery, filesQuery } from "@/lib/queries/assistant";
 import { invalidateFor } from "@/lib/queries/refresh";
 import { deleteFile, getFile } from "@/lib/server/assistant";
+import { otherFiles } from "./panel-view";
 import { ICON_BUTTON } from "./sheet-styles";
 
-// The text files the assistant keeps: pages it saved, scripts it runs, reports it wrote. The owner
-// reads one, downloads it, or deletes it; the next run is told of a deletion.
+// The text files the assistant keeps outside its memory and skills: pages it saved, scripts it runs,
+// reports it wrote. The owner reads one, downloads it, or deletes it; the next run is told of a
+// deletion.
 
 const DATE_TIME = { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" } as const;
 const KILOBYTE = 1_000;
@@ -30,7 +32,8 @@ const download = (path: string, content: string) => {
 
 export function FilesSection() {
   const t = useTranslations("Assistant");
-  const { data: files } = useSuspenseQuery(filesQuery());
+  const { data } = useSuspenseQuery(filesQuery());
+  const files = otherFiles(data);
   const [open, setOpen] = useState<string | null>(null);
   const queryClient = useQueryClient();
   const errorText = useErrorText();

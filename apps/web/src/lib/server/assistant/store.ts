@@ -44,8 +44,6 @@ const ownerOf = (change: Change): string => {
     case "DocPut":
       return change.doc.owner;
     case "DocDelete":
-    case "MemoryDelete":
-    case "MemoryTouch":
     case "SeriesDelete":
     case "PointsPut":
     case "FileDelete":
@@ -54,8 +52,6 @@ const ownerOf = (change: Change): string => {
       return change.file.owner;
     case "RunPut":
       return change.run.owner;
-    case "MemoryPut":
-      return change.memory.owner;
     case "SeriesPut":
       return change.series.owner;
   }
@@ -90,7 +86,6 @@ export const postgresBotStore = (): BotStore["Service"] =>
     docs: (owner, namespace) => asOwner(owner, "docs", (store) => store.docs(namespace)),
     docHistory: (owner, namespace, key) =>
       asOwner(owner, "docHistory", (store) => store.docHistory(namespace, key)),
-    memories: (owner, query) => asOwner(owner, "memories", (store) => store.memories(query)),
     series: (owner) => asOwner(owner, "series", (store) => store.series()),
     points: (owner, series, query) =>
       asOwner(owner, "points", (store) => store.points(series, query)),

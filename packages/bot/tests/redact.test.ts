@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { redactSecrets, SECRET_REMOVED } from "../src/capabilities/memory";
+import { redactSecrets, SECRET_REMOVED } from "../src/capabilities/redact";
 
 const HEX_32 = "9f8e7d6c5b4a39281706f5e4d3c2b1a0";
 const TX_HASH = "0x5c504ed432cb51138bcf09aa5e8a410dd4a1e204ef84bfed1be16dfba1b22060";

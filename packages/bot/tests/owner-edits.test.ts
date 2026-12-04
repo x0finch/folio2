@@ -1,9 +1,7 @@
 import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 import { describe, expect, it } from "vitest";
-import { type BotMemory, type Change, MESSAGE, type RunRecord, ZERO_USAGE } from "../src";
-import { DREAM } from "../src/capabilities/dreaming";
-import { GOALS_KEY, GOALS_NAMESPACE } from "../src/capabilities/goals";
+import { type Change, MESSAGE, type RunRecord, ZERO_USAGE } from "../src";
 import { memory } from "../src/capabilities/memory";
 import {
   OWNER_EDITS_NAMESPACE,
@@ -17,16 +15,14 @@ import { HOUR, makeRig, OWNER, run } from "./rig";
 
 type Rig = ReturnType<typeof makeRig>;
 
-const kept = (id: string, text: string, extra: Partial<BotMemory> = {}): BotMemory => ({
-  id,
-  owner: OWNER,
-  text,
-  source: "owner",
-  importance: 4,
-  provenance: "self",
-  createdAt: 0,
-  updatedAt: 0,
-  ...extra,
+const file = (
+  path: string,
+  content: string,
+  provenance: "self" | "owner",
+  updatedAt: number,
+): Change => ({
+  _tag: "FilePut",
+  file: { owner: OWNER, path, content, size: content.length, provenance, updatedAt },
 });
 
 const ownerDoc = (namespace: string, key: string, body: string, updatedAt: number): Change => ({
@@ -53,7 +49,7 @@ const ask = (bot: Effect.Success<ReturnType<Rig["boot"]>>, id: string) =>
   });
 
 describe("it learns what its owner changed while it was not running", () => {
-  it("is told which task its owner removed, paused or resumed, and which ended with its memory", () =>
+  it("is told which task its owner removed, paused, resumed or ended", () =>
     run(
       Effect.gen(function* () {
         const rig = makeRig([memory(), ownerEdits()]);
@@ -74,18 +70,18 @@ describe("it learns what its owner changed while it was not running", () => {
         const seen = edits(rig) ?? "";
         expect(seen).toContain("- removed task [t1]: send the weekly summary");
         expect(seen).toContain("- paused task [t2]: ETH report");
-        expect(seen).toContain("- ended, with the memory it served, task [t3]");
+        expect(seen).toContain("- ended task [t3]");
         expect(seen).toContain("set again a task they removed or paused");
       }),
     ));
 
-  it("is told once of every memory and document its owner edited or removed since its last run", () =>
+  it("is told once of every file its owner edited or removed since its last run", () =>
     run(
       Effect.gen(function* () {
         const rig = makeRig([memory(), ownerEdits()]);
         yield* rig.store.commit([
-          { _tag: "MemoryPut", memory: kept("weekly", "Owner wants a summary every Sunday.") },
-          { _tag: "MemoryPut", memory: kept("eur", "Owner thinks in EUR.") },
+          file("memory/weekly.md", "A summary every Sunday.", "self", 0),
+          file("memory/currency.md", "Thinks in EUR.", "self", 0),
         ]);
         rig.brain.script(say("Hi."));
         const bot = yield* rig.boot();
@@ -94,21 +90,16 @@ describe("it learns what its owner changed while it was not running", () => {
 
         yield* TestClock.adjust(HOUR);
         yield* rig.store.commit([
-          { _tag: "MemoryDelete", owner: OWNER, id: "weekly" },
-          removals(HOUR, { memory: "weekly", text: "Owner wants a summary every Sunday." }),
-          {
-            _tag: "MemoryPut",
-            memory: kept("eur", "Owner thinks in CHF.", { provenance: "owner", updatedAt: HOUR }),
-          },
-          ownerDoc(GOALS_NAMESPACE, GOALS_KEY, "Retire by 2040.", HOUR),
+          { _tag: "FileDelete", owner: OWNER, path: "memory/weekly.md" },
+          removals(HOUR, { file: "memory/weekly.md", text: "" }),
+          file("memory/currency.md", "Thinks in CHF.", "owner", HOUR),
         ]);
         yield* TestClock.adjust(HOUR);
         rig.brain.script(say("Noted."));
         yield* ask(bot, "m1");
         const seen = edits(rig) ?? "";
-        expect(seen).toContain("[weekly]: Owner wants a summary every Sunday.");
-        expect(seen).toContain("[eur]: Owner thinks in CHF.");
-        expect(seen).toContain(GOALS_NAMESPACE);
+        expect(seen).toContain("- deleted your file memory/weekly.md");
+        expect(seen).toContain("- wrote or edited your file memory/currency.md");
 
         yield* TestClock.adjust(HOUR);
         rig.brain.script(say("Nothing."));
@@ -117,7 +108,42 @@ describe("it learns what its owner changed while it was not running", () => {
       }),
     ));
 
-  it("still tells a conversation what changed when only a dream or a private exchange ran in between", () =>
+  it("is told of an edit its owner made while the run before was going", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig([memory(), ownerEdits()]);
+        rig.brain.script(say("Hi."));
+        const bot = yield* rig.boot();
+        yield* bot.drain;
+        yield* rig.store.commit([
+          {
+            _tag: "RunPut",
+            run: {
+              id: "look-around",
+              owner: OWNER,
+              kind: "wake",
+              thread: "main",
+              provenance: "self",
+              eventIds: [],
+              startedAt: 2 * HOUR,
+              endedAt: 4 * HOUR,
+              status: "ok",
+              usage: ZERO_USAGE,
+              toolCalls: [],
+              messageIds: [],
+              summary: "",
+            },
+          },
+          file("memory/views.md", "ETH under 15%.", "owner", 3 * HOUR),
+        ]);
+        yield* TestClock.adjust(5 * HOUR);
+        rig.brain.script(say("Ok."));
+        yield* ask(bot, "m1");
+        expect(edits(rig)).toContain("- wrote or edited your file memory/views.md");
+      }),
+    ));
+
+  it("still tells a conversation what changed when only a private exchange ran in between", () =>
     run(
       Effect.gen(function* () {
         const rig = makeRig([memory(), ownerEdits()]);
@@ -145,14 +171,13 @@ describe("it learns what its owner changed while it was not running", () => {
           },
         });
         yield* rig.store.commit([
-          removals(HOUR, { memory: "weekly", text: "Owner wants a summary every Sunday." }),
-          unseen("dream-1", DREAM),
+          removals(HOUR, { file: "memory/weekly.md", text: "" }),
           unseen("private-1", MESSAGE, { provenance: "owner", private: true }),
         ]);
         yield* TestClock.adjust(2 * HOUR);
         rig.brain.script(say("Noted."));
         yield* ask(bot, "m1");
-        expect(edits(rig)).toContain("[weekly]");
+        expect(edits(rig)).toContain("memory/weekly.md");
       }),
     ));
 });

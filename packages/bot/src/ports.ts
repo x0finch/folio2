@@ -4,12 +4,10 @@ import type {
   BotEvent,
   BotFile,
   BotFileInfo,
-  BotMemory,
   BotMessage,
   Change,
   EventStatus,
   Limits,
-  MemorySource,
   MessageStatus,
   Provenance,
   RunRecord,
@@ -185,20 +183,6 @@ export interface MessageQuery {
   readonly dueBefore?: number | undefined;
 }
 
-export interface MemoryQuery {
-  /** Memories expired at or before this moment are left out; absent keeps them. */
-  readonly now?: number | undefined;
-  /**
-   * Only the memories that match these words, best match first. How a match is scored is the
-   * store's (lexical, or by embedding), weighed with importance and recency.
-   */
-  readonly about?: string | undefined;
-  readonly source?: MemorySource | undefined;
-  readonly durability?: "permanent" | "temporary" | undefined;
-  readonly minImportance?: number | undefined;
-  readonly limit?: number | undefined;
-}
-
 export interface PointQuery {
   /** Points at or after this time. */
   readonly from?: number | undefined;
@@ -246,11 +230,6 @@ export class BotStore extends Context.Service<
       namespace: string,
       key: string,
     ) => Effect.Effect<ReadonlyArray<BotDoc>, StoreError>;
-    /** Without `about`: most important first, then most recently written. */
-    readonly memories: (
-      owner: string,
-      query?: MemoryQuery,
-    ) => Effect.Effect<ReadonlyArray<BotMemory>, StoreError>;
     /** Every file the bot keeps, by path, without content. */
     readonly files: (owner: string) => Effect.Effect<ReadonlyArray<BotFileInfo>, StoreError>;
     readonly file: (owner: string, path: string) => Effect.Effect<BotFile | undefined, StoreError>;

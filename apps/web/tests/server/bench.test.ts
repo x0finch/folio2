@@ -164,7 +164,7 @@ describe("bot bench", () => {
     expect(bench.request()).toEqual(sent[0]);
   });
 
-  it("shows a repeating wake-up and the memories, and edits and deletes memories as the manage screen does", async () => {
+  it("shows a repeating wake-up and the memory index, and the owner writes a memory file as the Memory tab does", async () => {
     bench = await open("bench-keeps");
     await bench.owner("Every morning tell me how ETH is doing");
     const finish = (text: string) => ({
@@ -174,8 +174,14 @@ describe("bot bench", () => {
     await bench.respond(
       JSON.stringify({
         calls: [
-          { name: "remember", input: { text: "Wants a morning ETH note.", importance: 3 } },
-          { name: "remember", input: { text: "Holds ETH long term.", importance: 3 } },
+          {
+            name: "write_file",
+            input: { path: "memory/eth.md", content: "Holds ETH long term." },
+          },
+          {
+            name: "write_file",
+            input: { path: "memory/MEMORY.md", content: "- [ETH](eth.md): holds ETH long term" },
+          },
           {
             name: "wake_me",
             input: { note: "Tell the owner how ETH is doing.", repeat: { at: "08:00" } },
@@ -197,12 +203,10 @@ describe("bot bench", () => {
     expect(renderState(state)).toContain(
       "t1: next Fri 2026-12-04 08:00 Europe/Berlin, repeats every day at 08:00: Tell the owner",
     );
-    const [kept, dropped] = state.memories.toSorted((a, b) => a.text.localeCompare(b.text));
-    await bench.memoryEdit(kept?.id ?? "", "Holds ETH for ten years.", { importance: 4 });
-    await bench.memoryDelete(dropped?.id ?? "");
-    expect((await bench.state()).memories).toMatchObject([
-      { text: "Holds ETH for ten years.", importance: 4 },
-    ]);
+    expect(state.memoryIndex).toBe("- [ETH](eth.md): holds ETH long term");
+    expect(renderState(state)).toContain("MEMORY INDEX");
+    await bench.fileWrite("memory/eth.md", "Holds ETH for ten years.");
+    expect(await bench.fileRead("memory/eth.md")).toBe("Holds ETH for ten years.");
 
     // The next morning it wakes on its own and its final text reaches the owner.
     await bench.clock(Date.parse("2026-12-04T07:00:00Z") - bench.now());

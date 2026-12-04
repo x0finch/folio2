@@ -1,20 +1,11 @@
 import { Brain, BrainError, type BrainInput, MESSAGE, PRIVATE_RUN_SUMMARY, WAKE } from "@folio/bot";
 import {
   DEFINE_SERIES,
-  GOALS_KEY,
-  GOALS_NAMESPACE,
-  GOALS_SECTION_TITLE,
   MEMORY_SECTION_TITLE,
-  OWNER_EDITS_NAMESPACE,
   OWNER_EDITS_SECTION_TITLE,
-  PROFILE_SECTION_TITLE,
-  PROPOSE_GOALS,
-  READ_SKILL,
   RECORD_POINTS,
-  REMEMBER,
   SECRET_REMOVED,
   SKILLS_SECTION_TITLE,
-  WRITE_SKILL,
 } from "@folio/bot/capabilities";
 import { callTool, makeScriptedBrain, type Script, say } from "@folio/bot/testing";
 import { ModelSource, parseModelRef } from "@folio/bot-effect-ai";
@@ -33,21 +24,13 @@ import {
   SendMessageInput,
 } from "@/lib/server/assistant/conversation";
 import type { ConversationItem } from "@/lib/server/assistant/conversation-view";
+import { handleDeleteFile, handleGetFiles, handleSaveFile } from "@/lib/server/assistant/files";
 import { makeAssistantHost } from "@/lib/server/assistant/host";
 import {
   handleGetModelKeys,
   handleRemoveModelKey,
   handleSaveModelKey,
 } from "@/lib/server/assistant/keys";
-import {
-  handleAddMemory,
-  handleClearMemories,
-  handleDeleteMemory,
-  handleGetMemory,
-  handleSetGoals,
-  handleSetProfile,
-  handleUpdateMemory,
-} from "@/lib/server/assistant/memory";
 import { folioModelSourceLayer } from "@/lib/server/assistant/model-keys";
 import { handleListModels, handleSetDefaultModel } from "@/lib/server/assistant/models";
 import {
@@ -62,15 +45,6 @@ import {
   handleSetTimeZone,
   SetTimeZoneInput,
 } from "@/lib/server/assistant/settings";
-import {
-  handleDeleteSkill,
-  handleGetSkills,
-  handleGetSkillVersions,
-  handleRestoreSkill,
-  handleSaveSkill,
-  handleSetSkillEnabled,
-} from "@/lib/server/assistant/skills";
-import { postgresBotStore } from "@/lib/server/assistant/store";
 import {
   handleGetTasks,
   handlePauseTask,
@@ -942,54 +916,6 @@ describe("assistant/assistant", () => {
       expect(await call(BOB, handleGetTimeline({ limit: 10 }))).toEqual([]);
     });
 
-    it("shows a goal proposal as a request, and does what the owner answered", async () => {
-      await setUpAlice();
-      const goalsNow = async () =>
-        (await Effect.runPromise(postgresBotStore().doc(ALICE, GOALS_NAMESPACE, GOALS_KEY)))?.body;
-      const proposes =
-        (text: string): Script =>
-        (input) =>
-          Effect.map(callTool(input, PROPOSE_GOALS, { text }), () => ({
-            text: "",
-            usage: { inputTokens: 0, outputTokens: 0 },
-            summary: "Proposed goals.",
-          }));
-      const pendingRequest = async () => {
-        const { approvals } = await call(ALICE, handleGetConversation({ limit: 50 }));
-        expect(approvals).toMatchObject([{ tool: PROPOSE_GOALS }]);
-        return approvals[0]?.id ?? "";
-      };
-
-      scripted.script(proposes("Hoard compute."));
-      await tick();
-      const declined = await pendingRequest();
-      await call(ALICE, handleAnswerApproval({ id: declined, decision: "deny" }));
-      await tick();
-      expect((await call(ALICE, handleGetConversation({ limit: 50 }))).approvals).toEqual([]);
-      expect(await goalsNow()).toBeUndefined();
-      // The notice that asked now carries the decision, so the page can say what was decided and when.
-      const noticeOf = async (request: string) =>
-        (await call(ALICE, handleGetConversation({ limit: 50 }))).items.find(
-          (item) => item.kind === "message" && item.text.includes(`Request id: ${request}`),
-        );
-      expect(await noticeOf(declined)).toMatchObject({
-        system: true,
-        approval: { id: declined, tool: PROPOSE_GOALS, status: "denied", ok: null },
-      });
-
-      scripted.script(proposes("Watch my BTC."));
-      await call(ALICE, handleSendMessage({ text: "any ideas for goals?" }));
-      await tick();
-      const approved = await pendingRequest();
-      expect(await noticeOf(approved)).toMatchObject({ approval: null });
-      await call(ALICE, handleAnswerApproval({ id: approved, decision: "approve" }));
-      await tick();
-      expect(await goalsNow()).toBe("Watch my BTC.");
-      expect(await noticeOf(approved)).toMatchObject({
-        approval: { status: "approved", ok: true, decidedAt: expect.any(Number) },
-      });
-    });
-
     it("shows the tokens its runs spent today, the owner's today", async () => {
       await setUpAlice();
       // A zone whose date is not UTC's right now, so a day counted in UTC reads as another day.
@@ -1140,7 +1066,6 @@ describe("assistant/assistant", () => {
   });
 
   describe("memory", () => {
-    const DAY = 24 * 60 * 60 * 1000;
     const toolsThen =
       (steps: ReadonlyArray<[string, Record<string, unknown>]>, text: string): Script =>
       (input) =>
@@ -1150,7 +1075,15 @@ describe("assistant/assistant", () => {
         );
     const pictureOf = (input: BrainInput | undefined, title: string) =>
       input?.picture.find((section) => section.title === title)?.body ?? "";
-    const memoryScreen = (user = ALICE) => call(user, handleGetMemory({}));
+    const files = (user = ALICE) => call(user, handleGetFiles());
+    const stored = async (path: string, user = ALICE) =>
+      (
+        await sql<{ content: string; provenance: string }>(
+          "SELECT content, provenance FROM assistant_files WHERE user_id = ? AND path = ?",
+          user,
+          path,
+        )
+      )[0];
     /** Every row the assistant keeps for a user. */
     const storedFor = async (user: string) => {
       const tables = [
@@ -1159,7 +1092,7 @@ describe("assistant/assistant", () => {
         "assistant_runs",
         "assistant_docs",
         "assistant_doc_versions",
-        "assistant_memories",
+        "assistant_files",
       ];
       const rows = await Promise.all(
         tables.map((table) => sql(`SELECT * FROM ${table} WHERE user_id = ?`, user)),
@@ -1173,196 +1106,136 @@ describe("assistant/assistant", () => {
       await tick();
     };
 
-    it("keeps what the owner says, shows it on the memory screen, and the next run reads it", async () => {
+    it("keeps what the owner says in its memory files, shows them on the Memory tab, and the next run has the index", async () => {
       await introduced();
       scripted.script(
         toolsThen(
-          [[REMEMBER, { text: "Alice reports in EUR.", importance: 4, source: "user" }]],
-          "Noted: you report in EUR.",
+          [
+            ["write_file", { path: "memory/currency.md", content: "Thinks in EUR." }],
+            [
+              "write_file",
+              { path: "memory/MEMORY.md", content: "- [Currency](currency.md): thinks in EUR\n" },
+            ],
+          ],
+          "Noted: you think in euros.",
         ),
       );
       await call(ALICE, handleSendMessage({ text: "I think in euros, remember that" }));
       await tick();
-      expect((await memoryScreen()).memories).toMatchObject([
-        { text: "Alice reports in EUR.", source: "owner", importance: 4, expiresAt: null },
+      expect((await files()).map((file) => [file.path, file.writtenBy])).toEqual([
+        ["memory/MEMORY.md", "bot"],
+        ["memory/currency.md", "bot"],
       ]);
-      expect((await call(BOB, handleGetMemory({}))).memories).toEqual([]);
+      expect(await files(BOB)).toEqual([]);
 
       scripted.script(say("Fine."));
       await call(ALICE, handleSendMessage({ text: "How am I doing?" }));
       await tick();
-      expect(pictureOf(scripted.inputs.at(-1), MEMORY_SECTION_TITLE)).toContain(
-        "Alice reports in EUR.",
-      );
-    });
-
-    it("the owner's edits are what the very next run reads, and are theirs", async () => {
-      await introduced();
-      const { id } = await call(
-        ALICE,
-        handleAddMemory({ text: "Alice holds for years.", importance: 5, expiresAt: null }),
-      );
-      await call(
-        ALICE,
-        handleUpdateMemory({
-          id,
-          text: "Alice holds BTC for years.",
-          importance: 5,
-          expiresAt: null,
-        }),
-      );
-      await call(ALICE, handleSetGoals({ text: "Tell me when BTC moves 10%." }));
-      await call(ALICE, handleSetProfile({ text: "A patient long-term holder." }));
-
-      scripted.script(say("Fine."));
-      await call(ALICE, handleSendMessage({ text: "Anything new?" }));
-      await tick();
       const input = scripted.inputs.at(-1);
       expect(pictureOf(input, MEMORY_SECTION_TITLE)).toContain(
-        `[${id}] Alice holds BTC for years. (importance 5; the user wrote it)`,
+        "- [Currency](currency.md): thinks in EUR",
       );
-      expect(pictureOf(input, GOALS_SECTION_TITLE)).toBe("Tell me when BTC moves 10%.");
-      expect(pictureOf(input, PROFILE_SECTION_TITLE)).toBe("A patient long-term holder.");
-      expect(await memoryScreen()).toMatchObject({
-        memories: [{ id, text: "Alice holds BTC for years.", source: "manual" }],
-        total: 1,
-        goals: "Tell me when BTC moves 10%.",
-        profile: "A patient long-term holder.",
-      });
-      expect(
-        await sql("SELECT provenance FROM assistant_memories WHERE user_id = ?", ALICE),
-      ).toEqual([{ provenance: "owner" }]);
+      const tools = input?.tools.map((tool) => tool.name) ?? [];
+      for (const gone of [
+        "remember",
+        "forget",
+        "search_memories",
+        "propose_goals",
+        "read_skill",
+        "write_skill",
+        "delete_skill",
+      ])
+        expect(tools).not.toContain(gone);
     });
 
-    it("searches and filters, forgets one, and clears all", async () => {
+    it("the owner's edit of a memory file on the screen is what the very next run reads, and is theirs", async () => {
       await introduced();
-      const later = Date.now() + 2 * DAY;
-      await call(
-        ALICE,
-        handleAddMemory({ text: "Never trades perpetuals.", importance: 4, expiresAt: null }),
-      );
-      await call(
-        ALICE,
-        handleAddMemory({ text: "Travelling in Japan.", importance: 2, expiresAt: later }),
-      );
-      await call(
-        ALICE,
-        handleAddMemory({ text: "Lives in Lisbon.", importance: 3, expiresAt: null }),
-      );
-      const texts = async (query: Parameters<typeof handleGetMemory>[0]) =>
-        (await call(ALICE, handleGetMemory(query))).memories.map((memory) => memory.text);
-      expect(await texts({})).toEqual([
-        "Never trades perpetuals.",
-        "Lives in Lisbon.",
-        "Travelling in Japan.",
-      ]);
-      expect(await texts({ query: "perpetual" })).toEqual(["Never trades perpetuals."]);
-      expect(await texts({ durability: "temporary" })).toEqual(["Travelling in Japan."]);
-      expect(await texts({ source: "owner" })).toEqual([]);
-
-      const lisbon = (await memoryScreen()).memories.find((m) => m.text === "Lives in Lisbon.");
-      await call(ALICE, handleDeleteMemory({ id: lisbon?.id ?? "" }));
-      expect((await memoryScreen()).total).toBe(2);
-      await call(ALICE, handleClearMemories());
-      expect(await memoryScreen()).toMatchObject({ memories: [], total: 0 });
-    });
-
-    it("tells the next run what the owner deleted on the screen, which nothing else could show it", async () => {
-      await introduced();
-      const { id } = await call(
-        ALICE,
-        handleAddMemory({ text: "Wants a summary every Sunday.", importance: 4, expiresAt: null }),
-      );
-      await call(ALICE, handleSetGoals({ text: "Retire by 2040." }));
-      scripted.script(say("Fine."));
-      await call(ALICE, handleSendMessage({ text: "Hello" }));
-      await tick();
-
-      await call(ALICE, handleDeleteMemory({ id }));
-      await call(ALICE, handleSetGoals({ text: "" }));
-      scripted.script(say("Fine."));
-      await call(ALICE, handleSendMessage({ text: "Anything new?" }));
-      await tick();
-      const changed = pictureOf(scripted.inputs.at(-1), OWNER_EDITS_SECTION_TITLE);
-      expect(changed).toContain(`[${id}]: Wants a summary every Sunday.`);
-      expect(changed).toContain("Retire by 2040.");
-      expect(await memoryScreen()).toMatchObject({ memories: [], goals: "" });
-      expect(
-        await sql(
-          "SELECT count(*)::int AS versions FROM assistant_doc_versions WHERE user_id = ? AND namespace = ?",
-          ALICE,
-          OWNER_EDITS_NAMESPACE,
+      scripted.script(
+        toolsThen(
+          [["write_file", { path: "memory/risk.md", content: "Holds only BTC." }]],
+          "Noted.",
         ),
-      ).toEqual([{ versions: 0 }]);
-    });
+      );
+      await call(ALICE, handleSendMessage({ text: "I only hold BTC" }));
+      await tick();
+      await call(ALICE, handleSaveFile({ path: "memory/risk.md", content: "Holds BTC and ETH." }));
+      await call(
+        ALICE,
+        handleSaveFile({ path: "memory/MEMORY.md", content: "- [Risk](risk.md): what is held\n" }),
+      );
+      expect(await stored("memory/risk.md")).toEqual({
+        content: "Holds BTC and ETH.",
+        provenance: "owner",
+      });
 
-    it("refuses to keep a secret or an end that has passed, from the screen as from the bot", async () => {
-      await introduced();
-      const secret = await callExit(
-        ALICE,
-        handleAddMemory({ text: "my password is hunter2025", importance: 3, expiresAt: null }),
-      );
-      expect(failureOf(secret)).toMatchObject({ _tag: "db/InvalidInput", code: "secret" });
-      const past = await callExit(
-        ALICE,
-        handleAddMemory({ text: "Away this week.", importance: 3, expiresAt: Date.now() - DAY }),
-      );
-      expect(failureOf(past)).toMatchObject({ _tag: "db/InvalidInput", code: "pastDate" });
-      const profile = await callExit(
-        ALICE,
-        handleSetProfile({
-          text: "Seed phrase: abandon ability able about above absent absorb abstract absurd abuse access accident",
+      const read: Array<unknown> = [];
+      scripted.script((input) =>
+        Effect.gen(function* () {
+          read.push(yield* callTool(input, "read_file", { path: "memory/risk.md" }));
+          return { text: "Ok.", usage: { inputTokens: 0, outputTokens: 0 }, summary: "Ok." };
         }),
       );
-      expect(failureOf(profile)).toMatchObject({ code: "secret" });
-      const goals = await callExit(
-        ALICE,
-        handleSetGoals({ text: "Rebalance monthly. key=Q7hxk29fLmZ" }),
-      );
-      expect(failureOf(goals)).toMatchObject({ code: "secret" });
-
-      let refused: unknown;
-      scripted.script((input) =>
-        Effect.map(
-          callTool(input, REMEMBER, { text: "API key: sk-ant-api03-abcdefghijklmnop" }),
-          (out) => {
-            refused = out;
-            return {
-              text: "I won't keep that.",
-              usage: { inputTokens: 0, outputTokens: 0 },
-              summary: "",
-            };
-          },
-        ),
-      );
-      await call(
-        ALICE,
-        handleSendMessage({ text: "remember my key sk-ant-api03-abcdefghijklmnop" }),
-      );
+      await call(ALICE, handleSendMessage({ text: "What do I hold?" }));
       await tick();
-      expect(refused).toMatchObject({ failed: expect.stringContaining("secret") });
-      expect(await memoryScreen()).toMatchObject({ memories: [], profile: "" });
+      const input = scripted.inputs.at(-1);
+      expect(pictureOf(input, MEMORY_SECTION_TITLE)).toContain("- [Risk](risk.md): what is held");
+      expect(pictureOf(input, OWNER_EDITS_SECTION_TITLE)).toContain(
+        "- wrote or edited your file memory/risk.md",
+      );
+      expect(read).toMatchObject([{ content: "Holds BTC and ETH." }]);
+
+      await call(ALICE, handleDeleteFile({ path: "memory/risk.md" }));
+      scripted.script(say("Ok."));
+      await call(ALICE, handleSendMessage({ text: "And now?" }));
+      await tick();
+      expect(pictureOf(scripted.inputs.at(-1), OWNER_EDITS_SECTION_TITLE)).toContain(
+        "- deleted your file memory/risk.md",
+      );
     });
 
-    it("in private mode it reads and keeps nothing, and the thread marks the exchange", async () => {
+    it("removes a secret before any file is written, from the screen as from the bot", async () => {
       await introduced();
-      await call(
+      const saved = await call(
         ALICE,
-        handleAddMemory({ text: "Alice reports in EUR.", importance: 5, expiresAt: null }),
+        handleSaveFile({ path: "memory/exchange.md", content: "my password is hunter2025" }),
+      );
+      expect(saved.secretsRemoved).toBe(1);
+      expect((await stored("memory/exchange.md"))?.content).toBe(
+        `my password is ${SECRET_REMOVED}`,
       );
       scripted.script(
         toolsThen(
-          [[REMEMBER, { text: "Alice is planning a house purchase." }]],
+          [
+            [
+              "write_file",
+              { path: "memory/keys.md", content: "API key: sk-ant-api03-abcdefghijklmnop" },
+            ],
+          ],
+          "I don't keep keys.",
+        ),
+      );
+      await call(ALICE, handleSendMessage({ text: "remember my key" }));
+      await tick();
+      expect((await stored("memory/keys.md"))?.content).toBe(`API key: ${SECRET_REMOVED}`);
+    });
+
+    it("in private mode it keeps nothing, and the thread marks the exchange", async () => {
+      await introduced();
+      await call(
+        ALICE,
+        handleSaveFile({ path: "memory/MEMORY.md", content: "- reports in EUR\n" }),
+      );
+      scripted.script(
+        toolsThen(
+          [["write_file", { path: "memory/house.md", content: "Planning a house purchase." }]],
           "That stays between us.",
         ),
       );
       await call(ALICE, handleSendMessage({ text: "I'm buying a house", private: true }));
       await tick();
       const privateRun = scripted.inputs.at(-1);
-      expect(privateRun?.tools.map((tool) => tool.name)).not.toContain(REMEMBER);
-      expect(pictureOf(privateRun, MEMORY_SECTION_TITLE)).toBe("");
-      expect(JSON.stringify(privateRun?.picture)).not.toContain("Alice reports in EUR.");
-      expect((await memoryScreen()).memories.map((m) => m.text)).toEqual(["Alice reports in EUR."]);
+      expect(privateRun?.tools.map((tool) => tool.name)).not.toContain("write_file");
+      expect((await files()).map((file) => file.path)).toEqual(["memory/MEMORY.md"]);
 
       const thread = await call(ALICE, handleGetConversation({ limit: 50 }));
       expect(thread.items.slice(-2).map((item) => [item.kind, textOf(item), item.private])).toEqual(
@@ -1382,7 +1255,7 @@ describe("assistant/assistant", () => {
       expect(after.items.map((item) => textOf(item))).not.toContain("I'm buying a house");
     });
 
-    it("a private run can set nothing up for later: no wake-up, no message, no goals, no pin or name", async () => {
+    it("a private run can set nothing up for later: no file, wake-up, message, pin or name", async () => {
       await introduced();
       scripted.script((input) =>
         Effect.succeed({
@@ -1397,7 +1270,7 @@ describe("assistant/assistant", () => {
       expect(tools).not.toEqual(
         expect.arrayContaining([
           expect.stringMatching(
-            /^(remember|forget|wake_me|cancel_wake|notify|propose_goals|pin|unpin|set_name)$/,
+            /^(write_file|append_file|delete_file|wake_me|cancel_wake|notify|pin|unpin|set_name)$/,
           ),
         ]),
       );
@@ -1409,92 +1282,55 @@ describe("assistant/assistant", () => {
     });
 
     describe("skills", () => {
-      const REVIEW = {
-        name: "Weekly review",
-        description: "When the Monday review is due.",
-        body: "1. get_holdings.\n2. Three bullets, BTC share first.",
-      };
-      const skillScreen = () => call(ALICE, handleGetSkills());
-
-      it("the owner writes, edits, restores, disables and deletes a skill, and the next run reads each change", async () => {
+      it("lists each skill file in every run, and a task that names one is handed its current text", async () => {
         await introduced();
-        const { id } = await call(ALICE, handleSaveSkill(REVIEW));
         await call(
           ALICE,
-          handleSaveSkill({ ...REVIEW, id, body: `${REVIEW.body}\n3. End with one question.` }),
+          handleSaveFile({
+            path: "skills/weekly-review.md",
+            content: "The Monday review.\n1. get_holdings.\n2. Three bullets, BTC share first.",
+          }),
         );
-        expect(await skillScreen()).toMatchObject([
-          { id, name: "Weekly review", writtenBy: "owner", enabled: true, version: 2 },
-        ]);
-        scripted.script(say("Fine."));
-        await call(ALICE, handleSendMessage({ text: "Anything new?" }));
-        await tick();
-        expect(pictureOf(scripted.inputs.at(-1), SKILLS_SECTION_TITLE)).toContain(
-          `[${id}] Weekly review (the user wrote it): When the Monday review is due.`,
-        );
-
-        await call(ALICE, handleSetSkillEnabled({ id, enabled: false }));
-        await call(ALICE, handleRestoreSkill({ id, version: 1 }));
-        const versions = await call(ALICE, handleGetSkillVersions({ id }));
-        expect(versions.map((version) => version.version)).toEqual([4, 3, 2, 1]);
-        expect(await skillScreen()).toMatchObject([
-          { id, body: REVIEW.body, enabled: false, version: 4 },
-        ]);
-        scripted.script(say("Fine."));
-        await call(ALICE, handleSendMessage({ text: "Anything new?" }));
-        await tick();
-        const input = scripted.inputs.at(-1);
-        expect(pictureOf(input, OWNER_EDITS_SECTION_TITLE)).toContain(
-          `- edited skill [${id}] "Weekly review"; it is disabled`,
-        );
-        expect(pictureOf(input, SKILLS_SECTION_TITLE)).toContain(`Weekly review [${id}]`);
-
-        await call(ALICE, handleDeleteSkill({ id }));
-        expect(await skillScreen()).toEqual([]);
-        scripted.script(say("Fine."));
-        await call(ALICE, handleSendMessage({ text: "Anything new?" }));
-        await tick();
-        expect(pictureOf(scripted.inputs.at(-1), OWNER_EDITS_SECTION_TITLE)).toContain(
-          `- deleted skill [${id}] "Weekly review"`,
-        );
-        expect(await call(BOB, handleGetSkills())).toEqual([]);
-      });
-
-      it("refuses a secret or a name already taken, from the screen", async () => {
-        await introduced();
-        await call(ALICE, handleSaveSkill(REVIEW));
-        const secret = await callExit(
-          ALICE,
-          handleSaveSkill({ ...REVIEW, name: "Login", body: "password: hunter2025" }),
-        );
-        expect(failureOf(secret)).toMatchObject({ _tag: "db/InvalidInput", code: "secret" });
-        const twin = await callExit(ALICE, handleSaveSkill({ ...REVIEW, name: "weekly review" }));
-        expect(failureOf(twin)).toMatchObject({ code: "duplicateName" });
-        expect(await skillScreen()).toHaveLength(1);
-      });
-
-      it("shows a skill the assistant wrote as its own, and when it last followed it", async () => {
-        await introduced();
-        let written: { id?: string } = {};
-        scripted.script((input) =>
-          Effect.map(
-            callTool(input, WRITE_SKILL, { ...REVIEW, tools: ["get_holdings"] }),
-            (out) => {
-              written = out as { id?: string };
-              return { text: "Written.", usage: { inputTokens: 0, outputTokens: 0 }, summary: "" };
-            },
+        scripted.script(
+          toolsThen(
+            [
+              [
+                "wake_me",
+                {
+                  note: "the Monday review",
+                  in_minutes: 60,
+                  skill: "weekly-review",
+                  requested: true,
+                },
+              ],
+            ],
+            "Set.",
           ),
         );
-        await call(ALICE, handleSendMessage({ text: "Every Monday, review my week" }));
+        await call(ALICE, handleSendMessage({ text: "A review on Monday, please." }));
         await tick();
-        expect(await skillScreen()).toMatchObject([
-          { id: written.id, writtenBy: "bot", lastUsedAt: null },
-        ]);
-        scripted.script(toolsThen([[READ_SKILL, { id: written.id }]], "Here it is."));
-        await call(ALICE, handleSendMessage({ text: "Do the review now" }));
+        expect(pictureOf(scripted.inputs.at(-1), SKILLS_SECTION_TITLE)).toContain(
+          "- weekly-review: The Monday review.",
+        );
+        expect((await call(ALICE, handleGetTasks())).tasks[0]).toMatchObject({
+          skill: "weekly-review",
+          requested: true,
+        });
+
+        await call(
+          ALICE,
+          handleSaveFile({
+            path: "skills/weekly-review.md",
+            content: "The Monday review.\n1. get_holdings.\n2. One line only.",
+          }),
+        );
+        scripted.script(say("Your week."));
+        await call(ALICE, handleRunTask({ id: "t1" }));
         await tick();
-        const [shown] = await skillScreen();
-        expect(shown?.lastUsedAt).toEqual(expect.any(Number));
+        const instruction = scripted.inputs.at(-1)?.trigger.instruction ?? "";
+        expect(instruction).toContain("Follow your skill skills/weekly-review.md exactly");
+        expect(instruction).toContain("| 2. One line only.");
+        expect(instruction).not.toContain("Three bullets");
       });
     });
 
@@ -1740,14 +1576,6 @@ describe("assistant/assistant", () => {
       /** Alice asks for a Sunday summary; the assistant keeps the request and sets task t1 for it. */
       const weekly = async () => {
         await introduced();
-        const { id } = await call(
-          ALICE,
-          handleAddMemory({
-            text: "Wants a summary every Sunday.",
-            importance: 4,
-            expiresAt: null,
-          }),
-        );
         scripted.script(
           toolsThen(
             [
@@ -1756,7 +1584,7 @@ describe("assistant/assistant", () => {
                 {
                   note: "send the weekly summary",
                   repeat: { at: "09:00", days: ["sun"] },
-                  memory: id,
+                  requested: true,
                 },
               ],
             ],
@@ -1765,18 +1593,16 @@ describe("assistant/assistant", () => {
         );
         await call(ALICE, handleSendMessage({ text: "A weekly summary on Sundays, please." }));
         await tick();
-        return id;
       };
 
-      it("lists each pending task by its short id, with its next time, repetition and memory, and the look around last", async () => {
-        const memory = await weekly();
+      it("lists each pending task by its short id, with its next time and repetition, and the look around last", async () => {
+        await weekly();
         const [task, ...rest] = await tasks();
         expect(task).toMatchObject({
           id: "t1",
           note: "send the weekly summary",
           repeats: { at: 9 * 60, days: ["sun"] },
-          memory,
-          memoryText: "Wants a summary every Sunday.",
+          requested: true,
           channel: null,
           paused: false,
           routine: false,
@@ -1829,9 +1655,7 @@ describe("assistant/assistant", () => {
         scripted.script(say("Your week: up 2%."));
         await call(ALICE, handleRunTask({ id: "t1" }));
         await tick();
-        expect(scripted.inputs.at(-1)?.trigger.instruction).toContain(
-          "Wants a summary every Sunday.",
-        );
+        expect(scripted.inputs.at(-1)?.trigger.instruction).toContain("send the weekly summary");
         scripted.script((input) =>
           Effect.succeed({
             text: "",
@@ -1852,20 +1676,6 @@ describe("assistant/assistant", () => {
           },
           { byOwner: true, outcome: "sent", sent: ["Your week: up 2%."], why: null },
         ]);
-      });
-
-      it("deleting the memory a task serves ends the task at once, and the next run is told why", async () => {
-        const memory = await weekly();
-        await call(ALICE, handleDeleteMemory({ id: memory }));
-        expect(await own()).toEqual([]);
-        scripted.script(say("Fine."));
-        await call(ALICE, handleSendMessage({ text: "Anything new?" }));
-        await tick();
-        const told = pictureOf(scripted.inputs.at(-1), OWNER_EDITS_SECTION_TITLE);
-        expect(told).toContain(`- deleted memory [${memory}]`);
-        expect(told).toContain(
-          "- ended, with the memory it served, task [t1]: send the weekly summary",
-        );
       });
     });
   });

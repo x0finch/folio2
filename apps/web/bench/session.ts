@@ -1,5 +1,5 @@
 import { type BotMessage, FIRST_RUN_ID, type RunRecord } from "@folio/bot";
-import { SKILLS_NAMESPACE } from "@folio/bot/capabilities";
+import { MEMORY_INDEX } from "@folio/bot/capabilities";
 import { Clock, Effect } from "effect";
 import {
   ChannelKindInput,
@@ -27,6 +27,8 @@ import {
   handleDeleteFile,
   handleGetFile,
   handleGetFiles,
+  handleSaveFile,
+  SaveFileInput,
 } from "@/lib/server/assistant/files";
 import { type AssistantHost, makeAssistantHost } from "@/lib/server/assistant/host";
 import { handleSaveModelKey } from "@/lib/server/assistant/keys";
@@ -39,26 +41,11 @@ import {
   handleSetMcpServerEnabled,
   McpServerNameInput,
 } from "@/lib/server/assistant/mcp";
-import {
-  DeleteMemoryInput,
-  handleDeleteMemory,
-  handleGetMemory,
-  handleUpdateMemory,
-  UpdateMemoryInput,
-} from "@/lib/server/assistant/memory";
 import { handleSetDefaultModel } from "@/lib/server/assistant/models";
 import { DismissPinInput, handleDismissPin, handleGetPins } from "@/lib/server/assistant/pins";
 import { DEFAULT_TIME_ZONE } from "@/lib/server/assistant/readiness";
 import { handleGetSeries } from "@/lib/server/assistant/series";
 import { handleGetAssistantStatus, handleSetTimeZone } from "@/lib/server/assistant/settings";
-import {
-  handleDeleteSkill,
-  handleGetSkills,
-  handleRestoreSkill,
-  handleSaveSkill,
-  handleSetSkillEnabled,
-  SaveSkillInput,
-} from "@/lib/server/assistant/skills";
 import { postgresBotStore } from "@/lib/server/assistant/store";
 import {
   handleGetTasks,
@@ -201,20 +188,6 @@ export type LogEntry =
       }>;
     }
   | {
-      readonly type: "memory";
-      readonly at: number;
-      readonly action: "edit" | "delete";
-      readonly id: string;
-      readonly text?: string;
-    }
-  | {
-      readonly type: "skill";
-      readonly at: number;
-      readonly action: "edit" | "delete" | "enable" | "disable" | "restore";
-      readonly id: string;
-      readonly detail?: string;
-    }
-  | {
       readonly type: "page";
       readonly at: number;
       readonly url: string;
@@ -244,8 +217,9 @@ export type LogEntry =
   | {
       readonly type: "file";
       readonly at: number;
-      readonly action: "read" | "delete";
+      readonly action: "read" | "write" | "delete";
       readonly path: string;
+      readonly text?: string;
     }
   /** The owner on the MCP servers screen in Settings: what they did and what came of it. */
   | {
@@ -935,28 +909,6 @@ export const openBench = async (options: BenchOptions) => {
       return { result, ...(await settle()) };
     },
 
-    /** The owner edits one memory on the manage screen; what is not given stays as it was. */
-    memoryEdit: async (
-      id: string,
-      text: string,
-      change: { readonly importance?: number; readonly expiresAt?: number | null },
-    ) => {
-      const { memories } = await runForUser(userId, handleGetMemory({}));
-      const existing = memories.find((memory) => memory.id === id);
-      if (existing === undefined) throw new BenchInputError(`no memory ${id}`);
-      const parsed = UpdateMemoryInput.safeParse({
-        id,
-        text,
-        importance: change.importance ?? existing.importance,
-        expiresAt: change.expiresAt === undefined ? existing.expiresAt : change.expiresAt,
-      });
-      if (!parsed.success) throw new BenchInputError(parsed.error.issues[0]?.message ?? "invalid");
-      clock.advance(STEP_MS);
-      record({ type: "memory", at: clock.now(), action: "edit", id, text });
-      await runForUser(userId, handleUpdateMemory(parsed.data));
-    },
-
-    /** The owner takes a pin down, on the Overview or the Pins tab. */
     pinDismiss: async (key: string) => {
       const parsed = DismissPinInput.safeParse({ key });
       if (!parsed.success) throw new BenchInputError("pin dismiss needs a pin key");
@@ -977,7 +929,16 @@ export const openBench = async (options: BenchOptions) => {
       return (await runForUser(userId, handleGetFile(parsed.data))).content;
     },
 
-    /** The owner deletes one of the assistant's files on the Data tab; the next run is told. */
+    /** The owner writes one of the assistant's files on the Memory or Skills tab; the next run is told. */
+    fileWrite: async (path: string, content: string) => {
+      const parsed = SaveFileInput.safeParse({ path, content });
+      if (!parsed.success) throw new BenchInputError(`not a file path: ${path}`);
+      clock.advance(STEP_MS);
+      record({ type: "file", at: clock.now(), action: "write", path, text: content });
+      return await runForUser(userId, handleSaveFile(parsed.data));
+    },
+
+    /** The owner deletes one of the assistant's files; the next run is told. */
     fileDelete: async (path: string) => {
       const parsed = FilePathInput.safeParse({ path });
       if (!parsed.success) throw new BenchInputError(`not a file path: ${path}`);
@@ -986,64 +947,6 @@ export const openBench = async (options: BenchOptions) => {
       clock.advance(STEP_MS);
       record({ type: "file", at: clock.now(), action: "delete", path });
       await runForUser(userId, handleDeleteFile(parsed.data));
-    },
-
-    /** The owner deletes one memory on the manage screen. */
-    memoryDelete: async (id: string) => {
-      const parsed = DeleteMemoryInput.safeParse({ id });
-      if (!parsed.success) throw new BenchInputError("memory delete needs an id");
-      clock.advance(STEP_MS);
-      record({ type: "memory", at: clock.now(), action: "delete", id });
-      await runForUser(userId, handleDeleteMemory(parsed.data));
-    },
-
-    /**
-     * The owner changes a skill on the manage screen: new text (`body` replaces, `append` adds a
-     * line), a new name or description; what is not given stays as it was.
-     */
-    skillEdit: async (
-      id: string,
-      change: {
-        readonly body?: string;
-        readonly append?: string;
-        readonly name?: string;
-        readonly description?: string;
-      },
-    ) => {
-      const existing = (await runForUser(userId, handleGetSkills())).find((s) => s.id === id);
-      if (existing === undefined) throw new BenchInputError(`no skill ${id}`);
-      const body = change.body ?? existing.body;
-      const parsed = SaveSkillInput.safeParse({
-        id,
-        name: change.name ?? existing.name,
-        description: change.description ?? existing.description,
-        body: change.append === undefined ? body : `${body}\n${change.append}`,
-      });
-      if (!parsed.success) throw new BenchInputError(parsed.error.issues[0]?.message ?? "invalid");
-      clock.advance(STEP_MS);
-      record({ type: "skill", at: clock.now(), action: "edit", id, detail: parsed.data.body });
-      await runForUser(userId, handleSaveSkill(parsed.data));
-    },
-
-    /** The owner deletes, enables, disables or restores a skill on the manage screen. */
-    skillAction: async (
-      action: "delete" | "enable" | "disable" | "restore",
-      id: string,
-      version?: number,
-    ) => {
-      clock.advance(STEP_MS);
-      record({
-        type: "skill",
-        at: clock.now(),
-        action,
-        id,
-        ...(version !== undefined && { detail: `version ${version}` }),
-      });
-      if (action === "delete") await runForUser(userId, handleDeleteSkill({ id }));
-      else if (action === "restore") {
-        if (version === undefined) throw new BenchInputError("skill restore needs a version");
-        await runForUser(userId, handleRestoreSkill({ id, version }));
-      } else await runForUser(userId, handleSetSkillEnabled({ id, enabled: action === "enable" }));
     },
 
     /** The provider's web search finds this page from now on, for a query naming any word of it. */
@@ -1066,8 +969,6 @@ export const openBench = async (options: BenchOptions) => {
         status,
         conversation,
         journal,
-        memory,
-        skills,
         docs,
         events,
         messages,
@@ -1082,8 +983,6 @@ export const openBench = async (options: BenchOptions) => {
         runForUser(userId, handleGetAssistantStatus()),
         runForUser(userId, handleGetConversation({ limit: RECENT_RUNS })),
         runForUser(userId, handleGetTimeline({ limit: JOURNAL_ENTRIES })),
-        runForUser(userId, handleGetMemory({})),
-        runForUser(userId, handleGetSkills()),
         Effect.runPromise(store.docs(userId)),
         Effect.runPromise(store.events(userId, { status: "pending" })),
         Effect.runPromise(store.messages(userId)),
@@ -1100,10 +999,8 @@ export const openBench = async (options: BenchOptions) => {
         status,
         conversation,
         journal,
-        memories: memory.memories,
-        skills,
-        // Skills are listed on their own; the rest is what the screens do not show.
-        docs: docs.filter((doc) => doc.namespace !== SKILLS_NAMESPACE),
+        memoryIndex: (await Effect.runPromise(store.file(userId, MEMORY_INDEX)))?.content ?? null,
+        docs,
         tasks: tasks.tasks,
         series,
         files,

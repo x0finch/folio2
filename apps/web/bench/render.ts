@@ -194,19 +194,10 @@ export const renderState = (state: BenchState): string => {
     (event) =>
       `${event.id}: ${event.kind} due ${when(event.dueAt)}${event.dueAt <= state.at ? " (due now)" : ""} (${event.provenance})${repeatOf(event, zone)}${event.text ? `: ${event.text}` : ""}`,
   );
-  const memories = state.memories.map(
-    (memory) =>
-      `${memory.id} (importance ${memory.importance}, ${memory.source}${memory.expiresAt === null ? "" : `, until ${when(memory.expiresAt)}`}): ${memory.text}`,
-  );
-  const skills = state.skills.map(
-    (skill) =>
-      `${skill.id} "${skill.name}" v${skill.version} (${skill.enabled ? "enabled" : "disabled"}, written by ${skill.writtenBy}, ${skill.lastUsedAt === null ? "never used" : `used ${when(skill.lastUsedAt)}`}; tools ${skill.tools.join(", ") || "none"}): ${skill.description}\n${indent(skill.body, 2)}`,
-  );
   const tasks = state.tasks.map((task) => {
     const next = task.nextAt === null ? "paused" : `next ${when(task.nextAt)}`;
-    const memory = task.memoryText === null ? "" : `\n  serves ${task.memory}: ${task.memoryText}`;
-    const skill =
-      task.skill === null ? "" : `\n  follows skill ${task.skill}: ${task.skillName ?? "(gone)"}`;
+    const asked = task.requested ? "\n  asked for by the owner" : "";
+    const skill = task.skill === null ? "" : `\n  follows skill ${task.skill}`;
     const history = task.history.map((run) => {
       const by = run.byOwner ? ", run by the owner" : "";
       const sent = run.sent.map((text) => `\n      ${text.split("\n").join("\n      ")}`).join("");
@@ -215,7 +206,7 @@ export const renderState = (state: BenchState): string => {
     });
     const repeats = task.repeats === null ? "once" : describeTaskRepeat(task.repeats, zone);
     const channel = task.channel === null ? "" : `\n  delivers to ${task.channel}`;
-    return `${task.id}${task.routine ? " (the system's look around)" : ""}: ${next}, repeats ${repeats}: ${task.note.split("\n")[0]}${memory}${skill}${channel}${history.length === 0 ? "\n  not run yet" : `\n  history:${history.join("")}`}`;
+    return `${task.id}${task.routine ? " (the system's look around)" : ""}: ${next}, repeats ${repeats}: ${task.note.split("\n")[0]}${asked}${skill}${channel}${history.length === 0 ? "\n  not run yet" : `\n  history:${history.join("")}`}`;
   });
   const series = state.series.map(
     (kept) =>
@@ -257,8 +248,10 @@ export const renderState = (state: BenchState): string => {
     `assistant${state.status.name === null ? " (no name yet)" : ` named ${state.status.name}`}: ${state.status.state}${state.status.pausedBecause ? ` (${state.status.pausedBecause})` : ""} · tokens today ${state.status.tokensToday} of ${state.status.dailyTokenBudget}${state.waiting ? " · a model call is waiting" : ""}`,
     section("THREAD (as the assistant page lists it)", thread),
     section("WAITING ON THE OWNER (approve / decline <id>)", approvals),
-    section("MEMORIES (memory edit / delete <id>)", memories),
-    section("SKILLS (skill edit / enable / disable / delete / restore <id>)", skills),
+    section(
+      "MEMORY INDEX (memory/MEMORY.md; file read / write / delete <path>)",
+      state.memoryIndex === null ? [] : [state.memoryIndex],
+    ),
     section("WHAT THE ASSISTANT KEEPS (documents by namespace/key)", docs),
     section("JOURNAL (newest first)", journal),
     section("TASKS (as the Tasks tab lists them; task run / pause / resume / remove <id>)", tasks),
@@ -345,25 +338,12 @@ export const renderTranscript = (log: ReadonlyArray<LogEntry>, state: BenchState
         break;
       case "file":
         out.push(
-          `## Owner ${entry.action === "read" ? "opens" : "deletes"} file ${entry.path}, ${at}`,
+          `## Owner ${entry.action === "read" ? "opens" : entry.action === "write" ? "writes" : "deletes"} file ${entry.path}, ${at}`,
+          ...(entry.text === undefined ? [] : ["", fence(entry.text)]),
         );
         break;
       case "sweep":
         out.push(`## Hourly sweep synced, ${at}`, "", ...entry.accounts.map((line) => `- ${line}`));
-        break;
-      case "memory":
-        out.push(
-          entry.action === "delete"
-            ? `## Owner deletes memory ${entry.id}, ${at}`
-            : `## Owner edits memory ${entry.id}, ${at}`,
-          ...(entry.text === undefined ? [] : ["", `> ${entry.text}`]),
-        );
-        break;
-      case "skill":
-        out.push(
-          `## Owner: skill ${entry.action} ${entry.id}, ${at}`,
-          ...(entry.detail === undefined ? [] : ["", fence(entry.detail)]),
-        );
         break;
       case "search":
         out.push(`## The web search finds ${entry.url} ("${entry.title}"), ${at}`);

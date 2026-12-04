@@ -18,7 +18,7 @@ export const Route = createFileRoute("/api/assistant-export")({
         log.info("assistant export", {
           userId,
           runs: file.runs.length,
-          memories: file.memories.length,
+          files: file.files.length,
         });
         return new Response(JSON.stringify(file, null, 2), {
           headers: {

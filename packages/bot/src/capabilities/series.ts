@@ -2,8 +2,9 @@ import { Effect, Option, Schema } from "effect";
 import type { Capability, RunContext } from "../capability";
 import { type BotTool, ToolError } from "../ports";
 import type { PointSpan, Section, SeriesPoint, SeriesSummary } from "../types";
+import { endOfLocalDay, parseInstant } from "./instants";
 import { type LocalTime, MS_PER_DAY, makeLocalTime } from "./local-time";
-import { endOfLocalDay, parseInstant, secretProblem } from "./memory";
+import { secretProblem } from "./redact";
 
 export const DEFINE_SERIES = "define_series";
 export const RECORD_POINTS = "record_points";

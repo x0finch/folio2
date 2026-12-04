@@ -7,13 +7,10 @@ import {
   getFile,
   getFiles,
   getMcpServers,
-  getMemory,
   getModelKeys,
   getPins,
   getSeries,
   getSeriesPoints,
-  getSkills,
-  getSkillVersions,
   getTasks,
   listModels,
   setAssistantCurrency,
@@ -34,47 +31,6 @@ export type SettledApproval = NonNullable<
 >;
 export type ProviderModels = Awaited<ReturnType<typeof listModels>>[number];
 export type ModelKey = Awaited<ReturnType<typeof getModelKeys>>[number];
-export type MemoryView = Awaited<ReturnType<typeof getMemory>>;
-export type MemoryItem = MemoryView["memories"][number];
-export type MemorySource = MemoryItem["source"];
-
-export interface MemoryFilter {
-  readonly query: string;
-  readonly source: MemorySource | "all";
-  readonly durability: "permanent" | "temporary" | "all";
-}
-
-/** What the assistant keeps, searched and filtered on the server. */
-export const memoryQuery = (filter: MemoryFilter) =>
-  queryOptions({
-    queryKey: assistantKeys.memoryView(filter),
-    queryFn: () =>
-      getMemory({
-        data: {
-          query: filter.query.trim() || undefined,
-          source: filter.source === "all" ? undefined : filter.source,
-          durability: filter.durability === "all" ? undefined : filter.durability,
-        },
-      }),
-    staleTime: STALE_TIME.assistant,
-  });
-
-export type SkillItem = Awaited<ReturnType<typeof getSkills>>[number];
-
-export const skillsQuery = () =>
-  queryOptions({
-    queryKey: assistantKeys.skills(),
-    queryFn: () => getSkills(),
-    staleTime: STALE_TIME.assistant,
-  });
-
-export const skillVersionsQuery = (id: string) =>
-  queryOptions({
-    queryKey: assistantKeys.skillVersions(id),
-    queryFn: () => getSkillVersions({ data: { id } }),
-    staleTime: STALE_TIME.assistant,
-  });
-
 export type SeriesItem = Awaited<ReturnType<typeof getSeries>>[number];
 
 export const seriesQuery = () =>

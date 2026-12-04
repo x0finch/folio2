@@ -112,30 +112,6 @@ export interface BotDoc {
   readonly updatedAt: number;
 }
 
-/** Who a memory came from: the owner told the bot, the bot gathered it, or the owner typed it in. */
-export type MemorySource = "owner" | "bot" | "manual";
-
-export const MIN_IMPORTANCE = 1;
-export const MAX_IMPORTANCE = 5;
-
-/** One thing the bot keeps for later runs. An expired memory is never read back. */
-export interface BotMemory {
-  readonly id: string;
-  readonly owner: string;
-  readonly text: string;
-  readonly source: MemorySource;
-  /** From `MIN_IMPORTANCE` (trivial) to `MAX_IMPORTANCE` (shapes nearly every answer). */
-  readonly importance: number;
-  /** Absent for a permanent memory. */
-  readonly expiresAt?: number | undefined;
-  /** Who last wrote it, as for documents: `owner` only for the owner's own edits. */
-  readonly provenance: Provenance;
-  readonly createdAt: number;
-  readonly updatedAt: number;
-  /** When a run last had it in front of it. */
-  readonly lastUsedAt?: number | undefined;
-}
-
 /**
  * A named series of numbers the bot keeps over time: what it measures and where each value comes
  * from, in words, so a later run and the owner can trust or question it.
@@ -201,8 +177,6 @@ export type Change =
       readonly key: string;
     }
   | { readonly _tag: "RunPut"; readonly run: RunRecord }
-  | { readonly _tag: "MemoryPut"; readonly memory: BotMemory }
-  | { readonly _tag: "MemoryDelete"; readonly owner: string; readonly id: string }
   | { readonly _tag: "SeriesPut"; readonly series: BotSeries }
   /** Removes the series and every point of it. */
   | { readonly _tag: "SeriesDelete"; readonly owner: string; readonly name: string }
@@ -220,14 +194,7 @@ export type Change =
       readonly replacing?: ReadonlyArray<PointSpan> | undefined;
     }
   | { readonly _tag: "FilePut"; readonly file: BotFile }
-  | { readonly _tag: "FileDelete"; readonly owner: string; readonly path: string }
-  /** Only marks them used: a run never rewrites a memory it merely read. */
-  | {
-      readonly _tag: "MemoryTouch";
-      readonly owner: string;
-      readonly ids: ReadonlyArray<string>;
-      readonly at: number;
-    };
+  | { readonly _tag: "FileDelete"; readonly owner: string; readonly path: string };
 
 /** A titled block of the picture every run starts from. */
 export interface Section {

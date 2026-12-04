@@ -5,7 +5,6 @@ import type {
   BrainRole,
   ChoreResult,
   EventQuery,
-  MemoryQuery,
   MessageQuery,
   PointQuery,
   StoreError,
@@ -16,11 +15,9 @@ import type {
   BotEvent,
   BotFile,
   BotFileInfo,
-  BotMemory,
   BotMessage,
   Change,
   Limits,
-  MemorySource,
   PointSpan,
   Provenance,
   RunRecord,
@@ -42,10 +39,6 @@ export interface BotContext {
   readonly events: (query?: EventQuery) => Effect.Effect<ReadonlyArray<BotEvent>, StoreError>;
   readonly messages: (query?: MessageQuery) => Effect.Effect<ReadonlyArray<BotMessage>, StoreError>;
   readonly runs: (limit: number) => Effect.Effect<ReadonlyArray<RunRecord>, StoreError>;
-  /** As `BotStore.memories`, at this moment: expired memories are left out unless asked for. */
-  readonly memories: (
-    query?: ContextMemoryQuery,
-  ) => Effect.Effect<ReadonlyArray<BotMemory>, StoreError>;
   readonly series: () => Effect.Effect<ReadonlyArray<SeriesSummary>, StoreError>;
   /** The bot's files by path, without content. */
   readonly files: () => Effect.Effect<ReadonlyArray<BotFileInfo>, StoreError>;
@@ -54,20 +47,6 @@ export interface BotContext {
     series: string,
     query?: PointQuery,
   ) => Effect.Effect<ReadonlyArray<SeriesPoint>, StoreError>;
-}
-
-export type ContextMemoryQuery = Omit<MemoryQuery, "now"> & {
-  readonly includeExpired?: boolean | undefined;
-};
-
-export interface NewMemory {
-  /** An existing id rewrites that memory; absent makes a new one. */
-  readonly id?: string | undefined;
-  readonly text: string;
-  readonly source: MemorySource;
-  readonly importance: number;
-  readonly expiresAt?: number | undefined;
-  readonly provenance?: Provenance | undefined;
 }
 
 export interface NewEvent {
@@ -112,12 +91,6 @@ export interface Draft {
   readonly insertEvent: (event: NewEvent) => BotEvent;
   readonly updateEvent: (event: BotEvent) => void;
   readonly send: (message: NewMessage) => BotMessage;
-  /** A rewrite keeps the memory's creation time and last use. */
-  readonly putMemory: (memory: NewMemory) => Effect.Effect<BotMemory, StoreError>;
-  /** Puts back a memory exactly as it was, as an undo does. */
-  readonly restoreMemory: (memory: BotMemory) => void;
-  readonly deleteMemory: (id: string) => void;
-  readonly touchMemories: (ids: ReadonlyArray<string>) => void;
   readonly putSeries: (series: NewSeries) => Effect.Effect<SeriesSummary, StoreError>;
   readonly deleteSeries: (name: string) => void;
   /** Adds points to a series, first removing those within `replacing`; only its newest `keep` are kept. */
