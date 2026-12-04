@@ -8,8 +8,8 @@ import { messages } from "@/lib/i18n/messages";
 import type { SeriesItem, TaskItem, TasksView } from "@/lib/queries/assistant";
 import { readableText } from "./helpers/readable-text";
 
-// The assistant's panel as its owner uses it: its memory and skills as plain files to read, edit,
-// add and delete, its tasks, its data, and the tab clicked marked at once.
+// The assistant's panel as its owner uses it: its memory page and its skills as plain text to read
+// and edit, with no file name in sight, its tasks, its data, and the tab clicked marked at once.
 
 const server = vi.hoisted(() => ({
   getTasks: vi.fn(),
@@ -38,16 +38,14 @@ const { PanelBody } = await import("@/routes/_authed/-assistant/assistant-panel"
 
 const AT = Date.UTC(2026, 11, 1, 9, 30);
 
-const INDEX = "- [Currency](currency.md): thinks in EUR\n- [Risk](risk.md): what is held";
+const PAGE = "只拿 BTC 和 ETH，持有 $12,400\nThinks in EUR.";
 const FILES = [
-  { path: "memory/risk.md", size: 20, updatedAt: AT, writtenBy: "bot" as const },
   { path: "memory/MEMORY.md", size: 60, updatedAt: AT, writtenBy: "bot" as const },
   { path: "skills/weekly-review.md", size: 40, updatedAt: AT, writtenBy: "owner" as const },
   { path: "reports/w49.md", size: 26, updatedAt: AT, writtenBy: "bot" as const },
 ];
 const CONTENT: Record<string, string> = {
-  "memory/MEMORY.md": INDEX,
-  "memory/risk.md": "只拿 BTC 和 ETH，持有 $12,400",
+  "memory/MEMORY.md": PAGE,
   "skills/weekly-review.md": "The Monday review.\n1. get_holdings.",
   "reports/w49.md": "# Week 49",
 };
@@ -141,7 +139,7 @@ describe("the panel", () => {
   it("marks the tab clicked at once, while its content is still loading", async () => {
     server.getTasks.mockReturnValue(new Promise(() => {}));
     mount();
-    await screen.findByText("MEMORY.md");
+    await screen.findByText(/Thinks in EUR/);
     const tab = screen.getByRole("tab", { name: "Tasks" });
     fireEvent.click(tab);
     expect(tab.getAttribute("aria-selected")).toBe("true");
@@ -150,7 +148,7 @@ describe("the panel", () => {
 
   it("has a tab for each kind it keeps, and no importance, source or expiry, in Chinese too", async () => {
     mount(<PanelBody />, "zh");
-    await screen.findByText("MEMORY.md");
+    await screen.findByText(/Thinks in EUR/);
     expect(screen.getAllByRole("tab")).toHaveLength(5);
     for (const name of ["记忆", "技能", "任务", "数据", "钉住"])
       expect(screen.getByRole("tab", { name })).toBeTruthy();
@@ -158,89 +156,116 @@ describe("the panel", () => {
   });
 });
 
-describe("its memory files", () => {
-  it("lists the memory folder with the index first, and opens a file to its text", async () => {
+describe("its memory page", () => {
+  it("shows the page as text, with no file name, and saves an edit as the owner's", async () => {
     mount();
-    await screen.findByText("MEMORY.md");
-    const names = screen.getAllByRole("listitem").map((row) => row.getAttribute("data-file"));
-    expect(names).toEqual(["memory/MEMORY.md", "memory/risk.md"]);
-    fireEvent.click(screen.getByRole("button", { name: "Show risk.md" }));
-    expect(await screen.findByText("只拿 BTC 和 ETH，持有 $12,400")).toBeTruthy();
+    expect(await screen.findByText(/只拿 BTC 和 ETH/)).toBeTruthy();
+    expect(document.body.textContent).not.toMatch(/MEMORY|\.md/);
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    const text = screen.getByRole("textbox", { name: "Memory" });
+    fireEvent.change(text, { target: { value: "Holds BTC and ETH." } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(server.saveFile).toHaveBeenCalledWith({
+        data: { path: "memory/MEMORY.md", content: "Holds BTC and ETH." },
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole("textbox", { name: "Memory" })).toBeNull());
   });
 
-  it("with balances hidden, a memory's text is masked until tapped", async () => {
+  it("says nothing is remembered yet, and starts the page from the same Edit button", async () => {
+    server.getFiles.mockResolvedValue([]);
+    mount(<PanelBody />, "zh");
+    expect(await screen.findByText(/还没有记忆/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "编辑" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "记忆" }), {
+      target: { value: "以欧元计" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(server.saveFile).toHaveBeenCalledWith({
+        data: { path: "memory/MEMORY.md", content: "以欧元计" },
+      }),
+    );
+  });
+
+  it("with balances hidden, the page is masked", async () => {
     mount(
       <BalancePrivacyProvider hideBalances>
         <PanelBody />
       </BalancePrivacyProvider>,
     );
-    fireEvent.click(await screen.findByRole("button", { name: "Show risk.md" }));
-    await waitFor(() =>
-      expect(document.body.textContent).not.toContain("只拿 BTC 和 ETH，持有 $12,400"),
-    );
-  });
-
-  it("edits a file as plain text and saves it as the owner's", async () => {
-    mount();
-    await screen.findByText("risk.md");
-    const row = rowOf("risk.md");
-    fireEvent.click(await within(row).findByRole("button", { name: "Edit risk.md" }));
-    const text = await within(row).findByRole("textbox", { name: "Text" });
-    fireEvent.change(text, { target: { value: "Holds BTC and ETH." } });
-    fireEvent.click(within(row).getByRole("button", { name: "Save" }));
-    await waitFor(() =>
-      expect(server.saveFile).toHaveBeenCalledWith({
-        data: { path: "memory/risk.md", content: "Holds BTC and ETH." },
-      }),
-    );
-  });
-
-  it("adds a file under the folder, refusing a name the server would, and deletes one", async () => {
-    mount();
-    fireEvent.click(await screen.findByRole("button", { name: "New file" }));
-    const name = screen.getByRole("textbox", { name: "File name" });
-    fireEvent.change(name, { target: { value: "../x" } });
-    expect(screen.getByText(/Use letters, digits/)).toBeTruthy();
-    fireEvent.change(name, { target: { value: "goals.md" } });
-    fireEvent.change(screen.getByRole("textbox", { name: "Text" }), {
-      target: { value: "Retire by 2040." },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() =>
-      expect(server.saveFile).toHaveBeenCalledWith({
-        data: { path: "memory/goals.md", content: "Retire by 2040." },
-      }),
-    );
-    fireEvent.click(within(rowOf("risk.md")).getByRole("button", { name: "Delete risk.md" }));
-    await waitFor(() =>
-      expect(server.deleteFile).toHaveBeenCalledWith({ data: { path: "memory/risk.md" } }),
-    );
+    await screen.findByRole("button", { name: "Edit" });
+    await waitFor(() => expect(server.getFile).toHaveBeenCalled());
+    expect(document.body.textContent).not.toContain("只拿 BTC 和 ETH，持有 $12,400");
   });
 
   it("says when a secret was removed before saving", async () => {
-    server.saveFile.mockResolvedValue({ path: "memory/risk.md", secretsRemoved: 1 });
+    server.saveFile.mockResolvedValue({ path: "memory/MEMORY.md", secretsRemoved: 1 });
     mount();
-    await screen.findByText("risk.md");
-    const row = rowOf("risk.md");
-    fireEvent.click(await within(row).findByRole("button", { name: "Edit risk.md" }));
-    fireEvent.click(await within(row).findByRole("button", { name: "Save" }));
+    await screen.findByText(/Thinks in EUR/);
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(toastMessage).toHaveBeenCalledWith("A secret was removed before saving."),
     );
   });
+});
 
-  it("shows the skills folder on its own tab", async () => {
+describe("its skills", () => {
+  const openSkills = async () => {
     mount();
     fireEvent.click(await screen.findByRole("tab", { name: "Skills" }));
-    expect(await screen.findByText("weekly-review.md")).toBeTruthy();
-    expect(screen.queryByText("MEMORY.md")).toBeNull();
+    await screen.findByText("The Monday review.");
+  };
+
+  it("shows each skill by its first line, opens it to the rest, and never a file name", async () => {
+    await openSkills();
+    expect(document.body.textContent).not.toMatch(/weekly-review|\.md|Thinks in EUR/);
+    fireEvent.click(screen.getByRole("button", { name: "Show The Monday review." }));
+    expect(await screen.findByText("1. get_holdings.")).toBeTruthy();
+  });
+
+  it("edits a skill's title and body in its own file, and deletes it", async () => {
+    await openSkills();
+    fireEvent.click(screen.getByRole("button", { name: "Edit The Monday review." }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Title" }), {
+      target: { value: "周一复盘" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(server.saveFile).toHaveBeenCalledWith({
+        data: { path: "skills/weekly-review.md", content: "周一复盘\n\n1. get_holdings.\n" },
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Delete The Monday review." }));
+    await waitFor(() =>
+      expect(server.deleteFile).toHaveBeenCalledWith({ data: { path: "skills/weekly-review.md" } }),
+    );
+  });
+
+  it("adds a skill from a title and steps, naming its file itself", async () => {
+    await openSkills();
+    fireEvent.click(screen.getByRole("button", { name: "New skill" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Title" }), {
+      target: { value: "每月 再平衡" },
+    });
+    fireEvent.change(screen.getByRole("textbox", { name: "Steps" }), {
+      target: { value: "1. 看占比" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(server.saveFile).toHaveBeenCalledWith({
+        data: { path: "skills/每月-再平衡.md", content: "每月 再平衡\n\n1. 看占比\n" },
+      }),
+    );
   });
 });
 
 describe("the tasks", () => {
   const openTasks = async (locale: "en" | "zh" = "en") => {
     mount(<PanelBody />, locale);
-    await screen.findByText("MEMORY.md");
+    await screen.findByText(/Thinks in EUR/);
     fireEvent.click(screen.getByRole("tab", { name: locale === "en" ? "Tasks" : "任务" }));
     await screen.findByText("Send the weekly summary");
   };
@@ -310,7 +335,7 @@ describe("the tasks", () => {
   it("says what a task is when there are none", async () => {
     server.getTasks.mockResolvedValue(tasks({ tasks: [] }));
     mount();
-    await screen.findByText("MEMORY.md");
+    await screen.findByText(/Thinks in EUR/);
     fireEvent.click(screen.getByRole("tab", { name: "Tasks" }));
     expect(
       await screen.findByText(

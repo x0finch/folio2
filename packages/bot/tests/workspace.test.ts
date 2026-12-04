@@ -90,6 +90,39 @@ describe("its own files", () => {
       }),
     ));
 
+  it("names files in any language, and still refuses separators, dot-segments and control characters", () =>
+    run(
+      Effect.gen(function* () {
+        const { rig, bot } = yield* ready({});
+        const results: Array<unknown> = [];
+        rig.brain.script(
+          steps(
+            results,
+            [WRITE_FILE, { path: "skills/周报-v2.md", content: "每周一" }],
+            [READ_FILE, { path: "skills/周报-v2.md" }],
+            [WRITE_FILE, { path: "notes/हिन्दी_नोट.txt", content: "x" }],
+            [WRITE_FILE, { path: "skills/../周报.md", content: "x" }],
+            [WRITE_FILE, { path: "skills/.周报", content: "x" }],
+            [WRITE_FILE, { path: "skills/周\\报.md", content: "x" }],
+            [WRITE_FILE, { path: "skills/周\u0007报.md", content: "x" }],
+            [WRITE_FILE, { path: "skills/周\n报.md", content: "x" }],
+          ),
+        );
+        yield* ask(bot, "m1");
+        expect(results.slice(0, 3)).toMatchObject([
+          { path: "skills/周报-v2.md", created: true },
+          { content: "每周一" },
+          { created: true },
+        ]);
+        for (const refused of results.slice(3))
+          expect(refused).toEqual({ failed: expect.stringContaining("is not a file path") });
+        expect((yield* rig.store.files(OWNER)).map((file) => file.path).toSorted()).toEqual([
+          "notes/हिन्दी_नोट.txt",
+          "skills/周报-v2.md",
+        ]);
+      }),
+    ));
+
   it("refuses a bad path, binary content and every limit, writing nothing", () =>
     run(
       Effect.gen(function* () {

@@ -36,7 +36,7 @@ test("set up the assistant in Settings, then talk to it", async ({ page }) => {
   await expect(page.getByText("ECHOED:pineapple")).toBeVisible();
 });
 
-test("what it is told is in its memory files; a private message is kept out of it", async ({
+test("what it is told is on its memory page; a private message is kept out of it", async ({
   page,
 }) => {
   await signUpAndLogin(page);
@@ -63,7 +63,6 @@ test("what it is told is in its memory files; a private message is kept out of i
 
   await page.getByRole("button", { name: "Open the workspace" }).click();
   const sheet = page.getByRole("dialog", { name: "Workspace" });
-  await sheet.getByRole("button", { name: "Show MEMORY.md" }).click();
   await expect(sheet.getByText("- reports-in-EUR")).toBeVisible();
   await expect(sheet.getByText("private-plan")).toHaveCount(0);
 });

@@ -366,6 +366,36 @@ describe("memories, goals, the profile and skills from an earlier version", () =
       expect(await assistant(USER).docs(namespace)).toEqual([]);
     await expect(db.execute(sql`SELECT 1 FROM assistant_memories`)).rejects.toThrow();
   });
+
+  it("fold into one memory page: each index line becomes the text it pointed to, nothing is lost", async () => {
+    const put = (owner: string, path: string, content: string, updatedAt = 1) => ({
+      _tag: "FilePut" as const,
+      file: { owner, path, content, size: content.length, provenance: "self" as const, updatedAt },
+    });
+    await assistant(USER).commit([
+      put(
+        USER,
+        "memory/MEMORY.md",
+        "Thinks in EUR.\n- [BTC](btc-long-term.md): long-term view\n- [Gone](gone.md): missing\n",
+      ),
+      put(USER, "memory/btc-long-term.md", "只拿 BTC 和 ETH\n不碰永续合约\n", 5),
+      put(USER, "memory/old/goals.md", "Retire by 2040.\n"),
+      put(USER, "skills/weekly.md", "Weekly review\n"),
+    ]);
+    await assistant(OTHER).commit([put(OTHER, "memory/notes.md", "Someone else's view\n")]);
+    for (const statement of statements("0010_assistant_memory_page.sql"))
+      await db.execute(sql.raw(statement));
+
+    const paths = async (owner: string) => (await assistant(owner).files()).map((f) => f.path);
+    expect(await paths(USER)).toEqual(["memory/MEMORY.md", "skills/weekly.md"]);
+    expect((await assistant(USER).file("memory/MEMORY.md"))?.content).toBe(
+      "Thinks in EUR.\n只拿 BTC 和 ETH\n不碰永续合约\n- [Gone](gone.md): missing\n\nRetire by 2040.\n",
+    );
+    expect(await paths(OTHER)).toEqual(["memory/MEMORY.md"]);
+    expect((await assistant(OTHER).file("memory/MEMORY.md"))?.content).toBe(
+      "Someone else's view\n",
+    );
+  });
 });
 
 const series = (name: string, owner = USER) => ({

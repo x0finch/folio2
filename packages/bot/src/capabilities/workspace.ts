@@ -4,6 +4,7 @@ import { byteSize } from "../draft";
 import { type BotTool, ToolError } from "../ports";
 import type { BotFileInfo, Section } from "../types";
 import { type LocalTime, makeLocalTime } from "./local-time";
+import { memoryProblem } from "./memory";
 import { redactSecrets } from "./redact";
 
 export const LIST_FILES = "list_files";
@@ -38,8 +39,11 @@ export const DEFAULT_WORKSPACE_CONFIG: WorkspaceConfig = {
 
 const MAX_PATH_CHARS = 200;
 const MAX_DEPTH = 8;
-/** A segment starts with a letter, digit or `_`, so no `..`, no hidden file and no absolute path. */
-const SEGMENT = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/;
+/**
+ * Letters and digits of any script; a segment starts with one or `_`, so no `..`, no hidden file,
+ * no absolute path, no separator or control character.
+ */
+const SEGMENT = /^[\p{L}\p{N}_][\p{L}\p{M}\p{N}._-]*$/u;
 const MATCH_LINE_CHARS = 200;
 /** How much of a condensed read the chore model may write. */
 const CONDENSED_MAX_TOKENS = 1_500;
@@ -51,7 +55,7 @@ export const pathProblem = (path: string): string | undefined => {
   const segments = path.split("/");
   if (segments.length > MAX_DEPTH) return `a path is at most ${MAX_DEPTH} folders deep`;
   if (!segments.every((segment) => SEGMENT.test(segment)))
-    return `"${path}" is not a file path: relative, "/" between folders, each part letters, digits, ".", "_" and "-", not starting with "."`;
+    return `"${path}" is not a file path: relative, "/" between folders, each part letters or digits in any language, ".", "_" and "-", not starting with "."`;
   return undefined;
 };
 
@@ -108,7 +112,7 @@ export const keepFile = (
     if (ctx.trigger.private === true)
       return yield* refuse("a private run keeps nothing, files included");
     const { text: content, removed } = redactSecrets(raw);
-    const problem = pathProblem(path) ?? contentProblem(content);
+    const problem = pathProblem(path) ?? contentProblem(content) ?? memoryProblem(path, content);
     if (problem !== undefined) return yield* refuse(problem);
     const size = byteSize(content);
     if (size > limits.maxFileBytes)
@@ -324,7 +328,7 @@ export const workspace = (config: Partial<WorkspaceConfig> = {}): Capability => 
   const writeTools = (ctx: RunContext): ReadonlyArray<BotTool> => [
     {
       name: WRITE_FILE,
-      description: `Create a text file in your own space, or replace one whole. Use files for your memory and skills (see those sections), a page you saved, data you collected, a script you run again with compute (pass its path as script), a report you wrote. Folders are made by the path ("reports/2026-12.md"). Text only. A file is at most ${sizeText(maxFileBytes)}; your files at most ${maxFiles} and ${sizeText(maxTotalBytes)} in all. The user sees your files and can read, download and delete them.`,
+      description: `Create a text file in your own space, or replace one whole. Use files for your memory page and skills (see those sections), a page you saved, data you collected, a script you run again with compute (pass its path as script), a report you wrote. Folders are made by the path ("reports/2026-12.md"). Text only. A file is at most ${sizeText(maxFileBytes)}; your files at most ${maxFiles} and ${sizeText(maxTotalBytes)} in all. The user sees your files and can read, download and delete them.`,
       parameters: {
         type: "object",
         properties: { path: pathParam, content: { type: "string" } },

@@ -42,8 +42,8 @@ const USAGE = `Usage: pnpm --filter @folio/web bench <command> [args] [--flag[=v
   telegram "<text>" [--chat=<id>]
                          the owner writes from Telegram; it reaches the app through the webhook route
   file read|delete <path> / file write <path> "<text>"
-                         the owner opens, deletes or writes one of the assistant's files (memory/
-                         on the Memory tab, skills/ on the Skills tab, the rest on the Data tab)
+                         the owner opens, deletes or writes one of the assistant's files (memory/MEMORY.md
+                         is the Memory tab's page, skills/ the Skills tab, the rest the Data tab)
   search <url> "<title>"  the provider's web search finds that page for a query naming a word of it
   page <url> <absolute file> [--type=<content type>]
                          the web answers that exact URL with the file (default text/html)

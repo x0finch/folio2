@@ -11,9 +11,10 @@ import {
 import { type ReactNode, Suspense, useState } from "react";
 import { useTranslations } from "use-intl";
 import { DataTab } from "./data-tab";
-import { FolderTab } from "./folder-tab";
+
 import { PinsTab } from "./pins-tab";
 import { TasksTab } from "./tasks-tab";
+import { MemoryTab, SkillsTab } from "./workspace-tabs";
 
 // What the assistant keeps, in one panel with a tab for each kind: its memory and skills as plain
 // files, its tasks, its data, and what it pinned.
@@ -74,8 +75,8 @@ export function PanelBody({ heading = true }: { heading?: boolean }) {
     pins: tb("pins.tab"),
   };
   const contents: Record<Tab, () => ReactNode> = {
-    memory: () => <FolderTab folder="memory/" empty={t("memoryEmpty")} />,
-    skills: () => <FolderTab folder="skills/" empty={t("skillsEmpty")} />,
+    memory: () => <MemoryTab />,
+    skills: () => <SkillsTab />,
     tasks: () => <TasksTab />,
     data: () => <DataTab />,
     pins: () => <PinsTab />,

@@ -249,8 +249,8 @@ export const renderState = (state: BenchState): string => {
     section("THREAD (as the assistant page lists it)", thread),
     section("WAITING ON THE OWNER (approve / decline <id>)", approvals),
     section(
-      "MEMORY INDEX (memory/MEMORY.md; file read / write / delete <path>)",
-      state.memoryIndex === null ? [] : [state.memoryIndex],
+      'MEMORY (the page every run\'s prompt shows whole; file write memory/MEMORY.md "<text>")',
+      state.memory === null ? [] : [state.memory],
     ),
     section("WHAT THE ASSISTANT KEEPS (documents by namespace/key)", docs),
     section("JOURNAL (newest first)", journal),

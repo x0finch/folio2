@@ -119,10 +119,7 @@ describe("assistant/screens", () => {
       await introduced();
       await call(owner.userId, handleSendMessage({ text: "Note that I report in EUR." }));
       scripted.script(
-        using(
-          [["write_file", { path: "memory/currency.md", content: "Reports in EUR." }]],
-          "Noted.",
-        ),
+        using([["write_file", { path: "memory/MEMORY.md", content: "Reports in EUR." }]], "Noted."),
       );
       await tick();
 
@@ -214,7 +211,7 @@ describe("assistant/screens", () => {
       scripted.script(
         using(
           [
-            ["write_file", { path: "memory/currency.md", content: "Reports in EUR." }],
+            ["write_file", { path: "memory/MEMORY.md", content: "Reports in EUR." }],
             [PIN, { place: "overview", text: "Rebalance soon", why: "Drift." }],
             [
               DEFINE_SERIES,
@@ -269,7 +266,7 @@ describe("assistant/screens", () => {
       scripted.script(
         using(
           [
-            ["write_file", { path: "memory/currency.md", content: "Reports in EUR." }],
+            ["write_file", { path: "memory/MEMORY.md", content: "Reports in EUR." }],
             [
               DEFINE_SERIES,
               { name: "fear-greed", unit: "points", description: "The index.", source: "a page" },
@@ -288,7 +285,7 @@ describe("assistant/screens", () => {
       const file = JSON.parse(text);
       expect(file).toMatchObject({ format: ASSISTANT_EXPORT_FORMAT, version: 2 });
       expect(file.files).toEqual([
-        expect.objectContaining({ path: "memory/currency.md", content: "Reports in EUR." }),
+        expect.objectContaining({ path: "memory/MEMORY.md", content: "Reports in EUR." }),
       ]);
       expect(file.messages.map((message: { text: string }) => message.text)).toEqual([
         "Hi.",

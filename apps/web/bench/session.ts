@@ -1,5 +1,5 @@
 import { type BotMessage, FIRST_RUN_ID, type RunRecord } from "@folio/bot";
-import { MEMORY_INDEX } from "@folio/bot/capabilities";
+import { MEMORY_PAGE } from "@folio/bot/capabilities";
 import { Clock, Effect } from "effect";
 import {
   ChannelKindInput,
@@ -999,7 +999,7 @@ export const openBench = async (options: BenchOptions) => {
         status,
         conversation,
         journal,
-        memoryIndex: (await Effect.runPromise(store.file(userId, MEMORY_INDEX)))?.content ?? null,
+        memory: (await Effect.runPromise(store.file(userId, MEMORY_PAGE)))?.content ?? null,
         docs,
         tasks: tasks.tasks,
         series,
