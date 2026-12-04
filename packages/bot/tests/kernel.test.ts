@@ -9,6 +9,7 @@ import {
   MESSAGE,
   makeBot,
   makeHost,
+  RUN,
   ToolError,
   Transport,
   WAKE,
@@ -1160,10 +1161,19 @@ describe("aftermath", () => {
   });
 
   describe("what the system itself says is not chatter", () => {
-    it("tells its owner at night that the budget is spent, at once", () =>
+    it("tells its owner at night that a message was turned away, at once", () =>
       run(
         Effect.gen(function* () {
-          const rig = makeRig([budget({ dailyTokens: 100 }), quietHours()]);
+          const turnsOwnerAway: Capability = {
+            name: "turns-owner-away",
+            admit: (event) =>
+              Effect.succeed(
+                event.provenance === "owner"
+                  ? { _tag: "Drop", reason: "turned away", reply: "Not now." }
+                  : RUN,
+              ),
+          };
+          const rig = makeRig([turnsOwnerAway, quietHours()]);
           yield* TestClock.adjust(12 * HOUR);
           const bot = yield* rig.boot();
           rig.brain.script(say("", "I introduced myself.", { inputTokens: 500, outputTokens: 0 }));

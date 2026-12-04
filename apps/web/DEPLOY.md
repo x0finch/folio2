@@ -71,7 +71,7 @@ A custom domain: `fly certs add -a <app> folio.example.com`, point DNS as it say
 
 Exchange API keys are not deployment config: users enter them per account in the app, and they are stored encrypted with `SECRETS_KEY`.
 
-The assistant needs no deployment config either. Each user adds their own Anthropic, OpenAI or OpenRouter API key in the app (stored encrypted with `SECRETS_KEY`) and picks a model; without a key it stays off and nothing runs. Once on, the server calls `api.anthropic.com`, `api.openai.com` and `openrouter.ai` with that user's key, so those hosts must be reachable. Spend is capped per user at a daily token budget.
+The assistant needs no deployment config either. Each user adds their own Anthropic, OpenAI or OpenRouter API key in the app (stored encrypted with `SECRETS_KEY`) and picks a model; without a key it stays off and nothing runs. Once on, the server calls `api.anthropic.com`, `api.openai.com` and `openrouter.ai` with that user's key, so those hosts must be reachable. A daily token budget per user paces what the assistant does on its own; messages from the user are always answered.
 
 Web search runs on the model's provider (Anthropic, OpenAI) with the user's key, which the provider bills per search. For OpenRouter, which has none, set `BRAVE_SEARCH_API_KEY` (the server then calls `api.search.brave.com`); without it a model on OpenRouter cannot search. Remote MCP servers a user connects are reached through the outbound rule below, like any user-supplied address.
 

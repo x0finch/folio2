@@ -602,7 +602,7 @@ const en = {
     pausedBecause: "Paused: {reason}",
     resume: "Resume",
     resumeFailed: "Couldn't resume. Try again.",
-    budgetSpent: "Today's budget is spent. It picks up again tomorrow.",
+    budgetSpent: "Today's budget for its own work is spent. It still answers you.",
     loadingEarlier: "Loading earlier messages…",
     views: { label: "Views", chat: "Chat", tasks: "Tasks", make: "Made" },
     memoryEmpty:
@@ -1527,7 +1527,7 @@ const zh: Messages = {
     pausedBecause: "已暂停:{reason}",
     resume: "恢复",
     resumeFailed: "没能恢复,再试一次。",
-    budgetSpent: "今天的额度用完了,明天继续。",
+    budgetSpent: "今天它自己干活的额度用完了,你发消息仍会回答。",
     loadingEarlier: "正在加载更早的消息…",
     views: { label: "视图", chat: "对话", tasks: "任务", make: "成果" },
     memoryEmpty: "还没有记忆。你告诉助手值得记住的事会写在这一页，你也可以自己编辑。",

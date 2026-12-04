@@ -53,24 +53,18 @@ describe("it lives within a daily budget the system enforces", () => {
       }),
     ));
 
-  it("still answers its owner, by the system, without spending tokens", () =>
+  it("still answers its owner once the budget is spent", () =>
     run(
       Effect.gen(function* () {
         const rig = makeRig([budget({ dailyTokens: 1_000 })]);
         const bot = yield* rig.boot();
-        rig.brain.script(say("", "", spend(1_000)));
+        rig.brain.script(say("", "", spend(2_000)), say("an answer", "", spend(100)));
         yield* bot.drain;
         yield* TestClock.adjust(20 * HOUR);
         yield* bot.receive({ id: "m1", provenance: "owner", text: "net worth?" });
         yield* bot.drain;
-        expect(rig.brain.inputs).toHaveLength(1);
-        expect(rig.transport.delivered()).toHaveLength(1);
-        const text = rig.transport.delivered()[0]?.text;
-        expect(text).toContain("daily budget of 1000 tokens is spent");
-        expect(text).toContain("resets at 00:00 UTC, in about 4 h");
-        expect(yield* rig.store.events(OWNER, { status: "cancelled" })).toMatchObject([
-          { id: "m1", reason: "daily token budget spent" },
-        ]);
+        expect(rig.brain.inputs).toHaveLength(2);
+        expect(rig.transport.delivered()).toMatchObject([{ text: "an answer" }]);
       }),
     ));
 
@@ -107,16 +101,12 @@ describe("it lives within a daily budget the system enforces", () => {
           say("two", "", spend(400)),
         );
         yield* bot.drain;
-        for (const id of ["m1", "m2", "m3"]) {
+        for (const id of ["m1", "m2"]) {
           yield* bot.receive({ id, provenance: "owner", text: id });
           yield* bot.drain;
         }
         expect(rig.brain.inputs).toHaveLength(3);
-        expect(rig.transport.delivered().map((message) => message.text)).toEqual([
-          "one",
-          "two",
-          expect.stringContaining("budget"),
-        ]);
+        expect(rig.transport.delivered().map((message) => message.text)).toEqual(["one", "two"]);
         expect((yield* rig.store.doc(OWNER, "budget", "1970-01-01"))?.body).toBe(
           JSON.stringify({ tokens: 1_200 }),
         );
@@ -290,7 +280,7 @@ describe("past its daily budget it slows down instead of going blind", () => {
         yield* bot.drain;
         expect(yield* startedAt(rig)).toEqual([0, 2 * HOUR]);
         expect(budgetSection(rig)).toBe(
-          `Spent 600 of 1,000 tokens today. Your last run cost 600 tokens. One more run takes you over today's budget: you can look at most once every 2 h until it resets at ${UTC_RESET}. Messages from the user are still answered. At 1,500 tokens everything stops until then, about 1 more run at that cost.`,
+          `Spent 600 of 1,000 tokens today. Your last run cost 600 tokens. One more run takes you over today's budget: you can look at most once every 2 h until it resets at ${UTC_RESET}. Messages from the user are still answered. At 1,500 tokens your own work stops until then, about 1 more run at that cost.`,
         );
       }),
     ));
@@ -367,26 +357,19 @@ describe("past its daily budget it slows down instead of going blind", () => {
       }),
     ));
 
-  it("does nothing but tell its owner so from the hard limit until the next local day", () =>
+  it("leaves its own work from the hard limit until the next local day", () =>
     run(
       Effect.gen(function* () {
         const rig = makeRig([budget({ dailyTokens: 1_000, hardTokens: 2_000 })]);
         const bot = yield* rig.boot();
-        rig.brain.script(say("", "", spend(900)), say("first answer", "", spend(900)));
+        rig.brain.script(say("", "", spend(900)), say("first answer", "", spend(1_200)));
         yield* bot.drain;
         yield* bot.receive({ id: "m1", provenance: "owner", text: "one" });
         yield* bot.drain;
         yield* bot.receive(wake("w1", HOUR));
-        yield* TestClock.adjust(12 * HOUR);
-        yield* bot.receive({ id: "m2", provenance: "owner", text: "two" });
-        yield* bot.drain;
-        yield* TestClock.adjust(12 * HOUR - MINUTE);
+        yield* TestClock.adjust(24 * HOUR - MINUTE);
         yield* bot.drain;
         expect(rig.brain.inputs).toHaveLength(2);
-        expect(rig.transport.delivered()).toMatchObject([
-          { text: "first answer" },
-          { text: expect.stringContaining("budget of 1000 tokens is spent"), system: true },
-        ]);
         yield* TestClock.adjust(MINUTE);
         yield* bot.drain;
         expect(yield* startedAt(rig)).toEqual([0, 0, 24 * HOUR]);
