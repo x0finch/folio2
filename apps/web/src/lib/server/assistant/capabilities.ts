@@ -26,8 +26,8 @@ import { DEFAULT_TIME_ZONE } from "./readiness";
 import { webReading } from "./web";
 import { webSearch } from "./web-search";
 
-/** Tokens a day before the assistant slows down; past 1.5 times this it stops until midnight. */
-export const ASSISTANT_DAILY_TOKENS = 200_000;
+/** Tokens a day before the assistant paces its own work; past 1.5 times this that work waits for midnight. */
+export const ASSISTANT_DAILY_TOKENS = 1_000_000;
 
 /** What `notify` says of every other way to reach the owner. */
 const ELSEWHERE =
