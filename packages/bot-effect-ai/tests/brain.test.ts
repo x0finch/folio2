@@ -2,7 +2,7 @@ import { Brain, type BrainError, type BrainFailure, StoreError, ToolError } from
 import { Effect, Fiber, Result } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { brainCause, PROVIDERS, type Provider } from "../src";
-import { FINISH_TOOL } from "../src/constants";
+import { FINISH_TOOL, LOAD_TOOLS, MORE_TOOLS_TITLE } from "../src/constants";
 import { calls, type Fake, finishes, HANG, type Reply, type Seen, says, startFake } from "./fakes";
 import {
   brainLayer,
@@ -233,6 +233,36 @@ describe.each(PROVIDERS)("the brain on %s", (provider) => {
       expect((await run()).topic).toBe("ETH price");
       expect(await run()).not.toHaveProperty("topic");
       expect(fake.requests[0]?.system).toContain("`topic`");
+    });
+
+    it("names a deferred tool without declaring it, and declares it once the model loads it", async () => {
+      const seen: Array<unknown> = [];
+      fake.script(
+        calls(LOAD_TOOLS, { names: ["nope"] }),
+        calls(LOAD_TOOLS, { names: ["lookup"] }),
+        calls("lookup", { symbol: "ETH" }),
+        finishes("ETH is at 42.", "Looked up ETH."),
+      );
+      const result = await run({ tools: [{ ...lookup(seen), deferred: true }] });
+      expect(result.text).toBe("ETH is at 42.");
+      expect(seen).toEqual([{ symbol: "ETH" }]);
+
+      const [first, second, third, fourth] = fake.requests;
+      expect(toolNames(first)).toEqual([LOAD_TOOLS, FINISH_TOOL]);
+      expect(first?.system).toContain(`## ${MORE_TOOLS_TITLE}`);
+      expect(first?.system).toContain("- lookup: the lookup tool");
+      // A name it does not have is an error the model reads, with what it can load.
+      expect(JSON.stringify(second?.toolResults)).toContain("no such tool: nope");
+      expect(toolNames(second)).toEqual([LOAD_TOOLS, FINISH_TOOL]);
+      expect(toolNames(third)).toEqual([LOAD_TOOLS, "lookup", FINISH_TOOL]);
+      expect(toolNames(fourth)).toEqual([LOAD_TOOLS, "lookup", FINISH_TOOL]);
+    });
+
+    it("offers no loading when nothing is deferred", async () => {
+      fake.script(finishes("Hi.", "Greeted."));
+      await run({ tools: [lookup([])] });
+      expect(toolNames(fake.requests[0])).toEqual(["lookup", FINISH_TOOL]);
+      expect(fake.requests[0]?.system).not.toContain(MORE_TOOLS_TITLE);
     });
 
     it("stays silent when the model finishes with empty text", async () => {
