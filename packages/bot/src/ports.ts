@@ -151,6 +151,8 @@ export interface BrainResult {
    * it, what it told its owner. Required, because the next run knows this one only through it.
    */
   readonly summary: string;
+  /** A few words naming what the exchange is about, for whoever reads the thread. */
+  readonly topic?: string | undefined;
   /** The model that actually answered, which may not be the one asked for. */
   readonly model?: string | undefined;
 }

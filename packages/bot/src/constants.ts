@@ -75,5 +75,9 @@ export const traceOf = (value: unknown): string => {
     : `${text.slice(0, TOOL_TRACE_MAX_CHARS)}${TRACE_CUT}`;
 };
 
+/** A topic is a heading, not a sentence. */
+export const TOPIC_MAX_CHARS = 60;
+export const cutTopic = (topic: string): string => topic.trim().slice(0, TOPIC_MAX_CHARS);
+
 export const backoffMs = (baseMs: number, attempt: number): number =>
   baseMs * 2 ** (Math.max(attempt, 1) - 1);

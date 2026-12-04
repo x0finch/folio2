@@ -45,7 +45,11 @@ interface Deps {
 
 const ToolFailure = Schema.Struct({ error: Schema.String });
 
-const FinishArgs = Schema.Struct({ text: Schema.String, summary: Schema.NonEmptyString });
+const FinishArgs = Schema.Struct({
+  text: Schema.String,
+  summary: Schema.NonEmptyString,
+  topic: Schema.optional(Schema.String),
+});
 const decodeFinish = Schema.decodeUnknownOption(FinishArgs);
 
 const FINISH: Pick<BotTool, "name" | "description" | "parameters"> = {
@@ -53,7 +57,11 @@ const FINISH: Pick<BotTool, "name" | "description" | "parameters"> = {
   description: FINISH_DESCRIPTION,
   parameters: {
     type: "object",
-    properties: { text: { type: "string" }, summary: { type: "string", minLength: 1 } },
+    properties: {
+      text: { type: "string" },
+      summary: { type: "string", minLength: 1 },
+      topic: { type: "string" },
+    },
     required: ["text", "summary"],
   },
 };
@@ -299,11 +307,12 @@ const makeRun =
             }),
           );
 
-      const done = (text: string, summary: string) =>
+      const done = (text: string, summary: string, topic?: string) =>
         Effect.gen(function* () {
-          if (text === "") return { usage, summary, model: answeredBy };
+          const named = topic?.trim() ? { topic: topic.trim() } : {};
+          if (text === "") return { usage, summary, model: answeredBy, ...named };
           yield* input.emit({ type: "text-delta", delta: text });
-          return { text, usage, summary, model: answeredBy };
+          return { text, usage, summary, model: answeredBy, ...named };
         });
 
       const cutShort = (limit: string) =>
@@ -354,7 +363,8 @@ const makeRun =
             detail: `a tool could not reach the store (${storeFailure.op})`,
             usage,
           });
-        if (finished !== undefined) return yield* done(finished.text, finished.summary);
+        if (finished !== undefined)
+          return yield* done(finished.text, finished.summary, finished.topic);
 
         if (demanded) {
           yield* Effect.logWarning("bot run ended without a summary", { runId: input.runId });

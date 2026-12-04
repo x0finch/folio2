@@ -13,6 +13,7 @@ export const FINISH_CONTRACT = [
   `Every run ends with one call to the \`${FINISH_TOOL}\` tool; nothing you write outside it is kept.`,
   "- `text`: what the user reads; the run's instruction says where it goes. Use an empty string to stay silent.",
   "- `summary`: a note to your later self, who will know this run only through it: what you did and decided, what you set up for later, and what you told the user. Leave figures out: they go stale and your tools give fresh ones. Never empty.",
+  "- `topic`: two to five words naming what this exchange is about, in the user's language, as a heading in the thread. While the subject is the one your last run named, repeat that topic exactly; leave it out when you stay silent.",
 ].join("\n");
 
 export const FINISH_DEMAND = `You stopped without calling \`${FINISH_TOOL}\`. Call it now with your final \`text\` and \`summary\`.`;

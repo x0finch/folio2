@@ -225,6 +225,16 @@ describe.each(PROVIDERS)("the brain on %s", (provider) => {
       ]);
     });
 
+    it("passes on the topic the model names, and none when it names none", async () => {
+      fake.script(
+        calls("finish", { text: "42.", summary: "Told the price.", topic: " ETH price " }),
+        finishes("Still 42.", "Told the price again."),
+      );
+      expect((await run()).topic).toBe("ETH price");
+      expect(await run()).not.toHaveProperty("topic");
+      expect(fake.requests[0]?.system).toContain("`topic`");
+    });
+
     it("stays silent when the model finishes with empty text", async () => {
       const emitted = collectParts();
       fake.script(finishes("", "Nothing worth saying."));

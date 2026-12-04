@@ -26,6 +26,7 @@ export interface TimelineEntry {
   readonly status: RunStatus;
   readonly letters: ReadonlyArray<TimelineLetter>;
   readonly summary: string;
+  readonly topic?: string | undefined;
   readonly sent: ReadonlyArray<TimelineMessage>;
   readonly model?: string | undefined;
   readonly private: boolean;
@@ -58,6 +59,7 @@ export const readTimeline = (
         return event === undefined ? [] : [{ id, at: event.createdAt, text: event.text }];
       }),
       summary: run.summary,
+      topic: run.topic,
       sent: messages
         .filter((message) => message.runId === run.id)
         .map(({ id, to, text, status, system }) => ({
@@ -90,7 +92,7 @@ const sentNote = (sent: ReadonlyArray<TimelineMessage>): string => {
 };
 
 const line = (entry: TimelineEntry, now: number): string => {
-  const head = `[${relativeTime(now - entry.at)}] ${entry.kind} from ${entry.provenance}${entry.private ? " (private)" : ""}`;
+  const head = `[${relativeTime(now - entry.at)}] ${entry.kind} from ${entry.provenance}${entry.private ? " (private)" : ""}${entry.topic === undefined ? "" : ` (topic: ${entry.topic})`}`;
   // What came from outside is never quoted back into a later run; only the bot's own account of
   // it is, and that is labelled so it cannot pass for the owner's words.
   const letters =
