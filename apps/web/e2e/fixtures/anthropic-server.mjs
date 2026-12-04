@@ -8,7 +8,9 @@
 //   "REMEMBER:<word>" first writes that word to memory/MEMORY.md, when the run may write files.
 //   One that contains "TOOLS" works through a few tools first (the overview, the holdings, a pin on
 //   the overview), one per turn, so the thread has a run with tool calls to show. One that contains
-//   "NAME:<word>" first saves that word as the assistant's name.
+//   "NAME:<word>" first saves that word as the assistant's name. One that contains "CALLME" first asks
+//   for an address to be called at, and answers with that address. A run started by such a call
+//   (its prompt begins "[Watch]") is answered "HEARD", so a spec can tell it arrived.
 
 import { createServer } from "node:http";
 
@@ -19,6 +21,9 @@ const ECHO = /ECHO:([\w-]+)/;
 const REMEMBER = /REMEMBER:([\w-]+)/;
 const TOOLS = /\bTOOLS\b/;
 const NAME = /NAME:([\w-]+)/;
+const CALLME = /\bCALLME\b/;
+const ADDRESS = /https?:[^"\\\s]+assistant-inbox\/[0-9a-f]+/;
+const HEARD = "HEARD";
 const TOOL_STEPS = [
   { name: "get_overview", input: {} },
   { name: "get_holdings", input: { limit: 5 } },
@@ -110,6 +115,9 @@ createServer(async (req, res) => {
     const step = TOOLS.test(first) ? TOOL_STEPS[turn] : undefined;
     const offered = (name) => body.tools?.some((tool) => tool.name === name);
     if (step && offered(step.name)) return toolUse(res, body, step.name, step.input);
+    if (CALLME.test(first) && turn === 0 && offered("wait_for_calls"))
+      return toolUse(res, body, "wait_for_calls", { note: "Tell me what my monitor reports" });
+    const address = CALLME.test(first) ? ADDRESS.exec(JSON.stringify(body.messages)) : null;
     const name = NAME.exec(first);
     if (name && turn === 0 && offered("set_name"))
       return toolUse(res, body, "set_name", { name: name[1] });
@@ -143,7 +151,15 @@ createServer(async (req, res) => {
           id: `call_fake_${calls}`,
           name: "finish",
           input: {
-            text: echo ? `ECHOED:${echo[1]}` : TOOLS.test(first) ? LOOKED : GREETING,
+            text: address
+              ? `Call me at ${address[0]}`
+              : first.includes("[Watch]")
+                ? HEARD
+                : echo
+                  ? `ECHOED:${echo[1]}`
+                  : TOOLS.test(first)
+                    ? LOOKED
+                    : GREETING,
             summary: echo ? "Echoed the owner's word." : "Greeted the owner.",
           },
         },

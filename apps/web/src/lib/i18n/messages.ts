@@ -749,6 +749,7 @@ const en = {
       cancelledReminder: "{count, plural, one {cancelled a task} other {cancelled # tasks}}",
       startedWatching:
         "{count, plural, one {started watching a source} other {started watching # sources}}",
+      openedAddress: "opened an address to be called at",
       stoppedWatching:
         "{count, plural, one {stopped watching a source} other {stopped watching # sources}}",
       checkedReminders: "checked its tasks",
@@ -1679,6 +1680,7 @@ const zh: Messages = {
       setReminder: "{count, plural, =1 {设了一个任务} other {设了 # 个任务}}",
       cancelledReminder: "{count, plural, =1 {取消了一个任务} other {取消了 # 个任务}}",
       startedWatching: "{count, plural, =1 {开始盯一个来源} other {开始盯 # 个来源}}",
+      openedAddress: "开了一个可被调用的地址",
       stoppedWatching: "{count, plural, =1 {不再盯一个来源} other {不再盯 # 个来源}}",
       checkedReminders: "看了任务列表",
       periodChange: "对比了两个时间点的投资组合",

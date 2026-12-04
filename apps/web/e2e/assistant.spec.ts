@@ -102,3 +102,43 @@ test("what a run did shows in the thread, and the line it pinned is on the overv
   await pin.getByRole("button", { name: "Unpin" }).click();
   await expect(pin).toHaveCount(0);
 });
+
+test("it gives an address to be called at, shows that it waits, and speaks when called", async ({
+  page,
+  request,
+}) => {
+  await signUpAndLogin(page);
+  await dismissPasskeyPrompt(page);
+  await gotoHydrated(page, "/settings");
+  const anthropic = page.locator('#assistant-settings [data-provider="anthropic"]');
+  await anthropic.getByRole("button", { name: "Add" }).click();
+  await page.getByLabel("API key").fill("sk-ant-e2e-fake-key-c4ll");
+  await page.getByRole("button", { name: "Save" }).click();
+  await page.getByRole("combobox", { name: "Default model" }).click();
+  await page.getByRole("option", { name: "Fake Claude Large" }).click();
+  await page.getByRole("link", { name: "Open", exact: true }).click();
+
+  const box = page.getByRole("textbox", { name: "Message" });
+  await box.fill("Let my monitor reach you. CALLME");
+  await box.press("Enter");
+  const told = page.getByText(/Call me at http/);
+  await expect(told).toBeVisible();
+  const path = /\/api\/assistant-inbox\/[0-9a-f]+/.exec((await told.textContent()) ?? "")?.[0];
+  expect(path).toBeTruthy();
+  const address = path ?? "";
+
+  await page.getByRole("tab", { name: "Tasks" }).click();
+  const row = page.locator("[data-watch]");
+  await expect(row.getByText("Tell me what my monitor reports")).toBeVisible();
+  await expect(row.getByText("Wakes when a service calls its address")).toBeVisible();
+
+  await page.getByRole("tab", { name: "Chat" }).click();
+  expect((await request.post(address, { data: "500 ETH left the wallet" })).status()).toBe(202);
+  await expect(page.getByText("HEARD")).toBeVisible();
+
+  await page.getByRole("tab", { name: "Tasks" }).click();
+  await row.hover();
+  await row.getByRole("button", { name: "Stop watching" }).click();
+  await expect(row).toHaveCount(0);
+  expect((await request.post(address, { data: "again" })).status()).toBe(404);
+});
