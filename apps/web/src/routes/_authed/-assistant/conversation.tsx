@@ -355,15 +355,17 @@ export function OutgoingItem({
 }) {
   const t = useTranslations("Assistant");
   const tb = useTranslations("Bot");
+  // Waiting its turn means a run was already going when it was written; the run this letter itself
+  // starts must not flash the mark on and off, which would shake the thread.
+  const [behindARun] = useState(working);
+  const queued = behindARun && working && letter.status !== "failed";
   return (
     <Message from="user" data-kind="letter" data-outgoing={letter.status}>
       <MessageContent>
-        {letter.private || (letter.status !== "failed" && working) ? (
+        {letter.private || queued ? (
           <MessageHeader className="text-xs">
             {letter.private ? <span data-private>{t("privateMark")}</span> : null}
-            {letter.status !== "failed" && working ? (
-              <span data-queued>{tb("letter.queued")}</span>
-            ) : null}
+            {queued ? <span data-queued>{tb("letter.queued")}</span> : null}
           </MessageHeader>
         ) : null}
         <MessageBubble variant="solid">
