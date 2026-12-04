@@ -1,4 +1,5 @@
 import { queryOptions } from "@tanstack/react-query";
+import { getAccessTokens } from "@/lib/server/access";
 import {
   getDataStats,
   getDataVersion,
@@ -39,3 +40,12 @@ export const dataVersionQuery = (): DataVersionOptions => ({
   staleTime: STALE_TIME.dataVersion,
   refetchInterval: POLL_INTERVAL.dataVersion,
 });
+
+export type AccessTokenItem = Awaited<ReturnType<typeof getAccessTokens>>[number];
+
+export const accessTokensQuery = () =>
+  queryOptions({
+    queryKey: settingsKeys.accessTokens(),
+    queryFn: () => getAccessTokens(),
+    staleTime: STALE_TIME.settings,
+  });
