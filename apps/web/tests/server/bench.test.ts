@@ -164,7 +164,7 @@ describe("bot bench", () => {
     expect(bench.request()).toEqual(sent[0]);
   });
 
-  it("shows a repeating wake-up and the memory index, and the owner writes a memory file as the Memory tab does", async () => {
+  it("shows a repeating wake-up and the memory page, and the owner edits it as the Memory tab does", async () => {
     bench = await open("bench-keeps");
     await bench.owner("Every morning tell me how ETH is doing");
     const finish = (text: string) => ({
@@ -176,11 +176,7 @@ describe("bot bench", () => {
         calls: [
           {
             name: "write_file",
-            input: { path: "memory/eth.md", content: "Holds ETH long term." },
-          },
-          {
-            name: "write_file",
-            input: { path: "memory/MEMORY.md", content: "- [ETH](eth.md): holds ETH long term" },
+            input: { path: "memory/MEMORY.md", content: "Holds ETH long term." },
           },
           {
             name: "wake_me",
@@ -203,10 +199,10 @@ describe("bot bench", () => {
     expect(renderState(state)).toContain(
       "t1: next Fri 2026-12-04 08:00 Europe/Berlin, repeats every day at 08:00: Tell the owner",
     );
-    expect(state.memoryIndex).toBe("- [ETH](eth.md): holds ETH long term");
-    expect(renderState(state)).toContain("MEMORY INDEX");
-    await bench.fileWrite("memory/eth.md", "Holds ETH for ten years.");
-    expect(await bench.fileRead("memory/eth.md")).toBe("Holds ETH for ten years.");
+    expect(state.memory).toBe("Holds ETH long term.");
+    expect(renderState(state)).toContain("MEMORY (the page every run's prompt shows whole");
+    await bench.fileWrite("memory/MEMORY.md", "Holds ETH for ten years.");
+    expect(await bench.fileRead("memory/MEMORY.md")).toBe("Holds ETH for ten years.");
 
     // The next morning it wakes on its own and its final text reaches the owner.
     await bench.clock(Date.parse("2026-12-04T07:00:00Z") - bench.now());

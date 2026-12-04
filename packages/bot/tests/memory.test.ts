@@ -3,8 +3,8 @@ import { TestClock } from "effect/testing";
 import { describe, expect, it } from "vitest";
 import type { Change } from "../src";
 import {
-  MEMORY_INDEX,
-  MEMORY_INDEX_MAX_CHARS,
+  MEMORY_MAX_CHARS,
+  MEMORY_PAGE,
   MEMORY_SECTION_TITLE,
   memory,
 } from "../src/capabilities/memory";
@@ -31,8 +31,8 @@ const ask = (bot: Effect.Success<ReturnType<Rig["boot"]>>, id: string, text = "h
     yield* bot.drain;
   });
 
-describe("its memory is files it reads and writes itself", () => {
-  it("has the index in front of it on every run, and is told to tidy it when it outgrows its room", () =>
+describe("its memory is one page it edits itself", () => {
+  it("has its whole memory page in every request, is asked to tidy near the limit, and cannot pass it", () =>
     run(
       Effect.gen(function* () {
         const rig = makeRig([memory(), workspace()]);
@@ -41,16 +41,32 @@ describe("its memory is files it reads and writes itself", () => {
         yield* bot.drain;
         expect(section(rig, MEMORY_SECTION_TITLE)).toContain("you remember nothing yet");
 
-        const index = "- [Risk](risk.md): 风险偏好：只拿 BTC 和 ETH";
-        yield* rig.store.commit([ownerFile(MEMORY_INDEX, index)]);
+        const page = `风险偏好：只拿 BTC 和 ETH\n${"长期持有。".repeat(700)}\n最后一行`;
+        yield* rig.store.commit([ownerFile(MEMORY_PAGE, page)]);
         rig.brain.script(say("Ok."));
         yield* ask(bot, "m1");
-        expect(section(rig, MEMORY_SECTION_TITLE)).toContain(index);
-
-        yield* rig.store.commit([ownerFile(MEMORY_INDEX, "x".repeat(MEMORY_INDEX_MAX_CHARS + 1))]);
-        rig.brain.script(say("Ok."));
-        yield* ask(bot, "m2");
+        expect(section(rig, MEMORY_SECTION_TITLE)).toContain(page);
         expect(section(rig, MEMORY_SECTION_TITLE)).toContain("Tidy it in this run");
+
+        const results: Array<unknown> = [];
+        rig.brain.script((input) =>
+          Effect.gen(function* () {
+            results.push(
+              yield* callTool(input, "write_file", {
+                path: MEMORY_PAGE,
+                content: "x".repeat(MEMORY_MAX_CHARS + 1),
+              }),
+              yield* callTool(input, "write_file", { path: "memory/btc.md", content: "x" }),
+            );
+            return SILENT;
+          }),
+        );
+        yield* ask(bot, "m2");
+        expect(results).toEqual([
+          { failed: expect.stringContaining("at most 4000 characters") },
+          { failed: expect.stringContaining("edit that instead") },
+        ]);
+        expect((yield* rig.store.files(OWNER)).map((file) => file.path)).toEqual([MEMORY_PAGE]);
       }),
     ));
 
@@ -91,7 +107,7 @@ describe("its memory is files it reads and writes itself", () => {
           Effect.gen(function* () {
             results.push(
               yield* callTool(input, "write_file", {
-                path: "memory/exchange.md",
+                path: MEMORY_PAGE,
                 content: "Binance API key: sk-live-4f9a8b7c6d5e4f3a2b1c0d9e",
               }),
             );
@@ -100,37 +116,37 @@ describe("its memory is files it reads and writes itself", () => {
         );
         const bot = yield* rig.boot();
         yield* bot.drain;
-        const file = yield* rig.store.file(OWNER, "memory/exchange.md");
+        const file = yield* rig.store.file(OWNER, MEMORY_PAGE);
         expect(file?.content).toBe(`Binance API key: ${SECRET_REMOVED}`);
         expect(results).toMatchObject([{ secrets_removed: 1 }]);
       }),
     ));
 
-  it("follows the user's own edit of a memory file on its next run", () =>
+  it("follows the user's own edit of its memory page on its next run", () =>
     run(
       Effect.gen(function* () {
         const rig = makeRig([memory(), workspace(), ownerEdits()]);
         rig.brain.script((input) =>
           Effect.as(
-            callTool(input, "write_file", { path: "memory/risk.md", content: "Holds only BTC." }),
+            callTool(input, "write_file", { path: MEMORY_PAGE, content: "Holds only BTC." }),
             SILENT,
           ),
         );
         const bot = yield* rig.boot();
         yield* bot.drain;
         yield* TestClock.adjust(HOUR);
-        yield* rig.store.commit([ownerFile("memory/risk.md", "Holds BTC and ETH.", HOUR)]);
+        yield* rig.store.commit([ownerFile(MEMORY_PAGE, "Holds BTC and ETH.", HOUR)]);
         yield* TestClock.adjust(HOUR);
         const read: Array<unknown> = [];
         rig.brain.script((input) =>
           Effect.gen(function* () {
-            read.push(yield* callTool(input, "read_file", { path: "memory/risk.md" }));
+            read.push(yield* callTool(input, "read_file", { path: MEMORY_PAGE }));
             return SILENT;
           }),
         );
         yield* ask(bot, "m1", "what do I hold long term?");
         expect(section(rig, OWNER_EDITS_SECTION_TITLE)).toContain(
-          "- wrote or edited your file memory/risk.md",
+          "- wrote or edited your file memory/MEMORY.md",
         );
         expect(read).toMatchObject([{ content: "Holds BTC and ETH." }]);
       }),

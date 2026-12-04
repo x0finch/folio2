@@ -1,6 +1,7 @@
 import {
   DEFAULT_WORKSPACE_CONFIG,
   MAX_REMOVALS_KEPT,
+  memoryProblem,
   OWNER_EDITS_NAMESPACE,
   pathProblem,
   REMOVALS_KEY,
@@ -51,6 +52,8 @@ export const handleGetFile = serverFn("getFile")(function* (data: z.infer<typeof
 export const handleSaveFile = serverFn("saveFile")(function* (data: z.infer<typeof SaveFileInput>) {
   const { text, removed } = redactSecrets(data.content);
   if (text.includes("\u0000")) return yield* new InvalidInput({ what: "file", why: "not text" });
+  const problem = memoryProblem(data.path, text);
+  if (problem !== undefined) return yield* new InvalidInput({ what: "memory", why: problem });
   yield* (yield* Database).assistant.putOwnFile(data.path, text);
   return { path: data.path, secretsRemoved: removed };
 });

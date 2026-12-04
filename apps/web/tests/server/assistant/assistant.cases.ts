@@ -1106,17 +1106,11 @@ describe("assistant/assistant", () => {
       await tick();
     };
 
-    it("keeps what the owner says in its memory files, shows them on the Memory tab, and the next run has the index", async () => {
+    it("keeps what the owner says on its one memory page, and the next run has the whole page", async () => {
       await introduced();
       scripted.script(
         toolsThen(
-          [
-            ["write_file", { path: "memory/currency.md", content: "Thinks in EUR." }],
-            [
-              "write_file",
-              { path: "memory/MEMORY.md", content: "- [Currency](currency.md): thinks in EUR\n" },
-            ],
-          ],
+          [["write_file", { path: "memory/MEMORY.md", content: "Thinks in EUR.\n只拿 BTC。\n" }]],
           "Noted: you think in euros.",
         ),
       );
@@ -1124,7 +1118,6 @@ describe("assistant/assistant", () => {
       await tick();
       expect((await files()).map((file) => [file.path, file.writtenBy])).toEqual([
         ["memory/MEMORY.md", "bot"],
-        ["memory/currency.md", "bot"],
       ]);
       expect(await files(BOB)).toEqual([]);
 
@@ -1132,9 +1125,7 @@ describe("assistant/assistant", () => {
       await call(ALICE, handleSendMessage({ text: "How am I doing?" }));
       await tick();
       const input = scripted.inputs.at(-1);
-      expect(pictureOf(input, MEMORY_SECTION_TITLE)).toContain(
-        "- [Currency](currency.md): thinks in EUR",
-      );
+      expect(pictureOf(input, MEMORY_SECTION_TITLE)).toContain("Thinks in EUR.\n只拿 BTC。");
       const tools = input?.tools.map((tool) => tool.name) ?? [];
       for (const gone of [
         "remember",
@@ -1148,48 +1139,43 @@ describe("assistant/assistant", () => {
         expect(tools).not.toContain(gone);
     });
 
-    it("the owner's edit of a memory file on the screen is what the very next run reads, and is theirs", async () => {
+    it("the owner's edit of the memory page on the screen is what the very next run sees, and is theirs", async () => {
       await introduced();
       scripted.script(
         toolsThen(
-          [["write_file", { path: "memory/risk.md", content: "Holds only BTC." }]],
+          [["write_file", { path: "memory/MEMORY.md", content: "Holds only BTC." }]],
           "Noted.",
         ),
       );
       await call(ALICE, handleSendMessage({ text: "I only hold BTC" }));
       await tick();
-      await call(ALICE, handleSaveFile({ path: "memory/risk.md", content: "Holds BTC and ETH." }));
       await call(
         ALICE,
-        handleSaveFile({ path: "memory/MEMORY.md", content: "- [Risk](risk.md): what is held\n" }),
+        handleSaveFile({ path: "memory/MEMORY.md", content: "Holds BTC and ETH." }),
       );
-      expect(await stored("memory/risk.md")).toEqual({
+      expect(await stored("memory/MEMORY.md")).toEqual({
         content: "Holds BTC and ETH.",
         provenance: "owner",
       });
+      await expect(
+        call(ALICE, handleSaveFile({ path: "memory/risk.md", content: "Holds BTC." })),
+      ).rejects.toThrow();
 
-      const read: Array<unknown> = [];
-      scripted.script((input) =>
-        Effect.gen(function* () {
-          read.push(yield* callTool(input, "read_file", { path: "memory/risk.md" }));
-          return { text: "Ok.", usage: { inputTokens: 0, outputTokens: 0 }, summary: "Ok." };
-        }),
-      );
+      scripted.script(say("Ok."));
       await call(ALICE, handleSendMessage({ text: "What do I hold?" }));
       await tick();
       const input = scripted.inputs.at(-1);
-      expect(pictureOf(input, MEMORY_SECTION_TITLE)).toContain("- [Risk](risk.md): what is held");
+      expect(pictureOf(input, MEMORY_SECTION_TITLE)).toContain("Holds BTC and ETH.");
       expect(pictureOf(input, OWNER_EDITS_SECTION_TITLE)).toContain(
-        "- wrote or edited your file memory/risk.md",
+        "- wrote or edited your file memory/MEMORY.md",
       );
-      expect(read).toMatchObject([{ content: "Holds BTC and ETH." }]);
 
-      await call(ALICE, handleDeleteFile({ path: "memory/risk.md" }));
+      await call(ALICE, handleDeleteFile({ path: "memory/MEMORY.md" }));
       scripted.script(say("Ok."));
       await call(ALICE, handleSendMessage({ text: "And now?" }));
       await tick();
       expect(pictureOf(scripted.inputs.at(-1), OWNER_EDITS_SECTION_TITLE)).toContain(
-        "- deleted your file memory/risk.md",
+        "- deleted your file memory/MEMORY.md",
       );
     });
 
@@ -1197,18 +1183,16 @@ describe("assistant/assistant", () => {
       await introduced();
       const saved = await call(
         ALICE,
-        handleSaveFile({ path: "memory/exchange.md", content: "my password is hunter2025" }),
+        handleSaveFile({ path: "memory/MEMORY.md", content: "my password is hunter2025" }),
       );
       expect(saved.secretsRemoved).toBe(1);
-      expect((await stored("memory/exchange.md"))?.content).toBe(
-        `my password is ${SECRET_REMOVED}`,
-      );
+      expect((await stored("memory/MEMORY.md"))?.content).toBe(`my password is ${SECRET_REMOVED}`);
       scripted.script(
         toolsThen(
           [
             [
               "write_file",
-              { path: "memory/keys.md", content: "API key: sk-ant-api03-abcdefghijklmnop" },
+              { path: "notes/keys.md", content: "API key: sk-ant-api03-abcdefghijklmnop" },
             ],
           ],
           "I don't keep keys.",
@@ -1216,7 +1200,7 @@ describe("assistant/assistant", () => {
       );
       await call(ALICE, handleSendMessage({ text: "remember my key" }));
       await tick();
-      expect((await stored("memory/keys.md"))?.content).toBe(`API key: ${SECRET_REMOVED}`);
+      expect((await stored("notes/keys.md"))?.content).toBe(`API key: ${SECRET_REMOVED}`);
     });
 
     it("in private mode it keeps nothing, and the thread marks the exchange", async () => {

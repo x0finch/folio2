@@ -24,7 +24,13 @@ import {
   refreshOutput,
   tokenPriceOutput,
 } from "@/lib/server/assistant/tool-output";
-import { fileNameProblem, folderFiles, otherFiles } from "@/routes/_authed/-assistant/panel-view";
+import {
+  newSkillPath,
+  otherFiles,
+  skillFiles,
+  skillParts,
+  skillText,
+} from "@/routes/_authed/-assistant/panel-view";
 
 // The assistant's pure pieces: what it needs before it runs, how the conversation reads, and the
 // shapes its tools hand the model.
@@ -758,24 +764,28 @@ describe("tool output", () => {
   });
 });
 
-describe("the panel's folders", () => {
-  const files = ["notes/raw.txt", "skills/weekly.md", "memory/risk.md", "memory/MEMORY.md"].map(
-    (path) => ({ path }),
-  );
+describe("the panel's tabs", () => {
+  const files = ["notes/raw.txt", "skills/weekly.md", "memory/MEMORY.md"].map((path) => ({ path }));
 
-  it("shows the memory index first, each folder's files on its own tab, and the rest under Data", () => {
-    expect(folderFiles(files, "memory/").map((file) => file.path)).toEqual([
-      "memory/MEMORY.md",
-      "memory/risk.md",
-    ]);
-    expect(folderFiles(files, "skills/").map((file) => file.path)).toEqual(["skills/weekly.md"]);
+  it("shows skills on their own tab and the rest under Data, the memory page on neither", () => {
+    expect(skillFiles(files).map((file) => file.path)).toEqual(["skills/weekly.md"]);
     expect(otherFiles(files).map((file) => file.path)).toEqual(["notes/raw.txt"]);
   });
 
-  it("takes a new file's name only as the server's path rule would", () => {
-    expect(fileNameProblem("risk.md")).toBeUndefined();
-    expect(fileNameProblem("风险.md")).toBe("name");
-    expect(fileNameProblem("../x.md")).toBe("name");
-    expect(fileNameProblem(".hidden")).toBe("name");
+  it("reads a skill as its first line and the rest, and writes it back the same way", () => {
+    expect(skillParts("\n# 每周复盘\n\n1. 看净值\n2. 看涨跌\n")).toEqual({
+      title: "每周复盘",
+      body: "1. 看净值\n2. 看涨跌",
+    });
+    expect(skillText("每周复盘", "1. 看净值")).toBe("每周复盘\n\n1. 看净值\n");
+  });
+
+  it("names a new skill's file from its title in any language, never one already taken", () => {
+    expect(newSkillPath("Weekly review", [])).toBe("skills/weekly-review.md");
+    expect(newSkillPath("每周 复盘", [{ path: "skills/每周-复盘.md" }])).toBe(
+      "skills/每周-复盘-2.md",
+    );
+    expect(newSkillPath("../.隐藏/x", [])).toBe("skills/隐藏-x.md");
+    expect(newSkillPath(" ./ ", [])).toBeUndefined();
   });
 });

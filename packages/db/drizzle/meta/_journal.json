@@ -71,6 +71,13 @@
       "when": 1796357885314,
       "tag": "0009_assistant_memory_files",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796360143828,
+      "tag": "0010_assistant_memory_page",
+      "breakpoints": true
     }
   ]
 }
