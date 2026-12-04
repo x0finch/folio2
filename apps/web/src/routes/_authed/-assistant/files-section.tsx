@@ -3,10 +3,12 @@ import { ArrowDown, ChevronDown, Trash2 } from "@folio/ui/icons";
 import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useFormatter, useTranslations } from "use-intl";
+import { Sensitive } from "@/components/sensitive";
 import { useErrorText } from "@/lib/hooks/use-error-text";
 import { type FileItem, fileQuery, filesQuery } from "@/lib/queries/assistant";
 import { invalidateFor } from "@/lib/queries/refresh";
 import { deleteFile, getFile } from "@/lib/server/assistant";
+import { Markdown } from "./markdown";
 import { otherFiles } from "./panel-view";
 import { ICON_BUTTON } from "./sheet-styles";
 
@@ -18,10 +20,10 @@ const DATE_TIME = { month: "short", day: "numeric", hour: "numeric", minute: "2-
 const KILOBYTE = 1_000;
 const CONTENT_SKELETON_ROWS = 3;
 
-const nameOf = (path: string): string => path.split("/").at(-1) ?? path;
+export const nameOf = (path: string): string => path.split("/").at(-1) ?? path;
 
 /** Hands the browser the file as a download, under its own name. */
-const download = (path: string, content: string) => {
+export const download = (path: string, content: string) => {
   const url = URL.createObjectURL(new Blob([content], { type: "text/plain;charset=utf-8" }));
   const link = document.createElement("a");
   link.href = url;
@@ -149,7 +151,10 @@ function FileRow({
   );
 }
 
-function FileContent({ path }: { path: string }) {
+const isMarkdown = (path: string): boolean => path.toLowerCase().endsWith(".md");
+
+/** A file's text, read when shown: Markdown as a page, anything else as it is written. */
+export function FileContent({ path }: { path: string }) {
   const { data: file } = useQuery(fileQuery(path));
   return (
     <div className="rounded-2xl bg-muted/40 p-3">
@@ -159,6 +164,12 @@ function FileContent({ path }: { path: string }) {
             // biome-ignore lint/suspicious/noArrayIndexKey: placeholders have no identity
             <Skeleton key={i} className="h-4 w-full" />
           ))}
+        </div>
+      ) : isMarkdown(path) ? (
+        <div className="max-h-80 overflow-auto text-sm">
+          <Sensitive className="max-w-full">
+            <Markdown text={file.content} />
+          </Sensitive>
         </div>
       ) : (
         <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words font-mono text-xs">

@@ -77,13 +77,14 @@ export const handleGetConversation = serverFn("getConversation")(function* (
   const store = (yield* Database).assistant;
   const now = yield* Clock.currentTimeMillis;
   const timelineStore = yield* currentUserTimelineStore;
-  const [letters, messages, approvals, runs, introduction, timeline] = yield* Effect.all([
+  const [letters, messages, approvals, runs, introduction, timeline, files] = yield* Effect.all([
     store.events({ kind: MESSAGE, thread: MAIN_THREAD }),
     store.messages({ thread: MAIN_THREAD }),
     store.docs(APPROVALS_NAMESPACE),
     store.runs(RUNS_FOR_FAILURES),
     store.events({ kind: FIRST_RUN }),
     readTimeline(timelineStore, CURRENT_USER, THREAD_RUNS),
+    store.files(),
   ]);
   const working = yield* isWorking;
   const ownLetters = letters.filter((event) => event.provenance === "owner");
@@ -94,7 +95,7 @@ export const handleGetConversation = serverFn("getConversation")(function* (
       ? messages.length === 0
       : introduction.some((event) => event.status === "pending" && event.dueAt <= now);
   return {
-    items: conversationItems(ownLetters, messages, data, { runs, approvals, timeline }),
+    items: conversationItems(ownLetters, messages, data, { runs, approvals, timeline, files }),
     // The introduction is owed as much as a reply: nobody asked, but the owner is waiting for it.
     running: pending.some((event) => event.claimedAt !== undefined) || introducing,
     waiting: pending.filter((event) => event.claimedAt === undefined).length,

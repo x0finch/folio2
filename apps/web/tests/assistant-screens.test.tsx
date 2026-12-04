@@ -69,6 +69,7 @@ const run = (over: Partial<Run> = {}): Run => ({
   self: false,
   status: "ok",
   calls: [],
+  made: [],
   said: 1,
   note: null,
   private: false,

@@ -112,6 +112,43 @@ describe("runs in the thread", () => {
   });
 });
 
+describe("what a run made", () => {
+  const file = (path: string, updatedAt: number, provenance = "self") =>
+    ({ owner: "u", path, size: 1, updatedAt, provenance }) as NonNullable<
+      NonNullable<Parameters<typeof conversationItems>[3]>["files"]
+    >[number];
+  const madeBy = (files: ReturnType<typeof file>[]) =>
+    conversationItems(
+      [],
+      [],
+      { limit: 50 },
+      {
+        timeline: [
+          entry({ at: 5, toolCalls: [{ name: "x", ok: true }] }),
+          entry({ runId: "r2", at: 9, toolCalls: [{ name: "x", ok: true }] }),
+        ],
+        files,
+      },
+    ).map((item) => (item.kind === "run" ? item.made : null));
+
+  it("gives each run the files it wrote, and a file written again to the later run only", () => {
+    expect(madeBy([file("reports/b.md", 5), file("reports/a.md", 5), file("log.txt", 9)])).toEqual([
+      ["reports/a.md", "reports/b.md"],
+      ["log.txt"],
+    ]);
+  });
+
+  it("leaves out its own notes and methods, and what the owner wrote", () => {
+    expect(
+      madeBy([
+        file("memory/MEMORY.md", 5),
+        file("skills/weekly.md", 5),
+        file("notes.md", 5, "owner"),
+      ]),
+    ).toEqual([[], []]);
+  });
+});
+
 describe("a call, as the owner reads it", () => {
   it("counts calls by what they did, an unknown tool by its own name", () => {
     expect(

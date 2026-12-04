@@ -91,10 +91,15 @@ test("what a run did shows in the thread, and the line it pinned is on the overv
   await box.press("Enter");
   await expect(page.getByText("I looked at your portfolio and pinned one line")).toBeVisible();
   const run = page.locator("[data-kind='run']").last();
-  await expect(run).toContainText("Looked at your holdings · pinned a line");
+  await expect(run).toContainText("Looked at your holdings · pinned a line · wrote 1 file");
   await run.getByRole("button").first().click();
   await run.getByRole("button", { name: "Details" }).first().click();
   await expect(run.getByText("Got").first()).toBeVisible();
+
+  const made = page.locator("[data-made='reports/first-look.md']");
+  await made.getByRole("button", { name: "Show reports/first-look.md" }).click();
+  await expect(made.getByRole("heading", { name: "First look" })).toBeVisible();
+  await page.screenshot({ path: test.info().outputPath("made-card.png") });
 
   await page.getByRole("link", { name: "Overview" }).click();
   const pin = page.locator("[data-slot='overview-pin']");

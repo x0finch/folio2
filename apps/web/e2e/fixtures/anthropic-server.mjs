@@ -7,7 +7,7 @@
 //   from the assistant's unprompted first message, which gets a fixed greeting. One that contains
 //   "REMEMBER:<word>" first writes that word to memory/MEMORY.md, when the run may write files.
 //   One that contains "TOOLS" works through a few tools first (the overview, the holdings, a pin on
-//   the overview), one per turn, so the thread has a run with tool calls to show. One that contains
+//   the overview, a report it writes), one per turn, so the thread has a run with tool calls to show. One that contains
 //   "NAME:<word>" first saves that word as the assistant's name. One that contains "CALLME" first asks
 //   for an address to be called at, and answers with that address. A run started by such a call
 //   (its prompt begins "[Watch]") is answered "HEARD", so a spec can tell it arrived.
@@ -33,6 +33,13 @@ const TOOL_STEPS = [
       place: "overview",
       text: "Most of your money sits in one place",
       why: "Concentration is the main risk I see.",
+    },
+  },
+  {
+    name: "write_file",
+    input: {
+      path: "reports/first-look.md",
+      content: "# First look\n\nMost of your money sits in one place.\n",
     },
   },
 ];
