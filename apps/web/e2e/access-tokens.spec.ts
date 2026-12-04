@@ -10,14 +10,17 @@ test("a token made in Settings reads the portfolio over MCP until it is revoked"
   await dismissPasskeyPrompt(page);
   await page.goto("/settings");
 
-  const address = await page.locator('[data-slot="mcp-address"]').innerText();
-  expect(address).toMatch(/\/api\/mcp$/);
+  // The card fades in, and text is read only once it shows.
+  const shown = page.locator('[data-slot="mcp-address"]');
+  await expect(shown).toHaveText(/\/api\/mcp$/);
+  const address = (await shown.textContent()) ?? "";
 
   await page.getByRole("button", { name: "New token" }).click();
   await page.getByRole("dialog").getByLabel("Name").fill("Claude desktop");
   await page.getByRole("button", { name: "Create" }).click();
-  const token = await page.locator('[data-slot="new-token"]').innerText();
-  expect(token).toMatch(/^folio_/);
+  const made = page.locator('[data-slot="new-token"]');
+  await expect(made).toHaveText(/^folio_/);
+  const token = (await made.textContent()) ?? "";
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/made.png` });
   await page.getByRole("button", { name: "Done" }).click();
 
