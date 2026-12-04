@@ -5,8 +5,10 @@ import {
   pausedWake,
   REMOVALS_KEY,
   resumedWake,
+  WATCHES_NAMESPACE,
   wakeId,
   wakeNow,
+  watchView,
 } from "@folio/bot/capabilities";
 import { type AssistantEvent, Database, InvalidInput } from "@folio/db";
 import { Clock, Effect } from "effect";
@@ -29,7 +31,8 @@ const EDIT_NOTE = { namespace: OWNER_EDITS_NAMESPACE, key: REMOVALS_KEY, keep: M
 
 export const handleGetTasks = serverFn("getTasks")(function* () {
   const store = (yield* Database).assistant;
-  const [wakes, runs, messages, settings] = yield* Effect.all([
+  const [watching, wakes, runs, messages, settings] = yield* Effect.all([
+    store.docs(WATCHES_NAMESPACE),
     store.events({ kind: WAKE }),
     store.runs(RUNS_READ),
     store.messages(),
@@ -38,6 +41,10 @@ export const handleGetTasks = serverFn("getTasks")(function* () {
   // Times read in the zone the assistant keeps its schedule in, which may not be this browser's.
   return {
     tasks: tasksView({ wakes, runs, messages }),
+    watches: watching.flatMap((doc) => {
+      const view = watchView(doc.body);
+      return view === undefined ? [] : [{ id: doc.key, ...view }];
+    }),
     timeZone: settings.timeZone ?? DEFAULT_TIME_ZONE,
   };
 });
@@ -115,5 +122,11 @@ export const handleRemoveTask = serverFn("removeTask")(function* (data: z.infer<
   const event = yield* pendingTask(data.id);
   yield* ownersOnly(event);
   yield* change(event, { ...event, status: "cancelled", reason: OWNER_REMOVED }, "removed");
+  return { id: data.id };
+});
+
+/** The owner stops a watch; the next run is told, so it does not set the same one again. */
+export const handleStopWatch = serverFn("stopWatch")(function* (data: z.infer<typeof TaskInput>) {
+  yield* (yield* Database).assistant.putOwnDoc(WATCHES_NAMESPACE, data.id, "", EDIT_NOTE);
   return { id: data.id };
 });

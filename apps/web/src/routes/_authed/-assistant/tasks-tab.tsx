@@ -5,9 +5,9 @@ import { useState } from "react";
 import { useFormatter, useTranslations } from "use-intl";
 import { Sensitive } from "@/components/sensitive";
 import { useErrorText } from "@/lib/hooks/use-error-text";
-import { type TaskItem, type TaskRun, tasksQuery } from "@/lib/queries/assistant";
+import { type TaskItem, type TaskRun, tasksQuery, type WatchItem } from "@/lib/queries/assistant";
 import { invalidateFor } from "@/lib/queries/refresh";
-import { pauseTask, removeTask, resumeTask, runTask } from "@/lib/server/assistant";
+import { pauseTask, removeTask, resumeTask, runTask, stopWatch } from "@/lib/server/assistant";
 import { ICON_BUTTON } from "./sheet-styles";
 import { type RepeatShape, repeatShape, weekdayInstant } from "./task-repeat";
 
@@ -19,7 +19,7 @@ const TASK_BUTTON = cn(ICON_BUTTON, "disabled:opacity-50");
 /** How long the list keeps polling after a "run now", for that run's result to show. */
 const AFTER_RUN_POLL_MS = 30_000;
 
-type Action = "run" | "pause" | "resume" | "remove";
+type Action = "run" | "pause" | "resume" | "remove" | "stopWatch";
 const pressTask = (action: Action, id: string) => {
   const data = { id };
   switch (action) {
@@ -31,6 +31,8 @@ const pressTask = (action: Action, id: string) => {
       return resumeTask({ data });
     case "remove":
       return removeTask({ data });
+    case "stopWatch":
+      return stopWatch({ data });
   }
 };
 
@@ -56,7 +58,7 @@ export function TasksTab() {
   const lookAround = data.tasks.find((task) => task.routine);
   return (
     <div className="flex flex-col gap-4 pt-4">
-      {own.length === 0 ? (
+      {own.length === 0 && data.watches.length === 0 ? (
         <p className="py-8 text-center text-muted-foreground text-sm">{t("empty")}</p>
       ) : (
         <ul className="flex flex-col">
@@ -71,6 +73,21 @@ export function TasksTab() {
           ))}
         </ul>
       )}
+      {data.watches.length > 0 ? (
+        <section data-slot="watches">
+          <h3 className="text-muted-foreground text-xs">{t("watching")}</h3>
+          <ul className="flex flex-col">
+            {data.watches.map((watch) => (
+              <WatchRow
+                key={watch.id}
+                watch={watch}
+                busy={busy(watch.id)}
+                onStop={() => act.mutate({ action: "stopWatch", id: watch.id })}
+              />
+            ))}
+          </ul>
+        </section>
+      ) : null}
       {lookAround ? <LookAround task={lookAround} timeZone={data.timeZone} /> : null}
     </div>
   );
@@ -126,6 +143,56 @@ function useRepeatText(timeZone: string) {
       date: format.dateTime(repeats.until, { timeZone, month: "short", day: "numeric" }),
     });
   };
+}
+
+function WatchRow({
+  watch,
+  busy,
+  onStop,
+}: {
+  watch: WatchItem;
+  busy: boolean;
+  onStop: () => void;
+}) {
+  const t = useTranslations("Assistant.tasks");
+  const hoverCapable = useHoverCapable();
+  const meta = [
+    t("watchEvery", { count: watch.everyMinutes }),
+    ...(watch.only.length === 0 ? [] : [t("watchOnly", { terms: watch.only.join(" / ") })]),
+  ];
+  return (
+    <li className="group flex items-start gap-3 py-3" data-watch={watch.id}>
+      <div className="min-w-0 flex-1">
+        <p className="break-words text-sm">
+          <span className="mr-2 font-mono text-muted-foreground text-xs">{watch.id}</span>
+          <Sensitive className="max-w-full">{watch.note}</Sensitive>
+        </p>
+        <p className="mt-1 break-all text-muted-foreground text-xs">{watch.url}</p>
+        <p className="mt-1 text-muted-foreground text-xs">{meta.join(" · ")}</p>
+        {watch.paused === null ? null : (
+          <p className="mt-1 text-xs">{t("watchPaused", { reason: watch.paused })}</p>
+        )}
+      </div>
+      {/* Shown by intent: on hover or focus where there is a pointer, always on touch. */}
+      <div
+        className={cn(
+          "flex shrink-0 gap-1 transition-opacity",
+          hoverCapable && "opacity-0 group-focus-within:opacity-100 group-hover:opacity-100",
+        )}
+      >
+        <button
+          type="button"
+          aria-label={t("stopWatching")}
+          title={t("stopWatching")}
+          onClick={onStop}
+          disabled={busy}
+          className={TASK_BUTTON}
+        >
+          <Trash2 />
+        </button>
+      </div>
+    </li>
+  );
 }
 
 function TaskRow({

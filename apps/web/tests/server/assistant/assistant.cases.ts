@@ -52,6 +52,7 @@ import {
   handleRemoveTask,
   handleResumeTask,
   handleRunTask,
+  handleStopWatch,
 } from "@/lib/server/assistant/tasks";
 import { HTTP_GET } from "@/lib/server/assistant/web";
 import { WEB_SEARCH } from "@/lib/server/assistant/web-search";
@@ -1449,6 +1450,16 @@ describe("assistant/assistant", () => {
         expect(woken?.tools.map((tool) => tool.name)).not.toContain(WATCH_SOURCE);
         const thread = await call(ALICE, handleGetConversation({ limit: 50 }));
         expect(thread.items.map(textOf)).toContain("news.example: ETF approved.");
+
+        expect((await call(ALICE, handleGetTasks())).watches).toMatchObject([
+          { id: "w1", url: FEED, everyMinutes: 15, paused: null },
+        ]);
+        await call(ALICE, handleStopWatch({ id: "w1" }));
+        expect((await call(ALICE, handleGetTasks())).watches).toEqual([]);
+        const reads = inits.length;
+        await dueNow();
+        await tick();
+        expect(inits).toHaveLength(reads);
       });
     });
 

@@ -17,6 +17,7 @@ const server = vi.hoisted(() => ({
   pauseTask: vi.fn(),
   resumeTask: vi.fn(),
   removeTask: vi.fn(),
+  stopWatch: vi.fn(),
   getSeries: vi.fn(),
   getSeriesPoints: vi.fn(),
   deleteSeries: vi.fn(),
@@ -100,6 +101,16 @@ const tasks = (over: Partial<TasksView> = {}): TasksView => ({
       skill: null,
       routine: true,
     }),
+  ],
+  watches: [
+    {
+      id: "w1",
+      url: "https://news.example/feed",
+      note: "Tell me about ETH staking news",
+      everyMinutes: 15,
+      only: ["staking"],
+      paused: null,
+    },
   ],
   timeZone: "Europe/Berlin",
   ...over,
@@ -275,8 +286,20 @@ describe("the tasks", () => {
     ).toBeTruthy();
   });
 
+  it("shows what the assistant watches and lets the owner stop it", async () => {
+    server.stopWatch.mockResolvedValue({ id: "w1" });
+    await openTasks();
+    const row = rowOf("Tell me about ETH staking news");
+    expect(within(row).getByText("https://news.example/feed")).toBeTruthy();
+    expect(
+      within(row).getByText("Checked every 15 minutes · Only items containing staking"),
+    ).toBeTruthy();
+    fireEvent.click(within(row).getByRole("button", { name: "Stop watching" }));
+    await waitFor(() => expect(server.stopWatch).toHaveBeenCalledWith({ data: { id: "w1" } }));
+  });
+
   it("says what a task is when there are none", async () => {
-    server.getTasks.mockResolvedValue(tasks({ tasks: [] }));
+    server.getTasks.mockResolvedValue(tasks({ tasks: [], watches: [] }));
     mount(<TasksTab />);
     expect(
       await screen.findByText(

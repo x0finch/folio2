@@ -65,6 +65,7 @@ export const fileQuery = (path: string) =>
 
 export type TasksView = Awaited<ReturnType<typeof getTasks>>;
 export type TaskItem = TasksView["tasks"][number];
+export type WatchItem = TasksView["watches"][number];
 export type TaskRun = TaskItem["history"][number];
 
 /** Polled until `pollUntil` after a "run now", whose run ends after the write that queued it. */

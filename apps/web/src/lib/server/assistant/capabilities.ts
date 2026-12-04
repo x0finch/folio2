@@ -10,6 +10,8 @@ import {
   schedule,
   series,
   skills,
+  stoppedWatchLine,
+  WATCHES_NAMESPACE,
   watch,
   workspace,
 } from "@folio/bot/capabilities";
@@ -142,7 +144,9 @@ const assistantCapabilities = (
   zoned(book, owner, (timeZone) => series({ timeZone })),
   zoned(book, owner, (timeZone) => workspace({ timeZone })),
   compute(() => book.get(owner)),
-  ownerEdits({ removedDocs: { [PINS_NAMESPACE]: dismissedPinLine } }),
+  ownerEdits({
+    removedDocs: { [PINS_NAMESPACE]: dismissedPinLine, [WATCHES_NAMESPACE]: stoppedWatchLine },
+  }),
   zoned(book, owner, (timeZone) => conversation({ timeZone, elsewhere: ELSEWHERE })),
   channels({ port: folioChannelPort, connectHint: CONNECT_HINT }),
   zoned(book, owner, (timeZone) => schedule({ timeZone, channels: folioChannelPort.list })),

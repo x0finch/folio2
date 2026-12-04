@@ -647,6 +647,11 @@ const en = {
       follows: "How: skill <skill></skill>",
       deliversTo:
         "{channel, select, default {Sent to your default channel} telegram {Sent via Telegram} email {Sent by email} webhook {Sent to your webhook} other {Sent to {channel}}}",
+      watching: "Watching",
+      watchEvery: "Checked every {count, plural, one {minute} other {# minutes}}",
+      watchOnly: "Only items containing {terms}",
+      watchPaused: "Paused: {reason}",
+      stopWatching: "Stop watching",
       lookAround: "Regular look around",
       lookAroundNote:
         "Your assistant checks in on its own every few hours and speaks only if something needs you.",
@@ -741,6 +746,10 @@ const en = {
       goals: "proposed goals",
       setReminder: "{count, plural, one {set a task} other {set # tasks}}",
       cancelledReminder: "{count, plural, one {cancelled a task} other {cancelled # tasks}}",
+      startedWatching:
+        "{count, plural, one {started watching a source} other {started watching # sources}}",
+      stoppedWatching:
+        "{count, plural, one {stopped watching a source} other {stopped watching # sources}}",
       checkedReminders: "checked its tasks",
       periodChange: "compared two moments of your portfolio",
       definedSeries:
@@ -1570,6 +1579,11 @@ const zh: Messages = {
       follows: "做法：技能<skill></skill>",
       deliversTo:
         "{channel, select, default {发到你的默认渠道} telegram {通过 Telegram 发送} email {通过邮件发送} webhook {发到你的 Webhook} other {发到 {channel}}}",
+      watching: "正在盯着",
+      watchEvery: "每 {count} 分钟看一次",
+      watchOnly: "只在出现 {terms} 时提醒",
+      watchPaused: "已暂停:{reason}",
+      stopWatching: "不再盯",
       lookAround: "例行查看",
       lookAroundNote: "助理每隔几小时自己查看一次，只有需要你注意时才会开口。",
       runNow: "立即运行",
@@ -1662,6 +1676,8 @@ const zh: Messages = {
       goals: "提议了目标",
       setReminder: "{count, plural, =1 {设了一个任务} other {设了 # 个任务}}",
       cancelledReminder: "{count, plural, =1 {取消了一个任务} other {取消了 # 个任务}}",
+      startedWatching: "{count, plural, =1 {开始盯一个来源} other {开始盯 # 个来源}}",
+      stoppedWatching: "{count, plural, =1 {不再盯一个来源} other {不再盯 # 个来源}}",
       checkedReminders: "看了任务列表",
       periodChange: "对比了两个时间点的投资组合",
       definedSeries: "{count, plural, =1 {开始记录一个数字} other {开始记录 # 个数字}}",

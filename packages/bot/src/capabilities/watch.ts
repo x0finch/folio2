@@ -85,6 +85,33 @@ const decodeAdd = Schema.decodeUnknownOption(
 const decodeStop = Schema.decodeUnknownOption(Schema.Struct({ id: Schema.String }));
 const decodePayload = Schema.decodeUnknownOption(Schema.Struct({ watch: Schema.String }));
 
+export interface WatchView {
+  readonly url: string;
+  readonly note: string;
+  readonly everyMinutes: number;
+  readonly only: ReadonlyArray<string>;
+  readonly paused: string | null;
+}
+
+/** A stored watch as its owner sees it; undefined for a body that is not one. */
+export const watchView = (body: string): WatchView | undefined =>
+  Option.match(decodeState(body), {
+    onNone: () => undefined,
+    onSome: (state) => ({
+      url: state.url,
+      note: state.note,
+      everyMinutes: state.everyMinutes,
+      only: state.only,
+      paused: state.paused ?? null,
+    }),
+  });
+
+/** What the next run reads of a watch its owner stopped. */
+export const stoppedWatchLine = (body: string, key: string): string => {
+  const view = watchView(body);
+  return `stopped your watch ${key}${view === undefined ? "" : ` of ${view.url}`}. Do not set it again unless they ask.`;
+};
+
 const isHttpUrl = (url: string): boolean =>
   URL.canParse(url) && ["http:", "https:"].includes(new URL(url).protocol);
 
