@@ -54,9 +54,9 @@ export const quietHours = (config: Partial<QuietHoursConfig> = {}): Capability =
       MS_PER_MINUTE +
       (now % MS_PER_MINUTE));
   const rule = [
-    `You can wake and check on things at any hour, but your owner hears nothing unprompted during quiet hours: a message that does not answer them waits until ${end}, unless you mark it urgent (notify with urgent).`,
-    `Urgent is only for what your owner asked to hear at once whatever the hour, or must act on before morning; never for news, a routine report or something that can wait. At most ${maxUrgentPerNight} urgent message${maxUrgentPerNight === 1 ? "" : "s"} a night break${maxUrgentPerNight === 1 ? "s" : ""} through; later ones wait for the morning.`,
-    "What your owner told you decides beyond that: if they said not to be woken, mark nothing urgent; if they asked to be told at any hour, it is urgent. A report they asked for at a set time comes at that time.",
+    `You can wake and check on things at any hour, but the user hears nothing unprompted during quiet hours: a message that does not answer them waits until ${end}, unless you mark it urgent (notify with urgent).`,
+    `Urgent is only for what the user asked to hear at once whatever the hour, or must act on before morning; never for news, a routine report or something that can wait. At most ${maxUrgentPerNight} urgent message${maxUrgentPerNight === 1 ? "" : "s"} a night break${maxUrgentPerNight === 1 ? "s" : ""} through; later ones wait for the morning.`,
+    "What the user told you decides beyond that: if they said not to be woken, mark nothing urgent; if they asked to be told at any hour, it is urgent. A report they asked for at a set time comes at that time.",
   ].join(" ");
 
   return {
@@ -68,7 +68,7 @@ export const quietHours = (config: Partial<QuietHoursConfig> = {}): Capability =
         : `It is not quiet hours now (they are ${start}-${end}).`;
       return Effect.succeed([
         {
-          title: "Your owner's local time",
+          title: "The user's local time",
           body: `${moment.weekday}, ${moment.date} ${moment.time} (${timeZone}). ${quiet} ${rule}`,
         },
       ]);

@@ -7,7 +7,7 @@ import { resumeAssistant } from "@/lib/server/assistant";
 import { budgetSpent } from "./conversation-view";
 
 /** Owner's own pause reads as "Paused"; any other reason is the kernel's, shown as it gave it. */
-const OWNER_PAUSE_REASON = "paused by the owner";
+const OWNER_PAUSE_REASON = "paused by you";
 
 /** Why the assistant is not answering right now, with Resume where that is the owner's to give. */
 export function StatusLine({ status }: { status: AssistantStatus }) {

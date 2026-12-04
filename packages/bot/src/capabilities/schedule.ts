@@ -51,19 +51,19 @@ const MAX_EPOCH_MS = 8.64e15;
 const ENDS_WITH_OFFSET = /T[\d:.]+(?:Z|[+-]\d{2}(?::?\d{2})?)$/i;
 
 const lookAroundNote = (hours: number) =>
-  `This is your regular look around, which the system sets every ${hours} h whatever else is planned. Check whether anything needs your owner: data gone stale, a memory to act on, something you promised. A memory whose task your owner paused is not one to act on: its job waits for them to resume it. Set a wake-up if something should happen at a known time.`;
+  `This is your regular look around, which the system sets every ${hours} h whatever else is planned. Check whether anything needs the user: data gone stale, a memory to act on, something you promised. A memory whose task the user paused is not one to act on: its job waits for them to resume it. Set a wake-up if something should happen at a known time.`;
 
 const SELF_WOKEN = "You woke yourself up. Your notes to self:";
 const ON_REQUEST =
-  "You woke up to do what your owner asked of you. Your notes, each with the memory that holds their request:";
+  "You woke up to do what the user asked of you. Your notes, each with the memory that holds their request:";
 const TEXT_IS_REQUESTED =
-  "Your final text is what your owner asked for: it is sent to them as soon as this run ends, and it does not count as an unprompted message. Send it even when little has changed, unless the request itself is gone.";
+  "Your final text is what the user asked for: it is sent to them as soon as this run ends, and it does not count as an unprompted message. Send it even when little has changed, unless the request itself is gone.";
 const TEXT_IS_WATCH =
-  'This wake-up repeats on an interval to keep watch for your owner. Your final text reaches them as a message they did not ask for at this moment: write it only when what they asked to hear about has happened (and not when you already told them of it), otherwise finish with empty text. It waits out quiet hours like any unprompted message; to break through, notify urgent as "Your owner\'s local time" allows.';
+  'This wake-up repeats on an interval to keep watch for the user. Your final text reaches them as a message they did not ask for at this moment: write it only when what they asked to hear about has happened (and not when you already told them of it), otherwise finish with empty text. It waits out quiet hours like any unprompted message; to break through, notify urgent as "The user\'s local time" allows.';
 /** What a paused task means, wherever the bot sees one. */
-export const PAUSED_BY_OWNER = "paused by your owner";
+export const PAUSED_BY_OWNER = "paused by the user";
 const PAUSED_MEANING =
-  "A task paused by your owner does not run, and its job is not yours to do any other way (from a look around, or because its memory still asks for it) until they resume it; do not cancel it or set it again.";
+  "A task paused by the user does not run, and its job is not yours to do any other way (from a look around, or because its memory still asks for it) until they resume it; do not cancel it or set it again.";
 const CANCEL_REASON = "cancelled by the bot";
 export const ENDED_WITH_MEMORY = "its memory was deleted";
 /** Short ids tasks go by: the brain and the owner's screen both use them. */
@@ -455,7 +455,7 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
       return yield* new ToolError({
         reason:
           connected.length === 0
-            ? "your owner has connected no channel, so the task can deliver only to this conversation; leave out channel"
+            ? "the user has connected no channel, so the task can deliver only to this conversation; leave out channel"
             : `there is no channel "${choice}"; give one of ${[...connected.map((channel) => channel.id), DEFAULT_CHANNEL, CONVERSATION].join(", ")}`,
       });
     });
@@ -476,7 +476,7 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
           : (yield* ctx.memories()).find((candidate) => candidate.id === memory.trim());
       if (memory !== undefined && served === undefined)
         return yield* new ToolError({
-          reason: `there is no memory "${memory}"; remember your owner's request first, then pass the id it returns`,
+          reason: `there is no memory "${memory}"; remember the user's request first, then pass the id it returns`,
         });
       const skillDoc =
         skill === undefined ? undefined : yield* ctx.doc(SKILLS_NAMESPACE, skill.trim());
@@ -487,7 +487,7 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
         });
       if (followed !== undefined && !followed.enabled)
         return yield* new ToolError({
-          reason: `your owner disabled skill "${followed.name}"; ask them before scheduling it`,
+          reason: `the user disabled skill "${followed.name}"; ask them before scheduling it`,
         });
       const timed = inMinutes !== undefined || at !== undefined;
       if ((inMinutes !== undefined && at !== undefined) || (!timed && repeat === undefined))
@@ -552,9 +552,7 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
           ...(rule?.everyMinutes === undefined ? [] : [yield* cadenceNote(rule.everyMinutes, ctx)]),
           ...(delivery === undefined
             ? []
-            : [
-                `Each run's final answer is sent to ${delivery}; tell your owner where it arrives.`,
-              ]),
+            : [`Each run's final answer is sent to ${delivery}; tell the user where it arrives.`]),
         ].join(" "),
       };
     });
@@ -570,7 +568,7 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
           : spent.reduce((sum, run) => sum + run.usage.inputTokens + run.usage.outputTokens, 0) /
             spent.length;
       return [
-        `That is about ${Math.round(perDay * 10) / 10} runs a day, so something that happens is noticed up to ${everyMinutes} minutes later: tell your owner this cadence.`,
+        `That is about ${Math.round(perDay * 10) / 10} runs a day, so something that happens is noticed up to ${everyMinutes} minutes later: tell the user this cadence.`,
         average === undefined
           ? "Each run spends tokens from your daily budget (get_my_status)."
           : `At your recent ${Math.round(average)} tokens a run that is about ${Math.round(perDay * average)} tokens a day from your budget (get_my_status shows it); pick a longer interval if it does not fit.`,
@@ -721,15 +719,15 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
           const held = kept.get(memory);
           parts.push(
             held === undefined
-              ? `  It carried out memory ${memory}, which no longer exists: your owner deleted it, or you forgot it, so this wake-up [${wakeId(event)}] has ended with it. Unless something newer says they still want this, say nothing about it.`
-              : `  Your owner's request (memory ${memory}): ${held.text}`,
+              ? `  It carried out memory ${memory}, which no longer exists: the user deleted it, or you forgot it, so this wake-up [${wakeId(event)}] has ended with it. Unless something newer says they still want this, say nothing about it.`
+              : `  The user's request (memory ${memory}): ${held.text}`,
           );
         }
         if (skillId !== undefined) {
           const skill = written.get(skillId);
           if (skill === undefined)
             parts.push(
-              `  It follows skill ${skillId}, which no longer exists: your owner deleted it, or you did. Unless something newer says they still want this done, cancel_wake ${wakeId(event)} and say nothing about it.`,
+              `  It follows skill ${skillId}, which no longer exists: the user deleted it, or you did. Unless something newer says they still want this done, cancel_wake ${wakeId(event)} and say nothing about it.`,
             );
           else {
             const missing = skill.tools.filter((tool) => !have.has(tool));
@@ -747,7 +745,7 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
               ...(missing.length === 0
                 ? []
                 : [
-                    `  You lack tools it relies on: ${missing.join(", ")}. Do what you can and tell your owner what you could not do.`,
+                    `  You lack tools it relies on: ${missing.join(", ")}. Do what you can and tell the user what you could not do.`,
                   ]),
             );
           }
@@ -772,7 +770,7 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
           ? []
           : target === undefined
             ? [
-                `This task was set to deliver to ${asked}, which is no longer connected: your final answer goes to the in-app conversation instead. Tell your owner.`,
+                `This task was set to deliver to ${asked}, which is no longer connected: your final answer goes to the in-app conversation instead. Tell the user.`,
               ]
             : [
                 `Your final answer will be sent to ${target.id} (${target.description}); do not also send it with send_to_channel.`,
@@ -848,12 +846,12 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
         : [
             {
               name: WAKE_ME,
-              description: `Set a wake-up: at that time you run again with your note as the instruction, with every tool, and your final text reaches your owner. Use it whenever something should happen later: a check you promised, a report your owner asked for at a time, a follow-up.
+              description: `Set a wake-up: at that time you run again with your note as the instruction, with every tool, and your final text reaches the user. Use it whenever something should happen later: a check you promised, a report the user asked for at a time, a follow-up.
 For anything that recurs ("every morning", "on Sundays") pass repeat, with repeat.until when it has a known end: that one wake-up comes back on every occurrence until it is cancelled, so never re-schedule it by hand. An occurrence whose day has passed (the server was down) is skipped, not sent late. A one-off follow-up goes in a separate wake-up.
-A standing job your owner asks for is three pieces, set up in the same turn: the wish in a memory (remember), how to do it in a skill (write_skill), and this wake-up for when, naming both. memory: the id of the memory that holds the request; its report then reaches them as something they asked for. skill: the id of the skill to follow; the woken run is handed its current text, so a correction to the skill changes every later occurrence. When either is gone the run is told so; while your owner has the skill disabled, its occurrences are skipped.
-Write the note for a later you who remembers nothing of this run: a line on what the job is (the skill holds the steps). When your owner gave no time ("every morning"), pick a sensible one after their quiet hours and tell them which.
-To keep watch for something your owner asked to hear about promptly ("tell me if…"), do not leave it to the look around, which comes only every ${fallbackMs / MS_PER_MINUTE / 60} h: set a repeating wake-up with every_minutes (at least ${minRepeatMinutes}) naming the memory, at the cadence the request needs and your budget allows, and tell them how often you check, which is how late they may hear.
-Give in_minutes or at for the first time; with a repeat and neither, the first is the rule's next time. The soonest is ${minMinutes} minutes from now. Returns the id (short, such as t3: your owner sees the same id on their Tasks screen, so use it as it is), the time, and how it repeats.`,
+A standing job the user asks for is three pieces, set up in the same turn: the wish in a memory (remember), how to do it in a skill (write_skill), and this wake-up for when, naming both. memory: the id of the memory that holds the request; its report then reaches them as something they asked for. skill: the id of the skill to follow; the woken run is handed its current text, so a correction to the skill changes every later occurrence. When either is gone the run is told so; while the user has the skill disabled, its occurrences are skipped.
+Write the note for a later you who remembers nothing of this run: a line on what the job is (the skill holds the steps). When the user gave no time ("every morning"), pick a sensible one after their quiet hours and tell them which.
+To keep watch for something the user asked to hear about promptly ("tell me if…"), do not leave it to the look around, which comes only every ${fallbackMs / MS_PER_MINUTE / 60} h: set a repeating wake-up with every_minutes (at least ${minRepeatMinutes}) naming the memory, at the cadence the request needs and your budget allows, and tell them how often you check, which is how late they may hear.
+Give in_minutes or at for the first time; with a repeat and neither, the first is the rule's next time. The soonest is ${minMinutes} minutes from now. Returns the id (short, such as t3: the user sees the same id on their Tasks screen, so use it as it is), the time, and how it repeats.`,
               parameters: {
                 type: "object",
                 properties: {
@@ -876,15 +874,15 @@ Give in_minutes or at for the first time; with a repeat and neither, the first i
                   ...(channels !== undefined && {
                     channel: {
                       type: "string",
-                      description: `Where the woken run's final answer goes: a channel id from your channels, "${DEFAULT_CHANNEL}" for your owner's default channel at that time, or "${CONVERSATION}" for this app. Leave it out to answer where your owner asked: the channel they wrote from, else this app.`,
+                      description: `Where the woken run's final answer goes: a channel id from your channels, "${DEFAULT_CHANNEL}" for the user's default channel at that time, or "${CONVERSATION}" for this app. Leave it out to answer where the user asked: the channel they wrote from, else this app.`,
                     },
                   }),
                   repeat: {
                     type: "object",
-                    description: `How it recurs: every_minutes (at least ${minRepeatMinutes}), or at, a 24-hour HH:MM clock time in your owner's zone, every day, or only on days, or on day_of_month.`,
+                    description: `How it recurs: every_minutes (at least ${minRepeatMinutes}), or at, a 24-hour HH:MM clock time in the user's zone, every day, or only on days, or on day_of_month.`,
                     properties: {
                       every_minutes: { type: "number" },
-                      at: { type: "string", description: "HH:MM in your owner's zone." },
+                      at: { type: "string", description: "HH:MM in the user's zone." },
                       days: {
                         type: "array",
                         items: { type: "string", enum: WEEKDAYS },
@@ -899,7 +897,7 @@ Give in_minutes or at for the first time; with a repeat and neither, the first i
                       until: {
                         type: "string",
                         description:
-                          "The last day (YYYY-MM-DD, in your owner's zone) or a time with a zone offset; leave it out to repeat until cancelled.",
+                          "The last day (YYYY-MM-DD, in the user's zone) or a time with a zone offset; leave it out to repeat until cancelled.",
                       },
                     },
                     additionalProperties: false,
@@ -925,7 +923,7 @@ Give in_minutes or at for the first time; with a repeat and neither, the first i
             {
               name: CANCEL_WAKE,
               description:
-                "Cancel a wake-up by its id. For a repeating one this ends the repetition, including from inside the run it woke you for. When your owner withdraws a standing request, forget its memory: the wake-ups that serve it end with it.",
+                "Cancel a wake-up by its id. For a repeating one this ends the repetition, including from inside the run it woke you for. When the user withdraws a standing request, forget its memory: the wake-ups that serve it end with it.",
               parameters: {
                 type: "object",
                 properties: { id: { type: "string" } },

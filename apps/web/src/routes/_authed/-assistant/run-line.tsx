@@ -4,14 +4,15 @@ import { useState } from "react";
 import { useFormatter, useTranslations } from "use-intl";
 import { Sensitive } from "@/components/sensitive";
 import type { LiveRun } from "@/lib/queries/assistant-thread";
-import { toolWords } from "./conversation-view";
 import {
+  callSubject,
   phrasesOf,
   type RunCall,
   type RunItem,
   runOutcome,
   selfStart,
   toolDisplay,
+  toolParts,
   tracePreview,
   traceText,
 } from "./run-view";
@@ -39,7 +40,7 @@ const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(
 type Translate = ReturnType<typeof useTranslations<"Bot">>;
 
 const phraseOf = (t: Translate, name: string, count: number) =>
-  t(`tool.${toolDisplay(name).phrase}`, { count, tool: toolWords(name) });
+  t(`tool.${toolDisplay(name).phrase}`, { count, ...toolParts(name) });
 
 /** One quiet line for what a run did; it opens on the calls, each with what it asked and got. */
 export function RunLine({ run }: { run: RunItem }) {
@@ -49,11 +50,12 @@ export function RunLine({ run }: { run: RunItem }) {
   if (run.self)
     parts.push(
       t(`run.self.${selfStart(run.trigger)}`, {
-        time: format.dateTime(run.at, { hour: "numeric", minute: "2-digit" }),
+        // When it ran, not when the wake-up was asked for.
+        time: format.dateTime(run.endedAt, { hour: "numeric", minute: "2-digit" }),
       }),
     );
   for (const phrase of phrasesOf(run.calls))
-    parts.push(t(`tool.${phrase.phrase}`, { count: phrase.count, tool: toolWords(phrase.tool) }));
+    parts.push(t(`tool.${phrase.phrase}`, { count: phrase.count, ...toolParts(phrase.tool) }));
   const failed = run.calls.filter((call) => !call.ok).length;
   if (failed > 0) parts.push(t("run.failedCalls", { count: failed }));
   const outcome = runOutcome(run);
@@ -90,9 +92,8 @@ export function RunLine({ run }: { run: RunItem }) {
 }
 
 const callItems = (t: Translate, call: RunCall, index: number): AgentActivityItem[] => {
-  const asked = traceText(call.args);
-  const got = traceText(call.result);
   const display = toolDisplay(call.name);
+  const hasTrace = traceText(call.args) !== null || traceText(call.result) !== null;
   return [
     {
       id: `call-${index}`,
@@ -102,24 +103,52 @@ const callItems = (t: Translate, call: RunCall, index: number): AgentActivityIte
       label: capitalized(phraseOf(t, call.name, 1)),
       detail: call.ok ? undefined : t("run.didntWork"),
     },
-    ...(asked || got
+    ...(hasTrace
       ? [
           {
             id: `call-${index}-io`,
             type: "text" as const,
-            content: (
-              <div className="flex flex-col gap-2 pl-7" data-call={call.name}>
-                {asked ? <TraceBlock label={t("run.asked")} text={asked} /> : null}
-                {got ? (
-                  <TraceBlock label={call.ok ? t("run.got") : t("run.didntWork")} text={got} />
-                ) : null}
-              </div>
-            ),
+            content: <CallDetail call={call} />,
           },
         ]
       : []),
   ];
 };
+
+/** A call in a plain line; what it asked and got, as kept, only behind "Details". */
+function CallDetail({ call }: { call: RunCall }) {
+  const t = useTranslations("Bot");
+  const [open, setOpen] = useState(false);
+  const subject = callSubject(call);
+  const asked = traceText(call.args);
+  const got = traceText(call.result);
+  return (
+    <div className="flex flex-col gap-2 pl-7" data-call={call.name}>
+      {subject ? (
+        <p className="break-words text-muted-foreground text-xs">
+          <Sensitive className="max-w-full">{subject}</Sensitive>
+        </p>
+      ) : null}
+      <Button
+        variant="ghost"
+        size="sm"
+        className="self-start"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        {t("run.details")}
+      </Button>
+      {open ? (
+        <>
+          {asked ? <TraceBlock label={t("run.asked")} text={asked} /> : null}
+          {got ? (
+            <TraceBlock label={call.ok ? t("run.got") : t("run.didntWork")} text={got} />
+          ) : null}
+        </>
+      ) : null}
+    </div>
+  );
+}
 
 /** A kept argument or result; amounts in it are the owner's, so hide balances masks it. */
 function TraceBlock({ label, text }: { label: string; text: string }) {
@@ -147,25 +176,9 @@ function TraceBlock({ label, text }: { label: string; text: string }) {
   );
 }
 
-/** The run going on now, as the event stream tells it: the tools it has used so far. */
-export function LiveRunLine({ run }: { run: LiveRun }) {
+/** The run going on now, as one line: its latest step in plain words, or nothing yet. */
+export function useLiveRunLabel(run: LiveRun | null): string | null {
   const t = useTranslations("Bot");
-  const items: AgentActivityItem[] = run.tools.map((name, index) => ({
-    id: `live-${index}`,
-    type: "trace",
-    kind: toolDisplay(name).icon,
-    icon: iconOf(name),
-    label: capitalized(phraseOf(t, name, 1)),
-  }));
-  return (
-    <div data-kind="live-run" className="max-w-2xl px-1">
-      <AgentActivity
-        items={items}
-        status="working"
-        activeLabel={t("run.working")}
-        maxHeight={RUN_DETAIL_MAX_HEIGHT}
-        className="text-muted-foreground text-xs"
-      />
-    </div>
-  );
+  const latest = run?.tools.at(-1);
+  return latest === undefined ? null : `${capitalized(phraseOf(t, latest, 1))}…`;
 }

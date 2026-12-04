@@ -89,7 +89,8 @@ test("what a run did shows in the thread, and the line it pinned is on the overv
   const run = page.locator("[data-kind='run']").last();
   await expect(run).toContainText("Looked at your holdings · pinned a line");
   await run.getByRole("button").first().click();
-  await expect(run.getByText("Asked").first()).toBeVisible();
+  await run.getByRole("button", { name: "Details" }).first().click();
+  await expect(run.getByText("Got").first()).toBeVisible();
 
   await page.getByRole("switch", { name: "Show what it did" }).click();
   await expect(page.locator("[data-kind='run']")).toHaveCount(0);
@@ -97,6 +98,6 @@ test("what a run did shows in the thread, and the line it pinned is on the overv
   await page.getByRole("link", { name: "Overview" }).click();
   const pin = page.locator("[data-slot='overview-pin']");
   await expect(pin).toContainText("Most of your money sits in one place");
-  await pin.getByRole("button", { name: "Dismiss" }).click();
+  await pin.getByRole("button", { name: "Unpin" }).click();
   await expect(pin).toHaveCount(0);
 });

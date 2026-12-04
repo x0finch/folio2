@@ -206,7 +206,7 @@ export const pinsQuery = () =>
     staleTime: STALE_TIME.assistant,
   });
 
-const browserTimeZone = (): string | undefined => {
+export const browserTimeZone = (): string | undefined => {
   try {
     return Intl.DateTimeFormat().resolvedOptions().timeZone;
   } catch {

@@ -77,7 +77,7 @@ describe("it remembers what its owner tells it", () => {
         rig.brain.script(
           calls(results, [
             REMEMBER,
-            { text: "Owner never trades perpetuals.", importance: 5, source: "owner" },
+            { text: "Owner never trades perpetuals.", importance: 5, source: "user" },
           ]),
         );
         yield* ask(bot, "m1", "Remember: I never touch perps.");
@@ -109,7 +109,7 @@ describe("it remembers what its owner tells it", () => {
         yield* bot.drain;
         const results: Array<unknown> = [];
         rig.brain.script(
-          calls(results, [REMEMBER, { text: "Owner seems to like ETH.", source: "owner" }]),
+          calls(results, [REMEMBER, { text: "Owner seems to like ETH.", source: "user" }]),
         );
         yield* wake(bot, "w1", "think about the owner");
         expect(yield* stored(rig)).toMatchObject([{ source: "bot" }]);

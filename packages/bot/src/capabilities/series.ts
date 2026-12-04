@@ -210,7 +210,7 @@ export const series = (config: Partial<SeriesConfig> = {}): Capability => {
     const date = point.at?.trim();
     if (date !== undefined && DATE_ONLY.test(date)) {
       if (date > local.dateKey(now))
-        return `.at is a day after today in your owner's zone; a point records a value already read${NOT_RECORDED}`;
+        return `.at is a day after today in the user's zone; a point records a value already read${NOT_RECORDED}`;
       const close = endOfLocalDay(date, local);
       const start = endOfLocalDay(dayBefore(date), local) + 1;
       return {
@@ -322,7 +322,7 @@ export const series = (config: Partial<SeriesConfig> = {}): Capability => {
       : [
           {
             name: DEFINE_SERIES,
-            description: `Start keeping a series of numbers over time, or correct one's definition (same name: updated in place, its points kept). Use it when your owner asks you to track a figure, or when a job you do needs a figure's past values that no tool keeps (a share, a ratio, an index read from a page). name: a short id (lowercase, digits, - and _). unit: what a value is measured in ("%", "USD", "points"). description: what one value means, so a later run and your owner can read it alone. source: where every value comes from, in words (the tool and field, or the page). At most ${maxSeries} series, each keeping its newest ${maxPoints} points.`,
+            description: `Start keeping a series of numbers over time, or correct one's definition (same name: updated in place, its points kept). Use it when the user asks you to track a figure, or when a job you do needs a figure's past values that no tool keeps (a share, a ratio, an index read from a page). name: a short id (lowercase, digits, - and _). unit: what a value is measured in ("%", "USD", "points"). description: what one value means, so a later run and the user can read it alone. source: where every value comes from, in words (the tool and field, or the page). At most ${maxSeries} series, each keeping its newest ${maxPoints} points.`,
             parameters: {
               type: "object",
               properties: {
@@ -338,7 +338,7 @@ export const series = (config: Partial<SeriesConfig> = {}): Capability => {
           },
           {
             name: RECORD_POINTS,
-            description: `Add values to a series you defined. Record only a value you read in this run, from a tool result or a page, exactly as it was given (or as compute returned it from those), and say where in source; never a remembered or estimated one. at: when the value was true, "now" or left out for now, a date (YYYY-MM-DD in your owner's zone: that day's value, today's included), or a time with a zone offset; a value read with an "as of" time takes that time. A dated point replaces every point that day already holds, so a series kept once a day takes dates; a point at the same time as an earlier one replaces it. A point that cannot be recorded is listed in refused and the others are kept. At most ${maxPointsPerCall} per call.`,
+            description: `Add values to a series you defined. Record only a value you read in this run, from a tool result or a page, exactly as it was given (or as compute returned it from those), and say where in source; never a remembered or estimated one. at: when the value was true, "now" or left out for now, a date (YYYY-MM-DD in the user's zone: that day's value, today's included), or a time with a zone offset; a value read with an "as of" time takes that time. A dated point replaces every point that day already holds, so a series kept once a day takes dates; a point at the same time as an earlier one replaces it. A point that cannot be recorded is listed in refused and the others are kept. At most ${maxPointsPerCall} per call.`,
             parameters: {
               type: "object",
               properties: {
@@ -369,7 +369,7 @@ export const series = (config: Partial<SeriesConfig> = {}): Capability => {
           {
             name: DELETE_SERIES,
             description:
-              "Delete a series and all its points, when your owner no longer wants it tracked or it was defined by mistake. It cannot be undone.",
+              "Delete a series and all its points, when the user no longer wants it tracked or it was defined by mistake. It cannot be undone.",
             parameters: {
               type: "object",
               properties: { series: { type: "string" } },
@@ -381,7 +381,7 @@ export const series = (config: Partial<SeriesConfig> = {}): Capability => {
         ]),
     {
       name: READ_SERIES,
-      description: `Read a series you keep: its definition and its values, oldest first, each with when it was true and where it was read, and gaps where points are further apart than the series usually is (a missed day is a gap, not an unchanged value). from and to: "now", a date (YYYY-MM-DD, that day's close in your owner's zone) or a time with a zone offset; last: only the newest that many (at most ${maxRead}). Without series, lists every series you keep. To average, compare or otherwise calculate over the values, pass the series name to compute.`,
+      description: `Read a series you keep: its definition and its values, oldest first, each with when it was true and where it was read, and gaps where points are further apart than the series usually is (a missed day is a gap, not an unchanged value). from and to: "now", a date (YYYY-MM-DD, that day's close in the user's zone) or a time with a zone offset; last: only the newest that many (at most ${maxRead}). Without series, lists every series you keep. To average, compare or otherwise calculate over the values, pass the series name to compute.`,
       parameters: {
         type: "object",
         properties: {

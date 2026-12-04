@@ -10,9 +10,9 @@ export const APPROVAL = "approval";
 export const APPROVAL_EXPIRED = "approval-expired";
 export const APPROVAL_RESULT = "approval-result";
 export const APPROVAL_AUTO = "approval-auto";
-export const WAITING_FOR_OWNER = "waiting for the owner";
-export const WAITING_SECTION_TITLE = "Waiting on your owner";
-export const PROCEEDS_UNLESS_REVOKED = "proceeds unless the owner says no";
+export const WAITING_FOR_OWNER = "waiting for your answer";
+export const WAITING_SECTION_TITLE = "Waiting on the user";
+export const PROCEEDS_UNLESS_REVOKED = "proceeds unless you say no";
 
 const HOUR_MS = 3_600_000;
 export const DEFAULT_APPROVAL_EXPIRY_MS = 24 * HOUR_MS;
@@ -69,9 +69,9 @@ const decodeId = Schema.decodeUnknownOption(Schema.Struct({ id: Schema.String })
 const toJson = Option.liftThrowable((value: unknown): string | undefined => JSON.stringify(value));
 const render = (value: unknown): string => Option.getOrUndefined(toJson(value)) ?? String(value);
 
-const TEXT_GOES_TO_OWNER = "Your final text is sent to your owner; leave it empty to say nothing.";
+const TEXT_GOES_TO_OWNER = "Your final text is sent to the user; leave it empty to say nothing.";
 const OUTCOME_GOES_TO_OWNER =
-  "Your owner already saw the request and what became of it. Your final text is sent to them: write only what they do not know yet (it failed, or what changes now), and leave it empty to say nothing.";
+  "The user already saw the request and what became of it. Your final text is sent to them: write only what they do not know yet (it failed, or what changes now), and leave it empty to say nothing.";
 
 const ORIGINAL = Symbol("approval/original");
 interface Guarded extends BotTool {
@@ -107,7 +107,7 @@ export const answerApproval = (id: string, decision: ApprovalDecision, note?: st
 
 const ownerSaid = (note: string | undefined): string => {
   const words = note?.trim() ?? "";
-  return words === "" ? "" : ` Your owner said: "${words}"`;
+  return words === "" ? "" : ` The user said: "${words}"`;
 };
 
 interface Verdict {
@@ -137,7 +137,7 @@ const ran = (outcome: Outcome): string =>
 const answer = (event: BotEvent, ctx: RunContext): Effect.Effect<Verdict, StoreError> =>
   Effect.gen(function* () {
     if (event.provenance !== "owner")
-      return ignored("an answer that did not come from the owner was ignored");
+      return ignored("an answer that did not come from the user was ignored");
     const payload = decodeAnswer(event.payload);
     if (Option.isNone(payload)) return ignored("a malformed answer was ignored");
     const { id, decision } = payload.value;
@@ -154,12 +154,12 @@ const answer = (event: BotEvent, ctx: RunContext): Effect.Effect<Verdict, StoreE
     if (decision === "deny") {
       yield* writeRequest(ctx, id, { ...request, status: "denied" });
       return acted(
-        `Your owner declined request ${id}: ${what}. It was not run. Do not try it again unless they ask.${said}`,
+        `The user declined request ${id}: ${what}. It was not run. Do not try it again unless they ask.${said}`,
       );
     }
     const outcome = yield* runOriginal(request, ctx);
     yield* writeRequest(ctx, id, { ...request, status: "approved", outcome });
-    return acted(`Your owner approved request ${id}: ${what}. ${ran(outcome)}${said}`);
+    return acted(`The user approved request ${id}: ${what}. ${ran(outcome)}${said}`);
   });
 
 /** The line the brain reads when an unrevoked request went ahead; nothing when it must not. */
@@ -175,7 +175,7 @@ const proceed = (event: BotEvent, ctx: RunContext): Effect.Effect<string | undef
     if (request.autoAt === undefined || ctx.now < request.autoAt) return undefined;
     const outcome = yield* runOriginal(request, ctx);
     yield* writeRequest(ctx, id, { ...request, status: "proceeded", outcome });
-    return `Your owner was told about request ${id} and did not say no, so it went ahead: ${describe(request)}. ${ran(outcome)}`;
+    return `The user was told about request ${id} and did not say no, so it went ahead: ${describe(request)}. ${ran(outcome)}`;
   });
 
 /** The line the brain reads when a request ran out unanswered; nothing when it was answered. */
@@ -189,7 +189,7 @@ const expire = (event: BotEvent, ctx: RunContext): Effect.Effect<string | undefi
     const request = yield* readRequest(ctx, id);
     if (request?.status !== "pending" || request.mode === "auto") return undefined;
     yield* writeRequest(ctx, id, { ...request, status: "expired" });
-    return `Request ${id} expired without an answer from your owner: ${describe(request)}. It was not run. Your owner has not been told; decide whether it is worth telling them or asking again.`;
+    return `Request ${id} expired without an answer from the user: ${describe(request)}. It was not run. The user has not been told; decide whether it is worth telling them or asking again.`;
   });
 
 /**
@@ -207,10 +207,10 @@ export const approval = (config: Partial<ApprovalConfig> = {}): Capability => {
   const waitingFor = (request: Request): string => {
     const origin = request.outside === true ? "; the request arose from outside data" : "";
     if (request.mode === "auto" && request.autoAt !== undefined)
-      return `will happen at ${local.format(request.autoAt)} unless your owner says no${origin}`;
+      return `will happen at ${local.format(request.autoAt)} unless the user says no${origin}`;
     const deadline =
       request.expiresAt === undefined ? "" : ` before ${local.format(request.expiresAt)}`;
-    return `needs your owner's yes${deadline}${origin}`;
+    return `needs the user's yes${deadline}${origin}`;
   };
 
   const ask = (ctx: RunContext, id: string, tool: BotTool, args: unknown) =>
@@ -252,7 +252,7 @@ export const approval = (config: Partial<ApprovalConfig> = {}): Capability => {
         status: WAITING_FOR_OWNER,
         id,
         message:
-          "Your owner has been asked. Nothing has changed and nothing happens unless they approve: do not say it is done, and do not repeat the request to them. End your turn; their answer arrives as a new event.",
+          "The user has been asked. Nothing has changed and nothing happens unless they approve: do not say it is done, and do not repeat the request to them. End your turn; their answer arrives as a new event.",
       };
     });
 
@@ -290,7 +290,7 @@ export const approval = (config: Partial<ApprovalConfig> = {}): Capability => {
       return {
         status: PROCEEDS_UNLESS_REVOKED,
         id,
-        message: `Your owner has been told exactly what will happen and when. Until then nothing has changed: do not say it is done. You may say it takes effect at ${when} unless they object. The outcome arrives as a new event.`,
+        message: `The user has been told exactly what will happen and when. Until then nothing has changed: do not say it is done. You may say it takes effect at ${when} unless they object. The outcome arrives as a new event.`,
       };
     });
 

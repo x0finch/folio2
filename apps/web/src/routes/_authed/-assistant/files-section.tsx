@@ -89,12 +89,12 @@ function FileRow({
   const t = useTranslations("Assistant");
   const format = useFormatter();
   const hoverCapable = useHoverCapable();
-  const size =
-    file.size < KILOBYTE
-      ? t("fileBytes", { count: file.size })
-      : t("fileKilobytes", {
-          count: format.number(file.size / KILOBYTE, { maximumFractionDigits: 1 }),
-        });
+  // Always KB: a column of sizes reads at a glance only in one unit.
+  const size = t("fileKilobytes", {
+    count: format.number(file.size / KILOBYTE, {
+      maximumFractionDigits: file.size < KILOBYTE ? 2 : 1,
+    }),
+  });
   return (
     <li className="group flex flex-col gap-3 py-3" data-file={file.path}>
       <div className="flex items-start gap-3">

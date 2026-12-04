@@ -29,10 +29,10 @@ export const DREAMING_NAMESPACE = "dreaming";
 export const DREAM_CURSOR_KEY = "cursor";
 export const DREAM_LAST_KEY = "last";
 export const DREAM_SNAPSHOT_KEY = "snapshot";
-export const DREAM_NOW_TITLE = "Your owner's local time now";
+export const DREAM_NOW_TITLE = "The user's local time now";
 export const DREAM_RUNS_TITLE = "Runs since you last tidied your memory";
 export const DREAM_MEMORIES_TITLE = "Your memories as they are now";
-export const DREAM_PROFILE_TITLE = "Your understanding of your owner as it is now";
+export const DREAM_PROFILE_TITLE = "Your understanding of the user as it is now";
 
 export const DEFAULT_MIN_NEW_RUNS = 10;
 export const DEFAULT_DREAM_DELAY_MS = 6 * 60 * 60 * 1_000;
@@ -145,12 +145,12 @@ const instruction = (
   maxLoss: number,
   profileMaxChars: number,
 ): string => `Tidy your memory. Nobody is waiting and nothing you say is delivered.
-Below are the runs since you last did this, with your owner's own words where they wrote to you, then every memory you keep and your understanding of your owner.
-1. Catch what you missed: a lasting fact about your owner that the runs show and no memory holds (who they are, their views on markets, how they invest and what they avoid, how they want you to work, their plans and circumstances, anything they asked you to keep). Add it. Never small talk, what a run did, figures that go stale (balances, prices, P&L) or a secret's value.
-2. Merge memories that say the same thing into one. When two contradict, keep what your owner said last and correct or delete the other.
+Below are the runs since you last did this, with the user's own words where they wrote to you, then every memory you keep and your understanding of the user.
+1. Catch what you missed: a lasting fact about the user that the runs show and no memory holds (who they are, their views on markets, how they invest and what they avoid, how they want you to work, their plans and circumstances, anything they asked you to keep). Add it. Never small talk, what a run did, figures that go stale (balances, prices, P&L) or a secret's value.
+2. Merge memories that say the same thing into one. When two contradict, keep what the user said last and correct or delete the other.
 3. Delete what is no longer true; give an end date to what will stop being true at a known time.
-4. Rewrite your understanding of your owner if the memories changed it: a short portrait in the third person, at most ${profileMaxChars} characters, of who they are, how they invest and how they want you to work. Keep whatever your owner wrote in it themselves. Leave "profile" out to keep it as it is.
-Memories marked [locked] are your owner's own words or came from outside data: an operation on one refuses the whole pass.
+4. Rewrite your understanding of the user if the memories changed it: a short portrait in plain statements with no subject, at most ${profileMaxChars} characters, of who they are, how they invest and how they want you to work. Keep whatever the user wrote in it themselves. Leave "profile" out to keep it as it is.
+Memories marked [locked] are the user's own words or came from outside data: an operation on one refuses the whole pass.
 Keep everything that is still true and useful: a pass that would remove more than ${Math.round(maxLoss * PERCENT)}% of the characters of the memories you may change is refused as a whole.
 Your final answer text is where the JSON goes, and it holds nothing else: no prose before or after, no code fence, no tool call.
 {"memories":[{"op":"add","text":"...","importance":3,"until":"YYYY-MM-DD"},{"op":"update","id":"...","text":"...","importance":4,"until":"never"},{"op":"delete","id":"..."}],"profile":"..."}
@@ -302,7 +302,7 @@ const planPass = (
   const profile = plan.profile?.trim();
   if (profile !== undefined) {
     if (profile.length > config.memory.profileMaxChars)
-      return `the understanding of your owner would be ${profile.length} characters; the limit is ${config.memory.profileMaxChars}`;
+      return `the understanding of the user would be ${profile.length} characters; the limit is ${config.memory.profileMaxChars}`;
     const secret = secretProblem(profile);
     if (secret !== undefined) return secret;
   }
@@ -374,7 +374,7 @@ const runLine = (
     const letter = letters.get(id);
     return letter?.text === undefined
       ? []
-      : [`\n  Your owner wrote: "${letter.text.slice(0, LETTER_MAX_CHARS)}"`];
+      : [`\n  The user wrote: "${letter.text.slice(0, LETTER_MAX_CHARS)}"`];
   });
   return `- [${local.format(run.startedAt)}] ${run.kind} from ${run.provenance}: ${run.summary}${said.join("")}`;
 };
@@ -404,7 +404,7 @@ const memoryLine = (memory: BotMemory, local: LocalTime): string => {
 
 const profileBody = (body: string | undefined, provenance: Provenance | undefined): string => {
   if (body === undefined || body.trim() === "") return "Not written yet.";
-  return provenance === "owner" ? `${body}\n(Your owner last edited this themselves.)` : body;
+  return provenance === "owner" ? `${body}\n(The user last edited this themselves.)` : body;
 };
 
 /** A dream has no tools: it cannot look or warn, so it must not take a turn while the bot is busy. */
@@ -487,7 +487,7 @@ const undo = (
 ): Effect.Effect<Handling, StoreError> =>
   Effect.gen(function* () {
     if (events.some((event) => event.provenance !== "owner"))
-      return { _tag: "Skip", summary: "ignored a dream restore that is not from the owner" };
+      return { _tag: "Skip", summary: "ignored a dream restore that is not from the user" };
     const stored = yield* ctx.doc(DREAMING_NAMESPACE, DREAM_SNAPSHOT_KEY);
     const snapshot =
       stored === undefined ? undefined : Option.getOrUndefined(decodeSnapshot(stored.body));

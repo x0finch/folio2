@@ -290,7 +290,7 @@ describe("past its daily budget it slows down instead of going blind", () => {
         yield* bot.drain;
         expect(yield* startedAt(rig)).toEqual([0, 2 * HOUR]);
         expect(budgetSection(rig)).toBe(
-          `Spent 600 of 1,000 tokens today. Your last run cost 600 tokens. One more run takes you over today's budget: you can look at most once every 2 h until it resets at ${UTC_RESET}. Messages from your owner are still answered. At 1,500 tokens everything stops until then, about 1 more run at that cost.`,
+          `Spent 600 of 1,000 tokens today. Your last run cost 600 tokens. One more run takes you over today's budget: you can look at most once every 2 h until it resets at ${UTC_RESET}. Messages from the user are still answered. At 1,500 tokens everything stops until then, about 1 more run at that cost.`,
         );
       }),
     ));
@@ -331,7 +331,7 @@ describe("past its daily budget it slows down instead of going blind", () => {
           { text: "You are worth 1234 USD.", reply: true },
         ]);
         expect(budgetSection(rig)).toContain(
-          `You are over today's budget: you can look at most once every 2 h until it resets at ${UTC_RESET}. Messages from your owner are still answered.`,
+          `You are over today's budget: you can look at most once every 2 h until it resets at ${UTC_RESET}. Messages from the user are still answered.`,
         );
       }),
     ));

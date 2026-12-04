@@ -112,7 +112,7 @@ export const inputOf = (overrides: InputOverrides = {}): BrainInput => ({
     private: false,
     events: [],
     lateByMs: 0,
-    instruction: overrides.instruction ?? "Your owner wrote to you:\nhello",
+    instruction: overrides.instruction ?? "The user wrote to you:\nhello",
   },
   tools: overrides.tools ?? [],
   limits: { ...DEFAULT_LIMITS, ...overrides.limits },

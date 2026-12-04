@@ -1,3 +1,4 @@
+import { SECRET_REMOVED } from "@folio/bot/capabilities";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { type ReactNode, Suspense } from "react";
@@ -174,9 +175,16 @@ describe("each kind of message", () => {
     expect(marked("Noted.")).toBe(false);
   });
 
-  it("a message the assistant sent on its own is marked so", () => {
-    const { container } = render(wrap(<ThreadItem item={reply({ reply: false })} />));
-    expect(container.querySelector("[data-unprompted]")?.textContent).toContain("On its own");
+  it("a pasted secret shows as the reader's own words for its removal, not the stored marker", () => {
+    const { container } = render(
+      wrap(
+        <ThreadItem
+          item={letter({ text: `my key is ${SECRET_REMOVED}, ok?`, secretsRemoved: 1 } as never)}
+        />,
+      ),
+    );
+    const bubble = container.querySelector("[data-slot='message-bubble-content']");
+    expect(bubble?.textContent).toBe("my key is (secret removed), ok?");
   });
 
   it("a system notice reads as the system, not as the assistant", () => {
@@ -513,7 +521,8 @@ describe("a conversation", () => {
       }),
     );
     expect(
-      screen.getByText("Trying again at 9:30 AM · the model provider is unavailable"),
+      // Berlin, the zone set for the assistant, not UTC.
+      screen.getByText("Trying again at 10:30 AM · the model provider is unavailable"),
     ).toBeTruthy();
     expect(screen.queryByText("Thinking…")).toBeNull();
   });
@@ -531,7 +540,7 @@ describe("a conversation", () => {
 
   it("says when it is paused, and resumes on request", async () => {
     server.resumeAssistant.mockResolvedValue({ paused: false });
-    mountConversation(page(), status({ state: "paused", pausedBecause: "paused by the owner" }));
+    mountConversation(page(), status({ state: "paused", pausedBecause: "paused by you" }));
     expect(screen.getByText("Paused")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Resume" }));
     await waitFor(() => expect(server.resumeAssistant).toHaveBeenCalled());
@@ -540,7 +549,7 @@ describe("a conversation", () => {
   it("a letter sent while paused is not shown as being thought about: it waits for the resume", () => {
     mountConversation(
       page({ items: [letter({ id: "l1", text: "Still there?", status: "pending" })], waiting: 1 }),
-      status({ state: "paused", pausedBecause: "paused by the owner" }),
+      status({ state: "paused", pausedBecause: "paused by you" }),
     );
     expect(screen.queryByText("Thinking…")).toBeNull();
     expect(

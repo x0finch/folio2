@@ -34,7 +34,7 @@ export const ASSISTANT_DAILY_TOKENS = 200_000;
 
 /** What `notify` says of every other way to reach the owner. */
 const ELSEWHERE =
-  'To reach your owner anywhere else (Telegram, email, a webhook), use send_to_channel with one of the channels listed under "Your channels"; there is no other way and no other person.';
+  'To reach the user anywhere else (Telegram, email, a webhook), use send_to_channel with one of the channels listed under "Your channels"; there is no other way and no other person.';
 
 /** Where the owner connects a channel, for a bot that has none yet. */
 const CONNECT_HINT =

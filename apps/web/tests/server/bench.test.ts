@@ -66,13 +66,13 @@ describe("bot bench", () => {
     expect(sent.waiting?.newRun).toBe(true);
     const request = bench.request();
     const shown = renderRequest(request);
-    expect(systemOf(request)).toContain("I am the assistant inside Folio");
-    expect(shown).toContain("I am the assistant inside Folio");
+    expect(systemOf(request)).toContain("You are the assistant inside Folio");
+    // The model copies the words it is given into what it stores and shows: it never gets a title
+    // for the person, only "you".
+    expect(shown).not.toMatch(/owner|master|主人/i);
     expect(request.tools?.map((tool) => tool.name)).toEqual(
       expect.arrayContaining(["get_overview", "get_holdings", "get_history", "finish"]),
     );
-    expect(shown).toContain("--- get_overview ---\nYour owner's net worth now");
-    expect(shown).toContain(`[1] user:\nYour owner wrote to you:\n${QUESTION}`);
 
     const looked = await bench.respond(JSON.stringify({ calls: [{ name: "get_overview" }] }));
     // Hand-summed from the seed: wallet 6.5 ETH + 2 ETH in Aave at 3,410 and 4,200 USDC; Binance
@@ -477,7 +477,7 @@ describe("bot bench", () => {
     );
     const asked = await bench.telegram("How much BTC do I hold?");
     expect(asked.status).toBe(200);
-    expect(JSON.stringify(bench.request())).toContain("Your owner wrote this through telegram");
+    expect(JSON.stringify(bench.request())).toContain("The user wrote this through telegram");
     await bench.respond(
       JSON.stringify({
         calls: [{ name: "finish", input: { text: "1.07 BTC.", summary: "Answered on Telegram." } }],

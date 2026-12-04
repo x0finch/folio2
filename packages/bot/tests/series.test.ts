@@ -155,7 +155,7 @@ describe("it keeps numbers over time", () => {
           },
           {
             failed:
-              "points[0].at is a day after today in your owner's zone; a point records a value already read. Nothing was recorded.",
+              "points[0].at is a day after today in the user's zone; a point records a value already read. Nothing was recorded.",
           },
           {
             failed: 'there is no series "btc-share"; you keep: fear-greed. define_series first.',
@@ -334,7 +334,7 @@ describe("a date-only point is that day's value", () => {
         expect(results[1]).toMatchObject({
           recorded: [{ value: 1 }],
           refused: [
-            "points[1].at is a day after today in your owner's zone; a point records a value already read. Nothing was recorded for it.",
+            "points[1].at is a day after today in the user's zone; a point records a value already read. Nothing was recorded for it.",
             "points[2] has no source: say where the value was read (a tool and field, or a page). Nothing was recorded for it.",
           ],
         });

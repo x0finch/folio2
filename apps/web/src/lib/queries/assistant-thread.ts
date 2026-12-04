@@ -57,7 +57,11 @@ export const reduceThread = (state: ThreadState, action: ThreadAction): ThreadSt
       return {
         ...state,
         outgoing: [
-          ...state.outgoing,
+          // A letter outside private mode makes the server erase the private exchange: one it took
+          // will never be listed again, and must not come back here as waiting.
+          ...(action.letter.private
+            ? state.outgoing
+            : state.outgoing.filter((letter) => !(letter.private && letter.serverId !== null))),
           { ...action.letter, status: "sending", serverId: null, failure: null },
         ],
       };

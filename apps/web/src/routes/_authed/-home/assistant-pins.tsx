@@ -21,27 +21,18 @@ export function useDismissPin() {
   });
 }
 
-/** Until when, and why, as one quiet line. */
+/** Until when, as one quiet line; why it was pinned is the assistant's own note and stays hidden. */
 export function PinMeta({ pin }: { pin: PinView }) {
   const t = useTranslations("Bot");
   const format = useFormatter();
-  const until = t("pins.until", {
-    date: format.dateTime(pin.until, { month: "short", day: "numeric" }),
-  });
   return (
     <span className="text-muted-foreground text-xs">
-      {until}
-      {pin.why ? (
-        <>
-          {" · "}
-          <Sensitive>{t("pins.why", { why: pin.why })}</Sensitive>
-        </>
-      ) : null}
+      {t("pins.until", { date: format.dateTime(pin.until, { month: "short", day: "numeric" }) })}
     </span>
   );
 }
 
-/** The overview's pin, under the total: what it says, until when and why, and a way to take it down. */
+/** The overview's pin, under the total: what it says, until when, and a way to take it down. */
 export function OverviewPin() {
   const t = useTranslations("Bot");
   const pins = useQuery(pinsQuery()).data ?? [];

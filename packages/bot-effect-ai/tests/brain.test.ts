@@ -182,7 +182,7 @@ describe.each(PROVIDERS)("the brain on %s", (provider) => {
           { title: "What happened recently", body: "Nothing yet." },
           { title: "Your goals", body: "Watch ETH." },
         ],
-        instruction: "Your owner wrote to you:\nHow is ETH?",
+        instruction: "The user wrote to you:\nHow is ETH?",
         tools: [lookup(seen)],
         emit: emitted.emit,
       });
@@ -205,7 +205,7 @@ describe.each(PROVIDERS)("the brain on %s", (provider) => {
         ),
       ).toBe(true);
       expect(first?.system).toContain(`\`${FINISH_TOOL}\``);
-      expect(first?.instruction).toBe("Your owner wrote to you:\nHow is ETH?");
+      expect(first?.instruction).toBe("The user wrote to you:\nHow is ETH?");
       expect(toolNames(first)).toEqual(["lookup", FINISH_TOOL]);
       expect(first?.tools[0]).toMatchObject({
         description: "the lookup tool",
@@ -525,7 +525,7 @@ describe.each(PROVIDERS)("the brain on %s", (provider) => {
   });
 
   describe("red line: what may be recorded", () => {
-    const INSTRUCTION = "Your owner wrote to you:\nmy seed phrase is hunter2";
+    const INSTRUCTION = "The user wrote to you:\nmy seed phrase is hunter2";
     const UPSTREAM_MESSAGE = `invalid key: ${OWNER_KEY.slice(0, 10)}...cret`;
 
     const recorded = async (script: () => void, overrides?: InputOverrides) => {

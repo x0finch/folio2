@@ -37,9 +37,9 @@ const speak =
     });
 
 const RULE = [
-  "You can wake and check on things at any hour, but your owner hears nothing unprompted during quiet hours: a message that does not answer them waits until 07:00, unless you mark it urgent (notify with urgent).",
-  "Urgent is only for what your owner asked to hear at once whatever the hour, or must act on before morning; never for news, a routine report or something that can wait. At most 1 urgent message a night breaks through; later ones wait for the morning.",
-  "What your owner told you decides beyond that: if they said not to be woken, mark nothing urgent; if they asked to be told at any hour, it is urgent. A report they asked for at a set time comes at that time.",
+  "You can wake and check on things at any hour, but the user hears nothing unprompted during quiet hours: a message that does not answer them waits until 07:00, unless you mark it urgent (notify with urgent).",
+  "Urgent is only for what the user asked to hear at once whatever the hour, or must act on before morning; never for news, a routine report or something that can wait. At most 1 urgent message a night breaks through; later ones wait for the morning.",
+  "What the user told you decides beyond that: if they said not to be woken, mark nothing urgent; if they asked to be told at any hour, it is urgent. A report they asked for at a set time comes at that time.",
 ].join(" ");
 
 const texts = (rig: ReturnType<typeof makeRig>) =>
@@ -259,7 +259,7 @@ describe("it respects its owner's night", () => {
         const bot = yield* rig.boot();
         yield* bot.drain;
         expect(rig.brain.inputs.at(-1)?.picture).toContainEqual({
-          title: "Your owner's local time",
+          title: "The user's local time",
           body: `Thursday, 1970-01-01 09:00 (Asia/Tokyo). It is not quiet hours now (they are 22:00-07:00). ${RULE}`,
         });
         yield* TestClock.adjust(16 * HOUR);
@@ -267,7 +267,7 @@ describe("it respects its owner's night", () => {
         yield* bot.drain;
         const body = rig.brain.inputs
           .at(-1)
-          ?.picture.find((section) => section.title === "Your owner's local time")?.body;
+          ?.picture.find((section) => section.title === "The user's local time")?.body;
         expect(body).toBe(
           `Friday, 1970-01-02 01:00 (Asia/Tokyo). It is quiet hours now (22:00-07:00). ${RULE}`,
         );

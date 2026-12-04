@@ -301,7 +301,7 @@ describe("assistant/channels", () => {
       expect(letters[0]?.source).toBe("telegram");
       expect(String(letters[0]?.text)).not.toContain(key);
       const brainSaw = JSON.stringify(scripted.inputs.at(-1));
-      expect(brainSaw).toContain("Your owner wrote this through telegram");
+      expect(brainSaw).toContain("The user wrote this through telegram");
       expect(brainSaw).not.toContain(TOKEN);
       expect(brainSaw).not.toContain(key);
 
@@ -358,7 +358,7 @@ describe("assistant/channels", () => {
       const persona = () =>
         scripted.inputs.at(-1)?.picture.find((part) => part.title === "Who you are")?.body ?? "";
       expect(persona()).toContain(
-        "(sending email or any message outside this app, reaching anyone but my owner, logging in to a site)",
+        "(sending email or any message outside this app, reaching anyone but them, logging in to a site)",
       );
       const started = await call(owner.userId, handleConnectEmail());
       expect(started).toMatchObject({ sent: true, address: "channels-owner@example.test" });
@@ -394,7 +394,7 @@ describe("assistant/channels", () => {
       });
       expect(mail?.headers.get("authorization")).toBe("Bearer re_test_only_key_1234");
       expect(persona()).toContain(
-        "I reach my owner, and only my owner, here and through their channels (email). When a request needs an ability I do not have (reaching anyone but my owner, logging in to a site)",
+        "You reach the user, and only them, here and through their channels (email). When a request needs an ability you do not have (reaching anyone but them, logging in to a site)",
       );
       expect(mail?.headers.get("idempotency-key")).not.toBeNull();
 

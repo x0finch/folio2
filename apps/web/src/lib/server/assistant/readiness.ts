@@ -8,7 +8,7 @@ export const DEFAULT_TIME_ZONE = "UTC";
 export const DEFAULT_CURRENCY = "USD";
 
 /** The reason the kernel's pause carries when the owner paused; any other reason is a fault to fix. */
-export const OWNER_PAUSE_REASON = "paused by the owner";
+export const OWNER_PAUSE_REASON = "paused by you";
 
 export type AssistantState = "dormant" | "needs-key" | "needs-default" | "paused" | "active";
 

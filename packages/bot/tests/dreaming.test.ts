@@ -311,7 +311,7 @@ describe("it reads what happened since it last tidied", () => {
         const runs = section(dreamInputs(rig)[0], DREAM_RUNS_TITLE);
         expect(runs).not.toContain("OLDEST");
         expect(runs).toContain(long("MIDDLE"));
-        expect(runs).toMatch(/NEWEST and short\.\n {2}Your owner wrote: "hi"$/);
+        expect(runs).toMatch(/NEWEST and short\.\n {2}The user wrote: "hi"$/);
       }),
     ));
 
@@ -374,7 +374,7 @@ describe("it reads what happened since it last tidied", () => {
         yield* TestClock.adjust(HOUR);
         yield* bot.drain;
         const runs = section(dreamInputs(rig)[0], DREAM_RUNS_TITLE);
-        expect(runs).toContain('My owner told me their name.\n  Your owner wrote: "Call me Hua."');
+        expect(runs).toContain('My owner told me their name.\n  The user wrote: "Call me Hua."');
         expect(runs).not.toContain("DOGE");
         expect(runs).not.toContain("PRIVATE-SUMMARY");
       }),
@@ -530,7 +530,7 @@ describe("it cannot make its memory worse", () => {
         yield* ask(bot, "m3");
         expect(yield* pendingDreams(bot)).toHaveLength(1);
         yield* dreamWith(rig, bot, MERGE);
-        expect(section(dreamInputs(rig)[1], DREAM_RUNS_TITLE)).toContain('Your owner wrote: "hi"');
+        expect(section(dreamInputs(rig)[1], DREAM_RUNS_TITLE)).toContain('The user wrote: "hi"');
         expect(yield* texts(rig)).toEqual({ "eur-a": EUR_MERGED });
       }),
     ));

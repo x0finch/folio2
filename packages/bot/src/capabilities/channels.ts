@@ -75,7 +75,7 @@ const sentInLastDay = (ctx: BotContext) =>
   );
 
 const listLine = (channel: Channel): string =>
-  `- ${channel.id}: ${channel.description}${channel.receives ? "; your owner can also write to you from it" : "; send only"}${channel.isDefault ? " (default)" : ""}`;
+  `- ${channel.id}: ${channel.description}${channel.receives ? "; the user can also write to you from it" : "; send only"}${channel.isDefault ? " (default)" : ""}`;
 
 const failureLine = (message: BotMessage, now: number): string =>
   `- [${relativeTime(now - message.createdAt)}] to ${message.to}: ${message.status}${message.reason ? ` (${message.reason})` : ""}`;
@@ -94,18 +94,18 @@ export const channels = (config: Partial<ChannelsConfig> & Pick<ChannelsConfig, 
     ...config,
   };
   const noneConnected =
-    `Your owner has connected no channel outside this conversation, so you reach them only here. ${connectHint}`.trim();
+    `The user has connected no channel outside this conversation, so you reach them only here. ${connectHint}`.trim();
 
   const sendTool = (ctx: RunContext): BotTool => ({
     name: SEND_TO_CHANNEL,
-    description: `Send your owner a message through a channel outside this conversation (the ones listed under "Your channels"): for what they asked to receive there, or what they should see when they are away from this app. Leave out channel to use their default. Your final text still goes where this run's instruction says; do not repeat it here. Delivered when this run ends; quiet hours apply as "Your owner's local time" says, and urgent works as it does for notify. At most ${maxPerRun} a run and ${maxPerDay} in any 24 hours. Write plain text or light markdown (bold, lists, links). Returns the channel it was queued for; whether it arrived shows in the channels tool and in your next run.`,
+    description: `Send the user a message through a channel outside this conversation (the ones listed under "Your channels"): for what they asked to receive there, or what they should see when they are away from this app. Leave out channel to use their default. Your final text still goes where this run's instruction says; do not repeat it here. Delivered when this run ends; quiet hours apply as "The user's local time" says, and urgent works as it does for notify. At most ${maxPerRun} a run and ${maxPerDay} in any 24 hours. Write plain text or light markdown (bold, lists, links). Returns the channel it was queued for; whether it arrived shows in the channels tool and in your next run.`,
     parameters: {
       type: "object",
       properties: {
         text: { type: "string", description: "The message." },
         channel: {
           type: "string",
-          description: "A channel id from your channels; default your owner's default channel.",
+          description: "A channel id from your channels; default the user's default channel.",
         },
         urgent: {
           type: "boolean",
@@ -138,7 +138,7 @@ export const channels = (config: Partial<ChannelsConfig> & Pick<ChannelsConfig, 
             : connected.find((channel) => channel.id === named);
         if (target === undefined)
           return yield* new ToolError({
-            reason: `there is no channel "${named}"; your owner's channels are ${connected.map((channel) => channel.id).join(", ")}. Nothing was sent.`,
+            reason: `there is no channel "${named}"; the user's channels are ${connected.map((channel) => channel.id).join(", ")}. Nothing was sent.`,
           });
         const queued = ctx.draft
           .changes()
@@ -155,21 +155,21 @@ export const channels = (config: Partial<ChannelsConfig> & Pick<ChannelsConfig, 
         const lastDay = yield* sentInLastDay(ctx);
         if (lastDay.length + queued.length >= maxPerDay)
           return yield* new ToolError({
-            reason: `${maxPerDay} channel messages have gone out in the last 24 hours, the most there may be; wait, or tell your owner here. Nothing was sent.`,
+            reason: `${maxPerDay} channel messages have gone out in the last 24 hours, the most there may be; wait, or tell the user here. Nothing was sent.`,
           });
         const urgent = input.value.urgent === true;
         const message = ctx.draft.send({ text, to: target.id, urgent });
         return {
           id: message.id,
           channel: target.id,
-          message: `Queued for ${target.id}; your owner has not seen it yet. It is delivered when this run ends${urgent ? ", at any hour" : ", after quiet hours if it is night"}.`,
+          message: `Queued for ${target.id}; the user has not seen it yet. It is delivered when this run ends${urgent ? ", at any hour" : ", after quiet hours if it is night"}.`,
         };
       }),
   });
 
   const listTool = (ctx: RunContext): BotTool => ({
     name: CHANNELS,
-    description: `Your owner's channels outside this conversation, and what you sent through them lately with whether it arrived (status sent, pending, failed with the reason, or dropped). Use it before relying on a channel you have not used for a while, or when your owner asks whether something reached them.`,
+    description: `The user's channels outside this conversation, and what you sent through them lately with whether it arrived (status sent, pending, failed with the reason, or dropped). Use it before relying on a channel you have not used for a while, or when the user asks whether something reached them.`,
     parameters: { type: "object", properties: {}, additionalProperties: false },
     execute: () =>
       Effect.gen(function* () {
@@ -209,7 +209,7 @@ export const channels = (config: Partial<ChannelsConfig> & Pick<ChannelsConfig, 
           connected.length === 0
             ? [noneConnected]
             : [
-                `Places outside this conversation where you can reach your owner, with ${SEND_TO_CHANNEL}:`,
+                `Places outside this conversation where you can reach the user, with ${SEND_TO_CHANNEL}:`,
                 ...connected.map(listLine),
               ];
         const source = ctx.trigger.events.find(
@@ -218,7 +218,7 @@ export const channels = (config: Partial<ChannelsConfig> & Pick<ChannelsConfig, 
         if (source !== undefined) {
           const via = connected.find((channel) => channel.id === source);
           lines.push(
-            `Your owner wrote this through ${via === undefined ? source : `${source} (${via.description})`}: your final text goes back there.`,
+            `The user wrote this through ${via === undefined ? source : `${source} (${via.description})`}: your final text goes back there.`,
           );
         }
         const failed = (yield* ctx.messages())

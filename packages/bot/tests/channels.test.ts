@@ -19,13 +19,13 @@ const NOON = 12 * HOUR;
 
 const TELEGRAM: Channel = {
   id: "telegram",
-  description: "Telegram, your owner's own chat",
+  description: "Telegram, the user's own chat",
   receives: true,
   isDefault: true,
 };
 const EMAIL: Channel = {
   id: "email",
-  description: "email to your owner's own address",
+  description: "email to the user's own address",
   receives: false,
   isDefault: false,
 };
@@ -73,7 +73,7 @@ describe("it knows where it can reach its owner", () => {
         const bot = yield* rig.boot();
         yield* bot.drain;
         expect(section(rig)).toBe(
-          "Your owner has connected no channel outside this conversation, so you reach them only here. Settings.",
+          "The user has connected no channel outside this conversation, so you reach them only here. Settings.",
         );
         connected.push(TELEGRAM, EMAIL);
         const told: Array<unknown> = [];
@@ -81,9 +81,9 @@ describe("it knows where it can reach its owner", () => {
         yield* bot.receive(wake("w1"));
         yield* bot.drain;
         expect(section(rig)?.split("\n")).toEqual([
-          "Places outside this conversation where you can reach your owner, with send_to_channel:",
-          "- telegram: Telegram, your owner's own chat; your owner can also write to you from it (default)",
-          "- email: email to your owner's own address; send only",
+          "Places outside this conversation where you can reach the user, with send_to_channel:",
+          "- telegram: Telegram, the user's own chat; the user can also write to you from it (default)",
+          "- email: email to the user's own address; send only",
         ]);
         expect(told[0]).toMatchObject({
           channels: [
@@ -120,7 +120,7 @@ describe("it knows where it can reach its owner", () => {
         ]);
         expect(told[2]).toEqual({
           failed:
-            'there is no channel "sms"; your owner\'s channels are email, telegram. Nothing was sent.',
+            'there is no channel "sms"; the user\'s channels are email, telegram. Nothing was sent.',
         });
       }),
     ));
@@ -174,7 +174,7 @@ describe("it does not flood its owner's channels", () => {
         yield* bot.drain;
         expect(second[1]).toEqual({
           failed:
-            "3 channel messages have gone out in the last 24 hours, the most there may be; wait, or tell your owner here. Nothing was sent.",
+            "3 channel messages have gone out in the last 24 hours, the most there may be; wait, or tell the user here. Nothing was sent.",
         });
         // Past the tool, the delivery itself holds the line.
         rig.brain.script(calling(["say_to", { text: "six", to: "telegram" }])([]));
@@ -267,7 +267,7 @@ describe("it answers where it was asked", () => {
         });
         yield* bot.drain;
         expect(section(rig)?.split("\n").at(-1)).toBe(
-          "Your owner wrote this through telegram (Telegram, your owner's own chat): your final text goes back there.",
+          "The user wrote this through telegram (Telegram, the user's own chat): your final text goes back there.",
         );
         expect(rig.transport.delivered()).toMatchObject([
           { to: "telegram", text: "Here is your answer.", reply: true },
@@ -360,7 +360,7 @@ describe("a task delivers where it was asked to", () => {
         expect(out.task?.channel).toBe("email");
         expect(out.delivered.map((m) => m.to)).toEqual(["email"]);
         expect(out.instruction).toContain(
-          "Your final answer will be sent to email (email to your owner's own address); do not also send it with send_to_channel.",
+          "Your final answer will be sent to email (email to the user's own address); do not also send it with send_to_channel.",
         );
       }),
     ));
@@ -414,7 +414,7 @@ describe("a task delivers where it was asked to", () => {
         );
         expect(sent.map((m) => m.to)).toEqual(["conversation"]);
         expect(rig.brain.inputs.at(-1)?.trigger.instruction).toContain(
-          "This task was set to deliver to email, which is no longer connected: your final answer goes to the in-app conversation instead. Tell your owner.",
+          "This task was set to deliver to email, which is no longer connected: your final answer goes to the in-app conversation instead. Tell the user.",
         );
       }),
     ));

@@ -152,7 +152,7 @@ export const budget = (config: Partial<BudgetConfig> = {}): Capability => {
       return [
         `Spent ${count(spent)} of ${count(dailyTokens)} tokens today.`,
         ...cost,
-        `${over}: you can look at most once every ${interval} until it resets at ${reset}. Messages from your owner are still answered.`,
+        `${over}: you can look at most once every ${interval} until it resets at ${reset}. Messages from the user are still answered.`,
         `At ${count(hardTokens)} tokens everything stops until then${afford}.`,
       ].join(" ");
     return [

@@ -86,7 +86,7 @@ describe("skills: written procedures it lists, loads and follows", () => {
         const listed = section(rig.brain.inputs.at(-1), SKILLS_SECTION_TITLE) ?? "";
         expect(listed).toContain(`[rev] Weekly review (you wrote it): ${REVIEW.description}`);
         expect(listed).not.toContain("Three bullets");
-        expect(listed).toContain("Disabled by your owner");
+        expect(listed).toContain("Disabled by the user");
         expect(listed).toContain("Old digest [old]");
         expect(listed).not.toContain("[old] Old digest");
       }),

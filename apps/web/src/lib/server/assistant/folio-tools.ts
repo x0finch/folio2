@@ -62,11 +62,11 @@ const TokenArgs = Schema.Struct({
 const CURRENCY_PARAMETER = {
   type: "string",
   description:
-    "An ISO currency code (EUR, JPY…) or BTC / ETH to report in besides USD; default your owner's display currency.",
+    "An ISO currency code (EUR, JPY…) or BTC / ETH to report in besides USD; default the user's display currency.",
 } as const;
 
 const MONEY_NOTE =
-  "Every money figure is in USD (*_usd) and in your owner's currency (see currency).";
+  "Every money figure is in USD (*_usd) and in the user's currency (see currency).";
 
 const STALE_NOTE =
   "A 24h figure is null, with change_24h_unknown saying why, when the data behind it is older than a day.";
@@ -227,7 +227,7 @@ export const folioTools = (): Capability => ({
     const folio: ReadonlyArray<BotTool> = [
       {
         name: "get_overview",
-        description: `Your owner's net worth now, with its 24h change, the spot and DeFi subtotals, and how fresh each account's data is (when it last synced; accounts kept by hand are valued now). ${STALE_NOTE} ${MONEY_NOTE} Times are in your owner's zone.`,
+        description: `The user's net worth now, with its 24h change, the spot and DeFi subtotals, and how fresh each account's data is (when it last synced; accounts kept by hand are valued now). ${STALE_NOTE} ${MONEY_NOTE} Times are in the user's zone.`,
         parameters: {
           type: "object",
           properties: { currency: CURRENCY_PARAMETER },
@@ -242,7 +242,7 @@ export const folioTools = (): Capability => ({
       },
       {
         name: "get_holdings",
-        description: `Your owner's holdings, largest first: per token the amount, value, share of net worth, what the holding's value did in 24h and the market price's own 24h move (a token with no price has priced: false and null values: unknown, not zero); perp positions (entry, mark and liquidation price, distance to liquidation); and DeFi positions per protocol, of which only the net value is known: no health factor, collateral, debt or liquidation risk. When your owner asks you to watch something here you can only partly see, keep the request as it is, tell them plainly what you can check (the net value and its moves) and what you cannot, and never imply you are watching the rest. DeFi and perp count in net worth but in no token's amount. ${STALE_NOTE} ${MONEY_NOTE}`,
+        description: `The user's holdings, largest first: per token the amount, value, share of net worth, what the holding's value did in 24h and the market price's own 24h move (a token with no price has priced: false and null values: unknown, not zero); perp positions (entry, mark and liquidation price, distance to liquidation); and DeFi positions per protocol, of which only the net value is known: no health factor, collateral, debt or liquidation risk. When the user asks you to watch something here you can only partly see, keep the request as it is, tell them plainly what you can check (the net value and its moves) and what you cannot, and never imply you are watching the rest. DeFi and perp count in net worth but in no token's amount. ${STALE_NOTE} ${MONEY_NOTE}`,
         parameters: {
           type: "object",
           properties: {
@@ -267,7 +267,7 @@ export const folioTools = (): Capability => ({
       },
       {
         name: "get_history",
-        description: `Your owner's net worth over a range: start, end, change, low and high, and one closing point per day in their zone. The change covers change_from to change_to, which is "now" only when an account synced today; otherwise it ends at the last sync, so name that span when you report it. A day with no sync has no value (synced: false), not the day before's. Nothing finer than a day exists: no hourly, intraday or overnight values. ${MONEY_NOTE}`,
+        description: `The user's net worth over a range: start, end, change, low and high, and one closing point per day in their zone. The change covers change_from to change_to, which is "now" only when an account synced today; otherwise it ends at the last sync, so name that span when you report it. A day with no sync has no value (synced: false), not the day before's. Nothing finer than a day exists: no hourly, intraday or overnight values. ${MONEY_NOTE}`,
         parameters: {
           type: "object",
           properties: {
@@ -289,7 +289,7 @@ export const folioTools = (): Capability => ({
       },
       {
         name: "get_token_price",
-        description: `The latest cached price of a token your owner holds or held, by its token id or its symbol, with the market's 24h move and when the price was taken (in your owner's zone, and how long ago). The 24h move is the market's rolling 24 hours; for the price at an earlier moment (as recorded at your owner's syncs), use get_period_change. ${STALE_NOTE} ${MONEY_NOTE}`,
+        description: `The latest cached price of a token the user holds or held, by its token id or its symbol, with the market's 24h move and when the price was taken (in the user's zone, and how long ago). The 24h move is the market's rolling 24 hours; for the price at an earlier moment (as recorded at the user's syncs), use get_period_change. ${STALE_NOTE} ${MONEY_NOTE}`,
         parameters: {
           type: "object",
           properties: {
@@ -308,7 +308,7 @@ export const folioTools = (): Capability => ({
       },
       {
         name: "get_period_change",
-        description: `Your owner's portfolio at two moments and what changed between them: net worth, and per holding the amount, price and value at each end and the change (value, percent, price alone, amount). Use it for any question about a span other than the last 24h ("this week", "since 1 November", "over the last 30 days", "what moved most"): from and to are "now", a date (YYYY-MM-DD, that day's close in your owner's zone), a time with a zone offset, or a span back from now such as 7d or 24h. With daily: true it adds each day's close in between (at most ${PERIOD_MAX_DAYS} days), per holding for the tokens you name, with days that had no sync marked unknown. tokens: symbols or token ids to limit it to (at most ${PERIOD_MAX_TOKENS}); default every holding. Past values are what each account's last sync at or before that moment recorded; "now" is live, as get_holdings. Rank, average or otherwise calculate over the rows with compute. ${MONEY_NOTE}`,
+        description: `The user's portfolio at two moments and what changed between them: net worth, and per holding the amount, price and value at each end and the change (value, percent, price alone, amount). Use it for any question about a span other than the last 24h ("this week", "since 1 November", "over the last 30 days", "what moved most"): from and to are "now", a date (YYYY-MM-DD, that day's close in the user's zone), a time with a zone offset, or a span back from now such as 7d or 24h. With daily: true it adds each day's close in between (at most ${PERIOD_MAX_DAYS} days), per holding for the tokens you name, with days that had no sync marked unknown. tokens: symbols or token ids to limit it to (at most ${PERIOD_MAX_TOKENS}); default every holding. Past values are what each account's last sync at or before that moment recorded; "now" is live, as get_holdings. Rank, average or otherwise calculate over the rows with compute. ${MONEY_NOTE}`,
         parameters: {
           type: "object",
           properties: {
@@ -380,7 +380,7 @@ export const folioTools = (): Capability => ({
       },
       {
         name: REFRESH_HOLDINGS,
-        description: `Sync your owner's accounts and prices, as the Sync button does, and wait for it to finish, up to wait_seconds (default ${REFRESH_WAIT_DEFAULT_S}). Use it before you report on data that is older than you can report on (a 24h figure is null, or an account's sync time or a price is hours old): refresh first, then read again and report once in this same run, saying how fresh the data is. Accounts synced in the last few minutes are skipped. Returns what it knows and nothing more: finished or not, each account's outcome (synced, failed, needs keys, skipped, still syncing) and when the prices were last taken. If it has not finished, report on what you have and say it is not fresh; do not promise a second message.`,
+        description: `Sync the user's accounts and prices, as the Sync button does, and wait for it to finish, up to wait_seconds (default ${REFRESH_WAIT_DEFAULT_S}). Use it before you report on data that is older than you can report on (a 24h figure is null, or an account's sync time or a price is hours old): refresh first, then read again and report once in this same run, saying how fresh the data is. Accounts synced in the last few minutes are skipped. Returns what it knows and nothing more: finished or not, each account's outcome (synced, failed, needs keys, skipped, still syncing) and when the prices were last taken. If it has not finished, report on what you have and say it is not fresh; do not promise a second message.`,
         parameters: {
           type: "object",
           properties: {

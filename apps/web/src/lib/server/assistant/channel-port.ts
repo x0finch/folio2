@@ -42,9 +42,9 @@ export const receives = (row: AssistantChannelRow): boolean =>
 
 const DESCRIPTIONS: Record<ChannelKind, (row: AssistantChannelRow) => string> = {
   telegram: (row) =>
-    `Telegram, your owner's own chat with their bot${row.label ? ` @${row.label}` : ""}`,
-  email: () => "email to your owner's own account address",
-  webhook: () => "your owner's webhook, which passes your words on to a service they chose",
+    `Telegram, the user's own chat with their bot${row.label ? ` @${row.label}` : ""}`,
+  email: () => "email to the user's own account address",
+  webhook: () => "the user's webhook, which passes your words on to a service they chose",
 };
 
 const isKind = (kind: string): kind is ChannelKind =>

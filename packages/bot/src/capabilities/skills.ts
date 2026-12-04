@@ -124,7 +124,7 @@ export const namedLike = (
 };
 
 const WRITERS: Record<Provenance, string> = {
-  owner: "your owner wrote it",
+  owner: "the user wrote it",
   self: "you wrote it",
   outside: "you wrote it",
 };
@@ -157,9 +157,9 @@ const catalogueLine = (item: Listed): string =>
   `- [${item.id}] ${item.skill.name} (${WRITERS[item.doc.provenance]}): ${item.skill.description}`;
 
 const HOW_TO_USE =
-  "Written procedures for jobs that recur: how to do them and what your owner wants the result to look like. When a task matches one, read_skill it and follow it; when your owner corrects how such a job is done, write_skill the correction into it.";
+  "Written procedures for jobs that recur: how to do them and what the user wants the result to look like. When a task matches one, read_skill it and follow it; when the user corrects how such a job is done, write_skill the correction into it.";
 const NONE_YET =
-  "None yet. When your owner asks for a job you will do again, or you work out a procedure worth keeping, write it down with write_skill.";
+  "None yet. When the user asks for a job you will do again, or you work out a procedure worth keeping, write it down with write_skill.";
 
 /** The skills a wake-up follows, and those read in this run: marked used when the run ends. */
 const usedIn = new WeakMap<Draft, Set<string>>();
@@ -216,7 +216,7 @@ const missingTools = (skill: Skill, ctx: RunContext): ReadonlyArray<string> => {
 const skillTools = (ctx: RunContext, config: SkillsConfig): ReadonlyArray<BotTool> => {
   const read: BotTool = {
     name: READ_SKILL,
-    description: `Load a skill to follow it: its steps, the tools it relies on, and its attachments' names; pass attachment to read one of those. Without an id, lists every skill (id, name, description, enabled), including those "${SKILLS_SECTION_TITLE}" has no room for. A skill your owner disabled cannot be loaded.`,
+    description: `Load a skill to follow it: its steps, the tools it relies on, and its attachments' names; pass attachment to read one of those. Without an id, lists every skill (id, name, description, enabled), including those "${SKILLS_SECTION_TITLE}" has no room for. A skill the user disabled cannot be loaded.`,
     parameters: {
       type: "object",
       properties: {
@@ -238,7 +238,7 @@ const skillTools = (ctx: RunContext, config: SkillsConfig): ReadonlyArray<BotToo
         const { doc, skill } = yield* findSkill(ctx, args.id);
         if (!skill.enabled)
           return yield* new ToolError({
-            reason: `your owner disabled skill "${skill.name}"; do not follow it unless they enable it again`,
+            reason: `the user disabled skill "${skill.name}"; do not follow it unless they enable it again`,
           });
         markUsed(ctx, doc.key);
         if (args.attachment !== undefined) {
@@ -256,10 +256,10 @@ const skillTools = (ctx: RunContext, config: SkillsConfig): ReadonlyArray<BotToo
           body: skill.body,
           tools: skill.tools,
           attachments: skill.attachments.map((a) => a.name),
-          written_by: doc.provenance === "owner" ? "your owner" : "you",
+          written_by: doc.provenance === "owner" ? "the user" : "you",
           ...(missing.length > 0 && {
             missing_tools: missing,
-            note: "You do not have these tools in this run: do what the rest of the skill allows and tell your owner what you could not do.",
+            note: "You do not have these tools in this run: do what the rest of the skill allows and tell the user what you could not do.",
           }),
         };
       }),
@@ -269,10 +269,10 @@ const skillTools = (ctx: RunContext, config: SkillsConfig): ReadonlyArray<BotToo
     name: WRITE_SKILL,
     // A skill is instructions a later run obeys: outside data must never write one.
     outside: false,
-    description: `Write down how to do a job, as a skill you and later runs follow: when your owner asks for something you will do again ("every Monday, review my week"), when you worked out a procedure worth keeping, or when your owner corrects how such a job is done (pass its id: the whole skill is replaced, and every earlier version is kept for them).
-A skill is the how; it does not run by itself. A job at a time also needs a repeating wake_me that names the skill, and your owner's standing wish (what they want, whatever the method) is a memory.
-name: a few words. description: one paragraph on when to use it, so a later run can tell from it alone. body: the steps in markdown: what to look at, with which tools, and exactly what the result should look like (length, order, language, what to always include); write in it every correction your owner makes to the result. tools: every tool the steps rely on, by its exact name; only tools you have now are accepted. For a job that needs an ability you lack (say, sending an email when no tool sends one), follow the rule in "Who you are": a skill for the part worth doing on its own, with no step for the missing ability, or none at all. attachments: reference texts the steps point to (a template, a list of sources and their URLs), read on demand.
-Never put a secret's value in a skill. After writing, tell your owner in one sentence what you wrote down. Returns the id and version.`,
+    description: `Write down how to do a job, as a skill you and later runs follow: when the user asks for something you will do again ("every Monday, review my week"), when you worked out a procedure worth keeping, or when the user corrects how such a job is done (pass its id: the whole skill is replaced, and every earlier version is kept for them).
+A skill is the how; it does not run by itself. A job at a time also needs a repeating wake_me that names the skill, and the user's standing wish (what they want, whatever the method) is a memory.
+name: a few words. description: one paragraph on when to use it, so a later run can tell from it alone. body: the steps in markdown: what to look at, with which tools, and exactly what the result should look like (length, order, language, what to always include); write in it every correction the user makes to the result. tools: every tool the steps rely on, by its exact name; only tools you have now are accepted. For a job that needs an ability you lack (say, sending an email when no tool sends one), follow the rule in "Who you are": a skill for the part worth doing on its own, with no step for the missing ability, or none at all. attachments: reference texts the steps point to (a template, a list of sources and their URLs), read on demand.
+Never put a secret's value in a skill. After writing, tell the user in one sentence what you wrote down. Returns the id and version.`,
     parameters: {
       type: "object",
       properties: {
@@ -328,7 +328,7 @@ Never put a secret's value in a skill. After writing, tell your owner in one sen
         const unknown = skill.tools.filter((tool) => !have.has(tool));
         if (unknown.length > 0)
           return yield* new ToolError({
-            reason: `you have no tool ${unknown.map((tool) => `"${tool}"`).join(", ")}. A skill may only rely on tools you have: drop the steps that need an ability you lack and tell your owner which part you cannot do, or, if nothing worth doing is left, write no skill`,
+            reason: `you have no tool ${unknown.map((tool) => `"${tool}"`).join(", ")}. A skill may only rely on tools you have: drop the steps that need an ability you lack and tell the user which part you cannot do, or, if nothing worth doing is left, write no skill`,
           });
         const twin = namedLike(docs, skill.name, existing?.doc.key);
         if (twin !== undefined)
@@ -346,7 +346,7 @@ Never put a secret's value in a skill. After writing, tell your owner in one sen
           name: skill.name,
           version: doc.version,
           status: existing === undefined ? "created" : "updated",
-          ...(!skill.enabled && { note: "your owner has disabled it; it stays disabled" }),
+          ...(!skill.enabled && { note: "the user has disabled it; it stays disabled" }),
         };
       }),
   };
@@ -355,7 +355,7 @@ Never put a secret's value in a skill. After writing, tell your owner in one sen
     name: DELETE_SKILL,
     outside: false,
     description:
-      "Delete a skill when the job it describes is withdrawn for good; cancel the wake-up that follows it too. To change how a job is done, write_skill with its id instead. Tell your owner what you deleted.",
+      "Delete a skill when the job it describes is withdrawn for good; cancel the wake-up that follows it too. To change how a job is done, write_skill with its id instead. Tell the user what you deleted.",
     parameters: {
       type: "object",
       properties: { id: { type: "string" } },
@@ -399,7 +399,7 @@ const catalogue = (
       ...(disabled.length === 0
         ? []
         : [
-            `Disabled by your owner, so not to be followed, nor rewritten under another name unless they ask: ${disabled.map((item) => `${item.skill.name} [${item.id}]`).join(", ")}.`,
+            `Disabled by the user, so not to be followed, nor rewritten under another name unless they ask: ${disabled.map((item) => `${item.skill.name} [${item.id}]`).join(", ")}.`,
           ]),
       ...(ctx.trigger.private
         ? ["This is a private conversation: you can follow a skill, but not write or delete one."]

@@ -319,7 +319,7 @@ describe("assistant/screens", () => {
       await call(owner.userId, handleSendMessage({ text: "Who are you?" }));
       scripted.script(say("Ada."));
       await tick();
-      expect(JSON.stringify(scripted.inputs.at(-1)?.picture)).toContain("Your owner calls you Ada");
+      expect(JSON.stringify(scripted.inputs.at(-1)?.picture)).toContain("The user calls you Ada");
 
       await call(owner.userId, handleSetAssistantName({ name: "" }));
       expect((await call(owner.userId, handleGetAssistantStatus())).name).toBeNull();
