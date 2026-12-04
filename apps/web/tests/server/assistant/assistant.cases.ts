@@ -26,7 +26,15 @@ import {
   SendMessageInput,
 } from "@/lib/server/assistant/conversation";
 import type { ConversationItem } from "@/lib/server/assistant/conversation-view";
-import { handleDeleteFile, handleGetFiles, handleSaveFile } from "@/lib/server/assistant/files";
+import {
+  handleDeleteFile,
+  handleGetFile,
+  handleGetFileHistory,
+  handleGetFiles,
+  handleGetFileVersion,
+  handleRestoreFileVersion,
+  handleSaveFile,
+} from "@/lib/server/assistant/files";
 import { makeAssistantHost } from "@/lib/server/assistant/host";
 import {
   handleGetModelKeys,
@@ -1111,6 +1119,42 @@ describe("assistant/assistant", () => {
       scripted.script(say("Hi."));
       await tick();
     };
+
+    it("keeps every text the memory page held, the assistant's and the owner's, and puts one back", async () => {
+      await introduced();
+      const memory = "memory/MEMORY.md";
+      scripted.script(
+        toolsThen(
+          [
+            ["write_file", { path: memory, content: "Thinks in EUR." }],
+            ["write_file", { path: "reports/note.md", content: "A report." }],
+          ],
+          "Noted.",
+        ),
+      );
+      await call(ALICE, handleSendMessage({ text: "I think in euros, remember that" }));
+      await tick();
+      await call(ALICE, handleSaveFile({ path: memory, content: "Thinks in USD." }));
+
+      const history = await call(ALICE, handleGetFileHistory({ path: memory }));
+      expect(history.map((version) => version.writtenBy)).toEqual(["owner", "bot"]);
+      // Only memory keeps its history, and it is its owner's alone.
+      expect(await call(ALICE, handleGetFileHistory({ path: "reports/note.md" }))).toEqual([]);
+      expect(await call(BOB, handleGetFileHistory({ path: memory }))).toEqual([]);
+      const first = history[1]?.id ?? 0;
+      expect(await call(ALICE, handleGetFileVersion({ path: memory, id: first }))).toEqual({
+        id: first,
+        content: "Thinks in EUR.",
+      });
+      expect(
+        failureOf(await callExit(BOB, handleGetFileVersion({ path: memory, id: first }))),
+      ).toMatchObject({ _tag: "db/InvalidInput" });
+
+      await call(ALICE, handleRestoreFileVersion({ path: memory, id: first }));
+      expect((await call(ALICE, handleGetFile({ path: memory }))).content).toBe("Thinks in EUR.");
+      const after = await call(ALICE, handleGetFileHistory({ path: memory }));
+      expect(after.map((version) => version.writtenBy)).toEqual(["owner", "owner", "bot"]);
+    });
 
     it("keeps what the owner says on its one memory page, and the next run has the whole page", async () => {
       await introduced();

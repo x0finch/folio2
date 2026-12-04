@@ -1,6 +1,7 @@
 import {
   DEFAULT_WORKSPACE_CONFIG,
   MAX_REMOVALS_KEPT,
+  MEMORY_PAGE,
   memoryProblem,
   OWNER_EDITS_NAMESPACE,
   pathProblem,
@@ -25,6 +26,11 @@ const filePath = z
   .refine((path) => pathProblem(path) === undefined, { message: "not a file path" });
 
 export const FilePathInput = z.object({ path: filePath });
+
+export const FileVersionInput = z.object({ path: filePath, id: z.number().int().positive() });
+
+/** Memory is the one file whose every text is kept: a wrong edit there is the costly one. */
+const keepsHistory = (path: string): boolean => path === MEMORY_PAGE;
 
 export const SaveFileInput = z.object({
   path: filePath,
@@ -54,8 +60,39 @@ export const handleSaveFile = serverFn("saveFile")(function* (data: z.infer<type
   if (text.includes("\u0000")) return yield* new InvalidInput({ what: "file", why: "not text" });
   const problem = memoryProblem(data.path, text);
   if (problem !== undefined) return yield* new InvalidInput({ what: "memory", why: problem });
-  yield* (yield* Database).assistant.putOwnFile(data.path, text);
+  yield* (yield* Database).assistant.putOwnFile(data.path, text, keepsHistory(data.path));
   return { path: data.path, secretsRemoved: removed };
+});
+
+/** The texts a file held, newest first, with who wrote each. */
+export const handleGetFileHistory = serverFn("getFileHistory")(function* (
+  data: z.infer<typeof FilePathInput>,
+) {
+  const versions = yield* (yield* Database).assistant.fileHistory(data.path);
+  return versions.map((version) => ({
+    id: version.id,
+    updatedAt: version.updatedAt,
+    writtenBy: version.provenance === "owner" ? ("owner" as const) : ("bot" as const),
+  }));
+});
+
+export const handleGetFileVersion = serverFn("getFileVersion")(function* (
+  data: z.infer<typeof FileVersionInput>,
+) {
+  const content = yield* (yield* Database).assistant.fileVersion(data.path, data.id);
+  if (content === undefined) return yield* new InvalidInput({ what: "file", why: "not found" });
+  return { id: data.id, content };
+});
+
+/** Puts an earlier text back as the owner's own edit, so the next run is told of it. */
+export const handleRestoreFileVersion = serverFn("restoreFileVersion")(function* (
+  data: z.infer<typeof FileVersionInput>,
+) {
+  const store = (yield* Database).assistant;
+  const content = yield* store.fileVersion(data.path, data.id);
+  if (content === undefined) return yield* new InvalidInput({ what: "file", why: "not found" });
+  yield* store.putOwnFile(data.path, content, keepsHistory(data.path));
+  return { path: data.path };
 });
 
 /** Deleted, and noted so the next run does not write it again unasked. */

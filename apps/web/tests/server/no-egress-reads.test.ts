@@ -6,7 +6,12 @@ import { handleGetAccountHistory } from "@/lib/server/accounts/history";
 import { handleListAccounts } from "@/lib/server/accounts/list";
 import { handleGetChannels } from "@/lib/server/assistant/channels";
 import { handleGetConversation, handleGetTimeline } from "@/lib/server/assistant/conversation";
-import { handleGetFile, handleGetFiles } from "@/lib/server/assistant/files";
+import {
+  handleGetFile,
+  handleGetFileHistory,
+  handleGetFiles,
+  handleGetFileVersion,
+} from "@/lib/server/assistant/files";
 import { handleGetModelKeys } from "@/lib/server/assistant/keys";
 import { handleGetMcpServers } from "@/lib/server/assistant/mcp";
 import { handleGetPins } from "@/lib/server/assistant/pins";
@@ -263,6 +268,19 @@ const cases = (f: Fixture): Case[] => [
     // A fresh user has no files: the lookup is what runs, and its "not found" is the answer.
     run: () =>
       handleGetFile({ path: "notes/week.md" }).pipe(
+        Effect.catchTag("db/InvalidInput", () => Effect.succeed(null)),
+      ),
+  },
+  {
+    name: "getFileHistory",
+    fn: "getFileHistory",
+    run: () => handleGetFileHistory({ path: "memory/MEMORY.md" }),
+  },
+  {
+    name: "getFileVersion",
+    fn: "getFileVersion",
+    run: () =>
+      handleGetFileVersion({ path: "memory/MEMORY.md", id: 1 }).pipe(
         Effect.catchTag("db/InvalidInput", () => Effect.succeed(null)),
       ),
   },

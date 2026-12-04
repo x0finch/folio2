@@ -39,9 +39,13 @@ import {
 } from "./conversation";
 import {
   FilePathInput,
+  FileVersionInput,
   handleDeleteFile,
   handleGetFile,
+  handleGetFileHistory,
   handleGetFiles,
+  handleGetFileVersion,
+  handleRestoreFileVersion,
   handleSaveFile,
   SaveFileInput,
 } from "./files";
@@ -226,6 +230,21 @@ export const saveFile = createServerFn({ method: "POST" })
   .middleware([requireAuth])
   .validator(SaveFileInput)
   .handler(runEffect(handleSaveFile));
+
+export const getFileHistory = createServerFn({ method: "GET" })
+  .middleware([requireAuth])
+  .validator(FilePathInput)
+  .handler(runEffect(handleGetFileHistory));
+
+export const getFileVersion = createServerFn({ method: "GET" })
+  .middleware([requireAuth])
+  .validator(FileVersionInput)
+  .handler(runEffect(handleGetFileVersion));
+
+export const restoreFileVersion = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(FileVersionInput)
+  .handler(runEffect(handleRestoreFileVersion));
 
 export const deleteFile = createServerFn({ method: "POST" })
   .middleware([requireAuth])

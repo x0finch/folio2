@@ -89,6 +89,8 @@ export const assistantKeys = {
   /** Under memory, as series are: the text files it keeps. */
   files: () => [...assistantKeys.memory(), "files"] as const,
   file: (path: string) => [...assistantKeys.files(), path] as const,
+  fileHistory: (path: string) => [...assistantKeys.file(path), "history"] as const,
+  fileVersion: (path: string, id: number) => [...assistantKeys.fileHistory(path), id] as const,
   /** Pending wake-ups and what each past run sent. */
   tasks: () => [...assistantKeys.all, "tasks"] as const,
   /** The lines it pinned on the overview and beside holdings. */
