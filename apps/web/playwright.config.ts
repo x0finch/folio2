@@ -32,6 +32,9 @@ const SERVER_ENV = {
   COINGECKO_PRO_API_KEY: "e2e-fake-coingecko-pro-key",
   // The assistant's model provider: the fake Messages API (e2e/fixtures/anthropic-server.mjs).
   ANTHROPIC_BASE_URL: FAKE_ANTHROPIC_URL,
+  // The origin of the address the assistant hands out for outside services to call; it must be
+  // https, so a spec calls the same path on the local server instead.
+  PUBLIC_URL: "https://folio.e2e.test",
 };
 
 // E2E covers what unit tests can't: WebAuthn ceremonies are judged by the browser and
