@@ -70,6 +70,8 @@ export const settingsKeys = {
   providerKeys: () => [...settingsKeys.all, "provider-keys"] as const,
   valuation: () => [...settingsKeys.all, "valuation"] as const,
   dataStats: () => [...settingsKeys.all, "data-stats"] as const,
+  /** Tokens other AI apps read the portfolio with. */
+  accessTokens: () => [...settingsKeys.all, "access-tokens"] as const,
 };
 
 /** Not portfolio data: the assistant's tables sit outside the data version, so none of it is refreshed by "data.changed". */

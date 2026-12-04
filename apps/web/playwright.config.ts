@@ -9,6 +9,14 @@ const PORT = 3100;
 // proxy's job in production. BETTER_AUTH_URL below must be this origin exactly: expectedOrigin is the full origin.
 const BASE_URL = `http://localhost:${PORT}`;
 
+// The assistant holds unprompted messages during its owner's quiet hours, and the owner's zone is
+// the browser's. A zone where it is around noon keeps the suite the same at every hour.
+// POSIX-style names invert the sign: Etc/GMT-7 is UTC+7.
+const NOON_HOURS = 12;
+const noonOffset = NOON_HOURS - new Date().getUTCHours();
+const MIDDAY_ZONE =
+  noonOffset === 0 ? "Etc/GMT" : `Etc/GMT${noonOffset > 0 ? "-" : "+"}${Math.abs(noonOffset)}`;
+
 // What the server under test runs with. Every value is fake, and nothing is read from `.env`, so
 // real credentials never reach e2e.
 const SERVER_ENV = {
@@ -57,6 +65,7 @@ export default defineConfig({
     baseURL: BASE_URL,
     // The suite is about the app, not the PWA shell: a worker taking control reloads the page under a test.
     serviceWorkers: "block",
+    timezoneId: MIDDAY_ZONE,
     trace: "retain-on-failure",
     // Fail fast when a ceremony hangs instead of waiting the default 30s.
     actionTimeout: 15_000,

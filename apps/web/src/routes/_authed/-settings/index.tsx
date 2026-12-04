@@ -1,5 +1,6 @@
 import { getRouteApi } from "@tanstack/react-router";
 import { StaggerReveal } from "@/components/page-switcher/stagger-reveal";
+import { AccessCard } from "./access-card";
 import { AppearanceCard } from "./appearance-card";
 import { AssistantCard } from "./assistant-card";
 import { ChannelsCard } from "./channels-card";
@@ -29,6 +30,7 @@ export function Settings() {
       <AssistantCard />
       <ChannelsCard />
       <McpCard />
+      <AccessCard />
       <ValuationCard />
       <DataCard />
     </StaggerReveal>

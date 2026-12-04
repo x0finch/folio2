@@ -669,6 +669,24 @@ export const assistantInboxes = pgTable(
   (t) => [primaryKey({ columns: [t.userId, t.watchId] })],
 );
 
+// A token another app (an AI client speaking MCP) presents to read this user's portfolio. Only its
+// SHA-256 is kept; `last4` is what the owner sees of it afterwards.
+export const accessTokens = pgTable(
+  "access_tokens",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    id: text("id").notNull(),
+    name: text("name").notNull(),
+    tokenHash: text("token_hash").notNull().unique(),
+    last4: text("last4").notNull(),
+    createdAt: epochMs("created_at").notNull(),
+    lastUsedAt: epochMs("last_used_at"),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.id] })],
+);
+
 // Remote MCP servers the owner connected. `tools` is the JSON list last read from the server, so a
 // run offers them without asking the server first.
 export const assistantMcpServers = pgTable(
