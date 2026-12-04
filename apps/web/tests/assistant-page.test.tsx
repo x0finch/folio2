@@ -30,6 +30,7 @@ const server = vi.hoisted(() => ({
   setTimeZone: vi.fn(),
   setAssistantCurrency: vi.fn(),
   getModelKeys: vi.fn(),
+  getTasks: vi.fn(),
   getFiles: vi.fn(),
 }));
 const navigate = vi.hoisted(() => vi.fn(async () => {}));
@@ -146,8 +147,7 @@ describe("each kind of message", () => {
     const row = container.querySelector('[data-kind="letter"]') as HTMLElement;
     expect(row.dataset.from).toBe("user");
     expect(within(row).getByText("How am I doing?")).toBeTruthy();
-    expect(within(row).getByText("You")).toBeTruthy();
-    expect(row.querySelector("time")?.textContent).toBe("9:30 AM");
+    expect(row.title).toBe("You · 9:30 AM");
   });
 
   it("a reply keeps its line breaks and is not marked as unprompted", () => {
@@ -249,7 +249,9 @@ describe("each kind of message", () => {
 
   it("an older message shows its date as well", () => {
     const { container } = render(wrap(<ThreadItem item={reply({ at: AT - 3 * 86_400_000 })} />));
-    expect(container.querySelector("time")?.textContent).toBe("Nov 28, 9:30 AM");
+    expect((container.querySelector("[data-kind]") as HTMLElement).title).toMatch(
+      /· Nov 28, 9:30 AM$/,
+    );
   });
 });
 
@@ -461,7 +463,7 @@ describe("a conversation", () => {
     );
     expect(localStorage.getItem("folio_assistant_model:owner-1")).toBe("openai:gpt-x");
     expect(screen.getByText("What changed?")).toBeTruthy();
-    expect(screen.getByText("Thinking…")).toBeTruthy();
+    expect(screen.getByLabelText("Thinking…")).toBeTruthy();
   });
 
   it("goes out without a model, so the default applies, until one is picked", async () => {
@@ -498,10 +500,10 @@ describe("a conversation", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const busy = page({ waiting: 1 });
     mountConversation(busy);
-    expect(screen.getByText("Thinking…")).toBeTruthy();
+    expect(screen.getByLabelText("Thinking…")).toBeTruthy();
     server.getConversation.mockResolvedValue(page());
     await act(() => vi.advanceTimersByTimeAsync(2_500));
-    await waitFor(() => expect(screen.queryByText("Thinking…")).toBeNull());
+    await waitFor(() => expect(screen.queryByLabelText("Thinking…")).toBeNull());
     const calls = server.getConversation.mock.calls.length;
     await act(() => vi.advanceTimersByTimeAsync(10_000));
     expect(server.getConversation.mock.calls.length).toBe(calls);
@@ -524,7 +526,7 @@ describe("a conversation", () => {
       // Berlin, the zone set for the assistant, not UTC.
       screen.getByText("Trying again at 10:30 AM · the model provider is unavailable"),
     ).toBeTruthy();
-    expect(screen.queryByText("Thinking…")).toBeNull();
+    expect(screen.queryByLabelText("Thinking…")).toBeNull();
   });
 
   it("answers a pending request from the thread", async () => {
@@ -551,7 +553,7 @@ describe("a conversation", () => {
       page({ items: [letter({ id: "l1", text: "Still there?", status: "pending" })], waiting: 1 }),
       status({ state: "paused", pausedBecause: "paused by you" }),
     );
-    expect(screen.queryByText("Thinking…")).toBeNull();
+    expect(screen.queryByLabelText("Thinking…")).toBeNull();
     expect(
       screen.getByText("Paused — your message will be answered once you resume."),
     ).toBeTruthy();
@@ -575,14 +577,20 @@ describe("a conversation", () => {
       }),
     );
     const sent = screen.getByText("Between us").closest("[data-kind='letter']") as HTMLElement;
-    expect(within(sent).getByText("· Private")).toBeTruthy();
+    expect(within(sent).getByText("Private")).toBeTruthy();
   });
 
-  it("opens what the assistant keeps from a neutral button", async () => {
-    server.getFiles.mockResolvedValue([]);
+  it("switches from the thread to its tasks and back, with no side panel", async () => {
+    server.getTasks.mockReturnValue(new Promise(() => {}));
     mountConversation(page());
-    fireEvent.click(screen.getByRole("button", { name: "Open the workspace" }));
-    expect(await screen.findByText(/^Nothing remembered yet\./)).toBeTruthy();
+    for (const name of ["Chat", "Tasks", "Made"])
+      expect(screen.getByRole("tab", { name })).toBeTruthy();
+    expect(screen.getAllByRole("tab")).toHaveLength(3);
+    fireEvent.click(screen.getByRole("tab", { name: "Tasks" }));
+    expect(screen.queryByRole("textbox", { name: "Message" })).toBeNull();
+    expect(document.querySelector("[data-view='tasks']")).toBeTruthy();
+    fireEvent.click(screen.getByRole("tab", { name: "Chat" }));
+    expect(screen.getByRole("textbox", { name: "Message" })).toBeTruthy();
   });
 
   it("says when today's budget is spent", () => {

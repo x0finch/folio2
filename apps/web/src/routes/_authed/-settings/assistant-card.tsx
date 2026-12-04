@@ -2,7 +2,7 @@ import { Button, MorphingModal, Skeleton, toast } from "@folio/ui";
 import { RefreshCw, Trash2, X } from "@folio/ui/icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import { useFormatter, useTranslations } from "use-intl";
 import { IconButton } from "@/components/icon-button";
 import { usePreferCurrency } from "@/lib/hooks/use-prefer-currency";
@@ -28,6 +28,7 @@ import {
   setTimeZone,
 } from "@/lib/server/assistant";
 import { ModelPicker } from "@/routes/_authed/-assistant/model-picker";
+import { MemoryPage } from "@/routes/_authed/-assistant/workspace-tabs";
 import { ASSISTANT_SECTION_ID, takePendingReveal } from "./assistant-anchor";
 import {
   AssistantExport,
@@ -63,6 +64,7 @@ export function AssistantCard() {
         <ChoreModel />
         {status ? <AssistantName status={status} /> : null}
         {status ? <AssistantRightNow status={status} /> : null}
+        <AssistantMemory />
         <Locale />
         <SettingRow label={t("tokensToday")}>
           {status ? <TokensToday status={status} /> : <Skeleton className="h-5 w-24" />}
@@ -70,6 +72,19 @@ export function AssistantCard() {
         <AssistantExport />
         <AssistantReset />
       </SettingsSection>
+    </div>
+  );
+}
+
+/** Everything it remembers, on one page the reader can change. */
+function AssistantMemory() {
+  const t = useTranslations("Settings");
+  return (
+    <div className="flex flex-col gap-3 py-3" data-slot="assistant-memory">
+      <p className="text-sm">{t("assistantMemory")}</p>
+      <Suspense fallback={<Skeleton className="h-16 w-full" />}>
+        <MemoryPage />
+      </Suspense>
     </div>
   );
 }

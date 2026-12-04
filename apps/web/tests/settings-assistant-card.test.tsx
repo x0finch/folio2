@@ -9,6 +9,9 @@ import type { ModelKey } from "@/lib/queries/assistant";
 // set + last four, a refused key shows the provider's reason, and the default is picked from a list.
 
 const server = vi.hoisted(() => ({
+  getFiles: vi.fn().mockResolvedValue([]),
+  getFile: vi.fn(),
+  saveFile: vi.fn(),
   getModelKeys: vi.fn(),
   saveModelKey: vi.fn(),
   removeModelKey: vi.fn(),

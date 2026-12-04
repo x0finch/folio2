@@ -200,9 +200,8 @@ const tsxFiles = (dir: string): string[] =>
  * renders is named here and must sit inside <Sensitive>.
  */
 const ASSISTANT_WORDS: ReadonlyArray<readonly [file: string, words: RegExp]> = [
-  ["routes/_authed/-assistant/conversation.tsx", /<Markdown text=\{item\.text\} \/>/],
+  ["routes/_authed/-assistant/conversation.tsx", /<Markdown text=\{bubble\} \/>/],
   ["routes/_authed/-assistant/run-line.tsx", /\{open \? text : shown\}|\{subject\}/],
-  ["routes/_authed/-assistant/pins-tab.tsx", /\{pin\.text\}/],
   ["routes/_authed/-home/assistant-pins.tsx", /\{pin\.text\}/],
 ];
 

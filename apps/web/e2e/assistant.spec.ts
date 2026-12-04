@@ -61,10 +61,15 @@ test("what it is told is on its memory page; a private message is kept out of it
   const privateReply = page.locator("[data-kind='message']").filter({ hasText: "ECHOED:hush" });
   await expect(privateReply.locator("[data-private]")).toBeVisible();
 
-  await page.getByRole("button", { name: "Open the workspace" }).click();
-  const sheet = page.getByRole("dialog", { name: "Workspace" });
-  await expect(sheet.getByText("- reports-in-EUR")).toBeVisible();
-  await expect(sheet.getByText("private-plan")).toHaveCount(0);
+  await page.getByRole("tab", { name: "Tasks" }).click();
+  await expect(page.locator("[data-view='tasks']")).toBeVisible();
+  await page.getByRole("tab", { name: "Made" }).click();
+  await expect(page.locator("[data-view='make']")).toBeVisible();
+
+  await gotoHydrated(page, "/settings");
+  const memory = page.locator("[data-slot='assistant-memory']");
+  await expect(memory.getByText("- reports-in-EUR")).toBeVisible();
+  await expect(memory.getByText("private-plan")).toHaveCount(0);
 });
 
 test("what a run did shows in the thread, and the line it pinned is on the overview", async ({
@@ -90,9 +95,6 @@ test("what a run did shows in the thread, and the line it pinned is on the overv
   await run.getByRole("button").first().click();
   await run.getByRole("button", { name: "Details" }).first().click();
   await expect(run.getByText("Got").first()).toBeVisible();
-
-  await page.getByRole("switch", { name: "Show what it did" }).click();
-  await expect(page.locator("[data-kind='run']")).toHaveCount(0);
 
   await page.getByRole("link", { name: "Overview" }).click();
   const pin = page.locator("[data-slot='overview-pin']");

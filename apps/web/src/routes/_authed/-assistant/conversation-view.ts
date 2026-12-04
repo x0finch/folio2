@@ -108,3 +108,32 @@ export const approvalArgs = (json: string): ApprovalArg[] => {
     value: typeof value === "string" ? value : JSON.stringify(value),
   }));
 };
+
+const FENCE = /^\s*(```|~~~)/;
+const LEADS_ON = /[:：]\s*$/;
+
+/**
+ * An answer as the bubbles it is shown in: one per paragraph, the way a person sends a few short
+ * messages. A code block stays whole, and a line that introduces what follows stays with it.
+ */
+export const bubblesOf = (text: string): ReadonlyArray<string> => {
+  const bubbles: string[] = [];
+  let lines: string[] = [];
+  let fenced = false;
+  const close = () => {
+    const chunk = lines.join("\n").trim();
+    lines = [];
+    if (chunk === "") return;
+    const last = bubbles.at(-1);
+    if (last !== undefined && LEADS_ON.test(last))
+      bubbles[bubbles.length - 1] = `${last}\n\n${chunk}`;
+    else bubbles.push(chunk);
+  };
+  for (const line of text.split("\n")) {
+    if (FENCE.test(line)) fenced = !fenced;
+    if (!fenced && line.trim() === "") close();
+    else lines.push(line);
+  }
+  close();
+  return bubbles;
+};

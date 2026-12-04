@@ -52,7 +52,6 @@ vi.mock("@tanstack/react-router", async (orig) => ({
 const { RunLine } = await import("@/routes/_authed/-assistant/run-line");
 const { Conversation, OutgoingItem } = await import("@/routes/_authed/-assistant/conversation");
 const { AssistantEmptyState } = await import("@/routes/_authed/-assistant");
-const { PinsTab } = await import("@/routes/_authed/-assistant/pins-tab");
 const { OverviewPin } = await import("@/routes/_authed/-home/assistant-pins");
 const { AssistantReset, AssistantRightNow, AssistantExport, AssistantName } = await import(
   "@/routes/_authed/-settings/assistant-control"
@@ -336,16 +335,13 @@ describe("the conversation", () => {
       }),
       status({ name: "Ada" }),
     );
-    expect(screen.getByText("Ada")).toBeTruthy();
+    expect(screen.getByTitle(/^Ada · /)).toBeTruthy();
   });
 
-  it("shows what runs did, and hides those lines when asked, remembering it", () => {
+  it("shows what runs did", () => {
     const shown = run({ calls: [{ name: "get_holdings", ok: true, args: "{}", result: "{}" }] });
     mount(page({ items: [shown] }));
     expect(screen.getAllByText("Looked at your holdings").length).toBeGreaterThan(0);
-    fireEvent.click(screen.getByRole("switch", { name: "Show what it did" }));
-    expect(screen.queryAllByText("Looked at your holdings")).toEqual([]);
-    expect(localStorage.getItem("folio_assistant_activity")).toBe("hidden");
   });
 
   it("while a run is going on, a letter waiting its turn says so, and Stop ends the run", async () => {
@@ -481,32 +477,5 @@ describe("pins", () => {
   it("hide balances masks its words", () => {
     render(wrap(<OverviewPin />, { client: seeded([pin()]), hide: true }));
     expect(screen.queryByText("Cash is idle")).toBeNull();
-  });
-
-  it("the list shows every pin and where it is", () => {
-    render(
-      wrap(<PinsTab />, {
-        client: seeded([
-          pin(),
-          pin({
-            key: "holding:t1",
-            place: "holding",
-            tokenId: "t1",
-            symbol: "ETH",
-            text: "Mostly staked",
-          }),
-          pin({ key: "holding:t2", place: "holding", tokenId: "t2", text: "Thin market" }),
-        ]),
-      }),
-    );
-    expect(screen.getByText("Overview")).toBeTruthy();
-    expect(screen.getByText("Beside ETH")).toBeTruthy();
-    expect(screen.getByText("Beside a holding")).toBeTruthy();
-    expect(screen.getAllByRole("button", { name: "Unpin" })).toHaveLength(3);
-  });
-
-  it("with none, says what pins are", () => {
-    render(wrap(<PinsTab />, { client: seeded([]) }));
-    expect(screen.getByText(/Nothing pinned/)).toBeTruthy();
   });
 });

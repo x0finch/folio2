@@ -1,61 +1,51 @@
-import {
-  BottomSheet,
-  Drawer,
-  Skeleton,
-  Tabs,
-  TabsContent,
-  TabsList,
-  TabsTrigger,
-  useMediaQuery,
-} from "@folio/ui";
-import { type ReactNode, Suspense, useState } from "react";
+import { Skeleton, Tabs, TabsList, TabsTrigger } from "@folio/ui";
+import { ChatDots, FileText, ListChecks } from "@folio/ui/icons";
+import { type ReactNode, Suspense } from "react";
 import { useTranslations } from "use-intl";
 import { DataTab } from "./data-tab";
-
-import { PinsTab } from "./pins-tab";
 import { TasksTab } from "./tasks-tab";
-import { MemoryTab, SkillsTab } from "./workspace-tabs";
 
-// What the assistant keeps, in one panel with a tab for each kind: its memory and skills as plain
-// files, its tasks, its data, and what it pinned.
+// The assistant's page is one thread with two more views beside it: what it is doing and has
+// scheduled, and what it made. One switch, no side panel.
 
-const TABS = ["memory", "skills", "tasks", "data", "pins"] as const;
-type Tab = (typeof TABS)[number];
+const ASSISTANT_VIEWS = ["chat", "tasks", "make"] as const;
+export type AssistantView = (typeof ASSISTANT_VIEWS)[number];
 
-export function AssistantPanel({
-  open,
-  onOpenChange,
+const VIEW_ICONS: Record<AssistantView, ReactNode> = {
+  chat: <ChatDots />,
+  tasks: <ListChecks />,
+  make: <FileText />,
+};
+
+export function ViewSwitch({
+  view,
+  onChange,
 }: {
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
+  view: AssistantView;
+  onChange: (view: AssistantView) => void;
 }) {
   const t = useTranslations("Assistant");
-  const isDesktop = useMediaQuery("(min-width: 640px)");
-  // The phone sheet carries the title itself.
-  const body = open ? <PanelBody heading={isDesktop} /> : null;
-  if (isDesktop)
-    return (
-      <Drawer
-        open={open}
-        onOpenChange={onOpenChange}
-        side="right"
-        ariaLabel={t("panel")}
-        className="w-full overflow-y-auto p-6 sm:max-w-lg"
-      >
-        {body}
-      </Drawer>
-    );
   return (
-    <BottomSheet open={open} onOpenChange={onOpenChange} snapPoints={[0.92]} title={t("panel")}>
-      {body}
-    </BottomSheet>
+    <Tabs
+      value={view}
+      onValueChange={(next) => onChange(next as AssistantView)}
+      variant="pill"
+      className="self-center"
+    >
+      <TabsList aria-label={t("views.label")}>
+        {ASSISTANT_VIEWS.map((id) => (
+          <TabsTrigger key={id} value={id} icon={VIEW_ICONS[id]}>
+            {t(`views.${id}`)}
+          </TabsTrigger>
+        ))}
+      </TabsList>
+    </Tabs>
   );
 }
 
-function TabSkeleton() {
+function ViewSkeleton() {
   return (
     <div className="flex flex-col gap-4 pt-4">
-      <Skeleton className="h-8 w-28 self-end rounded-full" />
       <Skeleton className="h-12 w-full" />
       <Skeleton className="h-12 w-full" />
       <Skeleton className="h-12 w-full" />
@@ -63,48 +53,13 @@ function TabSkeleton() {
   );
 }
 
-export function PanelBody({ heading = true }: { heading?: boolean }) {
-  const t = useTranslations("Assistant");
-  const tb = useTranslations("Bot");
-  const [tab, setTab] = useState<Tab>("memory");
-  const labels: Record<Tab, string> = {
-    memory: t("panelTabs.memory"),
-    skills: t("panelTabs.skills"),
-    tasks: t("tasks.tab"),
-    data: t("dataTab"),
-    pins: tb("pins.tab"),
-  };
-  const contents: Record<Tab, () => ReactNode> = {
-    memory: () => <MemoryTab />,
-    skills: () => <SkillsTab />,
-    tasks: () => <TasksTab />,
-    data: () => <DataTab />,
-    pins: () => <PinsTab />,
-  };
+/** The view beside the thread, fetched once opened. */
+export function ViewBody({ view }: { view: Exclude<AssistantView, "chat"> }) {
   return (
-    <div className="flex flex-col gap-6">
-      {heading ? <h2 className="font-semibold text-lg">{t("panel")}</h2> : null}
-      {/* The strip stays outside every Suspense, so the tab clicked is marked at once. */}
-      <Tabs
-        value={tab}
-        onValueChange={(next) => setTab(next as Tab)}
-        variant="pill"
-        className="min-w-0 max-w-full"
-      >
-        <TabsList className="bg-transparent p-0" wrapperClassName="min-w-0 max-w-full">
-          {TABS.map((id) => (
-            <TabsTrigger key={id} value={id}>
-              {labels[id]}
-            </TabsTrigger>
-          ))}
-        </TabsList>
-        {TABS.map((id) => (
-          <TabsContent key={id} value={id}>
-            {/* Fetched once opened. */}
-            {tab === id ? <Suspense fallback={<TabSkeleton />}>{contents[id]()}</Suspense> : null}
-          </TabsContent>
-        ))}
-      </Tabs>
+    <div className="mx-auto w-full max-w-2xl min-h-0 flex-1 overflow-y-auto pb-8" data-view={view}>
+      <Suspense fallback={<ViewSkeleton />}>
+        {view === "tasks" ? <TasksTab /> : <DataTab />}
+      </Suspense>
     </div>
   );
 }
