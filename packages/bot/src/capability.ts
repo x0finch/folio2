@@ -100,7 +100,8 @@ export interface Draft {
     keep: number,
     replacing?: ReadonlyArray<PointSpan>,
   ) => void;
-  readonly putFile: (path: string, content: string) => BotFile;
+  /** `history`: the store keeps this text as a version the owner can go back to. */
+  readonly putFile: (path: string, content: string, history?: boolean) => BotFile;
   readonly deleteFile: (path: string) => void;
 }
 

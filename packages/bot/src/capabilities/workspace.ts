@@ -4,7 +4,7 @@ import { byteSize } from "../draft";
 import { type BotTool, ToolError } from "../ports";
 import type { BotFileInfo, Section } from "../types";
 import { type LocalTime, makeLocalTime } from "./local-time";
-import { memoryProblem } from "./memory";
+import { MEMORY_PAGE, memoryProblem } from "./memory";
 import { redactSecrets } from "./redact";
 
 export const LIST_FILES = "list_files";
@@ -128,7 +128,8 @@ export const keepFile = (
       return yield* refuse(
         `your files would take ${sizeText(total)}, over the ${sizeText(limits.maxTotalBytes)} you may keep; delete or shorten some first`,
       );
-    const file = ctx.draft.putFile(path, content);
+    // Memory is the one file a wrong edit costs the owner: each text it held stays recoverable.
+    const file = ctx.draft.putFile(path, content, path === MEMORY_PAGE);
     return {
       path,
       size: file.size,

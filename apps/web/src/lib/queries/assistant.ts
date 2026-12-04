@@ -5,7 +5,9 @@ import {
   getChannels,
   getConversation,
   getFile,
+  getFileHistory,
   getFiles,
+  getFileVersion,
   getMcpServers,
   getModelKeys,
   getPins,
@@ -61,6 +63,21 @@ export const fileQuery = (path: string) =>
     queryKey: assistantKeys.file(path),
     queryFn: () => getFile({ data: { path } }),
     staleTime: STALE_TIME.assistant,
+  });
+
+export const fileHistoryQuery = (path: string) =>
+  queryOptions({
+    queryKey: assistantKeys.fileHistory(path),
+    queryFn: () => getFileHistory({ data: { path } }),
+    staleTime: STALE_TIME.assistant,
+  });
+
+/** A kept version never changes, so it is read once. */
+export const fileVersionQuery = (path: string, id: number) =>
+  queryOptions({
+    queryKey: assistantKeys.fileVersion(path, id),
+    queryFn: () => getFileVersion({ data: { path, id } }),
+    staleTime: Number.POSITIVE_INFINITY,
   });
 
 export type TasksView = Awaited<ReturnType<typeof getTasks>>;

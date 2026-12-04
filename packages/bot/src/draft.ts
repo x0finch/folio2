@@ -335,7 +335,7 @@ export const makeDraft = ({
           ...(replacing !== undefined && replacing.length > 0 && { replacing }),
         });
     },
-    putFile: (path, content) => {
+    putFile: (path, content, history) => {
       const next: BotFile = {
         owner,
         path,
@@ -344,7 +344,7 @@ export const makeDraft = ({
         provenance: written,
         updatedAt: now,
       };
-      changes.push({ _tag: "FilePut", file: next });
+      changes.push({ _tag: "FilePut", file: next, ...(history === true && { history }) });
       return next;
     },
     deleteFile: (path) => {

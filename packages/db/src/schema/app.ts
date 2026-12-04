@@ -569,6 +569,23 @@ export const assistantFiles = pgTable(
   (t) => [primaryKey({ columns: [t.userId, t.path] })],
 );
 
+// What a file held each time it was written with its history kept (the memory page): the way back
+// from a wrong edit, whoever made it.
+export const assistantFileVersions = pgTable(
+  "assistant_file_versions",
+  {
+    seq: bigint("seq", { mode: "number" }).primaryKey().generatedAlwaysAsIdentity(),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    path: text("path").notNull(),
+    content: text("content").notNull(),
+    provenance: text("provenance").notNull(),
+    updatedAt: epochMs("updated_at").notNull(),
+  },
+  (t) => [index("assistant_file_versions_user_path_idx").on(t.userId, t.path, t.seq)],
+);
+
 export const assistantSettings = pgTable("assistant_settings", {
   userId: text("user_id")
     .primaryKey()

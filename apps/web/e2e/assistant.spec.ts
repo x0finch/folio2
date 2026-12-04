@@ -70,6 +70,23 @@ test("what it is told is on its memory page; a private message is kept out of it
   const memory = page.locator("[data-slot='assistant-memory']");
   await expect(memory.getByText("- reports-in-EUR")).toBeVisible();
   await expect(memory.getByText("private-plan")).toHaveCount(0);
+
+  // An edit of the owner's and the text the assistant wrote before it are both kept: the earlier
+  // one comes back with one click.
+  await memory.getByRole("button", { name: "Edit" }).click();
+  await memory.getByRole("textbox", { name: "Memory" }).fill("Reports in dollars.");
+  await memory.getByRole("button", { name: "Save" }).click();
+  await expect(memory.getByText("Reports in dollars.")).toBeVisible();
+  await memory.getByRole("button", { name: "History" }).click();
+  const versions = memory.locator("[data-version]");
+  await expect(versions).toHaveCount(2);
+  await expect(versions.first()).toContainText("you · current");
+  await expect(versions.last()).toContainText("the assistant");
+  await page.screenshot({ path: test.info().outputPath("memory-history.png"), fullPage: true });
+  await versions.last().getByRole("button", { name: "Restore" }).click();
+  await expect(versions).toHaveCount(3);
+  await expect(memory.getByText("- reports-in-EUR").first()).toBeVisible();
+  await expect(memory.getByText("Reports in dollars.")).toHaveCount(0);
 });
 
 test("what a run did shows in the thread, and the line it pinned is on the overview", async ({

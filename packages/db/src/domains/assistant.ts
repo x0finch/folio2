@@ -9,6 +9,7 @@ import {
   isNotNull,
   lt,
   lte,
+  notInArray,
   type SQL,
   sql,
 } from "drizzle-orm";
@@ -21,6 +22,7 @@ import {
   assistantDocVersions,
   assistantEvents,
   assistantFiles,
+  assistantFileVersions,
   assistantInboxes,
   assistantMcpServers,
   assistantMessages,
@@ -162,6 +164,15 @@ export interface AssistantFile {
 
 export type AssistantFileInfo = Omit<AssistantFile, "content">;
 
+export interface AssistantFileVersionInfo {
+  readonly id: number;
+  readonly provenance: AssistantProvenance;
+  readonly updatedAt: number;
+}
+
+/** How many versions of one file are kept; older ones go as new ones come. */
+export const FILE_VERSIONS_KEPT = 50;
+
 export interface AssistantSeriesPoint {
   readonly at: number;
   readonly value: number;
@@ -196,7 +207,12 @@ export type AssistantChange =
   | { readonly _tag: "RunPut"; readonly run: AssistantRun }
   | { readonly _tag: "SeriesPut"; readonly series: AssistantSeries }
   | { readonly _tag: "SeriesDelete"; readonly owner: string; readonly name: string }
-  | { readonly _tag: "FilePut"; readonly file: AssistantFile }
+  | {
+      readonly _tag: "FilePut";
+      readonly file: AssistantFile;
+      /** Keep what it holds now as a version the owner can go back to. */
+      readonly history?: boolean | undefined;
+    }
   | { readonly _tag: "FileDelete"; readonly owner: string; readonly path: string }
   | {
       readonly _tag: "PointsPut";
@@ -560,6 +576,24 @@ const apply = async (tx: Drizzle, userId: string, change: AssistantChange): Prom
         .insert(assistantFiles)
         .values({ userId, path, ...columns })
         .onConflictDoUpdate({ target: [assistantFiles.userId, assistantFiles.path], set: columns });
+      if (change.history === true) {
+        await tx
+          .insert(assistantFileVersions)
+          .values({ userId, path, content, provenance, updatedAt });
+        const ofFile = and(
+          eq(assistantFileVersions.userId, userId),
+          eq(assistantFileVersions.path, path),
+        );
+        const kept = tx
+          .select({ seq: assistantFileVersions.seq })
+          .from(assistantFileVersions)
+          .where(ofFile)
+          .orderBy(desc(assistantFileVersions.seq))
+          .limit(FILE_VERSIONS_KEPT);
+        await tx
+          .delete(assistantFileVersions)
+          .where(and(ofFile, notInArray(assistantFileVersions.seq, kept)));
+      }
       return false;
     }
     case "FileDelete":
@@ -857,6 +891,7 @@ export const makeAssistantStore = (client: DbClient["Service"], userId: string) 
           assistantInboxes,
           assistantMcpServers,
           assistantFiles,
+          assistantFileVersions,
           assistantEvents,
           assistantMessages,
           assistantRuns,
@@ -993,8 +1028,50 @@ export const makeAssistantStore = (client: DbClient["Service"], userId: string) 
         },
       ),
 
+    /** Newest first, without their text. */
+    fileHistory: (path: string): Effect.Effect<AssistantFileVersionInfo[]> =>
+      Effect.map(
+        client.query((db) =>
+          db
+            .select({
+              seq: assistantFileVersions.seq,
+              provenance: assistantFileVersions.provenance,
+              updatedAt: assistantFileVersions.updatedAt,
+            })
+            .from(assistantFileVersions)
+            .where(
+              and(eq(assistantFileVersions.userId, userId), eq(assistantFileVersions.path, path)),
+            )
+            .orderBy(desc(assistantFileVersions.seq)),
+        ),
+        (rows) =>
+          rows.map((row) => ({
+            id: row.seq,
+            provenance: row.provenance as AssistantProvenance,
+            updatedAt: row.updatedAt,
+          })),
+      ),
+
+    /** One kept version's text; undefined when it is not this user's or not of this file. */
+    fileVersion: (path: string, id: number): Effect.Effect<string | undefined> =>
+      Effect.map(
+        client.query((db) =>
+          db
+            .select({ content: assistantFileVersions.content })
+            .from(assistantFileVersions)
+            .where(
+              and(
+                eq(assistantFileVersions.userId, userId),
+                eq(assistantFileVersions.path, path),
+                eq(assistantFileVersions.seq, id),
+              ),
+            ),
+        ),
+        (rows) => rows[0]?.content,
+      ),
+
     /** The owner writes a file: kept as theirs, so the next run is told of it. */
-    putOwnFile: (path: string, content: string): Effect.Effect<void> =>
+    putOwnFile: (path: string, content: string, history = false): Effect.Effect<void> =>
       Effect.gen(function* () {
         const updatedAt = yield* Clock.currentTimeMillis;
         const size = new TextEncoder().encode(content).length;
@@ -1002,6 +1079,7 @@ export const makeAssistantStore = (client: DbClient["Service"], userId: string) 
           apply(tx, userId, {
             _tag: "FilePut",
             file: { owner: userId, path, content, size, provenance: "owner", updatedAt },
+            history,
           }),
         );
       }),
