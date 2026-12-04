@@ -71,8 +71,11 @@ describe("bot bench", () => {
     // for the person, only "you".
     expect(shown).not.toMatch(/owner|master|主人/i);
     expect(request.tools?.map((tool) => tool.name)).toEqual(
-      expect.arrayContaining(["get_overview", "get_holdings", "get_history", "finish"]),
+      expect.arrayContaining(["get_overview", "get_holdings", "load_tools", "finish"]),
     );
+    // What most runs never use is a name and a line until the model loads it.
+    expect(request.tools?.map((tool) => tool.name)).not.toContain("wake_me");
+    expect(systemOf(request)).toContain("- wake_me: Do something later or on a schedule");
 
     const looked = await bench.respond(JSON.stringify({ calls: [{ name: "get_overview" }] }));
     // Hand-summed from the seed: wallet 6.5 ETH + 2 ETH in Aave at 3,410 and 4,200 USDC; Binance
@@ -171,6 +174,7 @@ describe("bot bench", () => {
       name: "finish",
       input: { text, summary: "Set up the morning ETH note." },
     });
+    await load("wake_me");
     await bench.respond(
       JSON.stringify({
         calls: [
@@ -215,6 +219,10 @@ describe("bot bench", () => {
     ]);
     expect(after.tasks[0]?.history).toMatchObject([{ outcome: "sent", sent: ["ETH is up 2%."] }]);
   });
+
+  /** The model's own step before a tool that is not handed to every run. */
+  const load = (...names: string[]) =>
+    bench?.respond(JSON.stringify({ calls: [{ name: "load_tools", input: { names } }] }));
 
   const ask = async (tool: string, input: object = {}) => {
     const looked = await bench?.respond(JSON.stringify({ calls: [{ name: tool, input }] }));
@@ -271,6 +279,7 @@ describe("bot bench", () => {
       },
     };
     const finish = { name: "finish", input: { text: "Tracking it.", summary: "Defined it." } };
+    await load("define_series", "record_points");
     // A tool that failed beside finish keeps the run going, so the model reads why.
     const refused = await bench.respond(
       JSON.stringify({
@@ -311,6 +320,7 @@ describe("bot bench", () => {
     await bench.owner("Search the news for ETF flows");
     const offered = bench.request().tools?.find((tool) => tool.name === "web_search");
     expect(offered).toMatchObject({ type: "web_search_20250305", max_uses: 5 });
+    await load("http_get");
     const searched = await bench.respond(
       JSON.stringify({
         calls: [
@@ -341,6 +351,7 @@ describe("bot bench", () => {
     bench.search("https://news.example/etf", "Bitcoin ETF flows this week");
     bench.page("https://news.example/etf", "<p>Net inflow 12,400 BTC</p>", "text/html");
     await bench.owner("Search the news for ETF flows");
+    await load("http_get");
     await bench.respond(
       JSON.stringify({ calls: [{ name: "web_search", input: { query: "bitcoin etf flows" } }] }),
     );
@@ -377,14 +388,15 @@ describe("bot bench", () => {
       "news added, off until enabled; tools: headlines, fund_flows.",
     );
     await bench.owner("Any news?");
-    expect(bench.request().tools?.map((tool) => tool.name)).not.toContain("news__headlines");
+    expect(systemOf(bench.request())).not.toContain("news__headlines");
     await bench.respond(
       JSON.stringify({ calls: [{ name: "finish", input: { text: "No.", summary: "s" } }] }),
     );
 
     expect(await bench.mcpServer("on", "news")).toBe("news on.");
     await bench.owner("Any news now?");
-    expect(bench.request().tools?.map((tool) => tool.name)).toContain("news__headlines");
+    expect(systemOf(bench.request())).toContain("- news__headlines: ");
+    await load("news__fund_flows");
     const called = await bench.respond(
       JSON.stringify({ calls: [{ name: "news__fund_flows", input: { days: 2 } }] }),
     );
@@ -429,6 +441,7 @@ describe("bot bench", () => {
     );
     expect((await bench.clock(15 * 60_000)).swept).toBeUndefined();
     await bench.owner("Is my data fresh?");
+    await load("refresh_holdings");
     expect(await ask("refresh_holdings")).toMatchObject({
       finished: true,
       accounts: expect.arrayContaining([{ account: "Binance", outcome: "synced" }]),
@@ -439,6 +452,7 @@ describe("bot bench", () => {
   it("presses a task's buttons as the Tasks tab does, and runs one at once", async () => {
     bench = await open("bench-tasks");
     await bench.owner("Remind me tomorrow to check SOL");
+    await load("wake_me");
     await ask("wake_me", { note: "Remind the owner to check SOL.", in_minutes: 24 * 60 });
     await ask("finish", { text: "Tomorrow.", summary: "Set t1." });
     await bench.task("pause", "t1");
@@ -467,6 +481,7 @@ describe("bot bench", () => {
     );
 
     await bench.owner("Email me a one-line summary.");
+    await load("send_to_channel");
     await bench.respond(
       JSON.stringify({
         calls: [
