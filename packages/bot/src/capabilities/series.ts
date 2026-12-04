@@ -323,6 +323,7 @@ export const series = (config: Partial<SeriesConfig> = {}): Capability => {
       : [
           {
             name: DEFINE_SERIES,
+            summary: "Start keeping a series of numbers over time, or correct one's definition",
             description: `Start keeping a series of numbers over time, or correct one's definition (same name: updated in place, its points kept). Use it when the user asks you to track a figure, or when a job you do needs a figure's past values that no tool keeps (a share, a ratio, an index read from a page). name: a short id (lowercase, digits, - and _). unit: what a value is measured in ("%", "USD", "points"). description: what one value means, so a later run and the user can read it alone. source: where every value comes from, in words (the tool and field, or the page). At most ${maxSeries} series, each keeping its newest ${maxPoints} points.`,
             parameters: {
               type: "object",

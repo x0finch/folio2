@@ -16,6 +16,7 @@ import {
 } from "../src";
 import { budget } from "../src/capabilities/budget";
 import { conversation, NOTIFY } from "../src/capabilities/conversation";
+import { onDemand } from "../src/capabilities/on-demand";
 import { quietHours } from "../src/capabilities/quiet-hours";
 import { schedule } from "../src/capabilities/schedule";
 import {
@@ -941,6 +942,34 @@ describe("it keeps a record", () => {
           return Effect.succeed(SILENT);
         });
         yield* bot.receive({ id: "m3", provenance: "owner", text: "and now?" });
+        yield* bot.drain;
+        expect((yield* rig.store.runs(OWNER, 1))[0]?.status).toBe("ok");
+      }),
+    ));
+
+  it("hands a run its everyday tools whole and marks the rest to be loaded by name", () =>
+    run(
+      Effect.gen(function* () {
+        const tool = (name: string) => ({
+          name,
+          description: `${name} tool`,
+          parameters: { type: "object" },
+          execute: () => Effect.succeed(null),
+        });
+        const three: Capability = {
+          name: "three",
+          tools: (tools) => [...tools, tool("daily"), tool("rare"), tool("rarer")],
+        };
+        const rig = makeRig([three, onDemand({ keep: ["daily"] })]);
+        const bot = yield* rig.boot();
+        rig.brain.script((input) => {
+          expect(input.tools.map((t) => [t.name, t.deferred === true])).toEqual([
+            ["daily", false],
+            ["rare", true],
+            ["rarer", true],
+          ]);
+          return Effect.succeed(SILENT);
+        });
         yield* bot.drain;
         expect((yield* rig.store.runs(OWNER, 1))[0]?.status).toBe("ok");
       }),
