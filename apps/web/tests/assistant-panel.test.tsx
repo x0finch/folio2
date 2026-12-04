@@ -39,6 +39,7 @@ const { ViewSwitch } = await import("@/routes/_authed/-assistant/assistant-panel
 const { MemoryPage } = await import("@/routes/_authed/-assistant/workspace-tabs");
 const { TasksTab } = await import("@/routes/_authed/-assistant/tasks-tab");
 const { DataTab } = await import("@/routes/_authed/-assistant/data-tab");
+const { MadeCard } = await import("@/routes/_authed/-assistant/made-card");
 
 const AT = Date.UTC(2026, 11, 1, 9, 30);
 
@@ -441,6 +442,22 @@ describe("the data tab", () => {
       fireEvent.click(within(row).getByRole("button", { name: "Show reports/w49.md" }));
       expect(await within(row).findByText(/ETF mentions: 3/)).toBeTruthy();
       expect(server.getFile).toHaveBeenCalledWith({ data: { path: "reports/w49.md" } });
+    });
+
+    it("shows what a run made in the thread: opened to its page there, and downloaded", async () => {
+      const { container } = mount(<MadeCard paths={["reports/w49.md", "scripts/report.js"]} />);
+      const row = container.querySelector('[data-made="reports/w49.md"]') as HTMLElement;
+      expect(readableText(row)).toContain("w49.md");
+      expect(container.querySelectorAll("[data-made]")).toHaveLength(2);
+      fireEvent.click(within(row).getByRole("button", { name: "Show reports/w49.md" }));
+      // Markdown reads as a page: the heading is a heading, not a line starting with "#".
+      expect((await within(row).findByRole("heading")).textContent).toBe("Week 49");
+      const clicked = vi.spyOn(HTMLAnchorElement.prototype, "click").mockReturnValue(undefined);
+      vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:report");
+      vi.spyOn(URL, "revokeObjectURL").mockReturnValue(undefined);
+      fireEvent.click(within(row).getByRole("button", { name: "Download reports/w49.md" }));
+      await waitFor(() => expect(clicked).toHaveBeenCalled());
+      expect((clicked.mock.contexts[0] as HTMLAnchorElement).download).toBe("w49.md");
     });
 
     it("downloads a file under its own name, and deletes one by its path", async () => {

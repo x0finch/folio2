@@ -64,6 +64,7 @@ import {
   withoutAnnouncedApprovals,
   withSecretsWorded,
 } from "./conversation-view";
+import { MadeCard } from "./made-card";
 import { Markdown } from "./markdown";
 import { useModelPick } from "./model-pick";
 import { RunLine, useLiveRunLabel } from "./run-line";
@@ -404,7 +405,13 @@ export function ThreadItem({
   const tb = useTranslations("Bot");
   const when = useWhen(item.at);
   const format = useFormatter();
-  if (item.kind === "run") return <RunLine run={item} />;
+  if (item.kind === "run")
+    return (
+      <>
+        <RunLine run={item} />
+        <MadeCard paths={item.made} />
+      </>
+    );
   if (item.kind === "message" && item.approval)
     return <SettledApprovalCard approval={item.approval} />;
   if (item.kind === "message" && item.system)
