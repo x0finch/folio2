@@ -1,8 +1,7 @@
 import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 import { describe, expect, it } from "vitest";
-import { type BotEvent, type BotMemory, BrainError, type Capability, WAKE } from "../src";
-import { memory } from "../src/capabilities/memory";
+import { type BotEvent, BrainError, type Capability, type Change, WAKE } from "../src";
 import { quietHours } from "../src/capabilities/quiet-hours";
 import {
   describeTask,
@@ -538,27 +537,28 @@ describe("it repeats what recurs", () => {
 
 describe("it keeps to the day a standing request names", () => {
   const DAY = 24 * HOUR;
-  const REQUEST = "Owner wants a summary of the week every Sunday evening.";
-  const request = (id: string): BotMemory => ({
-    id,
-    owner: OWNER,
-    text: REQUEST,
-    source: "owner",
-    importance: 4,
-    provenance: "self",
-    createdAt: 0,
-    updatedAt: 0,
+  const REQUEST = "Sum up the week: net worth change, top movers.";
+  const skillFile = (name: string): Change => ({
+    _tag: "FilePut",
+    file: {
+      owner: OWNER,
+      path: `skills/${name}.md`,
+      content: REQUEST,
+      size: REQUEST.length,
+      provenance: "self",
+      updatedAt: 0,
+    },
   });
   const dueTimes = (rig: ReturnType<typeof makeRig>) =>
     Effect.map(pendingWakes(rig), (events) => events.map((event) => event.dueAt));
   /** 1 Jan 1970 was a Thursday; the first Sunday 18:00 in Berlin (UTC+1) is the 4th, 17:00 UTC. */
   const FIRST_SUNDAY = 3 * DAY + 17 * HOUR;
-  const setWeekly = (memory?: string) => (input: Parameters<typeof callTool>[0]) =>
+  const setWeekly = (skill?: string) => (input: Parameters<typeof callTool>[0]) =>
     Effect.as(
       callTool(input, "wake_me", {
         note: "send the weekly summary",
         repeat: { at: "18:00", days: ["sun"] },
-        ...(memory !== undefined && { memory }),
+        ...(skill !== undefined && { skill, requested: true }),
       }),
       SILENT,
     );
@@ -630,7 +630,7 @@ describe("it keeps to the day a standing request names", () => {
           schedule({ timeZone: "Europe/Berlin" }),
           quietHours({ timeZone: "Europe/Berlin", start: "17:00", maxProactivePerDay: 1 }),
         ]);
-        yield* rig.store.commit([{ _tag: "MemoryPut", memory: request("weekly") }]);
+        yield* rig.store.commit([skillFile("weekly")]);
         const bot = yield* rig.boot();
         rig.brain.script(setWeekly("weekly"));
         yield* bot.drain;
@@ -663,12 +663,6 @@ describe("it keeps to the day a standing request names", () => {
           schedule({ timeZone: "Europe/Berlin" }),
           quietHours({ timeZone: "Europe/Berlin" }),
         ]);
-        yield* rig.store.commit([
-          {
-            _tag: "MemoryPut",
-            memory: { ...request("watch"), text: "Tell me at once if BTC falls 10% in a day." },
-          },
-        ]);
         const bot = yield* rig.boot();
         const set: Array<unknown> = [];
         rig.brain.script((input) =>
@@ -676,7 +670,7 @@ describe("it keeps to the day a standing request names", () => {
             set.push(
               yield* callTool(input, "wake_me", {
                 note: "check BTC's 24h move",
-                memory: "watch",
+                requested: true,
                 repeat: { every_minutes: 120 },
               }),
             );
@@ -741,66 +735,31 @@ describe("it keeps to the day a standing request names", () => {
       }),
     ));
 
-  it("is told, when its owner has deleted the request, that the request is gone", () =>
+  it("is handed its skill's current text, and is told when its owner has deleted the skill", () =>
     run(
       Effect.gen(function* () {
         const rig = makeRig([schedule({ timeZone: "Europe/Berlin" })]);
-        yield* rig.store.commit([{ _tag: "MemoryPut", memory: request("weekly") }]);
+        yield* rig.store.commit([skillFile("weekly")]);
         const bot = yield* rig.boot();
         const refused: Array<unknown> = [];
         rig.brain.script((input) =>
           Effect.gen(function* () {
             refused.push(
-              yield* callTool(input, "wake_me", { note: "x", in_minutes: 60, memory: "nope" }),
+              yield* callTool(input, "wake_me", { note: "x", in_minutes: 60, skill: "nope" }),
             );
             return yield* setWeekly("weekly")(input);
           }),
         );
         yield* bot.drain;
         expect(refused).toEqual([{ failed: expect.stringContaining("nope") }]);
-        yield* rig.store.commit([{ _tag: "MemoryDelete", owner: OWNER, id: "weekly" }]);
+        yield* rig.store.commit([{ _tag: "FileDelete", owner: OWNER, path: "skills/weekly.md" }]);
         rig.brain.script(say("Your week: up 2%."));
         yield* TestClock.adjust(FIRST_SUNDAY);
         yield* bot.drain;
         const run = rig.brain.inputs.at(-1);
         expect(run?.trigger.kind).toBe(WAKE);
-        expect(run?.trigger.instruction).toContain("weekly");
+        expect(run?.trigger.instruction).toContain("skill weekly, which no longer exists");
         expect(run?.trigger.instruction).not.toContain(REQUEST);
-      }),
-    ));
-
-  it("ends a series as soon as it runs after the memory it serves was deleted, before its day comes", () =>
-    run(
-      Effect.gen(function* () {
-        const rig = makeRig([schedule({ timeZone: "Europe/Berlin" })]);
-        yield* rig.store.commit([{ _tag: "MemoryPut", memory: request("weekly") }]);
-        const bot = yield* rig.boot();
-        rig.brain.script(setWeekly("weekly"));
-        yield* bot.drain;
-        yield* rig.store.commit([{ _tag: "MemoryDelete", owner: OWNER, id: "weekly" }]);
-        // The next look around, long before Sunday.
-        yield* TestClock.adjust(6 * HOUR);
-        yield* bot.drain;
-        expect(rig.brain.inputs).toHaveLength(2);
-        expect(yield* pendingWakes(rig)).toEqual([]);
-        expect(yield* rig.store.events(OWNER, { status: "cancelled" })).toMatchObject([
-          { text: "send the weekly summary", reason: "its memory was deleted" },
-        ]);
-      }),
-    ));
-
-  it("ends a series whose memory it forgets in the same run", () =>
-    run(
-      Effect.gen(function* () {
-        const rig = makeRig([schedule({ timeZone: "Europe/Berlin" }), memory()]);
-        yield* rig.store.commit([{ _tag: "MemoryPut", memory: request("weekly") }]);
-        const bot = yield* rig.boot();
-        rig.brain.script(setWeekly("weekly"));
-        yield* bot.drain;
-        rig.brain.script((input) => Effect.as(callTool(input, "forget", { id: "weekly" }), SILENT));
-        yield* bot.receive({ id: "m1", provenance: "owner", text: "drop the weekly summary" });
-        yield* bot.drain;
-        expect(yield* pendingWakes(rig)).toEqual([]);
       }),
     ));
 
@@ -838,7 +797,7 @@ describe("its owner holds and starts its tasks", () => {
     text: "send the weekly summary",
     payload: {
       task: "t4",
-      memory: "weekly",
+      requested: true,
       series: "series",
       anchor: 3 * DAY + 17 * HOUR,
       repeat: { at: 18 * 60, days: ["sun"] },
@@ -853,7 +812,7 @@ describe("its owner holds and starts its tasks", () => {
       paused: true,
       nextAt: null,
       repeats: { at: 18 * 60, days: ["sun"] },
-      memory: "weekly",
+      requested: true,
     });
     expect(resumedWake(paused, DAY, "Europe/Berlin")).toEqual(weekly);
   });
@@ -867,7 +826,7 @@ describe("its owner holds and starts its tasks", () => {
         yield* bot.drain;
         expect(wakeUps(rig)).toContain("- paused by the user [t4]");
         expect(wakeUps(rig)).toContain(
-          "A task paused by the user does not run, and its job is not yours to do any other way (from a look around, or because its memory still asks for it) until they resume it",
+          "A task paused by the user does not run, and its job is not yours to do any other way (from a look around, or because your memory still mentions it) until they resume it",
         );
       }),
     ));
@@ -886,7 +845,7 @@ describe("its owner holds and starts its tasks", () => {
     const now = wakeNow(weekly, DAY);
     expect(now).toMatchObject({ dueAt: DAY, provenance: "owner", status: "pending" });
     expect(now.id).not.toBe(weekly.id);
-    expect(now.payload).toEqual({ task: "t4", memory: "weekly" });
+    expect(now.payload).toEqual({ task: "t4", requested: true });
     expect(describeTask(now).repeats).toBeNull();
   });
 });

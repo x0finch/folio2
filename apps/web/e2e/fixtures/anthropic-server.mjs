@@ -5,8 +5,7 @@
 // - POST /v1/messages answers every run with one `finish` tool call carrying the reply and a summary.
 //   A prompt that contains "ECHO:<word>" is answered "ECHOED:<word>", so a spec can tell its own reply
 //   from the assistant's unprompted first message, which gets a fixed greeting. One that contains
-//   "GOALS:<words>" first asks to change the assistant's goals (an approval the owner then sees). One
-//   that contains "REMEMBER:<word>" first keeps that word as a memory, when the run offers the tool.
+//   "REMEMBER:<word>" first writes that word to memory/MEMORY.md, when the run may write files.
 //   One that contains "TOOLS" works through a few tools first (the overview, the holdings, a pin on
 //   the overview), one per turn, so the thread has a run with tool calls to show. One that contains
 //   "NAME:<word>" first saves that word as the assistant's name.
@@ -17,7 +16,6 @@ const PORT = Number(process.env.FAKE_ANTHROPIC_PORT ?? 3098);
 const GREETING = "Hello from the fake model.";
 const LOOKED = "I looked at your portfolio and pinned one line on your overview.";
 const ECHO = /ECHO:([\w-]+)/;
-const GOALS = /GOALS:([\w -]+)/;
 const REMEMBER = /REMEMBER:([\w-]+)/;
 const TOOLS = /\bTOOLS\b/;
 const NAME = /NAME:([\w-]+)/;
@@ -104,8 +102,7 @@ createServer(async (req, res) => {
     const body = JSON.parse(raw);
     const first = JSON.stringify(body.messages?.at(0) ?? "");
     const echo = ECHO.exec(first);
-    const goals = GOALS.exec(first);
-    const remember = body.tools?.some((tool) => tool.name === "remember")
+    const remember = body.tools?.some((tool) => tool.name === "write_file")
       ? REMEMBER.exec(first)
       : null;
     calls += 1;
@@ -126,27 +123,8 @@ createServer(async (req, res) => {
           {
             type: "tool_use",
             id: `call_fake_${calls}`,
-            name: "remember",
-            input: { text: remember[1], source: "user" },
-          },
-        ],
-        stop_reason: "tool_use",
-        stop_sequence: null,
-        usage: { input_tokens: 120, output_tokens: 12 },
-      });
-    }
-    if (goals && (body.messages?.length ?? 0) === 1) {
-      return json(res, 200, {
-        id: `msg_fake_${calls}`,
-        type: "message",
-        role: "assistant",
-        model: body.model,
-        content: [
-          {
-            type: "tool_use",
-            id: `call_fake_${calls}`,
-            name: "propose_goals",
-            input: { text: goals[1] },
+            name: "write_file",
+            input: { path: "memory/MEMORY.md", content: `- ${remember[1]}\n` },
           },
         ],
         stop_reason: "tool_use",

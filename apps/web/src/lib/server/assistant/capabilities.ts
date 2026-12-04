@@ -4,9 +4,6 @@ import {
   budget,
   channels,
   conversation,
-  dreaming,
-  goals,
-  makeLocalTime,
   memory,
   ownerEdits,
   quietHours,
@@ -39,9 +36,6 @@ const ELSEWHERE =
 /** Where the owner connects a channel, for a bot that has none yet. */
 const CONNECT_HINT =
   "They can connect Telegram, email or a webhook in Folio's Settings, under Channels; when they ask for one, tell them so.";
-
-/** The local time the assistant tidies its memory, when its owner is likely asleep. */
-const DREAM_MINUTES_OF_DAY = 3 * 60;
 
 /**
  * The owner's time zone as last read. A bot's capabilities are fixed when the host creates it, but
@@ -124,11 +118,6 @@ const zoned = (
   };
 };
 
-const nextLocal = (timeZone: string, minutesOfDay: number) => {
-  const local = makeLocalTime(timeZone);
-  return (now: number) => now + local.msUntil(now, minutesOfDay);
-};
-
 /**
  * Folio's assistant: who it is, what it can read, then the shipped capabilities in the owner's zone.
  * Approval comes last: it wraps the tools every capability before it added.
@@ -146,8 +135,7 @@ const assistantCapabilities = (
   webSearch(),
   webReading(),
   mcpTools(servers, owner),
-  goals(),
-  zoned(book, owner, (timeZone) => memory({ timeZone })),
+  memory(),
   skills(),
   zoned(book, owner, (timeZone) => series({ timeZone })),
   zoned(book, owner, (timeZone) => workspace({ timeZone })),
@@ -158,9 +146,6 @@ const assistantCapabilities = (
   zoned(book, owner, (timeZone) => schedule({ timeZone, channels: folioChannelPort.list })),
   zoned(book, owner, (timeZone) => quietHours({ timeZone })),
   zoned(book, owner, (timeZone) => budget({ dailyTokens: ASSISTANT_DAILY_TOKENS, timeZone })),
-  zoned(book, owner, (timeZone) =>
-    dreaming({ timeZone, nextAt: nextLocal(timeZone, DREAM_MINUTES_OF_DAY) }),
-  ),
   zoned(book, owner, (timeZone) => approval({ timeZone })),
 ];
 

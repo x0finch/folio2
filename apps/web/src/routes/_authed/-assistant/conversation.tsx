@@ -57,6 +57,7 @@ import { POLL_INTERVAL } from "@/lib/queries/constants";
 import { invalidateFor } from "@/lib/queries/refresh";
 import { answerApproval, sendMessage, stopAssistant } from "@/lib/server/assistant";
 import { ApprovalCard, SettledApprovalCard } from "./approval-card";
+import { AssistantPanel } from "./assistant-panel";
 import { Composer } from "./composer";
 import {
   threadOf,
@@ -66,7 +67,6 @@ import {
   withSecretsWorded,
 } from "./conversation-view";
 import { Markdown } from "./markdown";
-import { MemorySheet } from "./memory-sheet";
 import { useModelPick } from "./model-pick";
 import { RunLine, useLiveRunLabel } from "./run-line";
 import { StatusLine } from "./status-line";
@@ -127,7 +127,7 @@ function Thread({ status }: { status: AssistantStatus }) {
   const [pollUntil, setPollUntil] = useState(0);
   // Held in the page, which stays alive across tabs: private mode lasts until the owner turns it off.
   const [isPrivate, setPrivate] = useState(false);
-  const [memoryOpen, setMemoryOpen] = useState(false);
+  const [panelOpen, setPanelOpen] = useState(false);
   const [store] = useState<ThreadStore>(createThreadStore);
   const local = useThreadState(store);
   const showActivity = activityShown.useValue() === "shown";
@@ -256,13 +256,17 @@ function Thread({ status }: { status: AssistantStatus }) {
           >
             <ListChecks />
           </IconButton>
-          <Button size="sm" variant="ghost" onClick={() => setMemoryOpen(true)}>
+          <IconButton
+            aria-label={t("openPanel")}
+            title={t("openPanel")}
+            className="text-muted-foreground"
+            onClick={() => setPanelOpen(true)}
+          >
             <Notebook />
-            {t("memory")}
-          </Button>
+          </IconButton>
         </div>
       </div>
-      <MemorySheet open={memoryOpen} onOpenChange={setMemoryOpen} />
+      <AssistantPanel open={panelOpen} onOpenChange={setPanelOpen} />
       <MessageScroller
         className="min-h-0 flex-1"
         viewportRef={viewportRef}

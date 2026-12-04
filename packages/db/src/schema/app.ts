@@ -3,7 +3,6 @@ import { sql } from "drizzle-orm";
 import {
   bigint,
   boolean,
-  customType,
   doublePrecision,
   foreignKey,
   index,
@@ -478,38 +477,6 @@ export const assistantRuns = pgTable(
     private: boolean("private"),
   },
   (t) => [index("assistant_runs_user_seq_idx").on(t.userId, t.seq)],
-);
-
-const tsvector = customType<{ data: string }>({ dataType: () => "tsvector" });
-
-// What the assistant remembers. `search` is Postgres's own full-text index of `text`, so recall needs
-// no embedding provider; `assistant_memory_terms` (migration 0004) adds CJK character pairs, since
-// CJK is written without spaces.
-export const assistantMemories = pgTable(
-  "assistant_memories",
-  {
-    userId: text("user_id")
-      .notNull()
-      .references(() => user.id, { onDelete: "cascade" }),
-    id: text("id").notNull(),
-    text: text("text").notNull(),
-    // owner | bot | manual
-    source: text("source").notNull(),
-    importance: integer("importance").notNull(),
-    // Null for a permanent memory.
-    expiresAt: epochMs("expires_at"),
-    provenance: text("provenance").notNull(),
-    createdAt: epochMs("created_at").notNull(),
-    updatedAt: epochMs("updated_at").notNull(),
-    lastUsedAt: epochMs("last_used_at"),
-    search: tsvector("search").generatedAlwaysAs(
-      sql`to_tsvector('english'::regconfig, assistant_memory_terms("text"))`,
-    ),
-  },
-  (t) => [
-    primaryKey({ columns: [t.userId, t.id] }),
-    index("assistant_memories_search_idx").using("gin", t.search),
-  ],
 );
 
 export const assistantDocs = pgTable(

@@ -37,8 +37,6 @@ export type {
   AssistantFileInfo,
   AssistantMcpServerInput,
   AssistantMcpServerRow,
-  AssistantMemory,
-  AssistantMemoryQuery,
   AssistantMessage,
   AssistantMessageQuery,
   AssistantRun,

@@ -37,7 +37,14 @@ import {
   handleSendMessage,
   SendMessageInput,
 } from "./conversation";
-import { FilePathInput, handleDeleteFile, handleGetFile, handleGetFiles } from "./files";
+import {
+  FilePathInput,
+  handleDeleteFile,
+  handleGetFile,
+  handleGetFiles,
+  handleSaveFile,
+  SaveFileInput,
+} from "./files";
 import {
   handleGetModelKeys,
   handleRemoveModelKey,
@@ -55,21 +62,6 @@ import {
   McpServerNameInput,
   SetMcpServerEnabledInput,
 } from "./mcp";
-import {
-  AddMemoryInput,
-  DeleteMemoryInput,
-  GetMemoryInput,
-  handleAddMemory,
-  handleClearMemories,
-  handleDeleteMemory,
-  handleGetMemory,
-  handleSetGoals,
-  handleSetProfile,
-  handleUpdateMemory,
-  SetGoalsInput,
-  SetProfileInput,
-  UpdateMemoryInput,
-} from "./memory";
 import {
   handleListModels,
   handleSetChoreModel,
@@ -93,18 +85,6 @@ import {
   SetAssistantCurrencyInput,
   SetTimeZoneInput,
 } from "./settings";
-import {
-  handleDeleteSkill,
-  handleGetSkills,
-  handleGetSkillVersions,
-  handleRestoreSkill,
-  handleSaveSkill,
-  handleSetSkillEnabled,
-  RestoreSkillInput,
-  SaveSkillInput,
-  SetSkillEnabledInput,
-  SkillIdInput,
-} from "./skills";
 import {
   handleGetTasks,
   handlePauseTask,
@@ -189,35 +169,6 @@ export const getTimeline = createServerFn({ method: "GET" })
   .validator(GetTimelineInput)
   .handler(runEffect(handleGetTimeline));
 
-export const getMemory = createServerFn({ method: "GET" })
-  .middleware([requireAuth])
-  .validator(GetMemoryInput)
-  .handler(runEffect(handleGetMemory));
-
-export const addMemory = createServerFn({ method: "POST" })
-  .middleware([requireAuth])
-  .validator(AddMemoryInput)
-  .handler(runEffect(handleAddMemory));
-
-export const updateMemory = createServerFn({ method: "POST" })
-  .middleware([requireAuth])
-  .validator(UpdateMemoryInput)
-  .handler(runEffect(handleUpdateMemory));
-
-export const deleteMemory = createServerFn({ method: "POST" })
-  .middleware([requireAuth])
-  .validator(DeleteMemoryInput)
-  .handler(runEffect(handleDeleteMemory));
-
-export const clearMemories = createServerFn({ method: "POST" })
-  .middleware([requireAuth])
-  .handler(runEffect(handleClearMemories));
-
-export const setGoals = createServerFn({ method: "POST" })
-  .middleware([requireAuth])
-  .validator(SetGoalsInput)
-  .handler(runEffect(handleSetGoals));
-
 export const getTasks = createServerFn({ method: "GET" })
   .middleware([requireAuth])
   .handler(runEffect(handleGetTasks));
@@ -242,40 +193,6 @@ export const removeTask = createServerFn({ method: "POST" })
   .validator(TaskInput)
   .handler(runEffect(handleRemoveTask));
 
-export const setProfile = createServerFn({ method: "POST" })
-  .middleware([requireAuth])
-  .validator(SetProfileInput)
-  .handler(runEffect(handleSetProfile));
-
-export const getSkills = createServerFn({ method: "GET" })
-  .middleware([requireAuth])
-  .handler(runEffect(handleGetSkills));
-
-export const getSkillVersions = createServerFn({ method: "GET" })
-  .middleware([requireAuth])
-  .validator(SkillIdInput)
-  .handler(runEffect(handleGetSkillVersions));
-
-export const saveSkill = createServerFn({ method: "POST" })
-  .middleware([requireAuth])
-  .validator(SaveSkillInput)
-  .handler(runEffect(handleSaveSkill));
-
-export const setSkillEnabled = createServerFn({ method: "POST" })
-  .middleware([requireAuth])
-  .validator(SetSkillEnabledInput)
-  .handler(runEffect(handleSetSkillEnabled));
-
-export const restoreSkill = createServerFn({ method: "POST" })
-  .middleware([requireAuth])
-  .validator(RestoreSkillInput)
-  .handler(runEffect(handleRestoreSkill));
-
-export const deleteSkill = createServerFn({ method: "POST" })
-  .middleware([requireAuth])
-  .validator(SkillIdInput)
-  .handler(runEffect(handleDeleteSkill));
-
 export const getSeries = createServerFn({ method: "GET" })
   .middleware([requireAuth])
   .handler(runEffect(handleGetSeries));
@@ -298,6 +215,11 @@ export const getFile = createServerFn({ method: "GET" })
   .middleware([requireAuth])
   .validator(FilePathInput)
   .handler(runEffect(handleGetFile));
+
+export const saveFile = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(SaveFileInput)
+  .handler(runEffect(handleSaveFile));
 
 export const deleteFile = createServerFn({ method: "POST" })
   .middleware([requireAuth])

@@ -24,11 +24,7 @@ import {
   refreshOutput,
   tokenPriceOutput,
 } from "@/lib/server/assistant/tool-output";
-import {
-  dateInputValue,
-  defaultEndDate,
-  endOfLocalDay,
-} from "@/routes/_authed/-assistant/memory-view";
+import { fileNameProblem, folderFiles, otherFiles } from "@/routes/_authed/-assistant/panel-view";
 
 // The assistant's pure pieces: what it needs before it runs, how the conversation reads, and the
 // shapes its tools hand the model.
@@ -762,16 +758,24 @@ describe("tool output", () => {
   });
 });
 
-describe("memory end dates", () => {
-  it("a date lasts to the last moment of that local day, and reads back as the same day", () => {
-    const end = endOfLocalDay("2026-12-20");
-    expect(end).toBe(new Date(2026, 11, 21).getTime() - 1);
-    expect(dateInputValue(end ?? 0)).toBe("2026-12-20");
-    expect(endOfLocalDay("")).toBeNull();
-    expect(endOfLocalDay("20 Dec")).toBeNull();
+describe("the panel's folders", () => {
+  const files = ["notes/raw.txt", "skills/weekly.md", "memory/risk.md", "memory/MEMORY.md"].map(
+    (path) => ({ path }),
+  );
+
+  it("shows the memory index first, each folder's files on its own tab, and the rest under Data", () => {
+    expect(folderFiles(files, "memory/").map((file) => file.path)).toEqual([
+      "memory/MEMORY.md",
+      "memory/risk.md",
+    ]);
+    expect(folderFiles(files, "skills/").map((file) => file.path)).toEqual(["skills/weekly.md"]);
+    expect(otherFiles(files).map((file) => file.path)).toEqual(["notes/raw.txt"]);
   });
 
-  it("a new temporary memory ends a week from now unless the owner picks a day", () => {
-    expect(defaultEndDate(new Date(2026, 11, 1, 9).getTime())).toBe("2026-12-08");
+  it("takes a new file's name only as the server's path rule would", () => {
+    expect(fileNameProblem("risk.md")).toBeUndefined();
+    expect(fileNameProblem("风险.md")).toBe("name");
+    expect(fileNameProblem("../x.md")).toBe("name");
+    expect(fileNameProblem(".hidden")).toBe("name");
   });
 });

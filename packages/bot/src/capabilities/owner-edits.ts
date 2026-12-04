@@ -2,12 +2,8 @@ import { Effect, Option, Schema } from "effect";
 import type { Capability, RunContext } from "../capability";
 import type { StoreError } from "../ports";
 import type { Section } from "../types";
-import { DREAM } from "./dreaming";
-import { GOALS_KEY, GOALS_NAMESPACE, GOALS_SECTION_TITLE } from "./goals";
-import { PROFILE_KEY, PROFILE_NAMESPACE, PROFILE_SECTION_TITLE } from "./memory";
-import { parseSkill, SKILLS_NAMESPACE } from "./skills";
 
-/** Where the host notes what the owner removed, since a deleted memory or doc leaves nothing to read. */
+/** Where the host notes what the owner removed, since a deleted file or doc leaves nothing to read. */
 export const OWNER_EDITS_NAMESPACE = "owner-edits";
 export const REMOVALS_KEY = "removed";
 /** Removals the note keeps; older ones have been seen by a run long ago. */
@@ -19,13 +15,12 @@ export const TASK_CHANGES = ["removed", "paused", "resumed", "ended"] as const;
 export type TaskChange = (typeof TASK_CHANGES)[number];
 
 /**
- * One removal as the host notes it: a memory by its id, a document by its namespace and key, or a
- * task by its id with what happened to it (`ended`: it ended with the memory it served).
+ * One removal as the host notes it: a file by its path, a document by its namespace and key, a
+ * series by its name, or a task by its id with what happened to it.
  */
 export const Removal = Schema.Struct({
   at: Schema.Finite,
   text: Schema.String,
-  memory: Schema.optional(Schema.String),
   doc: Schema.optional(Schema.String),
   key: Schema.optional(Schema.String),
   task: Schema.optional(Schema.String),
@@ -43,30 +38,21 @@ const decodeRemovals = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.A
 const RUNS_SEARCHED = 20;
 
 const OBEY =
-  "These are their own edits on their screens: take them as their current wishes. Do not restore what they removed, define again a series they deleted, write again a file they deleted, or set again a task they removed or paused; if they still want it, they will say so. Cancel any wake-up that served a memory or followed a skill they deleted. A skill they edited is followed as it reads now.";
+  "These are their own edits on their screens: take them as their current wishes. A file they edited (a memory, a skill, the index) now says what they want: follow it as it reads now and do not write back what they took out. Do not restore what they removed, define again a series they deleted, write again a file they deleted, or set again a task they removed or paused; if they still want it, they will say so. Cancel any wake-up that followed a skill they deleted, and take a deleted memory file's line out of the index.";
 
 const TASK_LINES: Record<TaskChange, string> = {
   removed: "removed task",
   paused: "paused task",
   resumed: "resumed task",
-  ended: "ended, with the memory it served, task",
+  ended: "ended task",
 };
 
-const DOC_NAMES: Record<string, string> = {
-  [GOALS_NAMESPACE]: `your goals ("${GOALS_SECTION_TITLE}")`,
-  [PROFILE_NAMESPACE]: `your understanding of them ("${PROFILE_SECTION_TITLE}")`,
-};
-
-/**
- * The end of the last run that was shown this section: a private run hides memories, and a dream
- * starts from its own picture.
- */
+/** The start of the last run that was shown this section, when its picture was taken, so an edit
+ * made while it ran still reaches the next one. A private run is not shown it. */
 const lastSeen = (ctx: RunContext): Effect.Effect<number | undefined, StoreError> =>
   Effect.map(
     ctx.runs(RUNS_SEARCHED),
-    (runs) =>
-      runs.find((run) => run.status === "ok" && run.private !== true && run.kind !== DREAM)
-        ?.endedAt,
+    (runs) => runs.find((run) => run.status === "ok" && run.private !== true)?.startedAt,
   );
 
 /** How the host words a removed document of its own namespaces, from the body it held. */
@@ -74,34 +60,13 @@ export type RemovedDocWords = Readonly<Record<string, (body: string, key: string
 
 const changesSince = (ctx: RunContext, since: number, words: RemovedDocWords) =>
   Effect.gen(function* () {
-    const [memories, goals, profile, removals, skills] = yield* Effect.all([
-      ctx.memories(),
-      ctx.doc(GOALS_NAMESPACE, GOALS_KEY),
-      ctx.doc(PROFILE_NAMESPACE, PROFILE_KEY),
+    const [files, removals] = yield* Effect.all([
+      ctx.files(),
       ctx.doc(OWNER_EDITS_NAMESPACE, REMOVALS_KEY),
-      ctx.docs(SKILLS_NAMESPACE),
     ]);
-    const edited = memories
-      .filter((memory) => memory.provenance === "owner" && memory.updatedAt >= since)
-      .map(
-        (memory) =>
-          `- ${memory.createdAt >= since ? "added" : "edited"} memory [${memory.id}]: ${memory.text}`,
-      );
-    const rewritten = [goals, profile]
-      .filter((doc) => doc !== undefined && doc.provenance === "owner" && doc.updatedAt >= since)
-      .map((doc) => `- rewrote ${DOC_NAMES[doc?.namespace ?? ""]}`);
-    const skillEdits = skills
-      .filter((doc) => doc.provenance === "owner" && doc.updatedAt >= since)
-      .flatMap((doc) => {
-        const skill = parseSkill(doc.body);
-        if (skill === undefined) return [];
-        const state = skill.enabled
-          ? ""
-          : "; it is disabled: do not follow it, and what follows it is paused until they enable it";
-        return [
-          `- ${doc.version === 1 ? "wrote" : "edited"} skill [${doc.key}] "${skill.name}"${state}`,
-        ];
-      });
+    const edited = files
+      .filter((file) => file.provenance === "owner" && file.updatedAt >= since)
+      .map((file) => `- wrote or edited your file ${file.path}`);
     const removed = Option.getOrElse(
       decodeRemovals(removals?.body ?? "[]"),
       (): ReadonlyArray<Removal> => [],
@@ -114,15 +79,11 @@ const changesSince = (ctx: RunContext, since: number, words: RemovedDocWords) =>
             ? `- deleted your file ${removal.file}`
             : removal.series !== undefined
               ? `- deleted series [${removal.series}] (${removal.text}) and all its points`
-              : removal.memory !== undefined
-                ? `- deleted memory [${removal.memory}]: ${removal.text}`
-                : removal.doc === SKILLS_NAMESPACE
-                  ? `- deleted skill [${removal.key ?? ""}] "${parseSkill(removal.text)?.name ?? ""}"`
-                  : removal.doc !== undefined && words[removal.doc] !== undefined
-                    ? `- ${words[removal.doc]?.(removal.text, removal.key ?? "")}`
-                    : `- cleared ${DOC_NAMES[removal.doc ?? ""] ?? removal.doc}, which read: ${removal.text}`,
+              : removal.doc !== undefined && words[removal.doc] !== undefined
+                ? `- ${words[removal.doc]?.(removal.text, removal.key ?? "")}`
+                : `- cleared ${removal.doc ?? "a note"}, which read: ${removal.text}`,
       );
-    return [...edited, ...rewritten, ...skillEdits, ...removed];
+    return [...edited, ...removed];
   });
 
 /**

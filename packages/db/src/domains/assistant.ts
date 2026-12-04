@@ -4,14 +4,11 @@ import {
   desc,
   eq,
   exists,
-  gt,
   gte,
   inArray,
   isNotNull,
-  isNull,
   lt,
   lte,
-  or,
   type SQL,
   sql,
 } from "drizzle-orm";
@@ -25,7 +22,6 @@ import {
   assistantEvents,
   assistantFiles,
   assistantMcpServers,
-  assistantMemories,
   assistantMessages,
   assistantRuns,
   assistantSeries,
@@ -43,7 +39,7 @@ import {
 export type AssistantProvenance = "owner" | "self" | "outside";
 
 /**
- * A document the owner's removals are noted in, newest last, as `{ at, text, memory }` for a memory
+ * A document the owner's removals are noted in, newest last, as `{ at, text, file }` for a file
  * or `{ at, text, doc, key }` for a document: a removal leaves nothing else to read.
  */
 interface RemovalNote {
@@ -55,7 +51,6 @@ interface RemovalNote {
 interface Removal {
   readonly at: number;
   readonly text: string;
-  readonly memory?: string;
   readonly doc?: string;
   readonly key?: string;
   /** A task (a wake-up) by its id, with what the owner did to it. */
@@ -143,21 +138,6 @@ export interface AssistantDoc {
   readonly updatedAt: number;
 }
 
-type AssistantMemorySource = "owner" | "bot" | "manual";
-
-export interface AssistantMemory {
-  readonly id: string;
-  readonly owner: string;
-  readonly text: string;
-  readonly source: AssistantMemorySource;
-  readonly importance: number;
-  readonly expiresAt?: number | undefined;
-  readonly provenance: AssistantProvenance;
-  readonly createdAt: number;
-  readonly updatedAt: number;
-  readonly lastUsedAt?: number | undefined;
-}
-
 interface AssistantSeries {
   readonly owner: string;
   readonly name: string;
@@ -199,17 +179,6 @@ export interface AssistantPointQuery {
   readonly last?: number | undefined;
 }
 
-export interface AssistantMemoryQuery {
-  /** Leaves out what expired at or before it; absent keeps everything. */
-  readonly now?: number | undefined;
-  /** Only full-text matches of these words, best first. */
-  readonly about?: string | undefined;
-  readonly source?: AssistantMemorySource | undefined;
-  readonly durability?: "permanent" | "temporary" | undefined;
-  readonly minImportance?: number | undefined;
-  readonly limit?: number | undefined;
-}
-
 export type AssistantChange =
   | { readonly _tag: "EventInsert"; readonly event: AssistantEvent }
   | { readonly _tag: "EventUpdate"; readonly event: AssistantEvent }
@@ -222,8 +191,6 @@ export type AssistantChange =
       readonly key: string;
     }
   | { readonly _tag: "RunPut"; readonly run: AssistantRun }
-  | { readonly _tag: "MemoryPut"; readonly memory: AssistantMemory }
-  | { readonly _tag: "MemoryDelete"; readonly owner: string; readonly id: string }
   | { readonly _tag: "SeriesPut"; readonly series: AssistantSeries }
   | { readonly _tag: "SeriesDelete"; readonly owner: string; readonly name: string }
   | { readonly _tag: "FilePut"; readonly file: AssistantFile }
@@ -238,12 +205,6 @@ export type AssistantChange =
       readonly replacing?:
         | ReadonlyArray<{ readonly from: number; readonly to: number }>
         | undefined;
-    }
-  | {
-      readonly _tag: "MemoryTouch";
-      readonly owner: string;
-      readonly ids: ReadonlyArray<string>;
-      readonly at: number;
     };
 
 export interface AssistantEventQuery {
@@ -429,53 +390,6 @@ const toPoint = (row: typeof assistantSeriesPoints.$inferSelect): AssistantSerie
   source: optional(row.source),
 });
 
-type MemoryRow = Omit<typeof assistantMemories.$inferSelect, "search">;
-
-const toMemory = (row: MemoryRow): AssistantMemory => ({
-  id: row.id,
-  owner: row.userId,
-  text: row.text,
-  source: row.source as AssistantMemorySource,
-  importance: row.importance,
-  expiresAt: optional(row.expiresAt),
-  provenance: row.provenance as AssistantProvenance,
-  createdAt: row.createdAt,
-  updatedAt: row.updatedAt,
-  lastUsedAt: optional(row.lastUsedAt),
-});
-
-const memoryColumns = (memory: AssistantMemory) => ({
-  text: memory.text,
-  source: memory.source,
-  importance: memory.importance,
-  expiresAt: memory.expiresAt ?? null,
-  provenance: memory.provenance,
-  createdAt: memory.createdAt,
-  updatedAt: memory.updatedAt,
-  lastUsedAt: memory.lastUsedAt ?? null,
-});
-
-// Everything but the search vector, which only the database reads.
-const memorySelection = {
-  userId: assistantMemories.userId,
-  id: assistantMemories.id,
-  text: assistantMemories.text,
-  source: assistantMemories.source,
-  importance: assistantMemories.importance,
-  expiresAt: assistantMemories.expiresAt,
-  provenance: assistantMemories.provenance,
-  createdAt: assistantMemories.createdAt,
-  updatedAt: assistantMemories.updatedAt,
-  lastUsedAt: assistantMemories.lastUsedAt,
-};
-
-// A memory that was written or read a month ago weighs half as much as a fresh one, all else equal.
-const MEMORY_RECENCY_MS = 30 * 24 * 60 * 60 * 1000;
-
-// `plainto_tsquery` wants every word; a memory that holds any of them should rank, by how many.
-const anyWordOf = (about: string): SQL =>
-  sql`regexp_replace(plainto_tsquery('english'::regconfig, assistant_memory_terms(${about}::text))::text, ' (&|<->|<[0-9]+>) ', ' | ', 'g')::tsquery`;
-
 const ownerOf = (change: AssistantChange): string => {
   switch (change._tag) {
     case "EventInsert":
@@ -486,8 +400,6 @@ const ownerOf = (change: AssistantChange): string => {
     case "DocPut":
       return change.doc.owner;
     case "DocDelete":
-    case "MemoryDelete":
-    case "MemoryTouch":
     case "SeriesDelete":
     case "PointsPut":
     case "FileDelete":
@@ -496,8 +408,6 @@ const ownerOf = (change: AssistantChange): string => {
       return change.file.owner;
     case "RunPut":
       return change.run.owner;
-    case "MemoryPut":
-      return change.memory.owner;
     case "SeriesPut":
       return change.series.owner;
   }
@@ -615,22 +525,6 @@ const apply = async (tx: Drizzle, userId: string, change: AssistantChange): Prom
       });
       return false;
     }
-    case "MemoryPut": {
-      const columns = memoryColumns(change.memory);
-      await tx
-        .insert(assistantMemories)
-        .values({ userId, id: change.memory.id, ...columns })
-        .onConflictDoUpdate({
-          target: [assistantMemories.userId, assistantMemories.id],
-          set: columns,
-        });
-      return false;
-    }
-    case "MemoryDelete":
-      await tx
-        .delete(assistantMemories)
-        .where(and(eq(assistantMemories.userId, userId), eq(assistantMemories.id, change.id)));
-      return false;
     case "SeriesPut": {
       const { name, unit, description, source, provenance, createdAt, updatedAt } = change.series;
       const columns = { unit, description, source, provenance, updatedAt };
@@ -716,15 +610,6 @@ const apply = async (tx: Drizzle, userId: string, change: AssistantChange): Prom
           .where(and(ofSeries, lt(assistantSeriesPoints.at, cut.at)));
       return false;
     }
-    case "MemoryTouch":
-      if (change.ids.length === 0) return false;
-      await tx
-        .update(assistantMemories)
-        .set({ lastUsedAt: change.at })
-        .where(
-          and(eq(assistantMemories.userId, userId), inArray(assistantMemories.id, [...change.ids])),
-        );
-      return false;
   }
 };
 
@@ -864,96 +749,6 @@ export const makeAssistantStore = (client: DbClient["Service"], userId: string) 
      * Without `about`: most important first, then most recently written. With it: full-text matches
      * of any of its words, ranked by match weighed with importance and recency.
      */
-    memories: (query: AssistantMemoryQuery = {}): Effect.Effect<AssistantMemory[]> =>
-      Effect.gen(function* () {
-        const rankedAt = query.now ?? (yield* Clock.currentTimeMillis);
-        const found = yield* client.query((db) => {
-          const m = assistantMemories;
-          const filtered = db
-            .select(memorySelection)
-            .from(m)
-            .where(
-              whereAll([
-                eq(m.userId, userId),
-                query.now === undefined
-                  ? undefined
-                  : or(isNull(m.expiresAt), gt(m.expiresAt, query.now)),
-                query.source === undefined ? undefined : eq(m.source, query.source),
-                query.durability === undefined
-                  ? undefined
-                  : query.durability === "permanent"
-                    ? isNull(m.expiresAt)
-                    : isNotNull(m.expiresAt),
-                query.minImportance === undefined
-                  ? undefined
-                  : gte(m.importance, query.minImportance),
-                query.about === undefined
-                  ? undefined
-                  : sql`${m.search} @@ ${anyWordOf(query.about)}`,
-              ]),
-            );
-          const ordered =
-            query.about === undefined
-              ? filtered.orderBy(desc(m.importance), desc(m.updatedAt), asc(m.id))
-              : filtered.orderBy(
-                  sql`ts_rank(${m.search}, ${anyWordOf(query.about)}, 1)
-                    * (0.5 + ${m.importance} / 5.0)
-                    * (0.5 + 0.5 * exp(-greatest(0, ${rankedAt}::bigint - greatest(${m.updatedAt}, coalesce(${m.lastUsedAt}, 0)))::float8 / ${MEMORY_RECENCY_MS}))
-                    desc`,
-                  desc(m.importance),
-                  desc(m.updatedAt),
-                  asc(m.id),
-                );
-          return query.limit === undefined ? ordered : ordered.limit(query.limit);
-        });
-        return found.map(toMemory);
-      }),
-
-    /** The owner's own edit of one memory: written as theirs, so the assistant's tidying leaves it alone. */
-    putOwnMemory: (memory: Omit<AssistantMemory, "owner" | "provenance">): Effect.Effect<void> =>
-      client.transaction(async (tx) => {
-        await apply(tx, userId, {
-          _tag: "MemoryPut",
-          memory: { ...memory, owner: userId, provenance: "owner" },
-        });
-      }),
-
-    /**
-     * Forgets one memory, or every one without an id, noting each in `note` when given. `ending`
-     * are the wake-ups that served them, written ended in the same transaction and noted too.
-     */
-    deleteMemories: (
-      id?: string,
-      note?: RemovalNote,
-      ending: ReadonlyArray<{ readonly event: AssistantEvent; readonly task: string }> = [],
-    ): Effect.Effect<void> =>
-      Effect.gen(function* () {
-        const at = yield* Clock.currentTimeMillis;
-        yield* client.transaction(async (tx) => {
-          const deleted = await tx
-            .delete(assistantMemories)
-            .where(
-              whereAll([
-                eq(assistantMemories.userId, userId),
-                id === undefined ? undefined : eq(assistantMemories.id, id),
-              ]),
-            )
-            .returning({ id: assistantMemories.id, text: assistantMemories.text });
-          for (const { event } of ending)
-            await apply(tx, userId, { _tag: "EventUpdate", event: { ...event, owner: userId } });
-          if (note === undefined) return;
-          await noteRemovals(tx, userId, note, [
-            ...deleted.map((memory) => ({ at, text: memory.text, memory: memory.id })),
-            ...ending.map(({ event, task }) => ({
-              at,
-              text: event.text ?? "",
-              task,
-              change: "ended" as const,
-            })),
-          ]);
-        });
-      }),
-
     /** The owner's change to their wake-ups, noted in `note` in the same transaction. */
     putOwnEvents: (
       events: ReadonlyArray<AssistantEvent>,
@@ -1055,7 +850,6 @@ export const makeAssistantStore = (client: DbClient["Service"], userId: string) 
           assistantRuns,
           assistantDocs,
           assistantDocVersions,
-          assistantMemories,
           assistantSeriesPoints,
           assistantSeries,
         ]) {
@@ -1186,6 +980,19 @@ export const makeAssistantStore = (client: DbClient["Service"], userId: string) 
           return { owner, ...rest, provenance: rest.provenance as AssistantProvenance };
         },
       ),
+
+    /** The owner writes a file: kept as theirs, so the next run is told of it. */
+    putOwnFile: (path: string, content: string): Effect.Effect<void> =>
+      Effect.gen(function* () {
+        const updatedAt = yield* Clock.currentTimeMillis;
+        const size = new TextEncoder().encode(content).length;
+        yield* client.transaction((tx) =>
+          apply(tx, userId, {
+            _tag: "FilePut",
+            file: { owner: userId, path, content, size, provenance: "owner", updatedAt },
+          }),
+        );
+      }),
 
     /** The owner deletes a file, noted in `note` for the next run. */
     deleteOwnFile: (path: string, note: RemovalNote): Effect.Effect<boolean> =>

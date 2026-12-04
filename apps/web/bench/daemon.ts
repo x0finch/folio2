@@ -109,53 +109,6 @@ const run = async (bench: Bench, body: CommandBody, dir: string): Promise<string
       );
       return [`Answer ${result}.`, renderOutcome(outcome)].join("\n\n");
     }
-    case "memory": {
-      const [action, id, ...words] = body.args;
-      if (id === undefined) throw new BenchInputError("memory needs edit or delete, and an id");
-      if (action === "delete") {
-        await bench.memoryDelete(id);
-        return `Memory ${id} deleted.`;
-      }
-      if (action !== "edit") throw new BenchInputError(`unknown memory action: ${action}`);
-      const until = flags.until;
-      await bench.memoryEdit(id, words.join(" "), {
-        importance: typeof flags.importance === "number" ? flags.importance : undefined,
-        expiresAt:
-          until === undefined || until === true
-            ? undefined
-            : until === "none" || until === false
-              ? null
-              : Date.parse(String(until)),
-      });
-      return `Memory ${id} edited.`;
-    }
-    case "skill": {
-      const [action, id, ...words] = body.args;
-      if (id === undefined)
-        throw new BenchInputError(
-          "skill needs edit, delete, enable, disable or restore, and an id",
-        );
-      const text = (flag: string | boolean | undefined) =>
-        typeof flag === "string" ? flag : undefined;
-      if (action === "edit") {
-        await bench.skillEdit(id, {
-          body: words.length === 0 ? undefined : words.join(" "),
-          append: text(flags.append),
-          name: text(flags.name),
-          description: text(flags.description),
-        });
-        return `Skill ${id} edited.`;
-      }
-      if (
-        action !== "delete" &&
-        action !== "enable" &&
-        action !== "disable" &&
-        action !== "restore"
-      )
-        throw new BenchInputError(`unknown skill action: ${action}`);
-      await bench.skillAction(action, id, words[0] === undefined ? undefined : Number(words[0]));
-      return `Skill ${id}: ${action} done.`;
-    }
     case "search": {
       const [url, title] = body.args;
       if (url === undefined || title === undefined)
@@ -217,10 +170,14 @@ const run = async (bench: Bench, body: CommandBody, dir: string): Promise<string
       return [`Task ${id}: ${action} done.`, renderOutcome(outcome)].join("\n\n");
     }
     case "file": {
-      const [action, path] = body.args;
-      if ((action !== "read" && action !== "delete") || path === undefined)
-        throw new BenchInputError("file needs read or delete, and a path");
+      const [action, path, ...words] = body.args;
+      if ((action !== "read" && action !== "write" && action !== "delete") || path === undefined)
+        throw new BenchInputError("file needs read, write or delete, and a path");
       if (action === "read") return await bench.fileRead(path);
+      if (action === "write") {
+        const { secretsRemoved } = await bench.fileWrite(path, words.join(" "));
+        return `File ${path} written as the owner's${secretsRemoved > 0 ? `, ${secretsRemoved} secret(s) removed` : ""}; the next run is told.`;
+      }
       await bench.fileDelete(path);
       return `File ${path} deleted; the next run is told.`;
     }

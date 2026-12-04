@@ -30,7 +30,7 @@ const server = vi.hoisted(() => ({
   setTimeZone: vi.fn(),
   setAssistantCurrency: vi.fn(),
   getModelKeys: vi.fn(),
-  getMemory: vi.fn(),
+  getFiles: vi.fn(),
 }));
 const navigate = vi.hoisted(() => vi.fn(async () => {}));
 
@@ -578,16 +578,11 @@ describe("a conversation", () => {
     expect(within(sent).getByText("· Private")).toBeTruthy();
   });
 
-  it("opens what the assistant remembers", async () => {
-    server.getMemory.mockResolvedValue({
-      memories: [],
-      total: 0,
-      goals: "",
-      profile: "",
-    });
+  it("opens what the assistant keeps from a neutral button", async () => {
+    server.getFiles.mockResolvedValue([]);
     mountConversation(page());
-    fireEvent.click(screen.getByRole("button", { name: "Memory" }));
-    expect(await screen.findByText("Nothing remembered yet.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Open the workspace" }));
+    expect(await screen.findByText(/^Nothing remembered yet\./)).toBeTruthy();
   });
 
   it("says when today's budget is spent", () => {

@@ -81,14 +81,9 @@ export const assistantKeys = {
   models: () => [...assistantKeys.all, "models"] as const,
   conversation: () => [...assistantKeys.all, "conversation"] as const,
   timeline: () => [...assistantKeys.all, "timeline"] as const,
-  /** Memories, goals and profile; a search or filter is a child of it. */
+  /** What it keeps: its files (memory and skills among them) and series. */
   memory: () => [...assistantKeys.all, "memory"] as const,
-  memoryView: (filter: { query: string; source: string; durability: string }) =>
-    [...assistantKeys.memory(), filter] as const,
-  /** Under memory: whatever refreshes what it keeps refreshes its skills too. */
-  skills: () => [...assistantKeys.memory(), "skills"] as const,
-  skillVersions: (id: string) => [...assistantKeys.skills(), id] as const,
-  /** Under memory, as skills are: the numbers it keeps over time. */
+  /** Under memory: the numbers it keeps over time. */
   series: () => [...assistantKeys.memory(), "series"] as const,
   seriesPoints: (name: string) => [...assistantKeys.series(), name] as const,
   /** Under memory, as series are: the text files it keeps. */

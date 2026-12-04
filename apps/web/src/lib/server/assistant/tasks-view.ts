@@ -1,11 +1,5 @@
-import { describeTask, parseSkill, type TaskView, wakeId } from "@folio/bot/capabilities";
-import type {
-  AssistantDoc,
-  AssistantEvent,
-  AssistantMemory,
-  AssistantMessage,
-  AssistantRun,
-} from "@folio/db";
+import { describeTask, type TaskView, wakeId } from "@folio/bot/capabilities";
+import type { AssistantEvent, AssistantMessage, AssistantRun } from "@folio/db";
 
 // What the assistant does by itself, as the owner's Tasks tab shows it: each pending wake-up, and
 // what each of its past runs sent or why it sent nothing. Pure, so it is tested without a database.
@@ -27,8 +21,6 @@ interface TaskHistoryEntry {
 }
 
 export interface TaskRow extends TaskView {
-  readonly memoryText: string | null;
-  readonly skillName: string | null;
   /** Newest first. */
   readonly history: ReadonlyArray<TaskHistoryEntry>;
 }
@@ -75,14 +67,7 @@ export const tasksView = (input: {
   readonly wakes: ReadonlyArray<AssistantEvent>;
   readonly runs: ReadonlyArray<AssistantRun>;
   readonly messages: ReadonlyArray<AssistantMessage>;
-  readonly memories: ReadonlyArray<AssistantMemory>;
-  /** The skill documents, by key. */
-  readonly skills: ReadonlyArray<AssistantDoc>;
 }): ReadonlyArray<TaskRow> => {
-  const memoryText = new Map(input.memories.map((memory) => [memory.id, memory.text]));
-  const skillName = new Map(
-    input.skills.map((doc) => [doc.key, parseSkill(doc.body)?.name ?? doc.key]),
-  );
   const runOf = new Map(input.runs.flatMap((run) => run.eventIds.map((id) => [id, run] as const)));
   const rows = [...pendingByTask(input.wakes).values()].map((event): TaskRow => {
     const task = describeTask(event);
@@ -91,12 +76,7 @@ export const tasksView = (input: {
       .map((other) => historyEntry(other, runOf.get(other.id), input.messages))
       .toSorted((a, b) => b.at - a.at)
       .slice(0, TASK_HISTORY_MAX);
-    return {
-      ...task,
-      memoryText: task.memory === null ? null : (memoryText.get(task.memory) ?? null),
-      skillName: task.skill === null ? null : (skillName.get(task.skill) ?? null),
-      history: past,
-    };
+    return { ...task, history: past };
   });
   // The owner's own tasks first, soonest first; the system's look around last.
   return rows.toSorted(

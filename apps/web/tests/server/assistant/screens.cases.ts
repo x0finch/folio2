@@ -3,7 +3,6 @@ import {
   OWNER_EDITS_NAMESPACE,
   OWNER_EDITS_SECTION_TITLE,
   RECORD_POINTS,
-  REMEMBER,
   REMOVALS_KEY,
 } from "@folio/bot/capabilities";
 import {
@@ -23,10 +22,10 @@ import {
   ResetAssistantInput,
 } from "@/lib/server/assistant/control";
 import { handleGetConversation, handleSendMessage } from "@/lib/server/assistant/conversation";
+import { handleGetFiles } from "@/lib/server/assistant/files";
 import { makeAssistantHost } from "@/lib/server/assistant/host";
 import { NAME_SECTION_TITLE, SET_NAME } from "@/lib/server/assistant/identity";
 import { handleSaveModelKey } from "@/lib/server/assistant/keys";
-import { handleGetMemory } from "@/lib/server/assistant/memory";
 import { handleSetDefaultModel } from "@/lib/server/assistant/models";
 import {
   handleDismissPin,
@@ -119,7 +118,12 @@ describe("assistant/screens", () => {
     it("shows each tool call with what it asked and got, between the letter and the reply", async () => {
       await introduced();
       await call(owner.userId, handleSendMessage({ text: "Note that I report in EUR." }));
-      scripted.script(using([[REMEMBER, { text: "Reports in EUR." }]], "Noted."));
+      scripted.script(
+        using(
+          [["write_file", { path: "memory/currency.md", content: "Reports in EUR." }]],
+          "Noted.",
+        ),
+      );
       await tick();
 
       const items = await thread();
@@ -127,8 +131,10 @@ describe("assistant/screens", () => {
       const [run] = await runs();
       expect(run).toMatchObject({ trigger: "message", self: false, status: "ok", said: 1 });
       expect(run?.calls).toHaveLength(1);
-      expect(run?.calls[0]).toMatchObject({ name: REMEMBER, ok: true });
-      expect(JSON.parse(run?.calls[0]?.args ?? "null")).toMatchObject({ text: "Reports in EUR." });
+      expect(run?.calls[0]).toMatchObject({ name: "write_file", ok: true });
+      expect(JSON.parse(run?.calls[0]?.args ?? "null")).toMatchObject({
+        content: "Reports in EUR.",
+      });
       expect(run?.calls[0]?.result).not.toBeNull();
     });
 
@@ -208,7 +214,7 @@ describe("assistant/screens", () => {
       scripted.script(
         using(
           [
-            [REMEMBER, { text: "Reports in EUR." }],
+            ["write_file", { path: "memory/currency.md", content: "Reports in EUR." }],
             [PIN, { place: "overview", text: "Rebalance soon", why: "Drift." }],
             [
               DEFINE_SERIES,
@@ -220,14 +226,14 @@ describe("assistant/screens", () => {
         ),
       );
       await tick();
-      expect((await call(owner.userId, handleGetMemory({}))).memories).toHaveLength(1);
+      expect(await call(owner.userId, handleGetFiles())).toHaveLength(1);
 
       // Only an explicit yes reaches the handler.
       expect(ResetAssistantInput.safeParse({}).success).toBe(false);
       expect(ResetAssistantInput.safeParse({ confirm: false }).success).toBe(false);
 
       await call(owner.userId, handleResetAssistant({ confirm: true }));
-      expect((await call(owner.userId, handleGetMemory({}))).memories).toEqual([]);
+      expect(await call(owner.userId, handleGetFiles())).toEqual([]);
       expect(await call(owner.userId, handleGetPins())).toEqual([]);
       expect(await call(owner.userId, handleGetSeries())).toEqual([]);
       expect(await thread()).toEqual([]);
@@ -263,7 +269,7 @@ describe("assistant/screens", () => {
       scripted.script(
         using(
           [
-            [REMEMBER, { text: "Reports in EUR." }],
+            ["write_file", { path: "memory/currency.md", content: "Reports in EUR." }],
             [
               DEFINE_SERIES,
               { name: "fear-greed", unit: "points", description: "The index.", source: "a page" },
@@ -280,9 +286,9 @@ describe("assistant/screens", () => {
       expect(res.headers.get("content-disposition")).toContain("attachment");
       const text = await res.text();
       const file = JSON.parse(text);
-      expect(file).toMatchObject({ format: ASSISTANT_EXPORT_FORMAT, version: 1 });
-      expect(file.memories.map((memory: { text: string }) => memory.text)).toEqual([
-        "Reports in EUR.",
+      expect(file).toMatchObject({ format: ASSISTANT_EXPORT_FORMAT, version: 2 });
+      expect(file.files).toEqual([
+        expect.objectContaining({ path: "memory/currency.md", content: "Reports in EUR." }),
       ]);
       expect(file.messages.map((message: { text: string }) => message.text)).toEqual([
         "Hi.",

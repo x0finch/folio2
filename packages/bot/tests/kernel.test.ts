@@ -92,14 +92,14 @@ describe("it exists between runs", () => {
       }),
     ));
 
-  it("introduces itself on its first run, and asks for goals only if none are confirmed", () =>
+  it("introduces itself on its first run, and asks what the user wants while it remembers nothing", () =>
     run(
       Effect.gen(function* () {
         const rig = makeRig();
         yield* Effect.flatMap(rig.boot(), (bot) => bot.drain);
         const instruction = rig.brain.inputs.at(0)?.trigger.instruction ?? "";
         expect(instruction).toContain("Introduce yourself to the user.");
-        expect(instruction).toContain("If no goals are confirmed yet, ask what the user wants");
+        expect(instruction).toContain("If your memory holds nothing yet, ask what the user wants");
       }),
     ));
 
@@ -862,20 +862,6 @@ describe("its owner is in charge", () => {
         yield* bot.receive({ id: "w1", kind: WAKE, provenance: "self", dueAt: HOUR });
         yield* rig.store.commit([
           {
-            _tag: "MemoryPut",
-            memory: {
-              id: "k1",
-              owner: OWNER,
-              text: "Owner likes BTC.",
-              source: "manual",
-              importance: 3,
-              expiresAt: 1,
-              provenance: "owner",
-              createdAt: 0,
-              updatedAt: 0,
-            },
-          },
-          {
             _tag: "FilePut",
             file: {
               owner: OWNER,
@@ -890,12 +876,10 @@ describe("its owner is in charge", () => {
         const exported = yield* bot.exportAll;
         expect(exported.docs.map((doc) => doc.body)).toContain("secret");
         expect(exported.files.map((file) => file.content)).toEqual(["# Week"]);
-        expect(exported.memories.map((memory) => memory.text)).toEqual(["Owner likes BTC."]);
         expect(exported.runs).toHaveLength(1);
         yield* bot.reset;
         expect(yield* bot.pending).toHaveLength(0);
         expect((yield* bot.exportAll).docs).toHaveLength(0);
-        expect((yield* bot.exportAll).memories).toHaveLength(0);
         expect((yield* bot.exportAll).files).toHaveLength(0);
         expect((yield* bot.exportAll).runs).toHaveLength(1);
         yield* bot.remove;
@@ -904,7 +888,6 @@ describe("its owner is in charge", () => {
           messages: [],
           runs: [],
           docs: [],
-          memories: [],
           files: [],
         });
       }),

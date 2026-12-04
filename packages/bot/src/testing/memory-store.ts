@@ -1,12 +1,11 @@
 import { Effect, Layer } from "effect";
 import { fileInfo, mergePoints, selectPoints, summarize } from "../draft";
 import { BotStore, StoreError } from "../ports";
-import { matchesEvent, matchesMessage, rankMemories } from "../query";
+import { matchesEvent, matchesMessage } from "../query";
 import type {
   BotDoc,
   BotEvent,
   BotFile,
-  BotMemory,
   BotMessage,
   BotSeries,
   Change,
@@ -20,7 +19,6 @@ interface Tables {
   readonly runs: Array<RunRecord>;
   readonly docs: Map<string, BotDoc>;
   readonly history: Array<BotDoc>;
-  readonly memories: Map<string, BotMemory>;
   readonly series: Map<string, BotSeries>;
   readonly points: Map<string, ReadonlyArray<SeriesPoint>>;
   readonly files: Map<string, BotFile>;
@@ -40,7 +38,6 @@ export const makeMemoryStore = (): BotStore["Service"] => {
     runs: [],
     docs: new Map(),
     history: [],
-    memories: new Map(),
     series: new Map(),
     points: new Map(),
     files: new Map(),
@@ -70,12 +67,6 @@ export const makeMemoryStore = (): BotStore["Service"] => {
       case "RunPut":
         tables.runs.push(change.run);
         return;
-      case "MemoryPut":
-        tables.memories.set(rowKey(change.memory.owner, change.memory.id), change.memory);
-        return;
-      case "MemoryDelete":
-        tables.memories.delete(rowKey(change.owner, change.id));
-        return;
       case "SeriesPut": {
         const key = rowKey(change.series.owner, change.series.name);
         tables.series.set(key, change.series);
@@ -99,13 +90,6 @@ export const makeMemoryStore = (): BotStore["Service"] => {
         return;
       case "FileDelete":
         tables.files.delete(rowKey(change.owner, change.path));
-        return;
-      case "MemoryTouch":
-        for (const id of change.ids) {
-          const key = rowKey(change.owner, id);
-          const memory = tables.memories.get(key);
-          if (memory !== undefined) tables.memories.set(key, { ...memory, lastUsedAt: change.at });
-        }
         return;
     }
   };
@@ -157,8 +141,6 @@ export const makeMemoryStore = (): BotStore["Service"] => {
           (doc) => doc.namespace === namespace && doc.key === key,
         ),
       ),
-    memories: (owner, query) =>
-      Effect.sync(() => rankMemories(ofOwner(tables.memories.values(), owner), query)),
     series: (owner) =>
       Effect.sync(() =>
         ofOwner(tables.series.values(), owner)
@@ -183,7 +165,6 @@ export const makeMemoryStore = (): BotStore["Service"] => {
           tables.events,
           tables.messages,
           tables.docs,
-          tables.memories,
           tables.series,
           tables.files,
         ]) {

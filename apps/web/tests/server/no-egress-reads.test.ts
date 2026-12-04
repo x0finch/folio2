@@ -9,14 +9,12 @@ import { handleGetConversation, handleGetTimeline } from "@/lib/server/assistant
 import { handleGetFile, handleGetFiles } from "@/lib/server/assistant/files";
 import { handleGetModelKeys } from "@/lib/server/assistant/keys";
 import { handleGetMcpServers } from "@/lib/server/assistant/mcp";
-import { handleGetMemory } from "@/lib/server/assistant/memory";
 import { handleGetPins } from "@/lib/server/assistant/pins";
 import { handleGetSeries, handleGetSeriesPoints } from "@/lib/server/assistant/series";
 import {
   handleGetAssistantSettings,
   handleGetAssistantStatus,
 } from "@/lib/server/assistant/settings";
-import { handleGetSkills, handleGetSkillVersions } from "@/lib/server/assistant/skills";
 import { handleGetTasks } from "@/lib/server/assistant/tasks";
 import {
   handleGetConnectorCredentialSpecs,
@@ -255,13 +253,6 @@ const cases = (f: Fixture): Case[] => [
     run: () => handleGetConversation({ limit: 50 }),
   },
   { name: "getTimeline", fn: "getTimeline", run: () => handleGetTimeline({ limit: 50 }) },
-  { name: "getMemory", fn: "getMemory", run: () => handleGetMemory({ query: "euro" }) },
-  { name: "getSkills", fn: "getSkills", run: () => handleGetSkills() },
-  {
-    name: "getSkillVersions",
-    fn: "getSkillVersions",
-    run: () => handleGetSkillVersions({ id: "s1" }),
-  },
   { name: "getPins", fn: "getPins", run: () => handleGetPins() },
   { name: "getChannels", fn: "getChannels", run: () => handleGetChannels() },
   { name: "getMcpServers", fn: "getMcpServers", run: () => handleGetMcpServers() },

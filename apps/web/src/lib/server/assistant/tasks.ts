@@ -5,7 +5,6 @@ import {
   pausedWake,
   REMOVALS_KEY,
   resumedWake,
-  SKILLS_NAMESPACE,
   wakeId,
   wakeNow,
 } from "@folio/bot/capabilities";
@@ -30,18 +29,15 @@ const EDIT_NOTE = { namespace: OWNER_EDITS_NAMESPACE, key: REMOVALS_KEY, keep: M
 
 export const handleGetTasks = serverFn("getTasks")(function* () {
   const store = (yield* Database).assistant;
-  const now = yield* Clock.currentTimeMillis;
-  const [wakes, runs, messages, memories, skills, settings] = yield* Effect.all([
+  const [wakes, runs, messages, settings] = yield* Effect.all([
     store.events({ kind: WAKE }),
     store.runs(RUNS_READ),
     store.messages(),
-    store.memories({ now }),
-    store.docs(SKILLS_NAMESPACE),
     store.settings(),
   ]);
   // Times read in the zone the assistant keeps its schedule in, which may not be this browser's.
   return {
-    tasks: tasksView({ wakes, runs, messages, memories, skills }),
+    tasks: tasksView({ wakes, runs, messages }),
     timeZone: settings.timeZone ?? DEFAULT_TIME_ZONE,
   };
 });

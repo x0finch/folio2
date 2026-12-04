@@ -12,7 +12,7 @@ import { ICON_BUTTON } from "./sheet-styles";
 import { type RepeatShape, repeatShape, weekdayInstant } from "./task-repeat";
 
 // What the assistant will do by itself, and the owner's hand on it: each pending wake-up with its
-// next time in the zone the assistant keeps, how it repeats, the memory it serves, and its past runs.
+// next time in the zone the assistant keeps, how it repeats, the skill it follows, and its past runs.
 
 const TASK_BUTTON = cn(ICON_BUTTON, "disabled:opacity-50");
 
@@ -164,17 +164,10 @@ function TaskRow({
           >
             {meta.join(" · ")}
           </p>
-          {task.memoryText !== null ? (
-            <p className="mt-1 text-muted-foreground text-xs">
-              {t.rich("serves", {
-                memory: () => <Sensitive className="max-w-full">{task.memoryText}</Sensitive>,
-              })}
-            </p>
-          ) : null}
-          {task.skillName !== null ? (
+          {task.skill !== null ? (
             <p className="mt-1 text-muted-foreground text-xs">
               {t.rich("follows", {
-                skill: () => <Sensitive className="max-w-full">{task.skillName}</Sensitive>,
+                skill: () => <Sensitive className="max-w-full">{task.skill}</Sensitive>,
               })}
             </p>
           ) : null}

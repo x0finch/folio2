@@ -33,11 +33,6 @@ const USAGE = `Usage: pnpm --filter @folio/web bench <command> [args] [--flag[=v
                          the owner presses a button on the Tasks tab
   pin dismiss <key>      the owner takes a pin down (Overview or the Pins tab)
   approve <id> [--note=<text>] / decline <id> [--note=<text>]
-  memory edit <id> "<text>" [--importance=<1-5>] [--until=<ISO time|none>]
-  memory delete <id>     the owner changes a memory on the manage screen
-  skill edit <id> ["<new body>"] [--append=<line>] [--name=<text>] [--description=<text>]
-  skill enable|disable|delete <id> / skill restore <id> <version>
-                         the owner changes a skill on the manage screen
   channel connect <telegram|email|webhook> [--url=<url>] [--secret=<text>]
   channel <default|test|disconnect> <kind>
                          the owner on the Channels screen in Settings
@@ -46,8 +41,9 @@ const USAGE = `Usage: pnpm --filter @folio/web bench <command> [args] [--flag[=v
                          the owner on the MCP servers screen in Settings
   telegram "<text>" [--chat=<id>]
                          the owner writes from Telegram; it reaches the app through the webhook route
-  file <read|delete> <path>
-                         the owner opens or deletes one of the assistant's files on the Data tab
+  file read|delete <path> / file write <path> "<text>"
+                         the owner opens, deletes or writes one of the assistant's files (memory/
+                         on the Memory tab, skills/ on the Skills tab, the rest on the Data tab)
   search <url> "<title>"  the provider's web search finds that page for a query naming a word of it
   page <url> <absolute file> [--type=<content type>]
                          the web answers that exact URL with the file (default text/html)
