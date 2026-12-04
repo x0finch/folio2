@@ -473,6 +473,7 @@ export const assistantRuns = pgTable(
     toolCalls: text("tool_calls").notNull(),
     messageIds: text("message_ids").notNull(),
     summary: text("summary").notNull(),
+    topic: text("topic"),
     model: text("model"),
     private: boolean("private"),
   },
