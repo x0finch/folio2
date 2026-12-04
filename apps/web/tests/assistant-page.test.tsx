@@ -595,6 +595,8 @@ describe("a conversation", () => {
 
   it("says when today's budget is spent", () => {
     mountConversation(page(), status({ tokensToday: 300_000 }));
-    expect(screen.getByText("Today's budget is spent. It picks up again tomorrow.")).toBeTruthy();
+    expect(
+      screen.getByText("Today's budget for its own work is spent. It still answers you."),
+    ).toBeTruthy();
   });
 });

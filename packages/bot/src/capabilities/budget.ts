@@ -2,13 +2,13 @@ import { Effect, Option, Schema } from "effect";
 import type { BotContext, Capability, RunContext } from "../capability";
 import { RUN } from "../capability";
 import type { StoreError } from "../ports";
-import { MESSAGE, totalTokens } from "../types";
+import { totalTokens } from "../types";
 import { MS_PER_MINUTE, makeLocalTime } from "./local-time";
 
 export interface BudgetConfig {
   /** Tokens the bot may spend per local day at its own pace; past them it slows down. */
   readonly dailyTokens: number;
-  /** Tokens per local day at which everything stops. Defaults to 1.5 times `dailyTokens`. */
+  /** Tokens per local day at which the bot's own work stops. Defaults to 1.5 times `dailyTokens`. */
   readonly hardTokens: number;
   /** Over the daily budget, the least time between two runs the owner did not start. */
   readonly overBudgetIntervalMs: number;
@@ -153,12 +153,12 @@ export const budget = (config: Partial<BudgetConfig> = {}): Capability => {
         `Spent ${count(spent)} of ${count(dailyTokens)} tokens today.`,
         ...cost,
         `${over}: you can look at most once every ${interval} until it resets at ${reset}. Messages from the user are still answered.`,
-        `At ${count(hardTokens)} tokens everything stops until then${afford}.`,
+        `At ${count(hardTokens)} tokens your own work stops until then${afford}.`,
       ].join(" ");
     return [
       `Spent ${count(spent)} of ${count(dailyTokens)} tokens today.`,
       ...cost,
-      `Today's budget is spent: nothing runs until it resets at ${reset}.`,
+      `Today's budget is spent: until it resets at ${reset} you run only when the user writes.`,
     ].join(" ");
   };
 
@@ -202,20 +202,14 @@ export const budget = (config: Partial<BudgetConfig> = {}): Capability => {
     ],
     admit: (event, ctx) =>
       Effect.gen(function* () {
+        // The budget paces what the bot does on its own; whoever owns it is always answered.
+        if (event.provenance === "owner") return RUN;
         const { state, lastRunAt, resetAt } = yield* read(ctx);
         if (state === "within budget") return RUN;
-        if (state === "over budget") {
-          if (event.provenance === "owner" || lastRunAt === undefined) return RUN;
-          const next = lastRunAt + overBudgetIntervalMs;
-          return ctx.now >= next ? RUN : { _tag: "Defer", until: Math.min(next, resetAt) };
-        }
-        if (event.kind === MESSAGE && event.provenance === "owner")
-          return {
-            _tag: "Drop",
-            reason: "daily token budget spent",
-            reply: `My daily budget of ${dailyTokens} tokens is spent, so I cannot work on this now. It resets at 00:00 ${timeZone}, in about ${durationText(resetAt - ctx.now)}. Please write again after that.`,
-          };
-        return { _tag: "Defer", until: resetAt };
+        if (state === "budget spent" || lastRunAt === undefined)
+          return state === "budget spent" ? { _tag: "Defer", until: resetAt } : RUN;
+        const next = lastRunAt + overBudgetIntervalMs;
+        return ctx.now >= next ? RUN : { _tag: "Defer", until: Math.min(next, resetAt) };
       }),
     afterRun: (run, ctx) =>
       Effect.gen(function* () {

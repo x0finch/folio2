@@ -72,7 +72,7 @@ export const undelivered = (item: ConversationItem): boolean =>
     ? item.status === "dead" || item.status === "cancelled"
     : item.status === "failed" || item.status === "unknown";
 
-/** Past one and a half times the daily budget the assistant stops until its midnight. */
+/** Past one and a half times the daily budget the assistant leaves its own work until its midnight. */
 const BUDGET_STOP_FACTOR = 1.5;
 
 export const budgetSpent = (status: Pick<AssistantStatus, "tokensToday" | "dailyTokenBudget">) =>
