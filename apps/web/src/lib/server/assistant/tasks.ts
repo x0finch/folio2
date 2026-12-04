@@ -127,6 +127,8 @@ export const handleRemoveTask = serverFn("removeTask")(function* (data: z.infer<
 
 /** The owner stops a watch; the next run is told, so it does not set the same one again. */
 export const handleStopWatch = serverFn("stopWatch")(function* (data: z.infer<typeof TaskInput>) {
-  yield* (yield* Database).assistant.putOwnDoc(WATCHES_NAMESPACE, data.id, "", EDIT_NOTE);
+  const store = (yield* Database).assistant;
+  yield* store.putOwnDoc(WATCHES_NAMESPACE, data.id, "", EDIT_NOTE);
+  yield* store.removeInbox(data.id);
   return { id: data.id };
 });

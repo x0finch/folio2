@@ -6,6 +6,7 @@ import {
   RECORD_POINTS,
   SECRET_REMOVED,
   SKILLS_SECTION_TITLE,
+  WAIT_FOR_CALLS,
   WATCH_SOURCE,
 } from "@folio/bot/capabilities";
 import { callTool, makeScriptedBrain, type Script, say } from "@folio/bot/testing";
@@ -63,6 +64,7 @@ import {
   stopAssistant,
 } from "@/lib/server/platform/assistant";
 import { handleUpdateValuationSettings } from "@/lib/server/settings/valuation";
+import { Route as InboxRoute } from "@/routes/api/assistant-inbox/$token";
 import { sql } from "../_kit/database";
 import { db } from "../_kit/db";
 import { dbFor } from "../_kit/db-effect";
@@ -1460,6 +1462,69 @@ describe("assistant/assistant", () => {
         await dueNow();
         await tick();
         expect(inits).toHaveLength(reads);
+      });
+
+      type Handler = (ctx: { request: Request; params: { token: string } }) => Promise<Response>;
+      const post = (token: string, body: string) =>
+        (
+          InboxRoute as unknown as { options: { server: { handlers: { POST: Handler } } } }
+        ).options.server.handlers.POST({
+          params: { token },
+          request: new Request(`https://folio.example.test/api/assistant-inbox/${token}`, {
+            method: "POST",
+            body,
+          }),
+        });
+
+      it("gives an address a service can call, and wakes the assistant with what was sent", async () => {
+        process.env.PUBLIC_URL = "https://folio.example.test";
+        try {
+          await introduced();
+          const out: Array<unknown> = [];
+          scripted.script((input) =>
+            Effect.gen(function* () {
+              out.push(yield* callTool(input, WAIT_FOR_CALLS, { note: "Tell the user." }));
+              return { text: "Ready.", usage: { inputTokens: 0, outputTokens: 0 }, summary: "" };
+            }),
+          );
+          await call(ALICE, handleSendMessage({ text: "Let my monitor reach you" }));
+          await tick();
+          const { address } = out[0] as { address: string };
+          expect(address).toMatch(
+            /^https:\/\/folio\.example\.test\/api\/assistant-inbox\/[0-9a-f]{48}$/,
+          );
+          const token = address.split("/").at(-1) ?? "";
+          // Only the token's hash is kept.
+          const kept = await sql<{ token_hash: string }>(
+            "SELECT token_hash FROM assistant_inboxes WHERE user_id = ?",
+            ALICE,
+          );
+          expect(kept).toHaveLength(1);
+          expect(kept[0]?.token_hash).not.toContain(token);
+
+          expect((await post("0".repeat(48), "hello")).status).toBe(404);
+          const asked = scripted.inputs.length;
+          scripted.script(() =>
+            Effect.succeed({
+              text: "Your monitor reports a large transfer.",
+              usage: { inputTokens: 0, outputTokens: 0 },
+              summary: "",
+            }),
+          );
+          expect((await post(token, "500 ETH left 0xabc")).status).toBe(202);
+          await tick();
+          const woken = scripted.inputs.at(-1);
+          expect(scripted.inputs).toHaveLength(asked + 1);
+          expect(woken?.trigger.provenance).toBe("outside");
+          expect(woken?.trigger.instruction).toContain("500 ETH left 0xabc");
+          const thread = await call(ALICE, handleGetConversation({ limit: 50 }));
+          expect(thread.items.map(textOf)).toContain("Your monitor reports a large transfer.");
+
+          await call(ALICE, handleStopWatch({ id: "w1" }));
+          expect((await post(token, "again")).status).toBe(404);
+        } finally {
+          delete process.env.PUBLIC_URL;
+        }
       });
     });
 

@@ -20,6 +20,7 @@ import { Route as ApiAssistantEventsRouteImport } from './routes/api/assistant-e
 import { Route as AuthedChar123PageChar125RouteImport } from './routes/_authed/{-$page}'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiAssistantTelegramHookRouteImport } from './routes/api/assistant-telegram/$hook'
+import { Route as ApiAssistantInboxTokenRouteImport } from './routes/api/assistant-inbox/$token'
 import { Route as ApiLogoTokenIdRouteImport } from './routes/api/logo/token/$id'
 import { Route as ApiLogoTicketTicketRouteImport } from './routes/api/logo/ticket/$ticket'
 import { Route as ApiLogoPlatformKeyRouteImport } from './routes/api/logo/platform/$key'
@@ -81,6 +82,11 @@ const ApiAssistantTelegramHookRoute =
     path: '/api/assistant-telegram/$hook',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiAssistantInboxTokenRoute = ApiAssistantInboxTokenRouteImport.update({
+  id: '/api/assistant-inbox/$token',
+  path: '/api/assistant-inbox/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiLogoTokenIdRoute = ApiLogoTokenIdRouteImport.update({
   id: '/api/logo/token/$id',
   path: '/api/logo/token/$id',
@@ -112,6 +118,7 @@ export interface FileRoutesByFullPath {
   '/api/health': typeof ApiHealthRoute
   '/api/import': typeof ApiImportRoute
   '/api/sync': typeof ApiSyncRoute
+  '/api/assistant-inbox/$token': typeof ApiAssistantInboxTokenRoute
   '/api/assistant-telegram/$hook': typeof ApiAssistantTelegramHookRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/logo/defi/$protocol': typeof ApiLogoDefiProtocolRoute
@@ -129,6 +136,7 @@ export interface FileRoutesByTo {
   '/api/health': typeof ApiHealthRoute
   '/api/import': typeof ApiImportRoute
   '/api/sync': typeof ApiSyncRoute
+  '/api/assistant-inbox/$token': typeof ApiAssistantInboxTokenRoute
   '/api/assistant-telegram/$hook': typeof ApiAssistantTelegramHookRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/logo/defi/$protocol': typeof ApiLogoDefiProtocolRoute
@@ -147,6 +155,7 @@ export interface FileRoutesById {
   '/api/health': typeof ApiHealthRoute
   '/api/import': typeof ApiImportRoute
   '/api/sync': typeof ApiSyncRoute
+  '/api/assistant-inbox/$token': typeof ApiAssistantInboxTokenRoute
   '/api/assistant-telegram/$hook': typeof ApiAssistantTelegramHookRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/logo/defi/$protocol': typeof ApiLogoDefiProtocolRoute
@@ -166,6 +175,7 @@ export interface FileRouteTypes {
     | '/api/health'
     | '/api/import'
     | '/api/sync'
+    | '/api/assistant-inbox/$token'
     | '/api/assistant-telegram/$hook'
     | '/api/auth/$'
     | '/api/logo/defi/$protocol'
@@ -183,6 +193,7 @@ export interface FileRouteTypes {
     | '/api/health'
     | '/api/import'
     | '/api/sync'
+    | '/api/assistant-inbox/$token'
     | '/api/assistant-telegram/$hook'
     | '/api/auth/$'
     | '/api/logo/defi/$protocol'
@@ -200,6 +211,7 @@ export interface FileRouteTypes {
     | '/api/health'
     | '/api/import'
     | '/api/sync'
+    | '/api/assistant-inbox/$token'
     | '/api/assistant-telegram/$hook'
     | '/api/auth/$'
     | '/api/logo/defi/$protocol'
@@ -217,6 +229,7 @@ export interface RootRouteChildren {
   ApiHealthRoute: typeof ApiHealthRoute
   ApiImportRoute: typeof ApiImportRoute
   ApiSyncRoute: typeof ApiSyncRoute
+  ApiAssistantInboxTokenRoute: typeof ApiAssistantInboxTokenRoute
   ApiAssistantTelegramHookRoute: typeof ApiAssistantTelegramHookRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiLogoDefiProtocolRoute: typeof ApiLogoDefiProtocolRoute
@@ -304,6 +317,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAssistantTelegramHookRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/assistant-inbox/$token': {
+      id: '/api/assistant-inbox/$token'
+      path: '/api/assistant-inbox/$token'
+      fullPath: '/api/assistant-inbox/$token'
+      preLoaderRoute: typeof ApiAssistantInboxTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/logo/token/$id': {
       id: '/api/logo/token/$id'
       path: '/api/logo/token/$id'
@@ -355,6 +375,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiHealthRoute: ApiHealthRoute,
   ApiImportRoute: ApiImportRoute,
   ApiSyncRoute: ApiSyncRoute,
+  ApiAssistantInboxTokenRoute: ApiAssistantInboxTokenRoute,
   ApiAssistantTelegramHookRoute: ApiAssistantTelegramHookRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiLogoDefiProtocolRoute: ApiLogoDefiProtocolRoute,

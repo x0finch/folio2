@@ -157,7 +157,7 @@ function WatchRow({
   const t = useTranslations("Assistant.tasks");
   const hoverCapable = useHoverCapable();
   const meta = [
-    t("watchEvery", { count: watch.everyMinutes }),
+    watch.called ? t("watchCalled") : t("watchEvery", { count: watch.everyMinutes }),
     ...(watch.only.length === 0 ? [] : [t("watchOnly", { terms: watch.only.join(" / ") })]),
   ];
   return (
@@ -167,7 +167,9 @@ function WatchRow({
           <span className="mr-2 font-mono text-muted-foreground text-xs">{watch.id}</span>
           <Sensitive className="max-w-full">{watch.note}</Sensitive>
         </p>
-        <p className="mt-1 break-all text-muted-foreground text-xs">{watch.url}</p>
+        {watch.called ? null : (
+          <p className="mt-1 break-all text-muted-foreground text-xs">{watch.url}</p>
+        )}
         <p className="mt-1 text-muted-foreground text-xs">{meta.join(" · ")}</p>
         {watch.paused === null ? null : (
           <p className="mt-1 text-xs">{t("watchPaused", { reason: watch.paused })}</p>

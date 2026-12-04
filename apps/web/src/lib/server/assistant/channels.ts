@@ -53,7 +53,7 @@ const randomCode = (): string =>
     .map((byte) => CODE_ALPHABET[byte % CODE_ALPHABET.length])
     .join("");
 
-const randomHex = (bytes: number): string =>
+export const randomHex = (bytes: number): string =>
   [...crypto.getRandomValues(new Uint8Array(bytes))]
     .map((byte) => byte.toString(16).padStart(2, "0"))
     .join("");

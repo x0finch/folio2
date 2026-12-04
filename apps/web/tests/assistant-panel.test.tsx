@@ -110,6 +110,16 @@ const tasks = (over: Partial<TasksView> = {}): TasksView => ({
       everyMinutes: 15,
       only: ["staking"],
       paused: null,
+      called: false,
+    },
+    {
+      id: "w2",
+      url: "",
+      note: "Large transfers out of my wallet",
+      everyMinutes: 0,
+      only: [],
+      paused: "it had something new 7 times within 60 minutes",
+      called: true,
     },
   ],
   timeZone: "Europe/Berlin",
@@ -293,6 +303,11 @@ describe("the tasks", () => {
     expect(within(row).getByText("https://news.example/feed")).toBeTruthy();
     expect(
       within(row).getByText("Checked every 15 minutes · Only items containing staking"),
+    ).toBeTruthy();
+    const called = rowOf("Large transfers out of my wallet");
+    expect(within(called).getByText("Wakes when a service calls its address")).toBeTruthy();
+    expect(
+      within(called).getByText("Paused: it had something new 7 times within 60 minutes"),
     ).toBeTruthy();
     fireEvent.click(within(row).getByRole("button", { name: "Stop watching" }));
     await waitFor(() => expect(server.stopWatch).toHaveBeenCalledWith({ data: { id: "w1" } }));

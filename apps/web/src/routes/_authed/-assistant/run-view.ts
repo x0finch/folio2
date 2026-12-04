@@ -88,6 +88,7 @@ const TOOL_DISPLAY: Readonly<Record<string, ToolDisplay>> = {
   cancel_wake: { phrase: "cancelledReminder", icon: "run" },
   list_wakes: { phrase: "checkedReminders", icon: "read" },
   watch_source: { phrase: "startedWatching", icon: "run" },
+  wait_for_calls: { phrase: "startedWatching", icon: "run" },
   stop_watching: { phrase: "stoppedWatching", icon: "run" },
   notify: { phrase: "notified", icon: "message" },
   send_to_channel: { phrase: "sentToChannel", icon: "message" },
