@@ -78,6 +78,13 @@
       "when": 1796360143828,
       "tag": "0010_assistant_memory_page",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796372070272,
+      "tag": "0011_assistant_inboxes",
+      "breakpoints": true
     }
   ]
 }

@@ -21,6 +21,7 @@ import {
   assistantDocVersions,
   assistantEvents,
   assistantFiles,
+  assistantInboxes,
   assistantMcpServers,
   assistantMessages,
   assistantRuns,
@@ -850,6 +851,7 @@ export const makeAssistantStore = (client: DbClient["Service"], userId: string) 
       client.transaction(async (tx) => {
         for (const table of [
           assistantChannels,
+          assistantInboxes,
           assistantMcpServers,
           assistantFiles,
           assistantEvents,
@@ -1217,6 +1219,29 @@ const mcpServerOps = (client: DbClient["Service"], userId: string) => ({
       ),
       (rows) => rows.length > 0,
     ),
+
+  /** Gives a watch its inbound address, by the hash of the token in it; a new one replaces the old. */
+  putInbox: (watchId: string, tokenHash: string, createdAt: number): Effect.Effect<void> =>
+    Effect.asVoid(
+      client.query((db) =>
+        db
+          .insert(assistantInboxes)
+          .values({ userId, watchId, tokenHash, createdAt })
+          .onConflictDoUpdate({
+            target: [assistantInboxes.userId, assistantInboxes.watchId],
+            set: { tokenHash, createdAt },
+          }),
+      ),
+    ),
+
+  removeInbox: (watchId: string): Effect.Effect<void> =>
+    Effect.asVoid(
+      client.query((db) =>
+        db
+          .delete(assistantInboxes)
+          .where(and(eq(assistantInboxes.userId, userId), eq(assistantInboxes.watchId, watchId))),
+      ),
+    ),
 });
 
 const ensureDefaultChannel = async (tx: Drizzle, userId: string): Promise<void> => {
@@ -1267,6 +1292,23 @@ export const makeGlobalAssistantStore = (client: DbClient["Service"]) => ({
           ? undefined
           : { userId: row.userId, hookSecretHash: row.hookSecretHash };
       },
+    ),
+
+  /**
+   * Whose watch an inbound call names. Unscoped because the caller is not signed in: the token in
+   * the path is the proof, and only its hash is kept.
+   */
+  inboxByTokenHash: (
+    tokenHash: string,
+  ): Effect.Effect<{ readonly userId: string; readonly watchId: string } | undefined> =>
+    Effect.map(
+      client.query((db) =>
+        db
+          .select({ userId: assistantInboxes.userId, watchId: assistantInboxes.watchId })
+          .from(assistantInboxes)
+          .where(eq(assistantInboxes.tokenHash, tokenHash)),
+      ),
+      (rows) => rows[0],
     ),
 
   /**

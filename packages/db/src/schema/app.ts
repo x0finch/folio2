@@ -636,6 +636,21 @@ export const assistantChannels = pgTable(
   ],
 );
 
+// An address outside services call to wake the assistant: the path carries a token, and only its
+// SHA-256 is kept. `watchId` names the assistant's watch the call belongs to.
+export const assistantInboxes = pgTable(
+  "assistant_inboxes",
+  {
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id, { onDelete: "cascade" }),
+    watchId: text("watch_id").notNull(),
+    tokenHash: text("token_hash").notNull().unique(),
+    createdAt: epochMs("created_at").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.watchId] })],
+);
+
 // Remote MCP servers the owner connected. `tools` is the JSON list last read from the server, so a
 // run offers them without asking the server first.
 export const assistantMcpServers = pgTable(
