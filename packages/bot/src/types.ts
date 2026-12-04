@@ -196,7 +196,12 @@ export type Change =
       /** Spans, both ends included, whose stored points go before the new ones are added. */
       readonly replacing?: ReadonlyArray<PointSpan> | undefined;
     }
-  | { readonly _tag: "FilePut"; readonly file: BotFile }
+  | {
+      readonly _tag: "FilePut";
+      readonly file: BotFile;
+      /** Keep what it holds now as a version its owner can go back to. */
+      readonly history?: boolean | undefined;
+    }
   | { readonly _tag: "FileDelete"; readonly owner: string; readonly path: string };
 
 /** A titled block of the picture every run starts from. */
