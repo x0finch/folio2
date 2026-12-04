@@ -433,9 +433,9 @@ describe("assistant/assistant", () => {
       scripted.script(say("Hi, I am your Folio assistant."));
       await tick();
       const read = await call(ALICE, handleGetConversation({ limit: 50 }));
-      expect(read.items.map((item) => [item.kind, textOf(item), item.status])).toEqual([
-        ["message", "Hi, I am your Folio assistant.", "sent"],
-      ]);
+      expect(
+        read.items.map((item) => [item.kind, textOf(item), "status" in item && item.status]),
+      ).toEqual([["message", "Hi, I am your Folio assistant.", "sent"]]);
       expect(read).toMatchObject({ running: false, waiting: 0, delivering: false });
     });
 
@@ -449,7 +449,9 @@ describe("assistant/assistant", () => {
       expect(waiting).toMatchObject({ running: false, waiting: 1 });
       await tick();
       const read = await call(ALICE, handleGetConversation({ limit: 50 }));
-      expect(read.items.map((item) => [item.kind, textOf(item), item.status])).toEqual([
+      expect(
+        read.items.map((item) => [item.kind, textOf(item), "status" in item && item.status]),
+      ).toEqual([
         ["message", "Hi, I am your Folio assistant.", "sent"],
         ["letter", "What do I hold?", "done"],
         ["message", "You hold nothing yet.", "sent"],
@@ -1226,12 +1228,14 @@ describe("assistant/assistant", () => {
       expect((await files()).map((file) => file.path)).toEqual(["memory/MEMORY.md"]);
 
       const thread = await call(ALICE, handleGetConversation({ limit: 50 }));
-      expect(thread.items.slice(-2).map((item) => [item.kind, textOf(item), item.private])).toEqual(
-        [
-          ["letter", "I'm buying a house", true],
-          ["message", "That stays between us.", true],
-        ],
-      );
+      expect(
+        thread.items
+          .slice(-2)
+          .map((item) => [item.kind, textOf(item), "private" in item && item.private]),
+      ).toEqual([
+        ["letter", "I'm buying a house", true],
+        ["message", "That stays between us.", true],
+      ]);
 
       scripted.script(say("Fine."));
       await call(ALICE, handleSendMessage({ text: "And now?" }));

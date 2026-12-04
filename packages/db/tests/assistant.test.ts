@@ -73,6 +73,7 @@ const run = (id: string): AssistantRun => ({
   toolCalls: [{ name: "get_overview", ok: true }],
   messageIds: ["m1"],
   summary: `summary of ${id}`,
+  topic: "Weekly report",
   model: "anthropic:claude",
 });
 

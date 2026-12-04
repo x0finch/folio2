@@ -95,6 +95,8 @@ export interface RunRecord {
   readonly toolCalls: ReadonlyArray<ToolCallRecord>;
   readonly messageIds: ReadonlyArray<string>;
   readonly summary: string;
+  /** What the brain called the exchange; a run that names the same topic as the one before continues it. */
+  readonly topic?: string | undefined;
   /** The model that answered, as the brain reported it. */
   readonly model?: string | undefined;
   /** Started by a private event: nothing of it reaches memory or a later non-private run. */

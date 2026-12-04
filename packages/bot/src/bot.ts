@@ -15,6 +15,7 @@ import type { Admission, Capability, Handling, RunContext, SendDecision } from "
 import { RUN, SEND } from "./capability";
 import {
   backoffMs,
+  cutTopic,
   DEFAULT_LIMITS,
   DEFAULT_POLICY,
   FIRST_RUN_ID,
@@ -411,6 +412,8 @@ export const makeBotWith =
             messageIds: [],
             summary,
             model: result?.model,
+            // A private run's topic would say what was talked about.
+            ...(!isPrivate && result?.topic !== undefined && { topic: cutTopic(result.topic) }),
             ...(isPrivate && { private: true }),
           });
 

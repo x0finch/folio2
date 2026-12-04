@@ -116,7 +116,7 @@ describe("the conversation", () => {
       [message("a1", 20, { private: true }), message("a2", 40)],
       { limit: 10 },
     );
-    expect(items.map((item) => [item.id, item.private])).toEqual([
+    expect(items.map((item) => [item.id, "private" in item && item.private])).toEqual([
       ["q1", true],
       ["a1", true],
       ["q2", false],

@@ -85,6 +85,13 @@
       "when": 1796372070272,
       "tag": "0011_assistant_inboxes",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796374935076,
+      "tag": "0012_assistant_run_topic",
+      "breakpoints": true
     }
   ]
 }

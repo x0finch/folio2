@@ -405,6 +405,12 @@ export function ThreadItem({
   const tb = useTranslations("Bot");
   const when = useWhen(item.at);
   const format = useFormatter();
+  if (item.kind === "topic")
+    return (
+      <MessageMarker data-kind="topic" className="mt-4 font-medium text-xs">
+        {item.text}
+      </MessageMarker>
+    );
   if (item.kind === "run")
     return (
       <>

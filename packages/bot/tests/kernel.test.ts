@@ -920,6 +920,32 @@ describe("it keeps a record", () => {
       }),
     ));
 
+  it("keeps the topic a run was given, cut to a heading, and none of a private run's", () =>
+    run(
+      Effect.gen(function* () {
+        const rig = makeRig([]);
+        const bot = yield* rig.boot();
+        yield* bot.drain;
+        const named = () => Effect.succeed({ ...SILENT, topic: `Rebalancing ${"x".repeat(80)}` });
+        rig.brain.script(named, named);
+        yield* bot.receive({ id: "m1", provenance: "owner", text: "rebalance?" });
+        yield* bot.drain;
+        yield* bot.receive({ id: "m2", provenance: "owner", text: "secret", private: true });
+        yield* bot.drain;
+        const [privateRun, openRun] = yield* rig.store.runs(OWNER, 2);
+        expect(openRun?.topic).toBe(`Rebalancing ${"x".repeat(48)}`);
+        expect(privateRun).not.toHaveProperty("topic");
+        // The next run reads it beside the letter, so it can name the same topic again.
+        rig.brain.script((input) => {
+          expect(JSON.stringify(input.picture)).toContain("(topic: Rebalancing x");
+          return Effect.succeed(SILENT);
+        });
+        yield* bot.receive({ id: "m3", provenance: "owner", text: "and now?" });
+        yield* bot.drain;
+        expect((yield* rig.store.runs(OWNER, 1))[0]?.status).toBe("ok");
+      }),
+    ));
+
   it("caps the tool calls of one run", () =>
     run(
       Effect.gen(function* () {

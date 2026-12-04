@@ -112,6 +112,38 @@ describe("runs in the thread", () => {
   });
 });
 
+describe("topics in the thread", () => {
+  const letterAt = (id: string, at: number) =>
+    ({ id, createdAt: at, text: id, status: "done" }) as Parameters<
+      typeof conversationItems
+    >[0][number];
+
+  it("heads the first letter of a run whose topic differs from the one before, once", () => {
+    const items = conversationItems(
+      [letterAt("l1", 1), letterAt("l2", 10), letterAt("l3", 20), letterAt("l4", 30)],
+      [],
+      { limit: 50 },
+      {
+        // Newest first, as the timeline is read.
+        timeline: [
+          entry({ runId: "r4", at: 31, topic: "Taxes", letters: [{ id: "l4", at: 30 }] }),
+          entry({ runId: "r3", at: 21, letters: [{ id: "l3", at: 20 }] }),
+          entry({ runId: "r2", at: 11, topic: "Rebalancing", letters: [{ id: "l2", at: 10 }] }),
+          entry({ runId: "r1", at: 2, topic: "Rebalancing", letters: [{ id: "l1", at: 1 }] }),
+        ],
+      },
+    );
+    expect(items.map((item) => (item.kind === "topic" ? `# ${item.text}` : item.id))).toEqual([
+      "# Rebalancing",
+      "l1",
+      "l2",
+      "l3",
+      "# Taxes",
+      "l4",
+    ]);
+  });
+});
+
 describe("what a run made", () => {
   const file = (path: string, updatedAt: number, provenance = "self") =>
     ({ owner: "u", path, size: 1, updatedAt, provenance }) as NonNullable<

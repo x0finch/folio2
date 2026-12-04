@@ -66,6 +66,13 @@ export type ConversationItem =
       readonly channel: string | null;
     }
   | {
+      /** A heading where the talk turns to something else; the assistant names it. */
+      readonly kind: "topic";
+      readonly id: string;
+      readonly at: number;
+      readonly text: string;
+    }
+  | {
       /** What one run did: the tools it used, and for a run it started itself, that it ran at all. */
       readonly kind: "run";
       readonly id: string;
@@ -94,7 +101,7 @@ interface RunCall {
 }
 
 /** Letters before what was done about them, and that before the reply, at the same millisecond. */
-const KIND_ORDER = { letter: 0, run: 1, message: 2 } as const;
+const KIND_ORDER = { topic: -1, letter: 0, run: 1, message: 2 } as const;
 
 /** What woke a run: the owner's letter, or the assistant itself (a wake-up, its introduction, a dream). */
 const runItem = (entry: TimelineEntry, made: ReadonlyArray<string>): ConversationItem => ({
@@ -142,6 +149,26 @@ const madeByRun = (files: ReadonlyArray<AssistantFileInfo>): Map<number, string[
     made.set(file.updatedAt, [...(made.get(file.updatedAt) ?? []), file.path]);
   }
   return made;
+};
+
+/**
+ * A heading above the first letter of each run whose topic differs from the run before it. A run
+ * that names none (a silent look, a private exchange) neither continues a topic nor ends one.
+ */
+const topicItems = (timeline: ReadonlyArray<TimelineEntry>): ConversationItem[] => {
+  const items: ConversationItem[] = [];
+  let current: string | undefined;
+  for (const entry of timeline.toSorted((a, b) => a.at - b.at)) {
+    if (entry.topic === undefined || entry.topic === current) continue;
+    current = entry.topic;
+    items.push({
+      kind: "topic",
+      id: `topic:${entry.runId}`,
+      at: Math.min(entry.at, ...entry.letters.map((letter) => letter.at)),
+      text: entry.topic,
+    });
+  }
+  return items;
 };
 
 const causeOf = (error: string | undefined): BrainCause | "internal" =>
@@ -228,6 +255,7 @@ export const conversationItems = (
           channel: elsewhere(message.to),
         };
       }),
+    ...topicItems(context.timeline ?? []),
     ...(context.timeline ?? [])
       .filter(shownRun)
       .map((entry) => runItem(entry, (made.get(entry.at) ?? []).toSorted())),

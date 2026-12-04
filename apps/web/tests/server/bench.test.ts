@@ -99,7 +99,7 @@ describe("bot bench", () => {
       conversation.items.map((item) => [
         item.kind,
         item.kind === "run" ? item.calls.map((call) => call.name).join(" ") : item.text,
-        item.status,
+        "status" in item && item.status,
       ]),
     ).toEqual([
       ["letter", QUESTION, "done"],

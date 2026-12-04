@@ -125,6 +125,7 @@ export interface AssistantRun {
   }>;
   readonly messageIds: ReadonlyArray<string>;
   readonly summary: string;
+  readonly topic?: string | undefined;
   readonly model?: string | undefined;
   readonly private?: boolean | undefined;
 }
@@ -372,6 +373,7 @@ const toRun = (row: RunRow): AssistantRun => ({
   toolCalls: JSON.parse(row.toolCalls) as AssistantRun["toolCalls"],
   messageIds: JSON.parse(row.messageIds) as string[],
   summary: row.summary,
+  topic: optional(row.topic),
   model: optional(row.model),
   private: optional(row.private),
 });
@@ -528,6 +530,7 @@ const apply = async (tx: Drizzle, userId: string, change: AssistantChange): Prom
         toolCalls: JSON.stringify(run.toolCalls),
         messageIds: JSON.stringify(run.messageIds),
         summary: run.summary,
+        topic: run.topic ?? null,
         model: run.model ?? null,
         private: run.private ?? null,
       });
