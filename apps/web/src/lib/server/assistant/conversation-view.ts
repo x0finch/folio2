@@ -1,6 +1,12 @@
 import { CONVERSATION, FIRST_RUN, MESSAGE, type RunStatus, type TimelineEntry } from "@folio/bot";
 import { type BrainCause, brainCause } from "@folio/bot-effect-ai";
-import type { AssistantDoc, AssistantEvent, AssistantMessage, AssistantRun } from "@folio/db";
+import type {
+  AssistantDoc,
+  AssistantEvent,
+  AssistantFileInfo,
+  AssistantMessage,
+  AssistantRun,
+} from "@folio/db";
 
 // The conversation as the owner reads it: their letters and the assistant's messages in one
 // timeline. Pure, so ordering and paging are tested without a database.
@@ -71,6 +77,8 @@ export type ConversationItem =
       readonly self: boolean;
       readonly status: RunStatus;
       readonly calls: ReadonlyArray<RunCall>;
+      /** Paths of the files it wrote for the owner that are still as it left them. */
+      readonly made: ReadonlyArray<string>;
       /** Messages of its own it sent; zero is "nothing to tell you". */
       readonly said: number;
       readonly note: string | null;
@@ -89,7 +97,7 @@ interface RunCall {
 const KIND_ORDER = { letter: 0, run: 1, message: 2 } as const;
 
 /** What woke a run: the owner's letter, or the assistant itself (a wake-up, its introduction, a dream). */
-const runItem = (entry: TimelineEntry): ConversationItem => ({
+const runItem = (entry: TimelineEntry, made: ReadonlyArray<string>): ConversationItem => ({
   kind: "run",
   id: `run:${entry.runId}:${entry.at}`,
   at: entry.at,
@@ -103,6 +111,7 @@ const runItem = (entry: TimelineEntry): ConversationItem => ({
     args: call.args ?? null,
     result: call.result ?? null,
   })),
+  made,
   said: entry.sent.filter((message) => !message.system).length,
   // Its note to self says what a run that sent nothing made of what it saw; a private one says nothing.
   note: entry.private ? null : entry.summary,
@@ -116,6 +125,24 @@ const runItem = (entry: TimelineEntry): ConversationItem => ({
 const shownRun = (entry: TimelineEntry): boolean =>
   entry.toolCalls.length > 0 ||
   !((entry.kind === MESSAGE && entry.provenance === "owner") || entry.kind === FIRST_RUN);
+
+/** Its own notes and methods: not something it made for the owner. */
+const OWN_FOLDERS = ["memory/", "skills/"] as const;
+
+/**
+ * The files each run left for the owner, by the run's start. A file is stamped with the start of
+ * the run that wrote it, so no tool has to be known by name, and a file written again belongs to
+ * the later run only.
+ */
+const madeByRun = (files: ReadonlyArray<AssistantFileInfo>): Map<number, string[]> => {
+  const made = new Map<number, string[]>();
+  for (const file of files) {
+    if (file.provenance === "owner") continue;
+    if (OWN_FOLDERS.some((folder) => file.path.startsWith(folder))) continue;
+    made.set(file.updatedAt, [...(made.get(file.updatedAt) ?? []), file.path]);
+  }
+  return made;
+};
 
 const causeOf = (error: string | undefined): BrainCause | "internal" =>
   (error === undefined ? undefined : brainCause(error)) ?? "internal";
@@ -158,12 +185,15 @@ export const conversationItems = (
     readonly approvals?: ReadonlyArray<AssistantDoc>;
     /** The assistant's timeline, newest first, as `readTimeline` reads it. */
     readonly timeline?: ReadonlyArray<TimelineEntry>;
+    /** The assistant's files as they are now. */
+    readonly files?: ReadonlyArray<AssistantFileInfo>;
   } = {},
 ): ConversationItem[] => {
   const runs = context.runs ?? [];
   const settled = new Map(
     settledApprovals(context.approvals ?? []).map((approval) => [approval.id, approval]),
   );
+  const made = madeByRun(context.files ?? []);
   const all: ConversationItem[] = [
     ...letters.map(
       (event): ConversationItem => ({
@@ -198,7 +228,9 @@ export const conversationItems = (
           channel: elsewhere(message.to),
         };
       }),
-    ...(context.timeline ?? []).filter(shownRun).map(runItem),
+    ...(context.timeline ?? [])
+      .filter(shownRun)
+      .map((entry) => runItem(entry, (made.get(entry.at) ?? []).toSorted())),
   ];
   const ordered = all.toSorted((a, b) => a.at - b.at || KIND_ORDER[a.kind] - KIND_ORDER[b.kind]);
   const { before } = page;

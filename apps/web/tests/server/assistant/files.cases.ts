@@ -17,7 +17,7 @@ import { Effect } from "effect";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { COMPUTE } from "@/lib/server/assistant/compute";
 import { handleResetAssistant } from "@/lib/server/assistant/control";
-import { handleSendMessage } from "@/lib/server/assistant/conversation";
+import { handleGetConversation, handleSendMessage } from "@/lib/server/assistant/conversation";
 import { handleDeleteFile, handleGetFile, handleGetFiles } from "@/lib/server/assistant/files";
 import { makeAssistantHost } from "@/lib/server/assistant/host";
 import { handleSaveModelKey } from "@/lib/server/assistant/keys";
@@ -133,6 +133,10 @@ describe("assistant/files", () => {
       saved: { path: "pages/etf.html", size: PAGE.length, cut: false },
     });
     expect(out[2]).toEqual({ result: { mentions: 3 }, written: ["reports/w49.md"] });
+    const thread = await call(owner.userId, handleGetConversation({ limit: 50 }));
+    expect(thread.items.flatMap((item) => (item.kind === "run" ? [item.made] : []))).toEqual([
+      ["pages/etf.html", "reports/w49.md", "scripts/report.js"],
+    ]);
     expect(await call(owner.userId, handleGetFiles())).toEqual([
       {
         path: "pages/etf.html",
