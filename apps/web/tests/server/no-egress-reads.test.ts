@@ -2,6 +2,7 @@ import { Cause, Effect, Exit } from "effect";
 import { beforeEach, describe, expect, it } from "vitest";
 import { type HistoryRange, rangeSince } from "@/lib/core/history";
 import { floorToHour, GAIN_START_FLOOR_MS, GAIN_WINDOW_MS } from "@/lib/core/portfolio";
+import { handleGetAccessTokens } from "@/lib/server/access/tokens";
 import { handleGetAccountHistory } from "@/lib/server/accounts/history";
 import { handleListAccounts } from "@/lib/server/accounts/list";
 import { handleGetChannels } from "@/lib/server/assistant/channels";
@@ -261,6 +262,7 @@ const cases = (f: Fixture): Case[] => [
   { name: "getPins", fn: "getPins", run: () => handleGetPins() },
   { name: "getChannels", fn: "getChannels", run: () => handleGetChannels() },
   { name: "getMcpServers", fn: "getMcpServers", run: () => handleGetMcpServers() },
+  { name: "getAccessTokens", fn: "getAccessTokens", run: () => handleGetAccessTokens() },
   { name: "getFiles", fn: "getFiles", run: () => handleGetFiles() },
   {
     name: "getFile",

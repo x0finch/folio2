@@ -12,6 +12,7 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as LoginRouteImport } from './routes/login'
 import { Route as AuthedRouteImport } from './routes/_authed'
 import { Route as ApiSyncRouteImport } from './routes/api/sync'
+import { Route as ApiMcpRouteImport } from './routes/api/mcp'
 import { Route as ApiImportRouteImport } from './routes/api/import'
 import { Route as ApiHealthRouteImport } from './routes/api/health'
 import { Route as ApiExportRouteImport } from './routes/api/export'
@@ -38,6 +39,11 @@ const AuthedRoute = AuthedRouteImport.update({
 const ApiSyncRoute = ApiSyncRouteImport.update({
   id: '/api/sync',
   path: '/api/sync',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiMcpRoute = ApiMcpRouteImport.update({
+  id: '/api/mcp',
+  path: '/api/mcp',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiImportRoute = ApiImportRouteImport.update({
@@ -117,6 +123,7 @@ export interface FileRoutesByFullPath {
   '/api/export': typeof ApiExportRoute
   '/api/health': typeof ApiHealthRoute
   '/api/import': typeof ApiImportRoute
+  '/api/mcp': typeof ApiMcpRoute
   '/api/sync': typeof ApiSyncRoute
   '/api/assistant-inbox/$token': typeof ApiAssistantInboxTokenRoute
   '/api/assistant-telegram/$hook': typeof ApiAssistantTelegramHookRoute
@@ -135,6 +142,7 @@ export interface FileRoutesByTo {
   '/api/export': typeof ApiExportRoute
   '/api/health': typeof ApiHealthRoute
   '/api/import': typeof ApiImportRoute
+  '/api/mcp': typeof ApiMcpRoute
   '/api/sync': typeof ApiSyncRoute
   '/api/assistant-inbox/$token': typeof ApiAssistantInboxTokenRoute
   '/api/assistant-telegram/$hook': typeof ApiAssistantTelegramHookRoute
@@ -154,6 +162,7 @@ export interface FileRoutesById {
   '/api/export': typeof ApiExportRoute
   '/api/health': typeof ApiHealthRoute
   '/api/import': typeof ApiImportRoute
+  '/api/mcp': typeof ApiMcpRoute
   '/api/sync': typeof ApiSyncRoute
   '/api/assistant-inbox/$token': typeof ApiAssistantInboxTokenRoute
   '/api/assistant-telegram/$hook': typeof ApiAssistantTelegramHookRoute
@@ -174,6 +183,7 @@ export interface FileRouteTypes {
     | '/api/export'
     | '/api/health'
     | '/api/import'
+    | '/api/mcp'
     | '/api/sync'
     | '/api/assistant-inbox/$token'
     | '/api/assistant-telegram/$hook'
@@ -192,6 +202,7 @@ export interface FileRouteTypes {
     | '/api/export'
     | '/api/health'
     | '/api/import'
+    | '/api/mcp'
     | '/api/sync'
     | '/api/assistant-inbox/$token'
     | '/api/assistant-telegram/$hook'
@@ -210,6 +221,7 @@ export interface FileRouteTypes {
     | '/api/export'
     | '/api/health'
     | '/api/import'
+    | '/api/mcp'
     | '/api/sync'
     | '/api/assistant-inbox/$token'
     | '/api/assistant-telegram/$hook'
@@ -228,6 +240,7 @@ export interface RootRouteChildren {
   ApiExportRoute: typeof ApiExportRoute
   ApiHealthRoute: typeof ApiHealthRoute
   ApiImportRoute: typeof ApiImportRoute
+  ApiMcpRoute: typeof ApiMcpRoute
   ApiSyncRoute: typeof ApiSyncRoute
   ApiAssistantInboxTokenRoute: typeof ApiAssistantInboxTokenRoute
   ApiAssistantTelegramHookRoute: typeof ApiAssistantTelegramHookRoute
@@ -259,6 +272,13 @@ declare module '@tanstack/react-router' {
       path: '/api/sync'
       fullPath: '/api/sync'
       preLoaderRoute: typeof ApiSyncRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/mcp': {
+      id: '/api/mcp'
+      path: '/api/mcp'
+      fullPath: '/api/mcp'
+      preLoaderRoute: typeof ApiMcpRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/import': {
@@ -374,6 +394,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiExportRoute: ApiExportRoute,
   ApiHealthRoute: ApiHealthRoute,
   ApiImportRoute: ApiImportRoute,
+  ApiMcpRoute: ApiMcpRoute,
   ApiSyncRoute: ApiSyncRoute,
   ApiAssistantInboxTokenRoute: ApiAssistantInboxTokenRoute,
   ApiAssistantTelegramHookRoute: ApiAssistantTelegramHookRoute,
@@ -386,13 +407,3 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
-
-import type { getRouter } from './router.tsx'
-import type { startInstance } from './start.ts'
-declare module '@tanstack/react-start' {
-  interface Register {
-    ssr: true
-    router: Awaited<ReturnType<typeof getRouter>>
-    config: Awaited<ReturnType<typeof startInstance.getOptions>>
-  }
-}
