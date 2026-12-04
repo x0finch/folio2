@@ -25,6 +25,9 @@ const server = vi.hoisted(() => ({
   getFile: vi.fn(),
   deleteFile: vi.fn(),
   saveFile: vi.fn(),
+  getFileHistory: vi.fn(),
+  getFileVersion: vi.fn(),
+  restoreFileVersion: vi.fn(),
   getPins: vi.fn(),
 }));
 vi.mock("@/lib/server/assistant", () => server);
@@ -188,6 +191,38 @@ describe("its memory page", () => {
       }),
     );
     await waitFor(() => expect(screen.queryByRole("textbox", { name: "Memory" })).toBeNull());
+  });
+
+  it("lists every text the page held with who wrote it, shows one, and puts an earlier one back", async () => {
+    server.getFileHistory.mockResolvedValue([
+      { id: 3, updatedAt: AT, writtenBy: "owner" },
+      { id: 2, updatedAt: AT - 3_600_000, writtenBy: "bot" },
+    ]);
+    server.getFileVersion.mockResolvedValue({ id: 2, content: "Thinks in EUR." });
+    server.restoreFileVersion.mockResolvedValue({ path: "memory/MEMORY.md" });
+    const { container } = mount(<MemoryPage />);
+    fireEvent.click(await screen.findByRole("button", { name: "History" }));
+    await waitFor(() => expect(container.querySelectorAll("[data-version]")).toHaveLength(2));
+    const [current, earlier] = [...container.querySelectorAll<HTMLElement>("[data-version]")];
+    expect(readableText(current as HTMLElement)).toContain("Dec 1, 9:30 AM · you · current");
+    // The text the page holds now has nothing to go back to.
+    expect(within(current as HTMLElement).queryByRole("button", { name: "Restore" })).toBeNull();
+    expect(readableText(earlier as HTMLElement)).toContain("Dec 1, 8:30 AM · the assistant");
+    fireEvent.click(within(earlier as HTMLElement).getByRole("button", { name: "Show" }));
+    expect(await within(earlier as HTMLElement).findByText("Thinks in EUR.")).toBeTruthy();
+    fireEvent.click(within(earlier as HTMLElement).getByRole("button", { name: "Restore" }));
+    await waitFor(() =>
+      expect(server.restoreFileVersion).toHaveBeenCalledWith({
+        data: { path: "memory/MEMORY.md", id: 2 },
+      }),
+    );
+  });
+
+  it("says there is no history yet, in Chinese too", async () => {
+    server.getFileHistory.mockResolvedValue([]);
+    mount(<MemoryPage />, "zh");
+    fireEvent.click(await screen.findByRole("button", { name: "历史" }));
+    expect(await screen.findByText(/还没有更早的版本/)).toBeTruthy();
   });
 
   it("says nothing is remembered yet, and starts the page from the same Edit button", async () => {

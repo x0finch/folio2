@@ -2,12 +2,12 @@ import { Button, Skeleton, toast } from "@folio/ui";
 import { Pencil } from "@folio/ui/icons";
 import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
-import { useTranslations } from "use-intl";
+import { useFormatter, useTranslations } from "use-intl";
 import { Sensitive } from "@/components/sensitive";
 import { useErrorText } from "@/lib/hooks/use-error-text";
-import { fileQuery, filesQuery } from "@/lib/queries/assistant";
+import { fileHistoryQuery, fileQuery, filesQuery, fileVersionQuery } from "@/lib/queries/assistant";
 import { invalidateFor } from "@/lib/queries/refresh";
-import { saveFile } from "@/lib/server/assistant";
+import { restoreFileVersion, saveFile } from "@/lib/server/assistant";
 import { MEMORY_PAGE } from "./panel-view";
 import { TEXTAREA_CLASS } from "./sheet-styles";
 
@@ -71,6 +71,7 @@ export function MemoryPage() {
   const exists = data.some((file) => file.path === MEMORY_PAGE);
   const { data: page } = useQuery({ ...fileQuery(MEMORY_PAGE), enabled: exists });
   const [editing, setEditing] = useState(false);
+  const [history, setHistory] = useState(false);
   const save = useFileWrite(
     (content: string) => saveFile({ data: { path: MEMORY_PAGE, content } }),
     () => setEditing(false),
@@ -98,7 +99,15 @@ export function MemoryPage() {
         </form>
       ) : (
         <>
-          <div className="flex justify-end">
+          <div className="flex justify-end gap-2">
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-expanded={history}
+              onClick={() => setHistory(!history)}
+            >
+              {t("memoryHistory")}
+            </Button>
             <Button size="sm" variant="outline" onClick={() => setEditing(true)}>
               <Pencil />
               {t("editMemory")}
@@ -111,8 +120,79 @@ export function MemoryPage() {
               <PlainText text={text} />
             </div>
           )}
+          {history ? <MemoryHistory /> : null}
         </>
       )}
+    </div>
+  );
+}
+
+const VERSION_TIME = {
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+} as const;
+
+/** Every text the page held, newest first: read one, or put it back. */
+function MemoryHistory() {
+  const t = useTranslations("Assistant");
+  const format = useFormatter();
+  const { data: versions } = useQuery(fileHistoryQuery(MEMORY_PAGE));
+  const [open, setOpen] = useState<number | null>(null);
+  const restore = useFileWrite((id: number) =>
+    restoreFileVersion({ data: { path: MEMORY_PAGE, id } }),
+  );
+  if (versions === undefined) return <ContentSkeleton />;
+  if (versions.length === 0)
+    return <p className="py-4 text-center text-muted-foreground text-sm">{t("memoryNoHistory")}</p>;
+  return (
+    <section className="flex flex-col" aria-label={t("memoryHistory")}>
+      <ul className="flex flex-col divide-y divide-border">
+        {versions.map((version, index) => (
+          <li key={version.id} className="flex flex-col gap-3 py-3" data-version={version.id}>
+            <div className="flex items-center gap-3">
+              <p className="min-w-0 flex-1 text-sm">
+                {format.dateTime(version.updatedAt, VERSION_TIME)}
+                <span className="text-muted-foreground">
+                  {" · "}
+                  {t(version.writtenBy === "owner" ? "memoryByYou" : "memoryByAssistant")}
+                  {index === 0 ? ` · ${t("memoryCurrent")}` : ""}
+                </span>
+              </p>
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-expanded={open === version.id}
+                onClick={() => setOpen(open === version.id ? null : version.id)}
+              >
+                {t(open === version.id ? "memoryHideVersion" : "memoryShowVersion")}
+              </Button>
+              {index === 0 ? null : (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={restore.isPending}
+                  onClick={() => restore.mutate(version.id)}
+                >
+                  {t("memoryRestore")}
+                </Button>
+              )}
+            </div>
+            {open === version.id ? <MemoryVersion id={version.id} /> : null}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+function MemoryVersion({ id }: { id: number }) {
+  const { data } = useQuery(fileVersionQuery(MEMORY_PAGE, id));
+  if (data === undefined) return <ContentSkeleton />;
+  return (
+    <div className="rounded-2xl bg-muted/40 p-3">
+      <PlainText text={data.content} />
     </div>
   );
 }
