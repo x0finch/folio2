@@ -198,7 +198,7 @@ describe("assistant/mcp", () => {
       { tool: "fund_flows", args: { days: 3 }, authorized: true },
     ]);
     expect(JSON.stringify(input)).not.toContain(BENCH_MCP_TOKEN);
-    expect(JSON.stringify(input?.picture)).toContain("servers my owner connected");
+    expect(JSON.stringify(input?.picture)).toContain("servers the user connected");
   });
 
   it("allows ten calls a run, and a disabled or removed server offers nothing", async () => {

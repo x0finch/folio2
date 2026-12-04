@@ -28,7 +28,7 @@ export interface ConversationConfig {
 
 /** For a bot that has no way to reach its owner outside its destinations. */
 export const NOWHERE_ELSE =
-  "There is no other: no email, phone, chat app or other person; when your owner asks for one, tell them it is not available.";
+  "There is no other: no email, phone, chat app or other person; when the user asks for one, tell them it is not available.";
 
 export interface Destination {
   readonly id: string;
@@ -41,7 +41,7 @@ export const DEFAULT_CONVERSATION_CONFIG: ConversationConfig = {
   maxResults: DEFAULT_MAX_RESULTS,
   timeZone: DEFAULT_CONVERSATION_TIME_ZONE,
   destinations: [
-    { id: CONVERSATION, description: "your conversation with your owner, where they read you" },
+    { id: CONVERSATION, description: "your conversation with the user, where they read you" },
   ],
   elsewhere: NOWHERE_ELSE,
 };
@@ -133,7 +133,7 @@ const notifyTool = (
   elsewhere: string,
 ): BotTool => ({
   name: NOTIFY,
-  description: `Send your owner a message besides your final text: in a run whose final text does not reach them, or for something that must not wait for the end of this run. Your final text already reaches your owner in almost every run (each run's instruction says where it goes): do not repeat it here. It is delivered when this run ends; quiet hours apply as "Your owner's local time" says. The destinations that exist: ${destinations.map((destination) => `${destination.id} (${destination.description})`).join("; ")}. ${elsewhere}`,
+  description: `Send the user a message besides your final text: in a run whose final text does not reach them, or for something that must not wait for the end of this run. Your final text already reaches the user in almost every run (each run's instruction says where it goes): do not repeat it here. It is delivered when this run ends; quiet hours apply as "The user's local time" says. The destinations that exist: ${destinations.map((destination) => `${destination.id} (${destination.description})`).join("; ")}. ${elsewhere}`,
   parameters: {
     type: "object",
     properties: {
@@ -146,7 +146,7 @@ const notifyTool = (
       urgent: {
         type: "boolean",
         description:
-          'Marks it urgent: during quiet hours it may break through, under the rule in "Your owner\'s local time".',
+          'Marks it urgent: during quiet hours it may break through, under the rule in "The user\'s local time".',
       },
     },
     required: ["text"],
@@ -179,7 +179,7 @@ const notifyTool = (
       return {
         id: message.id,
         to: message.to,
-        message: `Your owner has not seen this yet. ${urgent ? QUEUED_URGENT : QUEUED}`,
+        message: `The user has not seen this yet. ${urgent ? QUEUED_URGENT : QUEUED}`,
       };
     }),
 });
@@ -215,7 +215,7 @@ export const conversation = (config: Partial<ConversationConfig> = {}): Capabili
         const sections: ReadonlyArray<Section> =
           lines.length === 0
             ? []
-            : [{ title: "Your conversation with your owner", body: lines.join("\n") }];
+            : [{ title: "Your conversation with the user", body: lines.join("\n") }];
         return sections;
       }),
     tools: (tools, ctx) => [
@@ -225,7 +225,7 @@ export const conversation = (config: Partial<ConversationConfig> = {}): Capabili
       {
         name: SEARCH_CONVERSATION,
         description:
-          "Search everything you and your owner have said to each other, in every thread, by keywords. Newest first.",
+          "Search everything you and the user have said to each other, in every thread, by keywords. Newest first.",
         parameters: {
           type: "object",
           properties: {

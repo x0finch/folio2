@@ -209,6 +209,17 @@ describe("the page's own letters and live run", () => {
     expect(state.outgoing.map((l) => l.id)).toEqual(["a"]);
   });
 
+  it("drops a private letter the server took once a letter outside private mode erases it", () => {
+    let state = reduceThread(EMPTY_THREAD, {
+      type: "send",
+      letter: { id: "p", at: 1, text: "between us", model: undefined, private: true },
+    });
+    state = reduceThread(state, { type: "sent", id: "p", serverId: "owner:p" });
+    state = sent(state, "n");
+    // The server no longer lists the erased letter; it must not come back as waiting.
+    expect(pendingLetters(state, new Set()).map((l) => l.id)).toEqual(["n"]);
+  });
+
   it("follows a run from start to end, tool by tool", () => {
     let state = reduceThread(EMPTY_THREAD, {
       type: "live",

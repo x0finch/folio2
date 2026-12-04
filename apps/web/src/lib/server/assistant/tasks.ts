@@ -24,7 +24,7 @@ import { tasksView } from "./tasks-view";
 
 /** Enough runs to fill each task's history; older ones fall out of it. */
 const RUNS_READ = 300;
-const OWNER_REMOVED = "removed by the owner";
+const OWNER_REMOVED = "removed by you";
 
 const EDIT_NOTE = { namespace: OWNER_EDITS_NAMESPACE, key: REMOVALS_KEY, keep: MAX_REMOVALS_KEPT };
 

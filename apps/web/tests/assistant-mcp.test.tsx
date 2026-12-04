@@ -109,7 +109,7 @@ describe("the owner's MCP servers", () => {
       target: { value: "news" },
     });
     fireEvent.change(screen.getByLabelText("URL"), { target: { value: "http://127.0.0.1/mcp" } });
-    fireEvent.change(screen.getByLabelText("Bearer token (optional)"), {
+    fireEvent.change(screen.getByLabelText("Access token (optional)"), {
       target: { value: "bench-mcp-token-7x2q" },
     });
     server.addMcpServer.mockRejectedValueOnce(new Error("an address on a private network"));

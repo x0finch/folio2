@@ -36,6 +36,13 @@ type ToolPhrase =
   | "unpinned"
   | "named"
   | "checkedBudget"
+  | "periodChange"
+  | "definedSeries"
+  | "recordedPoints"
+  | "readSeries"
+  | "deletedSeries"
+  | "computed"
+  | "searchedConversation"
   | "used";
 
 export interface ToolDisplay {
@@ -43,7 +50,7 @@ export interface ToolDisplay {
   readonly icon: ToolIcon;
 }
 
-/** A tool the registry does not know reads as "used <its name>". */
+/** A tool the registry does not know (a connected server's) reads as "used <tool> from <server>". */
 const DEFAULT_TOOL_DISPLAY: ToolDisplay = { phrase: "used", icon: "tool" };
 
 /** How each tool's call is shown, by tool name. */
@@ -52,6 +59,12 @@ const TOOL_DISPLAY: Readonly<Record<string, ToolDisplay>> = {
   get_holdings: { phrase: "holdings", icon: "read" },
   refresh_holdings: { phrase: "holdings", icon: "run" },
   get_history: { phrase: "history", icon: "read" },
+  get_period_change: { phrase: "periodChange", icon: "read" },
+  define_series: { phrase: "definedSeries", icon: "write" },
+  record_points: { phrase: "recordedPoints", icon: "write" },
+  read_series: { phrase: "readSeries", icon: "read" },
+  delete_series: { phrase: "deletedSeries", icon: "write" },
+  compute: { phrase: "computed", icon: "run" },
   get_token_price: { phrase: "prices", icon: "read" },
   http_get: { phrase: "pages", icon: "read" },
   web_search: { phrase: "searchedWeb", icon: "read" },
@@ -64,7 +77,7 @@ const TOOL_DISPLAY: Readonly<Record<string, ToolDisplay>> = {
   remember: { phrase: "remembered", icon: "write" },
   forget: { phrase: "forgot", icon: "write" },
   search_memories: { phrase: "searchedMemory", icon: "thinking" },
-  search_conversation: { phrase: "searchedMemory", icon: "thinking" },
+  search_conversation: { phrase: "searchedConversation", icon: "thinking" },
   read_skill: { phrase: "readSkill", icon: "read" },
   write_skill: { phrase: "wroteSkill", icon: "write" },
   delete_skill: { phrase: "deletedSkill", icon: "write" },
@@ -83,6 +96,68 @@ const TOOL_DISPLAY: Readonly<Record<string, ToolDisplay>> = {
 
 export const toolDisplay = (name: string): ToolDisplay =>
   TOOL_DISPLAY[name] ?? DEFAULT_TOOL_DISPLAY;
+
+/** A connected server's tool is named `<server>__<tool>`; any other has server `none`. */
+export const toolParts = (name: string): { readonly server: string; readonly tool: string } => {
+  const at = name.indexOf("__");
+  return at <= 0
+    ? { server: "none", tool: name }
+    : { server: name.slice(0, at), tool: name.slice(at + 2) };
+};
+
+/** Arguments that say what a call looked at, most telling first. */
+const SUBJECT_FIELDS = [
+  "query",
+  "url",
+  "path",
+  "token",
+  "name",
+  "series",
+  "id",
+  "text",
+  "note",
+  "place",
+  "range",
+  "from",
+] as const;
+
+const SUBJECT_CHARS = 120;
+
+const oneLine = (text: string): string => {
+  const flat = text.replace(/\s+/g, " ").trim();
+  return flat.length > SUBJECT_CHARS ? `${flat.slice(0, SUBJECT_CHARS)}…` : flat;
+};
+
+const parsedObject = (json: string | null): Record<string, unknown> | null => {
+  if (json === null) return null;
+  try {
+    const value: unknown = JSON.parse(json);
+    return typeof value === "object" && value !== null && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * One plain line for a call: what it looked at (its most telling argument), and for a call that
+ * failed, why. Null when the call names nothing worth a line.
+ */
+export const callSubject = (call: Pick<RunCall, "args" | "result" | "ok">): string | null => {
+  if (!call.ok && call.result !== null) {
+    const failure = parsedObject(call.result);
+    const reason = failure?.error ?? failure?.reason ?? traceText(call.result);
+    return oneLine(typeof reason === "string" ? reason : call.result);
+  }
+  const args = parsedObject(call.args);
+  if (args === null) return null;
+  for (const field of SUBJECT_FIELDS) {
+    const value = args[field];
+    if (typeof value === "string" && value.trim() !== "") return oneLine(value);
+  }
+  return null;
+};
 
 export interface PhraseCount {
   readonly phrase: ToolPhrase;

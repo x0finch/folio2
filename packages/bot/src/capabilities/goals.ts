@@ -9,7 +9,7 @@ export const GOALS_SET = "goals-set";
 export const PROPOSE_GOALS = "propose_goals";
 
 /** Says whose they are, not how they came about: a change nobody objected to was never confirmed. */
-export const GOALS_SECTION_TITLE = "What your owner wants their money to achieve";
+export const GOALS_SECTION_TITLE = "What the user wants their money to achieve";
 
 export const DEFAULT_GOALS_MAX_CHARS = 4_000;
 
@@ -21,7 +21,7 @@ export interface GoalsConfig {
 export const DEFAULT_GOALS_CONFIG: GoalsConfig = { maxChars: DEFAULT_GOALS_MAX_CHARS };
 
 const NO_GOALS =
-  "No goals are set yet, so you do not know what your owner wants their money to achieve. Answer whatever they ask first; then, where it fits, ask them, once rather than in every reply. Until they say, speak unprompted only when they asked you to.";
+  "No goals are set yet, so you do not know what the user wants their money to achieve. Answer whatever they ask first; then, where it fits, ask them, once rather than in every reply. Until they say, speak unprompted only when they asked you to.";
 
 const decodeProposal = Schema.decodeUnknownOption(Schema.Struct({ text: Schema.String }));
 
@@ -61,7 +61,7 @@ export const goals = (config: Partial<GoalsConfig> = {}): Capability => {
             ...tools,
             {
               name: PROPOSE_GOALS,
-              description: `Set your goals: what your owner wants their money to achieve, and by when, shown in every run under "${GOALS_SECTION_TITLE}". Use it when your owner tells you that, in any words. Who they are, their views and how they want you to work (what to watch, when to speak) are memories. The text replaces the goals in full, so send the current goals with your change worked in. Write them in your owner's voice and language ("Grow the portfolio to 500k USD by 2030 without leverage."). If your owner asked for this in the message you are answering, it takes effect after a short notice unless they object; otherwise it waits for their yes. Either way, tell them what you proposed.`,
+              description: `Set your goals: what the user wants their money to achieve, and by when, shown in every run under "${GOALS_SECTION_TITLE}". Use it when the user tells you that, in any words. Who they are, their views and how they want you to work (what to watch, when to speak) are memories. The text replaces the goals in full, so send the current goals with your change worked in. Write them in the user's voice and language ("Grow the portfolio to 500k USD by 2030 without leverage."). If the user asked for this in the message you are answering, it takes effect after a short notice unless they object; otherwise it waits for their yes. Either way, tell them what you proposed.`,
               parameters: {
                 type: "object",
                 properties: {
@@ -100,7 +100,7 @@ export const goals = (config: Partial<GoalsConfig> = {}): Capability => {
           const skip = (summary: string): Handling => ({ _tag: "Skip", summary });
           const latest = events.findLast((event) => event.provenance === "owner");
           if (latest === undefined)
-            return skip(`${GOALS_SET}: ignored, it did not come from the owner`);
+            return skip(`${GOALS_SET}: ignored, it did not come from the user`);
           const text = (latest.text ?? "").trim();
           if (text.length > maxChars) {
             ctx.draft.send({ text: `I did not save your goals: ${tooLong}.` });
@@ -108,10 +108,10 @@ export const goals = (config: Partial<GoalsConfig> = {}): Capability => {
           }
           if (text === "") {
             ctx.draft.deleteDoc(GOALS_NAMESPACE, GOALS_KEY);
-            return skip(`${GOALS_SET}: the owner cleared the goals`);
+            return skip(`${GOALS_SET}: goals cleared by hand`);
           }
           yield* ctx.draft.putDoc(GOALS_NAMESPACE, GOALS_KEY, text, "owner");
-          return skip(`${GOALS_SET}: the owner set the goals`);
+          return skip(`${GOALS_SET}: goals set by hand`);
         }),
     },
   };

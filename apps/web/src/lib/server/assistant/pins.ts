@@ -115,7 +115,7 @@ const PLACE_PARAMETER = {
   type: "string",
   enum: ["overview", "holding"],
   description:
-    'Where: "overview" is the top of your owner\'s home screen; "holding" is beside one holding in their list.',
+    'Where: "overview" is the top of the user\'s home screen; "holding" is beside one holding in their list.',
 } as const;
 const TOKEN_PARAMETER = {
   type: "string",
@@ -142,7 +142,7 @@ export const pins = (): Capability => ({
           ...tools,
           {
             name: PIN,
-            description: `Leaves one short line on your owner's board, where they look anyway: at the top of their home screen, or beside one holding. It stays until the end you set (default ${PIN_DEFAULT_DAYS} days, at most ${PIN_MAX_DAYS}), until you replace it (one pin per place) or unpin it, or until your owner dismisses it. Use it for something they should keep in view between conversations; say anything longer in a message. The line is words only, with no digit at all (a figure, a percentage, a date or a count is refused): the screen beside it already shows the numbers, and a number you put there goes stale. At most ${PIN_MAX_CHARS} characters, one line. "why" is for your later self and your owner's pin list. Returns the pin.`,
+            description: `Leaves one short line on the user's board, where they look anyway: at the top of their home screen, or beside one holding. It stays until the end you set (default ${PIN_DEFAULT_DAYS} days, at most ${PIN_MAX_DAYS}), until you replace it (one pin per place) or unpin it, or until the user dismisses it. Use it for something they should keep in view between conversations; say anything longer in a message. The line is words only, with no digit at all (a figure, a percentage, a date or a count is refused): the screen beside it already shows the numbers, and a number you put there goes stale. At most ${PIN_MAX_CHARS} characters, one line. "why" is a note for your later self; it is never shown. Returns the pin.`,
             parameters: {
               type: "object",
               properties: {
@@ -151,9 +151,9 @@ export const pins = (): Capability => ({
                 symbol: {
                   type: "string",
                   description:
-                    "For a holding: its symbol as get_holdings returns it, so your owner's pin list can name it.",
+                    "For a holding: its symbol as get_holdings returns it, so the user's pin list can name it.",
                 },
-                text: { type: "string", description: "The line your owner reads." },
+                text: { type: "string", description: "The line the user reads." },
                 why: { type: "string", description: "Why you pinned it, in one sentence." },
                 days: { type: "number", description: "How many days it stays up." },
               },

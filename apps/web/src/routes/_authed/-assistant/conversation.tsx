@@ -9,11 +9,10 @@ import {
   MessageHeader,
   MessageMarker,
   MessageScroller,
-  Switch,
   ThinkingShimmer,
   toast,
 } from "@folio/ui";
-import { Notebook } from "@folio/ui/icons";
+import { ListChecks, Notebook } from "@folio/ui/icons";
 import {
   useMutation,
   useQuery,
@@ -21,15 +20,25 @@ import {
   useSuspenseInfiniteQuery,
 } from "@tanstack/react-query";
 import { getRouteApi } from "@tanstack/react-router";
-import { useLayoutEffect, useRef, useState } from "react";
-import { useFormatter, useTranslations } from "use-intl";
+import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import {
+  IntlProvider,
+  useFormatter,
+  useLocale,
+  useMessages,
+  useNow,
+  useTranslations,
+} from "use-intl";
+import { IconButton } from "@/components/icon-button";
 import { Sensitive } from "@/components/sensitive";
 import { storedPreference } from "@/lib/hooks/stored-preference";
 import { useAssistantLive } from "@/lib/hooks/use-assistant-live";
 import { usePreferCurrency } from "@/lib/hooks/use-prefer-currency";
 import {
   type AssistantStatus,
+  assistantSettingsQuery,
   assistantStatusQuery,
+  browserTimeZone,
   type ConversationItem,
   conversationBusy,
   conversationQuery,
@@ -49,10 +58,17 @@ import { invalidateFor } from "@/lib/queries/refresh";
 import { answerApproval, sendMessage, stopAssistant } from "@/lib/server/assistant";
 import { ApprovalCard, SettledApprovalCard } from "./approval-card";
 import { Composer } from "./composer";
-import { threadOf, undelivered, withoutAnnouncedApprovals } from "./conversation-view";
+import {
+  threadOf,
+  threadTimeZone,
+  undelivered,
+  withoutAnnouncedApprovals,
+  withSecretsWorded,
+} from "./conversation-view";
+import { Markdown } from "./markdown";
 import { MemorySheet } from "./memory-sheet";
 import { useModelPick } from "./model-pick";
-import { LiveRunLine, RunLine } from "./run-line";
+import { RunLine, useLiveRunLabel } from "./run-line";
 import { StatusLine } from "./status-line";
 
 const authedApi = getRouteApi("/_authed");
@@ -75,7 +91,34 @@ interface Letter {
   readonly private: boolean;
 }
 
+/** Times in the thread and its sheets read in the assistant's zone, never the app's UTC default. */
+function ZonedTimes({ children }: { children: ReactNode }) {
+  const settings = useQuery(assistantSettingsQuery()).data;
+  const locale = useLocale();
+  const messages = useMessages();
+  const now = useNow();
+  return (
+    <IntlProvider
+      locale={locale}
+      messages={messages}
+      now={now}
+      timeZone={threadTimeZone(settings, browserTimeZone())}
+      getMessageFallback={({ key }) => key}
+    >
+      {children}
+    </IntlProvider>
+  );
+}
+
 export function Conversation({ status }: { status: AssistantStatus }) {
+  return (
+    <ZonedTimes>
+      <Thread status={status} />
+    </ZonedTimes>
+  );
+}
+
+function Thread({ status }: { status: AssistantStatus }) {
   const t = useTranslations("Assistant");
   const tb = useTranslations("Bot");
   const queryClient = useQueryClient();
@@ -116,6 +159,8 @@ export function Conversation({ status }: { status: AssistantStatus }) {
   // A letter on its way is owed an answer as much as one the server lists.
   const sending = outgoing.some((letter) => letter.status !== "failed");
   const liveRun = live.connected ? local.run : null;
+  // One row, never a growing panel: what it is doing now names its latest step, if shown.
+  const liveLabel = useLiveRunLabel(showActivity ? liveRun : null);
   const working = liveRun !== null || latest?.working === true;
   const name = status.name ?? t("assistant");
 
@@ -201,12 +246,16 @@ export function Conversation({ status }: { status: AssistantStatus }) {
       {/* The page title already carries its name. */}
       <div className="flex items-center justify-end gap-3">
         <div className="flex shrink-0 items-center gap-2">
-          <Switch
-            checked={showActivity}
-            onCheckedChange={(next) => activityShown.write(next ? "shown" : "hidden")}
-            label={tb("run.showActivity")}
-            className="text-muted-foreground text-xs"
-          />
+          <IconButton
+            role="switch"
+            aria-checked={showActivity}
+            aria-label={tb("run.showActivity")}
+            title={tb("run.showActivity")}
+            className={showActivity ? "text-foreground" : "text-muted-foreground"}
+            onClick={() => activityShown.write(showActivity ? "hidden" : "shown")}
+          >
+            <ListChecks />
+          </IconButton>
           <Button size="sm" variant="ghost" onClick={() => setMemoryOpen(true)}>
             <Notebook />
             {t("memory")}
@@ -220,7 +269,8 @@ export function Conversation({ status }: { status: AssistantStatus }) {
         viewportProps={{ onScroll }}
         busy={busy || liveRun !== null}
         label={name}
-        contentClassName="flex min-h-full flex-col justify-end gap-6 py-4"
+        // Bottom-anchored: a short thread sits at the bottom, and what is new appears there.
+        contentClassName="flex min-h-full flex-col justify-end gap-6 pt-4"
       >
         {thread.isFetchingNextPage ? (
           <p className="text-center text-muted-foreground text-xs">{t("loadingEarlier")}</p>
@@ -249,21 +299,23 @@ export function Conversation({ status }: { status: AssistantStatus }) {
               onAnswer={(decision) => answer.mutate({ id: approval.id, decision })}
             />
           ))}
+        </MessageGroup>
+        {/* Always there, one row tall: the thinking row coming and going never moves the thread. */}
+        <div
+          className="flex min-h-12 items-start justify-between gap-3 pb-4"
+          data-slot="thread-status"
+        >
           {busy && !backingOff && status.state === "paused" ? (
-            <p className="text-center text-muted-foreground text-sm" data-slot="held-while-paused">
+            <p className="text-muted-foreground text-sm" data-slot="held-while-paused">
               {t("answersWhenResumed")}
             </p>
           ) : liveRun || working || sending || (busy && !backingOff) ? (
-            <div className="flex items-start justify-between gap-3">
-              {liveRun && showActivity ? (
-                <LiveRunLine run={liveRun} />
-              ) : (
-                <Thinking label={t("thinking")} />
-              )}
+            <>
+              <Thinking label={liveLabel ?? t("thinking")} />
               {stopButton}
-            </div>
+            </>
           ) : null}
-        </MessageGroup>
+        </div>
       </MessageScroller>
       <StatusLine status={status} />
       <Composer
@@ -309,29 +361,26 @@ export function OutgoingItem({
         <MessageHeader className="text-xs">
           <span>{t("you")}</span>
           {letter.private ? <span data-private>· {t("privateMark")}</span> : null}
+          {letter.status !== "failed" && working ? (
+            <span data-queued>· {tb("letter.queued")}</span>
+          ) : null}
         </MessageHeader>
         <MessageBubble variant="soft">
           <MessageBubbleContent className="whitespace-pre-wrap break-words">
             {letter.text}
           </MessageBubbleContent>
         </MessageBubble>
-        <MessageFooter className="flex-wrap items-center gap-2 text-xs">
-          {letter.status === "failed" && letter.failure ? (
-            <>
-              <span data-failure={letter.failure}>{tb(`letter.failed.${letter.failure}`)}</span>
-              <Button size="sm" variant="outline" onClick={onRetry}>
-                {tb("letter.retry")}
-              </Button>
-              <Button size="sm" variant="ghost" onClick={onDiscard}>
-                {tb("letter.discard")}
-              </Button>
-            </>
-          ) : working ? (
-            <span data-queued>{tb("letter.queued")}</span>
-          ) : (
-            <span>{tb("letter.sending")}</span>
-          )}
-        </MessageFooter>
+        {letter.status === "failed" && letter.failure ? (
+          <MessageFooter className="flex-wrap items-center gap-2 text-xs">
+            <span data-failure={letter.failure}>{tb(`letter.failed.${letter.failure}`)}</span>
+            <Button size="sm" variant="outline" onClick={onRetry}>
+              {tb("letter.retry")}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={onDiscard}>
+              {tb("letter.discard")}
+            </Button>
+          </MessageFooter>
+        ) : null}
       </MessageContent>
     </Message>
   );
@@ -365,25 +414,33 @@ export function ThreadItem({
       </MessageMarker>
     );
   const own = item.kind === "letter";
-  const unprompted = item.kind === "message" && !item.reply;
+  const queued = item.kind === "letter" && item.status === "pending" && !item.claimed && working;
   return (
     <Message from={own ? "user" : "assistant"} data-kind={own ? "letter" : "message"}>
       <MessageContent>
         <MessageHeader className="text-xs">
           <span>{own ? t("you") : (name ?? t("assistant"))}</span>
           <time dateTime={new Date(item.at).toISOString()}>{when}</time>
-          {unprompted ? <span data-unprompted>· {t("unprompted")}</span> : null}
+          {queued ? <span data-queued>· {tb("letter.queued")}</span> : null}
           {item.private ? <span data-private>· {t("privateMark")}</span> : null}
           {item.channel ? (
             <span data-channel={item.channel}>· {t("viaChannel", { channel: item.channel })}</span>
           ) : null}
         </MessageHeader>
         <MessageBubble variant={own ? "soft" : "ghost"}>
-          <MessageBubbleContent className="whitespace-pre-wrap break-words">
-            {/* The assistant talks about the portfolio, so hide balances masks all it says; the
-                owner's own words stay readable. */}
-            {own ? item.text : <Sensitive className="max-w-full">{item.text}</Sensitive>}
-          </MessageBubbleContent>
+          {/* The assistant talks about the portfolio, so hide balances masks all it says; the
+              reader's own words stay readable and stay plain text. */}
+          {own ? (
+            <MessageBubbleContent className="whitespace-pre-wrap break-words">
+              {withSecretsWorded(item.text, t("secretRemoved"))}
+            </MessageBubbleContent>
+          ) : (
+            <MessageBubbleContent className="break-words">
+              <Sensitive className="max-w-full">
+                <Markdown text={item.text} />
+              </Sensitive>
+            </MessageBubbleContent>
+          )}
         </MessageBubble>
         {item.kind === "letter" && item.secretsRemoved > 0 ? (
           <MessageFooter className="text-xs" data-secret-removed>
@@ -408,10 +465,6 @@ export function ThreadItem({
         ) : undelivered(item) ? (
           <MessageFooter className="text-xs">
             {own ? t("notAnswered") : t("notDelivered")}
-          </MessageFooter>
-        ) : item.kind === "letter" && item.status === "pending" && !item.claimed && working ? (
-          <MessageFooter className="text-xs" data-queued>
-            {tb("letter.queued")}
           </MessageFooter>
         ) : null}
       </MessageContent>

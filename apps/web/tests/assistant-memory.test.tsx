@@ -632,7 +632,7 @@ describe("the data tab", () => {
     it("lists each file with its size and time, and opens one to its text", async () => {
       await openData();
       const row = rowOf("reports/w49.md");
-      expect(readableText(row)).toContain("26 B · Dec 1, 9:30 AM");
+      expect(readableText(row)).toContain("0.03 KB · Dec 1, 9:30 AM");
       expect(readableText(rowOf("pages/etf.html"))).toContain("2.4 KB");
       fireEvent.click(within(row).getByRole("button", { name: "Show reports/w49.md" }));
       expect(await within(row).findByText(/ETF mentions: 3/)).toBeTruthy();

@@ -12,7 +12,7 @@ export const OWNER_EDITS_NAMESPACE = "owner-edits";
 export const REMOVALS_KEY = "removed";
 /** Removals the note keeps; older ones have been seen by a run long ago. */
 export const MAX_REMOVALS_KEPT = 50;
-export const OWNER_EDITS_SECTION_TITLE = "What your owner changed since your last run";
+export const OWNER_EDITS_SECTION_TITLE = "What the user changed since your last run";
 
 /** What the owner did to a task (a wake-up) on their screen. */
 export const TASK_CHANGES = ["removed", "paused", "resumed", "ended"] as const;

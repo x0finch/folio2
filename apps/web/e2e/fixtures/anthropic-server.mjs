@@ -127,7 +127,7 @@ createServer(async (req, res) => {
             type: "tool_use",
             id: `call_fake_${calls}`,
             name: "remember",
-            input: { text: remember[1], source: "owner" },
+            input: { text: remember[1], source: "user" },
           },
         ],
         stop_reason: "tool_use",

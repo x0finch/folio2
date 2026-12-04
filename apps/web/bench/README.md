@@ -86,10 +86,10 @@ model: "bench-model" · max_tokens: 4096 · tool_choice: {"type":"auto"}
 ## What happened recently … ## Who you are … ## How a run ends …
 === TOOLS (17) ===
 --- get_overview ---
-Your owner's net worth now: …
+The user's net worth now: …
 === MESSAGES (1) ===
 [1] user:
-Your owner wrote to you:
+The user wrote to you:
 What is my portfolio worth?
 Your final text is your reply.
 

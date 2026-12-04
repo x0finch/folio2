@@ -912,7 +912,7 @@ describe("assistant/assistant", () => {
       await tick();
       expect(await statusOf(ALICE)).toMatchObject({
         state: "paused",
-        pausedBecause: "paused by the owner",
+        pausedBecause: "paused by you",
       });
       expect(resolved).toHaveLength(1);
       scripted.script(say("Back."));
@@ -1177,7 +1177,7 @@ describe("assistant/assistant", () => {
       await introduced();
       scripted.script(
         toolsThen(
-          [[REMEMBER, { text: "Alice reports in EUR.", importance: 4, source: "owner" }]],
+          [[REMEMBER, { text: "Alice reports in EUR.", importance: 4, source: "user" }]],
           "Noted: you report in EUR.",
         ),
       );
@@ -1219,7 +1219,7 @@ describe("assistant/assistant", () => {
       await tick();
       const input = scripted.inputs.at(-1);
       expect(pictureOf(input, MEMORY_SECTION_TITLE)).toContain(
-        `[${id}] Alice holds BTC for years. (importance 5; your owner wrote it)`,
+        `[${id}] Alice holds BTC for years. (importance 5; the user wrote it)`,
       );
       expect(pictureOf(input, GOALS_SECTION_TITLE)).toBe("Tell me when BTC moves 10%.");
       expect(pictureOf(input, PROFILE_SECTION_TITLE)).toBe("A patient long-term holder.");
@@ -1430,7 +1430,7 @@ describe("assistant/assistant", () => {
         await call(ALICE, handleSendMessage({ text: "Anything new?" }));
         await tick();
         expect(pictureOf(scripted.inputs.at(-1), SKILLS_SECTION_TITLE)).toContain(
-          `[${id}] Weekly review (your owner wrote it): When the Monday review is due.`,
+          `[${id}] Weekly review (the user wrote it): When the Monday review is due.`,
         );
 
         await call(ALICE, handleSetSkillEnabled({ id, enabled: false }));
@@ -1796,7 +1796,7 @@ describe("assistant/assistant", () => {
             "SELECT reason FROM assistant_events WHERE user_id = ? AND status = 'cancelled' AND text = 'send the weekly summary'",
             ALICE,
           ),
-        ).toEqual([{ reason: "removed by the owner" }]);
+        ).toEqual([{ reason: "removed by you" }]);
         scripted.script(say("Fine."));
         await call(ALICE, handleSendMessage({ text: "Anything new?" }));
         await tick();

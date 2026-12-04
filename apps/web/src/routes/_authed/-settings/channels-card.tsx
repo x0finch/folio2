@@ -430,7 +430,8 @@ function WebhookForm({ onCancel, onSaved }: { onCancel: () => void; onSaved: () 
       }}
     >
       <p className="font-semibold text-base">{t("webhookTitle")}</p>
-      <p className="text-muted-foreground text-sm">{t("webhookHelp", { json: WEBHOOK_BODY })}</p>
+      <p className="text-muted-foreground text-sm">{t("webhookHelp")}</p>
+      <p className="text-muted-foreground text-xs">{t("webhookDetail", { json: WEBHOOK_BODY })}</p>
       <Input
         type="url"
         label={t("webhookUrl")}

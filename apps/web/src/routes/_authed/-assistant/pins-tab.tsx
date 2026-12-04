@@ -6,7 +6,7 @@ import { pinsQuery } from "@/lib/queries/assistant";
 import { PinMeta, useDismissPin } from "@/routes/_authed/-home/assistant-pins";
 import { ICON_BUTTON } from "./sheet-styles";
 
-/** Every pin still up: where it is, what it says, until when and why; any can be taken down. */
+/** Every pin still up: where it is, what it says, until when; any can be taken down. */
 export function PinsTab() {
   const t = useTranslations("Bot.pins");
   const { data: pins } = useSuspenseQuery(pinsQuery());

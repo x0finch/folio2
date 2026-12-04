@@ -6,7 +6,7 @@ import { conversation, NOTIFY, SEARCH_CONVERSATION } from "../src/capabilities/c
 import { callTool, SILENT, say } from "../src/testing";
 import { HOUR, MINUTE, makeRig, run } from "./rig";
 
-const TITLE = "Your conversation with your owner";
+const TITLE = "Your conversation with the user";
 
 const tail = (rig: ReturnType<typeof makeRig>) =>
   rig.brain.inputs.at(-1)?.picture.find((section) => section.title === TITLE)?.body;
@@ -299,13 +299,13 @@ describe("it speaks unprompted only on purpose", () => {
           {
             id: expect.any(String),
             to: "conversation",
-            message: "Your owner has not seen this yet. It will be delivered when this run ends.",
+            message: "The user has not seen this yet. It will be delivered when this run ends.",
           },
           {
             id: expect.any(String),
             to: "conversation",
             message:
-              "Your owner has not seen this yet. It will be delivered when this run ends, at any hour.",
+              "The user has not seen this yet. It will be delivered when this run ends, at any hour.",
           },
         ]);
         expect(rig.transport.delivered().map((message) => message.urgent)).toEqual([false, true]);

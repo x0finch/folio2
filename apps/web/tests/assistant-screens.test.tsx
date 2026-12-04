@@ -159,18 +159,25 @@ describe("what a run did", () => {
     render(wrap(<RunLine run={run({ calls })} />));
     expect(
       screen.getByText(
-        "Looked at your holdings · read 2 pages · wrote a skill · used brand new tool · 1 step didn't work",
+        "Looked at your holdings · read 2 pages · wrote a skill · used brand_new_tool · 1 step didn't work",
       ),
     ).toBeTruthy();
     const activity = document.querySelector('[data-kind="run"] [data-state]');
     expect(activity?.getAttribute("data-state")).toBe("closed");
     fireEvent.click(screen.getByRole("button", { name: /Looked at your holdings ·/ }));
     expect(activity?.getAttribute("data-state")).toBe("open");
+    // Each call reads as a plain line, not as its kept JSON.
+    expect(screen.getByText("https://news.example/a")).toBeTruthy();
+    expect(screen.getByText("timed out")).toBeTruthy();
+    expect(document.body.textContent).not.toContain('{"url"');
   });
 
   it("opens on each call with what it asked and got; amounts hide with balances", () => {
     render(wrap(<RunLine run={run({ calls })} />, { hide: true }));
     fireEvent.click(screen.getByRole("button", { name: /Looked at your holdings/ }));
+    expect(screen.queryByText("Asked")).toBeNull();
+    for (const details of screen.getAllByRole("button", { name: "Details" }))
+      fireEvent.click(details);
     expect(screen.getAllByText("Asked").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Didn't work").length).toBeGreaterThan(0);
     expect(document.body.textContent).not.toContain("4200");
@@ -189,6 +196,7 @@ describe("what a run did", () => {
       ),
     );
     fireEvent.click(screen.getByRole("button", { name: /Read 1 page/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
     const more = screen.getByRole("button", { name: "Show more" });
     const before = document.body.textContent?.length ?? 0;
     fireEvent.click(more);
@@ -267,7 +275,7 @@ describe("a letter that has not reached the server", () => {
         />,
       ),
     );
-    expect(screen.getByText("Queued · answered after what it's doing now")).toBeTruthy();
+    expect(screen.getByText(/Queued/)).toBeTruthy();
   });
 });
 
@@ -363,7 +371,7 @@ describe("the conversation", () => {
         ],
       }),
     );
-    expect(screen.getByText("Queued · answered after what it's doing now")).toBeTruthy();
+    expect(screen.getByText(/Queued/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Stop" }));
     await waitFor(() => expect(server.stopAssistant).toHaveBeenCalledOnce());
   });
@@ -459,14 +467,14 @@ describe("pins", () => {
     return client;
   };
 
-  it("the overview's says what, by whom, until when and why, and can be dismissed", async () => {
+  it("the overview's says what, by whom and until when, never its internal reason, and can be dismissed", async () => {
     server.dismissPin.mockResolvedValue({ dismissed: "overview" });
     render(wrap(<OverviewPin />, { client: seeded([pin()], "Ada") }));
     expect(screen.getByText("Cash is idle")).toBeTruthy();
     expect(screen.getByText(/Pinned by Ada/)).toBeTruthy();
     expect(screen.getByText(/Until Dec 4/)).toBeTruthy();
-    expect(screen.getByText(/Why: Most of it sits in USDC\./)).toBeTruthy();
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Dismiss" })));
+    expect(screen.queryByText(/Most of it sits in USDC/)).toBeNull();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Unpin" })));
     expect(server.dismissPin).toHaveBeenCalledWith({ data: { key: "overview" } });
   });
 
@@ -494,11 +502,11 @@ describe("pins", () => {
     expect(screen.getByText("Overview")).toBeTruthy();
     expect(screen.getByText("Beside ETH")).toBeTruthy();
     expect(screen.getByText("Beside a holding")).toBeTruthy();
-    expect(screen.getAllByRole("button", { name: "Dismiss" })).toHaveLength(3);
+    expect(screen.getAllByRole("button", { name: "Unpin" })).toHaveLength(3);
   });
 
   it("with none, says what pins are", () => {
     render(wrap(<PinsTab />, { client: seeded([]) }));
-    expect(screen.getByText(/No pins/)).toBeTruthy();
+    expect(screen.getByText(/Nothing pinned/)).toBeTruthy();
   });
 });

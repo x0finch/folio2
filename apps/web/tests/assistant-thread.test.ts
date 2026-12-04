@@ -9,6 +9,7 @@ import {
   budgetSpent,
   splitModelRef,
   threadOf,
+  threadTimeZone,
   withoutAnnouncedApprovals,
 } from "@/routes/_authed/-assistant/conversation-view";
 
@@ -26,6 +27,15 @@ const page = (items: ConversationItem[]): ConversationPage => ({
 });
 
 describe("the thread", () => {
+  it("reads times in the zone set for the assistant, else the browser's, never UTC by default", () => {
+    const unset = { timeZone: "UTC", timeZoneSet: false };
+    expect(threadTimeZone(unset, "Asia/Shanghai")).toBe("Asia/Shanghai");
+    expect(threadTimeZone({ timeZone: "Europe/Berlin", timeZoneSet: true }, "Asia/Shanghai")).toBe(
+      "Europe/Berlin",
+    );
+    expect(threadTimeZone(undefined, "America/New_York")).toBe("America/New_York");
+  });
+
   it("reads oldest first across pages, once per item, without undelivered messages", () => {
     const newest = page([message("b", 2), letter("c", 3), message("held", 4, "pending")]);
     const older = page([message("a", 1), message("b", 2)]);

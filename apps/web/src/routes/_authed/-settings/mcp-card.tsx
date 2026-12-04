@@ -193,6 +193,7 @@ function AddServerForm({ onCancel, onAdded }: { onCancel: () => void; onAdded: (
     >
       <p className="font-semibold text-base">{t("addTitle")}</p>
       <p className="text-muted-foreground text-sm">{t("addHelp")}</p>
+      <p className="text-muted-foreground text-xs">{t("addDetail")}</p>
       <Input
         label={t("name")}
         autoComplete="off"

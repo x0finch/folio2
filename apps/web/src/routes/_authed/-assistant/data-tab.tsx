@@ -103,10 +103,14 @@ function SeriesRow({
     <li className="group flex flex-col gap-3 py-3" data-series={series.name}>
       <div className="flex items-start gap-3">
         <div className="min-w-0 flex-1">
-          <p className="break-words font-medium text-sm">{series.name}</p>
-          <p className="mt-1 whitespace-pre-wrap break-words text-muted-foreground text-sm">
-            {series.description}
+          <p className="whitespace-pre-wrap break-words font-medium text-sm">
+            {series.description || series.name}
           </p>
+          {series.description ? (
+            <p className="mt-1 break-words font-mono text-muted-foreground text-xs">
+              {series.name}
+            </p>
+          ) : null}
           <p className="mt-1 text-muted-foreground text-xs">
             {t("dataPoints", { count: series.points })}
             {series.last === null ? null : (

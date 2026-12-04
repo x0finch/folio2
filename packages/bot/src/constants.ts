@@ -11,9 +11,9 @@ export const STATE_KEY = "state";
 export const FIRST_RUN_ID = "first-run";
 
 export const TEXT_GOES_NOWHERE =
-  "Nothing you write in this run reaches your owner: finish with empty text.";
+  "Nothing you write in this run reaches the user: finish with empty text.";
 export const TEXT_GOES_TO_OWNER =
-  "Your final text is sent to your owner as a message they did not ask for: it waits out their quiet hours and counts toward the day's limit. Leave it empty to say nothing.";
+  "Your final text is sent to the user as a message they did not ask for: it waits out their quiet hours and counts toward the day's limit. Leave it empty to say nothing.";
 
 export interface Policy {
   /** Runs an event gets before it is buried, counting ones cut by a restart. */

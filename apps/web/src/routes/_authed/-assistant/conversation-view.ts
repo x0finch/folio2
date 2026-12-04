@@ -9,6 +9,19 @@ export const PROVIDER_NAMES: Record<string, string> = {
   openrouter: "OpenRouter",
 };
 
+/** The mark the server leaves where it cut a pasted secret (`SECRET_REMOVED` in `@folio/bot`). */
+const SECRET_MARK = "[secret removed]";
+
+/** A letter's text with each removed secret said in the reader's own words. */
+export const withSecretsWorded = (text: string, word: string): string =>
+  text.split(SECRET_MARK).join(word);
+
+/** The zone the thread's times read in: the one set for the assistant, else this browser's. */
+export const threadTimeZone = (
+  settings: { readonly timeZone: string; readonly timeZoneSet: boolean } | undefined,
+  browser: string | undefined,
+): string => (settings?.timeZoneSet ? settings.timeZone : (browser ?? settings?.timeZone ?? "UTC"));
+
 /** `provider:model` → its two halves; anything else names no model. */
 export const splitModelRef = (ref: string | null | undefined) => {
   const at = ref?.indexOf(":") ?? -1;
