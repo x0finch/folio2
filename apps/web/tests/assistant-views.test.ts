@@ -25,7 +25,7 @@ import {
   tokenPriceOutput,
 } from "@/lib/server/assistant/tool-output";
 import { bubblesOf } from "@/routes/_authed/-assistant/conversation-view";
-import { otherFiles } from "@/routes/_authed/-assistant/panel-view";
+import { otherFiles, skillFiles } from "@/routes/_authed/-assistant/panel-view";
 
 // The assistant's pure pieces: what it needs before it runs, how the conversation reads, and the
 // shapes its tools hand the model.
@@ -765,6 +765,7 @@ describe("what it made", () => {
       path,
     }));
     expect(otherFiles(files).map((file) => file.path)).toEqual(["notes/raw.txt"]);
+    expect(skillFiles(files).map((file) => file.path)).toEqual(["skills/weekly.md"]);
   });
 });
 

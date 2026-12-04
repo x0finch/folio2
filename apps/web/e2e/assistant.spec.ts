@@ -110,7 +110,7 @@ test("what a run did shows in the thread, and the line it pinned is on the overv
   await expect(page.locator("[data-kind='topic']")).toHaveText("A first look");
   await page.screenshot({ path: test.info().outputPath("topic.png") });
   const run = page.locator("[data-kind='run']").last();
-  await expect(run).toContainText("Looked at your holdings · pinned a line · wrote 1 file");
+  await expect(run).toContainText("Looked at your holdings · pinned a line · wrote 2 files");
   await run.getByRole("button").first().click();
   await run.getByRole("button", { name: "Details" }).first().click();
   await expect(run.getByText("Got").first()).toBeVisible();
@@ -119,6 +119,18 @@ test("what a run did shows in the thread, and the line it pinned is on the overv
   await made.getByRole("button", { name: "Show reports/first-look.md" }).click();
   await expect(made.getByRole("heading", { name: "First look" })).toBeVisible();
   await page.screenshot({ path: test.info().outputPath("made-card.png") });
+
+  // The skill it wrote is the owner's to rewrite.
+  await page.getByRole("tab", { name: "Made" }).click();
+  const skills = page.getByRole("region", { name: "Skills" });
+  await skills.getByRole("button", { name: "Edit skills/first-look.md" }).click();
+  await skills.getByRole("textbox").fill("How to take a first look.\n\nRead the holdings only.");
+  await page.screenshot({ path: test.info().outputPath("skill-edit.png") });
+  await skills.getByRole("button", { name: "Save" }).click();
+  await skills.getByRole("button", { name: "Show skills/first-look.md" }).click();
+  await expect(skills.getByText("Read the holdings only.")).toBeVisible();
+  await expect(skills.getByText("Read the overview.")).toHaveCount(0);
+  await page.screenshot({ path: test.info().outputPath("skills.png") });
 
   await page.getByRole("link", { name: "Overview" }).click();
   const pin = page.locator("[data-slot='overview-pin']");

@@ -452,6 +452,41 @@ describe("the data tab", () => {
     mount(<DataTab />, "zh");
     expect(await screen.findByText(/还没有记录的数字/)).toBeTruthy();
     expect(await screen.findByText(/还没有文件/)).toBeTruthy();
+    expect(await screen.findByText(/还没有技能/)).toBeTruthy();
+  });
+
+  it("lists a skill apart from the other files and saves the owner's rewrite of it", async () => {
+    const SKILL = "The Monday review.\n1. get_holdings.";
+    server.getFiles.mockResolvedValue([
+      { path: "skills/weekly-review.md", size: 40, updatedAt: AT, writtenBy: "bot" },
+      { path: "reports/w49.md", size: 26, updatedAt: AT, writtenBy: "bot" },
+    ]);
+    server.getFile.mockResolvedValue({
+      path: "skills/weekly-review.md",
+      content: SKILL,
+      size: 40,
+      updatedAt: AT,
+    });
+    mount(<DataTab />);
+    const skills = await screen.findByRole("region", { name: "Skills" });
+    expect(within(skills).getByText("skills/weekly-review.md")).toBeTruthy();
+    expect(within(skills).queryByText("reports/w49.md")).toBeNull();
+    const others = screen.getByRole("region", { name: "Other files" });
+    expect(within(others).queryByText("skills/weekly-review.md")).toBeNull();
+    expect(within(others).queryByRole("button", { name: /^Edit / })).toBeNull();
+
+    fireEvent.click(within(skills).getByRole("button", { name: "Edit skills/weekly-review.md" }));
+    const box = await within(skills).findByRole("textbox", {
+      name: "Text of skills/weekly-review.md",
+    });
+    expect((box as HTMLTextAreaElement).value).toBe(SKILL);
+    fireEvent.change(box, { target: { value: "The Sunday review." } });
+    fireEvent.click(within(skills).getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(server.saveFile).toHaveBeenCalledWith({
+        data: { path: "skills/weekly-review.md", content: "The Sunday review." },
+      }),
+    );
   });
 
   describe("its files", () => {
