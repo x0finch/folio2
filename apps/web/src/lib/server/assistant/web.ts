@@ -72,7 +72,7 @@ const readCapped = (stream: Stream.Stream<Uint8Array, unknown>) =>
     return { text: new TextDecoder().decode(bytes), cut };
   });
 
-const fetchPage = (url: string) =>
+export const fetchPage = (url: string) =>
   Effect.gen(function* () {
     const client = yield* HttpClient.HttpClient;
     const request = HttpClientRequest.get(url).pipe(

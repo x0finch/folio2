@@ -48,6 +48,7 @@
     "better-auth": "catalog:",
     "effect": "catalog:",
     "html-to-text": "^10.0.1",
+    "htmlparser2": "^10.1.0",
     "idb-keyval": "^6.3.0",
     "motion": "catalog:",
     "quickjs-emscripten-core": "0.32.0",

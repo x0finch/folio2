@@ -10,6 +10,7 @@ import {
   schedule,
   series,
   skills,
+  watch,
   workspace,
 } from "@folio/bot/capabilities";
 import { Database } from "@folio/db";
@@ -23,6 +24,7 @@ import { type McpBook, makeMcpBook, mcpTools } from "./mcp-tools";
 import { persona } from "./persona";
 import { dismissedPinLine, PINS_NAMESPACE, pins } from "./pins";
 import { DEFAULT_TIME_ZONE } from "./readiness";
+import { folioWatchSource } from "./watch-source";
 import { webReading } from "./web";
 import { webSearch } from "./web-search";
 
@@ -144,6 +146,7 @@ const assistantCapabilities = (
   zoned(book, owner, (timeZone) => conversation({ timeZone, elsewhere: ELSEWHERE })),
   channels({ port: folioChannelPort, connectHint: CONNECT_HINT }),
   zoned(book, owner, (timeZone) => schedule({ timeZone, channels: folioChannelPort.list })),
+  watch({ source: folioWatchSource }),
   zoned(book, owner, (timeZone) => quietHours({ timeZone })),
   zoned(book, owner, (timeZone) => budget({ dailyTokens: ASSISTANT_DAILY_TOKENS, timeZone })),
   zoned(book, owner, (timeZone) => approval({ timeZone })),
