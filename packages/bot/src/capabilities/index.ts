@@ -11,4 +11,5 @@ export * from "./redact";
 export * from "./schedule";
 export * from "./series";
 export * from "./skills";
+export * from "./watch";
 export * from "./workspace";

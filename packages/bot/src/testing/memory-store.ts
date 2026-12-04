@@ -54,6 +54,9 @@ export const makeMemoryStore = (): BotStore["Service"] => {
       case "EventUpdate":
         tables.events.set(rowKey(change.event.owner, change.event.id), change.event);
         return;
+      case "EventDelete":
+        tables.events.delete(rowKey(change.owner, change.id));
+        return;
       case "MessagePut":
         tables.messages.set(rowKey(change.message.owner, change.message.id), change.message);
         return;

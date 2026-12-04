@@ -77,6 +77,8 @@ Web search runs on the model's provider (Anthropic, OpenAI) with the user's key,
 
 The assistant's channels (Settings, under Channels) are optional. Email needs `RESEND_API_KEY` and `EMAIL_FROM` (an address on a domain verified with Resend); without them email is not offered, and it only ever goes to the user's own account address. Telegram needs nothing from the server for sending: each user brings a bot token from @BotFather. For what users write to their bot to reach the assistant, set `PUBLIC_URL` to the https address Telegram can call (the app registers `/api/assistant-telegram/…` with Telegram); without it Telegram is send only. A user's webhook needs nothing, and follows the outbound rule above. The server must reach `api.telegram.org` and `api.resend.com`.
 
+The assistant can also wait to be called by outside services (an alert, a monitor): it hands the user an address under `/api/assistant-inbox/…`, which needs `PUBLIC_URL` too. Without it the assistant can still watch sources it reads itself.
+
 ## Upgrades
 
 ```sh

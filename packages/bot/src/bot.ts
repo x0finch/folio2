@@ -438,6 +438,13 @@ export const makeBotWith =
                 }
               : yield* handler(events, ctx);
 
+          if (handling._tag === "Skip" && handling.quiet === true) {
+            yield* store.commit([
+              ...draft.changes(),
+              ...events.map((event): Change => ({ _tag: "EventDelete", owner, id: event.id })),
+            ]);
+            return;
+          }
           if (handling._tag === "Skip") {
             const summary = handling.summary ?? `${first.kind}: handled without the brain`;
             return yield* finish(record("skipped", summary, undefined, undefined), [

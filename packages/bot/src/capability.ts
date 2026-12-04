@@ -141,7 +141,15 @@ export type SendDecision =
   | { readonly _tag: "Drop"; readonly reason: string };
 
 export type Handling =
-  | { readonly _tag: "Skip"; readonly summary?: string | undefined }
+  | {
+      readonly _tag: "Skip";
+      readonly summary?: string | undefined;
+      /**
+       * Leaves no trace: no run record, and the events are removed instead of kept as done. For a
+       * check that repeats all day and found nothing, which would bury the runs that did something.
+       */
+      readonly quiet?: boolean | undefined;
+    }
   | {
       readonly _tag: "Run";
       readonly instruction: string;

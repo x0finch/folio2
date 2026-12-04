@@ -643,6 +643,30 @@ describe("settings and keys", () => {
     expect(await global().owners()).toEqual([OTHER]);
   });
 
+  it("removes an event by id, and only its owner's", async () => {
+    await assistant(USER).commit([
+      { _tag: "EventInsert", event: event("e1") },
+      { _tag: "EventInsert", event: event("e2") },
+    ]);
+    await assistant(OTHER).commit([{ _tag: "EventInsert", event: event("e1", { owner: OTHER }) }]);
+    await assistant(USER).commit([{ _tag: "EventDelete", owner: USER, id: "e1" }]);
+    expect((await assistant(USER).events()).map((one) => one.id)).toEqual(["e2"]);
+    expect((await assistant(OTHER).events()).map((one) => one.id)).toEqual(["e1"]);
+  });
+
+  it("an inbound address is found by its token's hash, replaced per watch, and removed", async () => {
+    await assistant(USER).putInbox("w1", "hash-a", 1);
+    await assistant(OTHER).putInbox("w1", "hash-b", 1);
+    expect(await global().inboxByTokenHash("hash-a")).toEqual({ userId: USER, watchId: "w1" });
+    expect(await global().inboxByTokenHash("hash-b")).toEqual({ userId: OTHER, watchId: "w1" });
+    await assistant(USER).putInbox("w1", "hash-c", 2);
+    expect(await global().inboxByTokenHash("hash-a")).toBeUndefined();
+    expect(await global().inboxByTokenHash("hash-c")).toEqual({ userId: USER, watchId: "w1" });
+    await assistant(USER).removeInbox("w1");
+    expect(await global().inboxByTokenHash("hash-c")).toBeUndefined();
+    expect(await global().inboxByTokenHash("hash-b")).toEqual({ userId: OTHER, watchId: "w1" });
+  });
+
   it("a deleted user takes every assistant row with them", async () => {
     await assistant(USER).putKey(key("openai"));
     await assistant(USER).updateSettings({ defaultModel: "openai:gpt-5" });

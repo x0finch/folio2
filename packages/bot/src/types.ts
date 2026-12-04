@@ -168,6 +168,7 @@ export type BotFileInfo = Omit<BotFile, "content">;
 export type Change =
   | { readonly _tag: "EventInsert"; readonly event: BotEvent }
   | { readonly _tag: "EventUpdate"; readonly event: BotEvent }
+  | { readonly _tag: "EventDelete"; readonly owner: string; readonly id: string }
   | { readonly _tag: "MessagePut"; readonly message: BotMessage }
   | { readonly _tag: "DocPut"; readonly doc: BotDoc }
   | {

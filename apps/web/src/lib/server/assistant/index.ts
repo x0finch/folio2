@@ -91,6 +91,7 @@ import {
   handleRemoveTask,
   handleResumeTask,
   handleRunTask,
+  handleStopWatch,
   TaskInput,
 } from "./tasks";
 
@@ -192,6 +193,11 @@ export const removeTask = createServerFn({ method: "POST" })
   .middleware([requireAuth])
   .validator(TaskInput)
   .handler(runEffect(handleRemoveTask));
+
+export const stopWatch = createServerFn({ method: "POST" })
+  .middleware([requireAuth])
+  .validator(TaskInput)
+  .handler(runEffect(handleStopWatch));
 
 export const getSeries = createServerFn({ method: "GET" })
   .middleware([requireAuth])

@@ -6,6 +6,8 @@ import {
   RECORD_POINTS,
   SECRET_REMOVED,
   SKILLS_SECTION_TITLE,
+  WAIT_FOR_CALLS,
+  WATCH_SOURCE,
 } from "@folio/bot/capabilities";
 import { callTool, makeScriptedBrain, type Script, say } from "@folio/bot/testing";
 import { ModelSource, parseModelRef } from "@folio/bot-effect-ai";
@@ -51,6 +53,7 @@ import {
   handleRemoveTask,
   handleResumeTask,
   handleRunTask,
+  handleStopWatch,
 } from "@/lib/server/assistant/tasks";
 import { HTTP_GET } from "@/lib/server/assistant/web";
 import { WEB_SEARCH } from "@/lib/server/assistant/web-search";
@@ -61,6 +64,7 @@ import {
   stopAssistant,
 } from "@/lib/server/platform/assistant";
 import { handleUpdateValuationSettings } from "@/lib/server/settings/valuation";
+import { Route as InboxRoute } from "@/routes/api/assistant-inbox/$token";
 import { sql } from "../_kit/database";
 import { db } from "../_kit/db";
 import { dbFor } from "../_kit/db-effect";
@@ -1318,23 +1322,23 @@ describe("assistant/assistant", () => {
       });
     });
 
+    /** Serves the given pages and passes everything else to the providers' stub. */
+    const servePages = (pages: Record<string, () => Response>) => {
+      const providers = vi.mocked(globalThis.fetch).getMockImplementation();
+      const inits: Array<RequestInit | undefined> = [];
+      vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
+        const url = String(input instanceof Request ? input.url : input);
+        const page = pages[url];
+        if (page === undefined) return (providers ?? fetch)(input, init);
+        inits.push(init);
+        return page();
+      });
+      return inits;
+    };
+
     describe("reading the web", () => {
       const PAGE =
         "<html><body><nav>Menu Login</nav><h1>ETF approved</h1><p>Flows are large. <a href='https://news.example/story'>Read more</a></p><table><tr><td>2026-12-01</td><td>2500</td></tr><tr><td>2026-12-02</td><td>1900</td></tr></table><script>track()</script></body></html>";
-      /** Serves the given pages and passes everything else to the providers' stub. */
-      const servePages = (pages: Record<string, () => Response>) => {
-        const providers = vi.mocked(globalThis.fetch).getMockImplementation();
-        const inits: Array<RequestInit | undefined> = [];
-        vi.mocked(globalThis.fetch).mockImplementation(async (input, init) => {
-          const url = String(input instanceof Request ? input.url : input);
-          const page = pages[url];
-          if (page === undefined) return (providers ?? fetch)(input, init);
-          inits.push(init);
-          return page();
-        });
-        return inits;
-      };
-
       it("fetches a public page through the outbound guard and returns its readable text", async () => {
         await introduced();
         const inits = servePages({
@@ -1395,6 +1399,132 @@ describe("assistant/assistant", () => {
         expect(first.text).toHaveLength(20_000);
         expect(out.at(7)).toMatchObject({ status: 200 });
         expect(out.at(8)).toEqual({ failed: expect.stringContaining("8 fetches") });
+      });
+    });
+
+    describe("waiting for a source", () => {
+      const FEED = "https://news.example/feed";
+      const feed = (...titles: ReadonlyArray<string>) =>
+        new Response(
+          `<rss version="2.0"><channel>${titles
+            .map((title) => `<item><title>${title}</title><guid>${title}</guid></item>`)
+            .join("")}</channel></rss>`,
+          { headers: { "content-type": "application/rss+xml" } },
+        );
+      const dueNow = () =>
+        sql("UPDATE assistant_events SET due_at = 0 WHERE user_id = ? AND kind = 'watch'", ALICE);
+
+      it("checks a feed without the model and wakes it only for a new entry", async () => {
+        await introduced();
+        let titles = ["Old news"];
+        const inits = servePages({ [FEED]: () => feed(...titles) });
+        const out: Array<unknown> = [];
+        scripted.script((input) =>
+          Effect.gen(function* () {
+            out.push(yield* callTool(input, WATCH_SOURCE, { url: FEED, note: "Tell the user." }));
+            return { text: "Watching.", usage: { inputTokens: 0, outputTokens: 0 }, summary: "" };
+          }),
+        );
+        await call(ALICE, handleSendMessage({ text: "Tell me when news.example posts" }));
+        await tick();
+        expect(out[0]).toMatchObject({ id: "w1", shows_now: 1, sample: ["Old news"] });
+
+        const asked = scripted.inputs.length;
+        await dueNow();
+        await tick();
+        expect(inits).toHaveLength(2);
+        expect(scripted.inputs).toHaveLength(asked);
+
+        titles = ["ETF approved", "Old news"];
+        scripted.script(() =>
+          Effect.succeed({
+            text: "news.example: ETF approved.",
+            usage: { inputTokens: 0, outputTokens: 0 },
+            summary: "",
+          }),
+        );
+        await dueNow();
+        await tick();
+        const woken = scripted.inputs.at(-1);
+        expect(scripted.inputs).toHaveLength(asked + 1);
+        expect(woken?.trigger.instruction).toContain("ETF approved");
+        expect(woken?.trigger.instruction).not.toContain("Old news");
+        expect(woken?.tools.map((tool) => tool.name)).not.toContain(WATCH_SOURCE);
+        const thread = await call(ALICE, handleGetConversation({ limit: 50 }));
+        expect(thread.items.map(textOf)).toContain("news.example: ETF approved.");
+
+        expect((await call(ALICE, handleGetTasks())).watches).toMatchObject([
+          { id: "w1", url: FEED, everyMinutes: 15, paused: null },
+        ]);
+        await call(ALICE, handleStopWatch({ id: "w1" }));
+        expect((await call(ALICE, handleGetTasks())).watches).toEqual([]);
+        const reads = inits.length;
+        await dueNow();
+        await tick();
+        expect(inits).toHaveLength(reads);
+      });
+
+      type Handler = (ctx: { request: Request; params: { token: string } }) => Promise<Response>;
+      const post = (token: string, body: string) =>
+        (
+          InboxRoute as unknown as { options: { server: { handlers: { POST: Handler } } } }
+        ).options.server.handlers.POST({
+          params: { token },
+          request: new Request(`https://folio.example.test/api/assistant-inbox/${token}`, {
+            method: "POST",
+            body,
+          }),
+        });
+
+      it("gives an address a service can call, and wakes the assistant with what was sent", async () => {
+        process.env.PUBLIC_URL = "https://folio.example.test";
+        try {
+          await introduced();
+          const out: Array<unknown> = [];
+          scripted.script((input) =>
+            Effect.gen(function* () {
+              out.push(yield* callTool(input, WAIT_FOR_CALLS, { note: "Tell the user." }));
+              return { text: "Ready.", usage: { inputTokens: 0, outputTokens: 0 }, summary: "" };
+            }),
+          );
+          await call(ALICE, handleSendMessage({ text: "Let my monitor reach you" }));
+          await tick();
+          const { address } = out[0] as { address: string };
+          expect(address).toMatch(
+            /^https:\/\/folio\.example\.test\/api\/assistant-inbox\/[0-9a-f]{48}$/,
+          );
+          const token = address.split("/").at(-1) ?? "";
+          // Only the token's hash is kept.
+          const kept = await sql<{ token_hash: string }>(
+            "SELECT token_hash FROM assistant_inboxes WHERE user_id = ?",
+            ALICE,
+          );
+          expect(kept).toHaveLength(1);
+          expect(kept[0]?.token_hash).not.toContain(token);
+
+          expect((await post("0".repeat(48), "hello")).status).toBe(404);
+          const asked = scripted.inputs.length;
+          scripted.script(() =>
+            Effect.succeed({
+              text: "Your monitor reports a large transfer.",
+              usage: { inputTokens: 0, outputTokens: 0 },
+              summary: "",
+            }),
+          );
+          expect((await post(token, "500 ETH left 0xabc")).status).toBe(202);
+          await tick();
+          const woken = scripted.inputs.at(-1);
+          expect(scripted.inputs).toHaveLength(asked + 1);
+          expect(woken?.trigger.provenance).toBe("outside");
+          expect(woken?.trigger.instruction).toContain("500 ETH left 0xabc");
+          const thread = await call(ALICE, handleGetConversation({ limit: 50 }));
+          expect(thread.items.map(textOf)).toContain("Your monitor reports a large transfer.");
+
+          await call(ALICE, handleStopWatch({ id: "w1" }));
+          expect((await post(token, "again")).status).toBe(404);
+        } finally {
+          delete process.env.PUBLIC_URL;
+        }
       });
     });
 
