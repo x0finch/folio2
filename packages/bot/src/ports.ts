@@ -83,6 +83,13 @@ export interface BotTool {
    * counts and records it like any other; `only` drops the tool where it cannot.
    */
   readonly native?: NativeTool | undefined;
+  /**
+   * Not declared to the model until it asks for it by name: the model sees only the name and
+   * `summary`, so a run pays for a tool's full description only when it uses the tool.
+   */
+  readonly deferred?: boolean | undefined;
+  /** One line on what a deferred tool is for. Absent, the first sentence of `description`. */
+  readonly summary?: string | undefined;
   readonly execute: (args: unknown) => Effect.Effect<unknown, ToolError | StoreError>;
 }
 

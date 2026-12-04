@@ -783,6 +783,8 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
         : [
             {
               name: WAKE_ME,
+              summary:
+                "Do something later or on a schedule: a reminder, a report every morning, a check every few minutes",
               description: `Set a wake-up: at that time you run again with your note as the instruction, with every tool, and your final text reaches the user. Use it whenever something should happen later: a check you promised, a report the user asked for at a time, a follow-up.
 For anything that recurs ("every morning", "on Sundays") pass repeat, with repeat.until when it has a known end: that one wake-up comes back on every occurrence until it is cancelled, so never re-schedule it by hand. An occurrence whose day has passed (the server was down) is skipped, not sent late. A one-off follow-up goes in a separate wake-up.
 A standing job the user asks for is set up in the same turn: how to do it in a skill file (skills/<name>.md), and this wake-up for when, naming the skill, with requested true. requested: the user asked for this, so its report reaches them as something they asked for. skill: the name of the skill to follow; the woken run is handed the file's current text, so a correction to the skill changes every later occurrence. When the skill is gone the run is told so.

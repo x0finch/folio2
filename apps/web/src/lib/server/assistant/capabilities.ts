@@ -5,6 +5,7 @@ import {
   channels,
   conversation,
   memory,
+  onDemand,
   ownerEdits,
   quietHours,
   schedule,
@@ -19,7 +20,7 @@ import { Database } from "@folio/db";
 import { Effect } from "effect";
 import { forUser } from "@/lib/server/runtime";
 import { folioChannelPort } from "./channel-port";
-import { compute } from "./compute";
+import { COMPUTE, compute } from "./compute";
 import { folioTools } from "./folio-tools";
 import { identity } from "./identity";
 import { type McpBook, makeMcpBook, mcpTools } from "./mcp-tools";
@@ -33,6 +34,21 @@ import { webSearch } from "./web-search";
 
 /** Tokens a day before the assistant paces its own work; past 1.5 times this that work waits for midnight. */
 export const ASSISTANT_DAILY_TOKENS = 1_000_000;
+
+/**
+ * The tools most questions about a portfolio need, handed to every run whole; the rest are loaded
+ * by name when a run needs them. `compute` stays: a figure worked out in the head is a wrong figure.
+ */
+const EVERYDAY_TOOLS = [
+  "get_overview",
+  "get_holdings",
+  "get_period_change",
+  "get_token_price",
+  "read_file",
+  "write_file",
+  "web_search",
+  COMPUTE,
+];
 
 /** What `notify` says of every other way to reach the owner. */
 const ELSEWHERE =
@@ -155,6 +171,7 @@ const assistantCapabilities = (
   zoned(book, owner, (timeZone) => quietHours({ timeZone })),
   zoned(book, owner, (timeZone) => budget({ dailyTokens: ASSISTANT_DAILY_TOKENS, timeZone })),
   zoned(book, owner, (timeZone) => approval({ timeZone })),
+  onDemand({ keep: EVERYDAY_TOOLS }),
 ];
 
 export const assistantConfig = (book: ZoneBook, servers: McpBook = makeMcpBook()) => {

@@ -194,6 +194,7 @@ export const budget = (config: Partial<BudgetConfig> = {}): Capability => {
       ...tools,
       {
         name: "get_my_status",
+        summary: "Your token budget and what you spent today, pending events, the local time",
         description:
           "Your own state: whether you are within budget, tokens spent today, the daily budget and the hard limit, what your recent runs cost, how many more you can afford, when the budget resets, pending events and the local time.",
         parameters: { type: "object", properties: {}, additionalProperties: false },

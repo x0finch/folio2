@@ -2,6 +2,7 @@
 // playwright.config.ts points ANTHROPIC_BASE_URL at this process and starts it as a webServer.
 // Two endpoints, in the shapes `@effect/ai-anthropic` and the model listing read:
 // - GET /v1/models lists two models (also how a key is checked); a key containing "rejected" gets 401.
+// - A tool the run was not handed is first loaded with `load_tools`, then used on the next turn.
 // - POST /v1/messages answers every run with one `finish` tool call carrying the reply and a summary.
 //   A prompt that contains "ECHO:<word>" is answered "ECHOED:<word>", so a spec can tell its own reply
 //   from the assistant's unprompted first message, which gets a fixed greeting. One that contains
@@ -118,9 +119,21 @@ createServer(async (req, res) => {
       ? REMEMBER.exec(first)
       : null;
     calls += 1;
-    const turn = ((body.messages?.length ?? 1) - 1) / 2;
-    const step = TOOLS.test(first) ? TOOL_STEPS[turn] : undefined;
     const offered = (name) => body.tools?.some((tool) => tool.name === name);
+    // Tools outside the everyday ones are loaded by name first, as a real model does.
+    const wanted = TOOLS.test(first)
+      ? TOOL_STEPS.map((step) => step.name)
+      : CALLME.test(first)
+        ? ["wait_for_calls"]
+        : NAME.test(first)
+          ? ["set_name"]
+          : [];
+    const missing = wanted.filter((name) => !offered(name));
+    if (missing.length > 0 && body.messages?.length === 1 && offered("load_tools"))
+      return toolUse(res, body, "load_tools", { names: missing });
+    const loads = JSON.stringify(body.messages ?? []).includes('"name":"load_tools"') ? 1 : 0;
+    const turn = ((body.messages?.length ?? 1) - 1) / 2 - loads;
+    const step = TOOLS.test(first) ? TOOL_STEPS[turn] : undefined;
     if (step && offered(step.name)) return toolUse(res, body, step.name, step.input);
     if (CALLME.test(first) && turn === 0 && offered("wait_for_calls"))
       return toolUse(res, body, "wait_for_calls", { note: "Tell me what my monitor reports" });

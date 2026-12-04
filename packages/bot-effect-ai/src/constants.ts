@@ -16,6 +16,14 @@ export const FINISH_CONTRACT = [
   "- `topic`: two to five words naming what this exchange is about, in the user's language, as a heading in the thread. While the subject is the one your last run named, repeat that topic exactly; leave it out when you stay silent.",
 ].join("\n");
 
+export const LOAD_TOOLS = "load_tools";
+export const LOAD_TOOLS_DESCRIPTION =
+  'Load tools from "More tools you can load" by name. Their full descriptions arrive with your next step, and you call them like any other tool for the rest of this run.';
+export const MORE_TOOLS_TITLE = "More tools you can load";
+export const MORE_TOOLS_HOW = `These tools exist but are not loaded. To use one, first call \`${LOAD_TOOLS}\` with its name (several at once when you need several); never tell the user you cannot do something a tool here does.`;
+/** A catalogue line is a hint, not the description. */
+export const TOOL_SUMMARY_MAX_CHARS = 140;
+
 export const FINISH_DEMAND = `You stopped without calling \`${FINISH_TOOL}\`. Call it now with your final \`text\` and \`summary\`.`;
 
 /** Each provider's own origin, in the form its Effect AI client takes as `apiUrl`. */

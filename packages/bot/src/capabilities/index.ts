@@ -5,6 +5,7 @@ export * from "./conversation";
 export * from "./instants";
 export * from "./local-time";
 export * from "./memory";
+export * from "./on-demand";
 export * from "./owner-edits";
 export * from "./quiet-hours";
 export * from "./redact";

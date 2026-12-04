@@ -7,6 +7,7 @@ import {
   type ChoreInput,
   type ChoreResult,
   type StoreError,
+  ToolError,
   totalTokens,
   type Usage,
   ZERO_USAGE,
@@ -20,11 +21,13 @@ import {
   FINISH_DEMAND,
   FINISH_DESCRIPTION,
   FINISH_TOOL,
+  LOAD_TOOLS,
+  LOAD_TOOLS_DESCRIPTION,
 } from "./constants";
 import { toBrainError } from "./errors";
 import { encodeModelRef, type ModelRef, type Provider, parseModelRef } from "./model-ref";
 import { ModelSource, type ModelUnavailable, type ResolvedModel } from "./model-source";
-import { systemPrompt } from "./prompt";
+import { moreToolsSection, systemPrompt } from "./prompt";
 import { ADAPTERS, type ProviderAdapter } from "./providers";
 
 export interface EffectAiBrainSettings {
@@ -51,6 +54,9 @@ const FinishArgs = Schema.Struct({
   topic: Schema.optional(Schema.String),
 });
 const decodeFinish = Schema.decodeUnknownOption(FinishArgs);
+const decodeLoad = Schema.decodeUnknownOption(
+  Schema.Struct({ names: Schema.NonEmptyArray(Schema.String) }),
+);
 
 const FINISH: Pick<BotTool, "name" | "description" | "parameters"> = {
   name: FINISH_TOOL,
@@ -231,9 +237,46 @@ const makeRun =
       // A tool the provider can run itself is handed to it instead of declared; one it cannot is
       // declared as usual unless it exists only natively.
       const native = adapter.webSearch === undefined ? undefined : nativeOf(input.tools);
-      const declared = input.tools.filter(
+      const offered = input.tools.filter(
         (tool) => tool !== native && !(tool.native?.only === true && native === undefined),
       );
+      // Deferred tools are named in the system prompt and declared once the model loads them.
+      const later = offered.filter((tool) => tool.deferred === true);
+      const loaded: Array<BotTool> = [];
+      const load: BotTool | undefined =
+        later.length === 0
+          ? undefined
+          : {
+              name: LOAD_TOOLS,
+              description: LOAD_TOOLS_DESCRIPTION,
+              parameters: {
+                type: "object",
+                properties: { names: { type: "array", items: { type: "string" }, minItems: 1 } },
+                required: ["names"],
+                additionalProperties: false,
+              },
+              execute: (args) =>
+                Effect.gen(function* () {
+                  const names = decodeLoad(args);
+                  if (Option.isNone(names))
+                    return yield* new ToolError({ reason: "expected { names: string[] }" });
+                  const unknown = names.value.names.filter(
+                    (name) => !offered.some((tool) => tool.name === name),
+                  );
+                  if (unknown.length > 0)
+                    return yield* new ToolError({
+                      reason: `no such tool: ${unknown.join(", ")}. Loadable: ${later.map((tool) => tool.name).join(", ")}`,
+                    });
+                  for (const tool of later)
+                    if (names.value.names.includes(tool.name) && !loaded.includes(tool))
+                      loaded.push(tool);
+                  return { loaded: names.value.names };
+                }),
+            };
+      const eager = [
+        ...offered.filter((tool) => tool.deferred !== true),
+        ...(load === undefined ? [] : [load]),
+      ];
       // A provider tool needs no handler; typed as a declared one so the toolkit asks for no services.
       const handle = (
         tools: ReadonlyArray<BotTool>,
@@ -251,11 +294,24 @@ const makeRun =
         native?.native === undefined || adapter.webSearch === undefined
           ? undefined
           : adapter.webSearch(native.native.maxUses);
-      const handled = yield* handle(declared);
-      const handledSearching =
-        searching === undefined
-          ? handled
-          : yield* handle(declared, [searching as unknown as ReturnType<typeof declare>]);
+      // Rebuilt only when a load added tools, so most rounds reuse the same toolkit.
+      type Handled = Effect.Success<ReturnType<typeof handle>>;
+      let built: { count: number; plain: Handled; searching: Handled } | undefined;
+      const toolkits = Effect.gen(function* () {
+        if (built?.count === loaded.length) return built;
+        const declared = [...eager, ...loaded];
+        const plain = yield* handle(declared);
+        built = {
+          count: loaded.length,
+          plain,
+          searching:
+            searching === undefined
+              ? plain
+              : yield* handle(declared, [searching as unknown as ReturnType<typeof declare>]),
+        };
+        return built;
+      });
+      const handled = (yield* toolkits).plain;
       // Off once the run's searches are spent: the kernel refuses the report of one more.
       let nativeOpen = searching !== undefined;
       const forcesFinish = adapter.finishDemand(resolved.model) === "forced";
@@ -275,37 +331,35 @@ const makeRun =
         });
 
       const call = (prompt: Prompt.Prompt, demandFinish: boolean) =>
-        model
-          .generateText({
+        Effect.flatMap(toolkits, (current) =>
+          model.generateText({
             prompt,
-            toolkit: demandFinish ? demanding : nativeOpen ? handledSearching : handled,
+            toolkit: demandFinish ? demanding : nativeOpen ? current.searching : current.plain,
             // One at a time: the kernel counts and caps tool calls as they happen.
             concurrency: 1,
             toolChoice: demandFinish && forcesFinish ? { tool: FINISH_TOOL } : "auto",
-          })
-          .pipe(
-            adapter.withMaxTokens(Math.min(maxOutputTokens, limits.maxTokens - totalTokens(usage))),
-            // The library's spans end with its error, which quotes the upstream body and the
-            // request URL, and its HTTP span records every header. Ours is allow-listed instead.
-            Effect.withTracerEnabled(false),
-            Effect.mapError((error) =>
-              toBrainError(error, usage, adapter.diagnose, resolved.model),
-            ),
-            Effect.tap((response) =>
-              Effect.annotateCurrentSpan({
-                "bot.input_tokens": response.usage.inputTokens.total ?? 0,
-                "bot.output_tokens": response.usage.outputTokens.total ?? 0,
-              }),
-            ),
-            Effect.withSpan("bot.brain.model-call", {
-              kind: "client",
-              attributes: {
-                ...attributes,
-                "bot.run": input.runId,
-                "bot.model_call": modelCalls + 1,
-              },
+          }),
+        ).pipe(
+          adapter.withMaxTokens(Math.min(maxOutputTokens, limits.maxTokens - totalTokens(usage))),
+          // The library's spans end with its error, which quotes the upstream body and the
+          // request URL, and its HTTP span records every header. Ours is allow-listed instead.
+          Effect.withTracerEnabled(false),
+          Effect.mapError((error) => toBrainError(error, usage, adapter.diagnose, resolved.model)),
+          Effect.tap((response) =>
+            Effect.annotateCurrentSpan({
+              "bot.input_tokens": response.usage.inputTokens.total ?? 0,
+              "bot.output_tokens": response.usage.outputTokens.total ?? 0,
             }),
-          );
+          ),
+          Effect.withSpan("bot.brain.model-call", {
+            kind: "client",
+            attributes: {
+              ...attributes,
+              "bot.run": input.runId,
+              "bot.model_call": modelCalls + 1,
+            },
+          }),
+        );
 
       const done = (text: string, summary: string, topic?: string) =>
         Effect.gen(function* () {
@@ -335,7 +389,9 @@ const makeRun =
       let prompt = Prompt.make([
         {
           role: "system",
-          content: systemPrompt(input.picture),
+          content: systemPrompt(
+            later.length === 0 ? input.picture : [...input.picture, moreToolsSection(later)],
+          ),
           // A run asks the model once per tool round with the same tools and system prompt;
           // Anthropic bills what it has cached at a tenth. Other providers ignore the mark.
           options: { anthropic: { cacheControl: { type: "ephemeral" } } },
