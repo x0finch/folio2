@@ -171,6 +171,7 @@ export const renderState = (state: BenchState): string => {
   const thread = state.conversation.items.map((item) => {
     if (item.kind === "letter")
       return `[${when(item.at)}] OWNER${item.channel ? ` via ${item.channel}` : ""} (${item.status}): ${item.text}`;
+    if (item.kind === "topic") return `--- ${item.text} ---`;
     if (item.kind === "run")
       return `[${when(item.at)}] RUN ${item.trigger}${item.self ? " (by itself)" : ""} (${item.status}): ${item.calls.length === 0 ? "no tools" : item.calls.map((call) => `${call.name}${call.ok ? "" : " (failed)"}`).join(", ")}; ${item.said === 0 ? "said nothing" : `said ${item.said}`}`;
     const who = item.system ? "SYSTEM" : "ASSISTANT";

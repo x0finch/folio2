@@ -135,6 +135,26 @@ describe("assistant/screens", () => {
       expect(run?.calls[0]?.result).not.toBeNull();
     });
 
+    it("heads the exchange with the topic the assistant named, above the letter", async () => {
+      await introduced();
+      await call(owner.userId, handleSendMessage({ text: "Should I rebalance?" }));
+      scripted.script(() =>
+        Effect.succeed({
+          text: "Not yet.",
+          usage: { inputTokens: 0, outputTokens: 0 },
+          summary: "Advised to wait.",
+          topic: "Rebalancing",
+        }),
+      );
+      await tick();
+      const items = await thread();
+      expect(items.slice(-3).map((item) => [item.kind, "text" in item && item.text])).toEqual([
+        ["topic", "Rebalancing"],
+        ["letter", "Should I rebalance?"],
+        ["message", "Not yet."],
+      ]);
+    });
+
     it("a run it started itself shows even when it said nothing, with its note", async () => {
       await setUp();
       scripted.script(using([["get_overview"]], "", "Nothing worth saying yet."));

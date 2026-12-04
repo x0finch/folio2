@@ -187,6 +187,14 @@ describe("each kind of message", () => {
     expect(bubble?.textContent).toBe("my key is (secret removed), ok?");
   });
 
+  it("a topic reads as a heading between exchanges, not as anyone's message", () => {
+    const { container } = render(
+      wrap(<ThreadItem item={{ kind: "topic", id: "topic:r1", at: 1, text: "Rebalancing" }} />),
+    );
+    expect(container.querySelector('[data-kind="topic"]')?.textContent).toBe("Rebalancing");
+    expect(container.querySelector('[data-slot="message"]')).toBeNull();
+  });
+
   it("a system notice reads as the system, not as the assistant", () => {
     const { container } = render(
       wrap(<ThreadItem item={reply({ system: true, text: "No API key for anthropic." })} />),

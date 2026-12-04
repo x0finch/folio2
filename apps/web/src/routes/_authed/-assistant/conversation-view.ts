@@ -46,7 +46,10 @@ export const threadOf = (pages: ReadonlyArray<ConversationPage>): ConversationIt
   // A message waiting for quiet hours to end has not reached the owner yet.
   return items
     .filter(
-      (item) => item.kind === "letter" || (item.status !== "pending" && item.status !== "sending"),
+      (item) =>
+        item.kind === "letter" ||
+        item.kind === "topic" ||
+        (item.status !== "pending" && item.status !== "sending"),
     )
     .toSorted((a, b) => a.at - b.at);
 };
@@ -68,9 +71,11 @@ export const withoutAnnouncedApprovals = (
 
 /** A letter the assistant will never answer, or a message that never arrived. */
 export const undelivered = (item: ConversationItem): boolean =>
-  item.kind === "letter"
-    ? item.status === "dead" || item.status === "cancelled"
-    : item.status === "failed" || item.status === "unknown";
+  item.kind === "topic"
+    ? false
+    : item.kind === "letter"
+      ? item.status === "dead" || item.status === "cancelled"
+      : item.status === "failed" || item.status === "unknown";
 
 /** Past one and a half times the daily budget the assistant leaves its own work until its midnight. */
 const BUDGET_STOP_FACTOR = 1.5;
