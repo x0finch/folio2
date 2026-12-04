@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { eq, sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { AssistantDoc, AssistantEvent, AssistantMessage, AssistantRun } from "../src";
+import { FILE_VERSIONS_KEPT } from "../src/domains/assistant";
 import { user } from "../src/schema/auth";
 import { db, forDomain, forGlobal, NOW, resetUser, rows } from "./harness";
 
@@ -488,6 +489,30 @@ const file = (path: string, content: string, owner = USER) => ({
 });
 
 describe("files", () => {
+  it("keeps each text of a file written with history, whoever wrote it, and only the newest ones", async () => {
+    await assistant(USER).commit([{ ...file("memory/MEMORY.md", "v1"), history: true }]);
+    await assistant(USER).putOwnFile("memory/MEMORY.md", "v2", true);
+    await assistant(USER).commit([file("memory/MEMORY.md", "unkept")]);
+    await assistant(OTHER).commit([
+      { ...file("memory/MEMORY.md", "theirs", OTHER), history: true },
+    ]);
+    const history = await assistant(USER).fileHistory("memory/MEMORY.md");
+    expect(history.map((version) => version.provenance)).toEqual(["owner", "self"]);
+    const [newest, oldest] = history.map((version) => version.id);
+    expect(await assistant(USER).fileVersion("memory/MEMORY.md", oldest ?? 0)).toBe("v1");
+    expect(await assistant(USER).fileVersion("memory/MEMORY.md", newest ?? 0)).toBe("v2");
+    // Not another user's, and not under another file's name.
+    expect(await assistant(OTHER).fileVersion("memory/MEMORY.md", oldest ?? 0)).toBeUndefined();
+    expect(await assistant(USER).fileVersion("other.md", oldest ?? 0)).toBeUndefined();
+
+    for (let i = 0; i < FILE_VERSIONS_KEPT; i += 1)
+      await assistant(USER).putOwnFile("memory/MEMORY.md", `n${i}`, true);
+    const trimmed = await assistant(USER).fileHistory("memory/MEMORY.md");
+    expect(trimmed).toHaveLength(FILE_VERSIONS_KEPT);
+    expect(trimmed.map((version) => version.id)).not.toContain(newest);
+    expect(await assistant(OTHER).fileHistory("memory/MEMORY.md")).toHaveLength(1);
+  });
+
   it("list without content by path, read whole, replace by path, and delete", async () => {
     await assistant(USER).commit([file("b.md", "first"), file("a/raw.html", "<p>x</p>")]);
     await assistant(USER).commit([file("b.md", "second")]);
@@ -556,12 +581,14 @@ describe("deleteAll", () => {
         { _tag: "RunPut", run: { ...run("r1"), owner } },
         { _tag: "SeriesPut", series: series("fg", owner) },
         { ...pointsPut("fg", [[10, 1]]), owner },
-        file("r.md", "x", owner),
+        { ...file("r.md", "x", owner), history: true },
       ]);
     await assistant(USER).putMcpServer({ name: "news", url: "https://mcp.news.example/mcp" });
     await assistant(USER).deleteAll();
     expect(await assistant(USER).files()).toEqual([]);
     expect(await assistant(OTHER).files()).toHaveLength(1);
+    expect(await assistant(USER).fileHistory("r.md")).toEqual([]);
+    expect(await assistant(OTHER).fileHistory("r.md")).toHaveLength(1);
     expect(await assistant(USER).mcpServers()).toEqual([]);
     expect(await assistant(USER).series()).toEqual([]);
     expect(await assistant(OTHER).points("fg")).toHaveLength(1);

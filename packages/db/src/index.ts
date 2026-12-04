@@ -35,6 +35,7 @@ export type {
   AssistantEventQuery,
   AssistantFile,
   AssistantFileInfo,
+  AssistantFileVersionInfo,
   AssistantMcpServerInput,
   AssistantMcpServerRow,
   AssistantMessage,
