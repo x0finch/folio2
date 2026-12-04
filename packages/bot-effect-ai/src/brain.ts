@@ -324,7 +324,13 @@ const makeRun =
         });
 
       let prompt = Prompt.make([
-        { role: "system", content: systemPrompt(input.picture) },
+        {
+          role: "system",
+          content: systemPrompt(input.picture),
+          // A run asks the model once per tool round with the same tools and system prompt;
+          // Anthropic bills what it has cached at a tenth. Other providers ignore the mark.
+          options: { anthropic: { cacheControl: { type: "ephemeral" } } },
+        },
         { role: "user", content: input.trigger.instruction },
       ]);
       let demanded = false;

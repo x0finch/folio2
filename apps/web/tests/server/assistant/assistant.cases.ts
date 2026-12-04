@@ -249,7 +249,7 @@ describe("assistant/assistant", () => {
         state: "active",
         defaultModel: DEFAULT,
         tokensToday: 0,
-        dailyTokenBudget: 200_000,
+        dailyTokenBudget: 1_000_000,
       });
     });
 

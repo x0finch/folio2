@@ -205,6 +205,9 @@ describe.each(PROVIDERS)("the brain on %s", (provider) => {
         ),
       ).toBe(true);
       expect(first?.system).toContain(`\`${FINISH_TOOL}\``);
+      // Every round of a run resends the tools and system prompt; the mark makes Anthropic cache them.
+      if (provider === "anthropic")
+        expect(first?.raw.system).toMatchObject([{ cache_control: { type: "ephemeral" } }]);
       expect(first?.instruction).toBe("The user wrote to you:\nHow is ETH?");
       expect(toolNames(first)).toEqual(["lookup", FINISH_TOOL]);
       expect(first?.tools[0]).toMatchObject({
