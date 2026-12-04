@@ -1,5 +1,5 @@
-import { cn, Skeleton, toast, useHoverCapable } from "@folio/ui";
-import { ArrowDown, ChevronDown, Trash2 } from "@folio/ui/icons";
+import { Button, cn, Skeleton, toast, useHoverCapable } from "@folio/ui";
+import { ArrowDown, ChevronDown, Pencil, Trash2 } from "@folio/ui/icons";
 import { useMutation, useQuery, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { useFormatter, useTranslations } from "use-intl";
@@ -7,14 +7,14 @@ import { Sensitive } from "@/components/sensitive";
 import { useErrorText } from "@/lib/hooks/use-error-text";
 import { type FileItem, fileQuery, filesQuery } from "@/lib/queries/assistant";
 import { invalidateFor } from "@/lib/queries/refresh";
-import { deleteFile, getFile } from "@/lib/server/assistant";
+import { deleteFile, getFile, saveFile } from "@/lib/server/assistant";
 import { Markdown } from "./markdown";
-import { otherFiles } from "./panel-view";
-import { ICON_BUTTON } from "./sheet-styles";
+import { otherFiles, skillFiles } from "./panel-view";
+import { ICON_BUTTON, TEXTAREA_CLASS } from "./sheet-styles";
 
-// The text files the assistant keeps outside its memory and skills: pages it saved, scripts it runs,
-// reports it wrote. The owner reads one, downloads it, or deletes it; the next run is told of a
-// deletion.
+// The text files the assistant keeps besides its memory: its skills (how it does a job that recurs),
+// and the pages it saved, scripts it runs and reports it wrote. The owner reads one, downloads it or
+// deletes it, and rewrites a skill; the next run is told of every change.
 
 const DATE_TIME = { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" } as const;
 const KILOBYTE = 1_000;
@@ -35,8 +35,31 @@ export const download = (path: string, content: string) => {
 export function FilesSection() {
   const t = useTranslations("Assistant");
   const { data } = useSuspenseQuery(filesQuery());
-  const files = otherFiles(data);
+  return <FileList title={t("filesTitle")} empty={t("filesEmpty")} files={otherFiles(data)} />;
+}
+
+export function SkillsSection() {
+  const t = useTranslations("Assistant");
+  const { data } = useSuspenseQuery(filesQuery());
+  return (
+    <FileList title={t("skillsTitle")} empty={t("skillsEmpty")} files={skillFiles(data)} editable />
+  );
+}
+
+function FileList({
+  title,
+  empty,
+  files,
+  editable = false,
+}: {
+  title: string;
+  empty: string;
+  files: ReadonlyArray<FileItem>;
+  editable?: boolean;
+}) {
+  const t = useTranslations("Assistant");
   const [open, setOpen] = useState<string | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
   const queryClient = useQueryClient();
   const errorText = useErrorText();
   const remove = useMutation({
@@ -50,10 +73,10 @@ export function FilesSection() {
     onError: (error) => toast.error(errorText(error, t("fileDownloadFailed"))),
   });
   return (
-    <section className="flex flex-col" aria-label={t("filesTitle")}>
-      <h3 className="font-medium text-muted-foreground text-xs">{t("filesTitle")}</h3>
+    <section className="flex flex-col" aria-label={title}>
+      <h3 className="font-medium text-muted-foreground text-xs">{title}</h3>
       {files.length === 0 ? (
-        <p className="py-6 text-center text-muted-foreground text-sm">{t("filesEmpty")}</p>
+        <p className="py-6 text-center text-muted-foreground text-sm">{empty}</p>
       ) : (
         <ul className="flex flex-col">
           {files.map((file) => (
@@ -64,6 +87,10 @@ export function FilesSection() {
               onToggle={() => setOpen(open === file.path ? null : file.path)}
               onDownload={() => save.mutate(file.path)}
               onDelete={() => remove.mutate(file.path)}
+              {...(editable && {
+                editing: editing === file.path,
+                onEdit: (on: boolean) => setEditing(on ? file.path : null),
+              })}
               busy={
                 (remove.isPending && remove.variables === file.path) ||
                 (save.isPending && save.variables === file.path)
@@ -82,6 +109,8 @@ function FileRow({
   onToggle,
   onDownload,
   onDelete,
+  editing = false,
+  onEdit,
   busy,
 }: {
   file: FileItem;
@@ -89,6 +118,9 @@ function FileRow({
   onToggle: () => void;
   onDownload: () => void;
   onDelete: () => void;
+  editing?: boolean;
+  /** Present when the reader may rewrite the file. */
+  onEdit?: (on: boolean) => void;
   busy: boolean;
 }) {
   const t = useTranslations("Assistant");
@@ -126,6 +158,17 @@ function FileRow({
           >
             <Trash2 />
           </button>
+          {onEdit ? (
+            <button
+              type="button"
+              aria-label={t("editFile", { path: file.path })}
+              onClick={() => onEdit(true)}
+              disabled={busy || editing}
+              className={ICON_BUTTON}
+            >
+              <Pencil />
+            </button>
+          ) : null}
           <button
             type="button"
             aria-label={t("downloadFile", { path: file.path })}
@@ -146,8 +189,56 @@ function FileRow({
           </button>
         </div>
       </div>
-      {open ? <FileContent path={file.path} /> : null}
+      {editing && onEdit ? (
+        <FileEditor path={file.path} onDone={() => onEdit(false)} />
+      ) : open ? (
+        <FileContent path={file.path} />
+      ) : null}
     </li>
+  );
+}
+
+/** The file as plain text to rewrite; saved as the reader's own edit. */
+function FileEditor({ path, onDone }: { path: string; onDone: () => void }) {
+  const t = useTranslations("Assistant");
+  const tc = useTranslations("Common");
+  const { data: file } = useQuery(fileQuery(path));
+  const queryClient = useQueryClient();
+  const errorText = useErrorText();
+  const save = useMutation({
+    mutationFn: (content: string) => saveFile({ data: { path, content } }),
+    onSuccess: (result) => {
+      if (result.secretsRemoved) toast.message(t("secretsRemoved"));
+      onDone();
+    },
+    onError: (error) => toast.error(errorText(error, t("memorySaveFailed"))),
+    onSettled: () => invalidateFor(queryClient, "assistant.memory"),
+  });
+  if (file === undefined) return <Skeleton className="h-24 w-full" />;
+  return (
+    <form
+      className="flex flex-col gap-3"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const content = new FormData(event.currentTarget).get("content");
+        save.mutate(typeof content === "string" ? content : "");
+      }}
+    >
+      <textarea
+        name="content"
+        aria-label={t("fileText", { path })}
+        defaultValue={file.content}
+        className={TEXTAREA_CLASS}
+      />
+      <div className="flex justify-end gap-2">
+        <Button type="button" size="sm" variant="ghost" onClick={onDone} disabled={save.isPending}>
+          {tc("cancel")}
+        </Button>
+        <Button type="submit" size="sm" disabled={save.isPending}>
+          {tc("save")}
+        </Button>
+      </div>
+    </form>
   );
 }
 

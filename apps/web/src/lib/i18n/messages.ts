@@ -654,6 +654,11 @@ const en = {
     deleteData: "Delete {name} and its readings",
     dataTrend: "{name}, recent readings",
     seriesTitle: "Numbers it tracks",
+    skillsTitle: "Skills",
+    skillsEmpty:
+      "No skills yet. When you ask for a job you will want again, the assistant writes down how it does it, and you can rewrite it here.",
+    editFile: "Edit {path}",
+    fileText: "Text of {path}",
     filesTitle: "Other files",
     filesEmpty:
       "No files yet. Pages the assistant saves, scripts it keeps and reports it writes appear here.",
@@ -1622,6 +1627,10 @@ const zh: Messages = {
     deleteData: "删除 {name} 及其全部读数",
     dataTrend: "{name} 最近的读数",
     seriesTitle: "跟踪的数字",
+    skillsTitle: "技能",
+    skillsEmpty: "还没有技能。你让助手做一件以后还会要的事,它会把做法写下来,你可以在这里改。",
+    editFile: "编辑 {path}",
+    fileText: "{path} 的内容",
     filesTitle: "其他文件",
     filesEmpty: "还没有文件。助手保存的网页、留着的脚本和写好的报告会出现在这里。",
     fileKilobytes: "{count} KB",

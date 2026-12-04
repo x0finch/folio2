@@ -10,7 +10,7 @@ import { type SeriesItem, seriesPointsQuery, seriesQuery } from "@/lib/queries/a
 import { invalidateFor } from "@/lib/queries/refresh";
 import { deleteSeries } from "@/lib/server/assistant";
 import { isMoneyUnit } from "./data-view";
-import { FilesSection } from "./files-section";
+import { FilesSection, SkillsSection } from "./files-section";
 import { ICON_BUTTON } from "./sheet-styles";
 
 // What the assistant keeps besides its memory and skills: the numbers it tracks over time (what each is, its
@@ -32,6 +32,7 @@ const usualSource = (points: ReadonlyArray<{ source: string | null }>): string |
 export function DataTab() {
   return (
     <div className="flex flex-col gap-6 pt-4">
+      <SkillsSection />
       <SeriesSection />
       <FilesSection />
     </div>
