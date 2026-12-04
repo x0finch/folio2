@@ -21,6 +21,7 @@ export {
   type TokenPriceStore,
   type TokenStore,
 } from "./database";
+export type { AccessTokenInfo } from "./domains/access-tokens";
 export type {
   AccountRawCreds,
   AccountSyncIssue,

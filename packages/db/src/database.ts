@@ -2,6 +2,7 @@ import { sql } from "drizzle-orm";
 import { Context, Effect, Exit, Layer } from "effect";
 import { DbClient, joinTransaction } from "./client";
 import { CurrentUser } from "./current-user";
+import { makeAccessTokenStore, makeGlobalAccessTokenStore } from "./domains/access-tokens";
 import { makeAccountStore, makeGlobalAccountStore } from "./domains/accounts";
 import { makeAssistantStore, makeGlobalAssistantStore } from "./domains/assistant";
 import { makeUserCacheStore } from "./domains/cache";
@@ -114,6 +115,7 @@ const ownerless = bindPerCall(
 
 const databaseOps = () =>
   perUser({
+    accessTokens: makeAccessTokenStore,
     accounts: makeAccountStore,
     // The assistant's store, settings and model keys (sealed by the app; db never sees a plain key).
     assistant: makeAssistantStore,
@@ -146,6 +148,7 @@ const globalOps = () =>
     jobs: makeJobStore,
     schedules: makeScheduleStore,
     assistant: makeGlobalAssistantStore,
+    accessTokens: makeGlobalAccessTokenStore,
   });
 
 export class GlobalDatabase extends Context.Service<GlobalDatabase>()("db/GlobalDatabase", {
