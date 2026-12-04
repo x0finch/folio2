@@ -90,6 +90,8 @@ test("what a run did shows in the thread, and the line it pinned is on the overv
   await box.fill("Have a look around. TOOLS");
   await box.press("Enter");
   await expect(page.getByText("I looked at your portfolio and pinned one line")).toBeVisible();
+  await expect(page.locator("[data-kind='topic']")).toHaveText("A first look");
+  await page.screenshot({ path: test.info().outputPath("topic.png") });
   const run = page.locator("[data-kind='run']").last();
   await expect(run).toContainText("Looked at your holdings · pinned a line · wrote 1 file");
   await run.getByRole("button").first().click();
