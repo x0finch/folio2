@@ -65,6 +65,9 @@ describe("it waits for a source without the brain", () => {
         expect(fake.state.reads).toBe(3);
         expect(rig.brain.inputs).toHaveLength(asked);
         expect(rig.transport.delivered()).toHaveLength(0);
+        // Quiet checks leave nothing behind: one pending check, and no run of their own.
+        expect(yield* rig.store.events(OWNER, { kind: "watch" })).toHaveLength(1);
+        expect((yield* rig.store.runs(OWNER, 20)).every((one) => one.kind !== "watch")).toBe(true);
       }),
     ));
 

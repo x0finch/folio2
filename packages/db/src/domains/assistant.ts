@@ -182,6 +182,7 @@ export interface AssistantPointQuery {
 export type AssistantChange =
   | { readonly _tag: "EventInsert"; readonly event: AssistantEvent }
   | { readonly _tag: "EventUpdate"; readonly event: AssistantEvent }
+  | { readonly _tag: "EventDelete"; readonly owner: string; readonly id: string }
   | { readonly _tag: "MessagePut"; readonly message: AssistantMessage }
   | { readonly _tag: "DocPut"; readonly doc: AssistantDoc }
   | {
@@ -399,6 +400,7 @@ const ownerOf = (change: AssistantChange): string => {
       return change.message.owner;
     case "DocPut":
       return change.doc.owner;
+    case "EventDelete":
     case "DocDelete":
     case "SeriesDelete":
     case "PointsPut":
@@ -467,6 +469,11 @@ const apply = async (tx: Drizzle, userId: string, change: AssistantChange): Prom
         .onConflictDoUpdate({ target: [assistantEvents.userId, assistantEvents.id], set: columns });
       return false;
     }
+    case "EventDelete":
+      await tx
+        .delete(assistantEvents)
+        .where(and(eq(assistantEvents.userId, userId), eq(assistantEvents.id, change.id)));
+      return false;
     case "MessagePut": {
       const columns = messageColumns(change.message);
       await tx

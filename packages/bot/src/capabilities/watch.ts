@@ -309,8 +309,7 @@ export const watch = (config: Pick<WatchConfig, "source"> & Partial<WatchConfig>
         results.push(yield* check(ctx, id, state));
       }
       const speaking = results.filter((one) => one.items.length > 0 || one.paused !== undefined);
-      if (speaking.length === 0)
-        return { _tag: "Skip", summary: `${WATCH}: ${results.length} checked, nothing new` };
+      if (speaking.length === 0) return { _tag: "Skip", quiet: true };
       const lines = speaking.map((one) =>
         one.paused !== undefined
           ? `- ${one.id} (${one.state.url}), kept for: ${one.state.note}\n  It is now PAUSED: ${one.paused}. Tell the user in a sentence, and either ${STOP_WATCHING} it or set a better one with ${WATCH_SOURCE} (a different address, or only_containing).`

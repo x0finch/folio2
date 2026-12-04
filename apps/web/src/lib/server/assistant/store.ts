@@ -43,6 +43,7 @@ const ownerOf = (change: Change): string => {
       return change.message.owner;
     case "DocPut":
       return change.doc.owner;
+    case "EventDelete":
     case "DocDelete":
     case "SeriesDelete":
     case "PointsPut":
