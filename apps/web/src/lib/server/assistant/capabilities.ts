@@ -27,6 +27,7 @@ import { type McpBook, makeMcpBook, mcpTools } from "./mcp-tools";
 import { persona } from "./persona";
 import { dismissedPinLine, PINS_NAMESPACE, pins } from "./pins";
 import { DEFAULT_TIME_ZONE } from "./readiness";
+import { folioSeriesStore } from "./series-store";
 import { folioWatchInbox } from "./watch-inbox";
 import { folioWatchSource } from "./watch-source";
 import { webReading } from "./web";
@@ -158,9 +159,9 @@ const assistantCapabilities = (
   mcpTools(servers, owner),
   memory(),
   skills(),
-  zoned(book, owner, (timeZone) => series({ timeZone })),
+  zoned(book, owner, (timeZone) => series(folioSeriesStore, { timeZone })),
   zoned(book, owner, (timeZone) => workspace({ timeZone })),
-  compute(() => book.get(owner)),
+  compute(folioSeriesStore, () => book.get(owner)),
   ownerEdits({
     removedDocs: { [PINS_NAMESPACE]: dismissedPinLine, [WATCHES_NAMESPACE]: stoppedWatchLine },
   }),

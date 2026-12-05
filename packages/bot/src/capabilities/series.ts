@@ -1,7 +1,7 @@
 import { Effect, Option, Schema } from "effect";
 import type { Capability, RunContext } from "../capability";
 import { type BotTool, ToolError } from "../ports";
-import type { PointSpan, Section, SeriesPoint, SeriesSummary } from "../types";
+import type { Provenance, Section } from "../types";
 import { endOfLocalDay, parseInstant } from "./instants";
 import { type LocalTime, MS_PER_DAY, makeLocalTime } from "./local-time";
 import { secretProblem } from "./redact";
@@ -11,6 +11,75 @@ export const RECORD_POINTS = "record_points";
 export const READ_SERIES = "read_series";
 export const DELETE_SERIES = "delete_series";
 export const SERIES_SECTION_TITLE = "Numbers you keep";
+
+/**
+ * A named series of numbers kept over time: what it measures and where each value comes from, in
+ * words, so a later run and the owner can trust or question it.
+ */
+export interface Series {
+  /** Its id: lowercase letters, digits, `-` and `_`. */
+  readonly name: string;
+  readonly unit: string;
+  readonly description: string;
+  /** Where its values come from, in words: a tool and field, or a page. */
+  readonly source: string;
+  readonly provenance: Provenance;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+}
+
+/** A span of time, both ends included. */
+export interface PointSpan {
+  readonly from: number;
+  readonly to: number;
+}
+
+export interface SeriesPoint {
+  readonly at: number;
+  readonly value: number;
+  /** Where this value was read, as the bot stated it. */
+  readonly source?: string | undefined;
+}
+
+/** A series as listed: its definition with how many points it holds and the newest. */
+export interface SeriesSummary extends Series {
+  readonly points: number;
+  readonly first?: SeriesPoint | undefined;
+  readonly last?: SeriesPoint | undefined;
+}
+
+export interface PointQuery {
+  readonly from?: number | undefined;
+  readonly to?: number | undefined;
+  /** Only the newest this many of what matches. */
+  readonly last?: number | undefined;
+}
+
+/**
+ * Where series are kept. It is the capability's own, apart from the bot's store: a write lands when
+ * the tool is called, not when the run ends, so a run that fails later has still recorded its points.
+ */
+export interface SeriesStore {
+  readonly list: (owner: string) => Effect.Effect<ReadonlyArray<SeriesSummary>, ToolError>;
+  /** One series' points, oldest first. */
+  readonly points: (
+    owner: string,
+    series: string,
+    query?: PointQuery,
+  ) => Effect.Effect<ReadonlyArray<SeriesPoint>, ToolError>;
+  /** Defines a series, or corrects one in place; its points are kept. */
+  readonly put: (owner: string, series: Series) => Effect.Effect<void, ToolError>;
+  /** Removes the series and every point of it. */
+  readonly remove: (owner: string, name: string) => Effect.Effect<void, ToolError>;
+  /** Adds points, first removing those within `replacing`; only the newest `keep` are kept. */
+  readonly putPoints: (
+    owner: string,
+    series: string,
+    points: ReadonlyArray<SeriesPoint>,
+    keep: number,
+    replacing: ReadonlyArray<PointSpan>,
+  ) => Effect.Effect<void, ToolError>;
+}
 
 export interface SeriesConfig {
   readonly maxSeries: number;
@@ -137,7 +206,7 @@ export const gapsIn = (
  * read from a tool or a page, reads them back, and deletes what is no longer wanted. A wake-up and
  * its skill can keep one going.
  */
-export const series = (config: Partial<SeriesConfig> = {}): Capability => {
+export const series = (store: SeriesStore, config: Partial<SeriesConfig> = {}): Capability => {
   const settings = { ...DEFAULT_SERIES_CONFIG, ...config };
   const { maxSeries, maxPoints, maxPointsPerCall, maxRead, maxTextChars, maxUnitChars } = settings;
   const local = makeLocalTime(settings.timeZone);
@@ -145,7 +214,7 @@ export const series = (config: Partial<SeriesConfig> = {}): Capability => {
   const find = (ctx: RunContext, name: string) =>
     Effect.gen(function* () {
       const wanted = name.trim().toLowerCase();
-      const all = yield* ctx.series();
+      const all = yield* store.list(ctx.owner);
       const found = all.find((item) => item.name === wanted);
       if (found !== undefined) return found;
       return yield* new ToolError({
@@ -176,20 +245,24 @@ export const series = (config: Partial<SeriesConfig> = {}): Capability => {
         textProblem("description", parsed.value.description, maxTextChars) ??
         textProblem("source", parsed.value.source, maxTextChars);
       if (problem !== undefined) return yield* new ToolError({ reason: problem });
-      const all = yield* ctx.series();
+      const all = yield* store.list(ctx.owner);
       const existing = all.find((item) => item.name === name);
       if (existing === undefined && all.length >= maxSeries)
         return yield* new ToolError({
           reason: `you keep ${all.length} series, the limit; delete one you no longer need first`,
         });
-      const saved = yield* ctx.draft.putSeries({
+      const definition: Series = {
         name,
         unit: parsed.value.unit.trim(),
         description: parsed.value.description.trim(),
         source: parsed.value.source.trim(),
-      });
+        provenance: ctx.trigger.provenance === "outside" ? "outside" : "self",
+        createdAt: existing?.createdAt ?? ctx.now,
+        updatedAt: ctx.now,
+      };
+      yield* store.put(ctx.owner, definition);
       return {
-        ...definitionOf(saved, local),
+        ...definitionOf({ ...definition, points: 0, ...existing, ...definition }, local),
         message: `${existing === undefined ? "Defined" : "Updated"} series ${name}. It keeps its newest ${maxPoints} points; older ones are dropped.`,
       };
     });
@@ -255,8 +328,9 @@ export const series = (config: Partial<SeriesConfig> = {}): Capability => {
         return yield* new ToolError({
           reason: `${refused.map((reason) => reason.replace(NOT_RECORDED, "")).join("; ")}. Nothing was recorded.`,
         });
-      ctx.draft.putPoints(found.name, added, maxPoints, days);
-      const after = (yield* ctx.series()).find((item) => item.name === found.name) ?? found;
+      yield* store.putPoints(ctx.owner, found.name, added, maxPoints, days);
+      const after =
+        (yield* store.list(ctx.owner)).find((item) => item.name === found.name) ?? found;
       return {
         series: found.name,
         recorded: added.map((point) => pointOf(point, local)),
@@ -276,7 +350,9 @@ export const series = (config: Partial<SeriesConfig> = {}): Capability => {
           reason: "expected { series?: string, from?: string, to?: string, last?: integer }",
         });
       if (parsed.value.series === undefined)
-        return { series: (yield* ctx.series()).map((item) => definitionOf(item, local)) };
+        return {
+          series: (yield* store.list(ctx.owner)).map((item) => definitionOf(item, local)),
+        };
       const found = yield* find(ctx, parsed.value.series);
       const bound = (text: string | undefined, field: string) =>
         text === undefined
@@ -291,8 +367,8 @@ export const series = (config: Partial<SeriesConfig> = {}): Capability => {
       const from = yield* bound(parsed.value.from, "from");
       const to = yield* bound(parsed.value.to, "to");
       const last = Math.min(Math.max(parsed.value.last ?? maxRead, 1), maxRead);
-      const points = yield* ctx.points(found.name, { from, to, last });
-      const matching = (yield* ctx.points(found.name, { from, to })).length;
+      const points = yield* store.points(ctx.owner, found.name, { from, to, last });
+      const matching = (yield* store.points(ctx.owner, found.name, { from, to })).length;
       return {
         ...definitionOf(found, local),
         points_returned: points.length,
@@ -312,7 +388,7 @@ export const series = (config: Partial<SeriesConfig> = {}): Capability => {
       const parsed = decodeDelete(args);
       if (Option.isNone(parsed)) return yield* new ToolError({ reason: "expected { series }" });
       const found = yield* find(ctx, parsed.value.series);
-      ctx.draft.deleteSeries(found.name);
+      yield* store.remove(ctx.owner, found.name);
       return { deleted: found.name, points_deleted: found.points };
     });
 
@@ -402,7 +478,8 @@ export const series = (config: Partial<SeriesConfig> = {}): Capability => {
     name: "series",
     recall: (ctx) =>
       Effect.map(
-        ctx.series(),
+        // A picture without this section is still a picture: the run goes on, and the tools say why.
+        Effect.orElseSucceed(store.list(ctx.owner), (): ReadonlyArray<SeriesSummary> => []),
         (kept): ReadonlyArray<Section> =>
           kept.length === 0
             ? []

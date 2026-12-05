@@ -114,43 +114,6 @@ export interface BotDoc {
   readonly updatedAt: number;
 }
 
-/**
- * A named series of numbers the bot keeps over time: what it measures and where each value comes
- * from, in words, so a later run and the owner can trust or question it.
- */
-export interface BotSeries {
-  readonly owner: string;
-  /** Its id: lowercase letters, digits, `-` and `_`. */
-  readonly name: string;
-  readonly unit: string;
-  readonly description: string;
-  /** Where its values come from, in words: a tool and field, or a page. */
-  readonly source: string;
-  readonly provenance: Provenance;
-  readonly createdAt: number;
-  readonly updatedAt: number;
-}
-
-/** A span of time, both ends included. */
-export interface PointSpan {
-  readonly from: number;
-  readonly to: number;
-}
-
-export interface SeriesPoint {
-  readonly at: number;
-  readonly value: number;
-  /** Where this value was read, as the bot stated it. */
-  readonly source?: string | undefined;
-}
-
-/** A series as listed: its definition with how many points it holds and the newest. */
-export interface SeriesSummary extends BotSeries {
-  readonly points: number;
-  readonly first?: SeriesPoint | undefined;
-  readonly last?: SeriesPoint | undefined;
-}
-
 /** A text file the bot keeps in its own space, by a relative path. */
 export interface BotFile {
   readonly owner: string;
@@ -180,22 +143,6 @@ export type Change =
       readonly key: string;
     }
   | { readonly _tag: "RunPut"; readonly run: RunRecord }
-  | { readonly _tag: "SeriesPut"; readonly series: BotSeries }
-  /** Removes the series and every point of it. */
-  | { readonly _tag: "SeriesDelete"; readonly owner: string; readonly name: string }
-  /**
-   * Adds points to a series, replacing any at the same time; then only its newest `keep` points
-   * remain.
-   */
-  | {
-      readonly _tag: "PointsPut";
-      readonly owner: string;
-      readonly series: string;
-      readonly points: ReadonlyArray<SeriesPoint>;
-      readonly keep: number;
-      /** Spans, both ends included, whose stored points go before the new ones are added. */
-      readonly replacing?: ReadonlyArray<PointSpan> | undefined;
-    }
   | {
       readonly _tag: "FilePut";
       readonly file: BotFile;

@@ -1,7 +1,8 @@
 import { Effect } from "effect";
 import { TestClock } from "effect/testing";
-import { describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import type { Bot, BrainInput } from "../src";
+import type { SeriesStore } from "../src/capabilities/series";
 import {
   DEFINE_SERIES,
   DELETE_SERIES,
@@ -10,8 +11,13 @@ import {
   SERIES_SECTION_TITLE,
   series,
 } from "../src/capabilities/series";
-import { callTool, SILENT } from "../src/testing";
+import { callTool, makeMemorySeriesStore, SILENT } from "../src/testing";
 import { HOUR, makeRig, OWNER, run } from "./rig";
+
+let kept: SeriesStore;
+beforeEach(() => {
+  kept = makeMemorySeriesStore();
+});
 
 /** The test clock starts at 1970-01-01T00:00Z. */
 const DAY = 24 * HOUR;
@@ -42,7 +48,7 @@ describe("it keeps numbers over time", () => {
   it("defines a series, records points with their source, and reads them back oldest first with gaps", () =>
     run(
       Effect.gen(function* () {
-        const rig = makeRig([series()]);
+        const rig = makeRig([series(kept)]);
         const bot = yield* rig.boot();
         yield* bot.drain;
         const results: Array<unknown> = [];
@@ -78,7 +84,7 @@ describe("it keeps numbers over time", () => {
             { at: "Thu 1 Jan 1970, 00:00 (UTC)", value: 52, source: "index page, today" },
           ],
         });
-        expect(yield* rig.store.points(OWNER, "fear-greed")).toHaveLength(3);
+        expect(yield* kept.points(OWNER, "fear-greed")).toHaveLength(3);
 
         // A week later, with a missed day in between.
         yield* TestClock.adjust(2 * DAY);
@@ -105,7 +111,7 @@ describe("it keeps numbers over time", () => {
   it("lists what it keeps in every run's picture: name, unit, points and the latest value", () =>
     run(
       Effect.gen(function* () {
-        const rig = makeRig([series()]);
+        const rig = makeRig([series(kept)]);
         const bot = yield* rig.boot();
         yield* bot.drain;
         rig.brain.script(
@@ -130,7 +136,7 @@ describe("it keeps numbers over time", () => {
   it("refuses a point without a source, one in the future, and one for a series it does not keep", () =>
     run(
       Effect.gen(function* () {
-        const rig = makeRig([series()]);
+        const rig = makeRig([series(kept)]);
         const bot = yield* rig.boot();
         yield* bot.drain;
         const results: Array<unknown> = [];
@@ -165,14 +171,14 @@ describe("it keeps numbers over time", () => {
               '"Fear Greed!" is not a series name: lowercase letters, digits, - and _, at most 48, starting with a letter or digit',
           },
         ]);
-        expect(yield* rig.store.points(OWNER, "fear-greed")).toEqual([]);
+        expect(yield* kept.points(OWNER, "fear-greed")).toEqual([]);
       }),
     ));
 
   it("keeps only the newest points a series may hold, and at most so many series", () =>
     run(
       Effect.gen(function* () {
-        const rig = makeRig([series({ maxPoints: 2, maxSeries: 1 })]);
+        const rig = makeRig([series(kept, { maxPoints: 2, maxSeries: 1 })]);
         const bot = yield* rig.boot();
         yield* bot.drain;
         const results: Array<unknown> = [];
@@ -203,14 +209,14 @@ describe("it keeps numbers over time", () => {
         expect(results[2]).toEqual({
           failed: "you keep 1 series, the limit; delete one you no longer need first",
         });
-        expect((yield* rig.store.points(OWNER, "fear-greed")).map((p) => p.value)).toEqual([2, 3]);
+        expect((yield* kept.points(OWNER, "fear-greed")).map((p) => p.value)).toEqual([2, 3]);
       }),
     ));
 
-  it("leaves nothing behind from a run that failed, and deletes a series with its points", () =>
+  it("keeps what a run wrote before it failed, and deletes a series with its points", () =>
     run(
       Effect.gen(function* () {
-        const rig = makeRig([series()]);
+        const rig = makeRig([series(kept)]);
         const bot = yield* rig.boot();
         yield* bot.drain;
         rig.brain.script((input) =>
@@ -219,7 +225,8 @@ describe("it keeps numbers over time", () => {
           ),
         );
         yield* ask(bot, "m1");
-        expect(yield* rig.store.series(OWNER)).toEqual([]);
+        // The store is the capability's own: a write lands when the tool is called.
+        expect(yield* kept.list(OWNER)).toMatchObject([{ name: "fear-greed", points: 0 }]);
 
         rig.brain.script(
           steps(
@@ -230,17 +237,17 @@ describe("it keeps numbers over time", () => {
           steps([], [DELETE_SERIES, { series: "fear-greed" }]),
         );
         yield* ask(bot, "m2");
-        expect(yield* rig.store.series(OWNER)).toMatchObject([{ name: "fear-greed", points: 1 }]);
+        expect(yield* kept.list(OWNER)).toMatchObject([{ name: "fear-greed", points: 1 }]);
         yield* ask(bot, "m3");
-        expect(yield* rig.store.series(OWNER)).toEqual([]);
-        expect(yield* rig.store.points(OWNER, "fear-greed")).toEqual([]);
+        expect(yield* kept.list(OWNER)).toEqual([]);
+        expect(yield* kept.points(OWNER, "fear-greed")).toEqual([]);
       }),
     ));
 
   it("can read but not write in a private conversation", () =>
     run(
       Effect.gen(function* () {
-        const rig = makeRig([series()]);
+        const rig = makeRig([series(kept)]);
         const bot = yield* rig.boot();
         yield* bot.drain;
         yield* ask(bot, "p1", { private: true });
@@ -253,8 +260,8 @@ describe("it keeps numbers over time", () => {
 });
 
 describe("a date-only point is that day's value", () => {
-  const values = (rig: ReturnType<typeof makeRig>) =>
-    Effect.map(rig.store.points(OWNER, "fear-greed"), (points) =>
+  const values = () =>
+    Effect.map(kept.points(OWNER, "fear-greed"), (points) =>
       points.map((point) => [point.at, point.value]),
     );
   const record = (points: ReadonlyArray<Record<string, unknown>>) =>
@@ -263,7 +270,7 @@ describe("a date-only point is that day's value", () => {
   it("takes today's date as now, and a later write for the same day replaces it", () =>
     run(
       Effect.gen(function* () {
-        const rig = makeRig([series()]);
+        const rig = makeRig([series(kept)]);
         const bot = yield* rig.boot();
         yield* bot.drain;
         yield* TestClock.adjust(10 * HOUR);
@@ -273,24 +280,24 @@ describe("a date-only point is that day's value", () => {
         );
         yield* ask(bot, "m1");
         expect(results[1]).toMatchObject({ recorded: [{ value: 5 }] });
-        expect(yield* values(rig)).toEqual([[10 * HOUR, 5]]);
+        expect(yield* values()).toEqual([[10 * HOUR, 5]]);
 
         yield* TestClock.adjust(5 * HOUR);
         rig.brain.script(steps(results, record([{ value: 6, at: "1970-01-01" }])));
         yield* ask(bot, "m2");
-        expect(yield* values(rig)).toEqual([[15 * HOUR, 6]]);
+        expect(yield* values()).toEqual([[15 * HOUR, 6]]);
 
         yield* TestClock.adjust(DAY);
         rig.brain.script(steps(results, record([{ value: 7, at: "1970-01-01" }])));
         yield* ask(bot, "m3");
-        expect(yield* values(rig)).toEqual([[DAY - 1, 7]]);
+        expect(yield* values()).toEqual([[DAY - 1, 7]]);
       }),
     ));
 
   it("replaces a point recorded as now with the same day's dated point the next day", () =>
     run(
       Effect.gen(function* () {
-        const rig = makeRig([series()]);
+        const rig = makeRig([series(kept)]);
         const bot = yield* rig.boot();
         yield* bot.drain;
         yield* TestClock.adjust(10 * HOUR);
@@ -299,7 +306,7 @@ describe("a date-only point is that day's value", () => {
         yield* TestClock.adjust(DAY);
         rig.brain.script(steps([], record([{ value: 7, at: "1970-01-01" }, { value: 8 }])));
         yield* ask(bot, "m2");
-        expect(yield* values(rig)).toEqual([
+        expect(yield* values()).toEqual([
           [DAY - 1, 7],
           [DAY + 10 * HOUR, 8],
         ]);
@@ -309,7 +316,7 @@ describe("a date-only point is that day's value", () => {
   it("records the good points and says which were refused and why", () =>
     run(
       Effect.gen(function* () {
-        const rig = makeRig([series()]);
+        const rig = makeRig([series(kept)]);
         const bot = yield* rig.boot();
         yield* bot.drain;
         const results: Array<unknown> = [];
@@ -338,7 +345,7 @@ describe("a date-only point is that day's value", () => {
             "points[2] has no source: say where the value was read (a tool and field, or a page). Nothing was recorded for it.",
           ],
         });
-        expect(yield* values(rig)).toEqual([[0, 1]]);
+        expect(yield* values()).toEqual([[0, 1]]);
       }),
     ));
 });

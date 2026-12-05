@@ -6,7 +6,6 @@ import type {
   ChoreResult,
   EventQuery,
   MessageQuery,
-  PointQuery,
   StoreError,
   Trigger,
 } from "./ports";
@@ -18,12 +17,9 @@ import type {
   BotMessage,
   Change,
   Limits,
-  PointSpan,
   Provenance,
   RunRecord,
   Section,
-  SeriesPoint,
-  SeriesSummary,
 } from "./types";
 
 /** What a capability can see of one bot at one moment. */
@@ -39,14 +35,9 @@ export interface BotContext {
   readonly events: (query?: EventQuery) => Effect.Effect<ReadonlyArray<BotEvent>, StoreError>;
   readonly messages: (query?: MessageQuery) => Effect.Effect<ReadonlyArray<BotMessage>, StoreError>;
   readonly runs: (limit: number) => Effect.Effect<ReadonlyArray<RunRecord>, StoreError>;
-  readonly series: () => Effect.Effect<ReadonlyArray<SeriesSummary>, StoreError>;
   /** The bot's files by path, without content. */
   readonly files: () => Effect.Effect<ReadonlyArray<BotFileInfo>, StoreError>;
   readonly file: (path: string) => Effect.Effect<BotFile | undefined, StoreError>;
-  readonly points: (
-    series: string,
-    query?: PointQuery,
-  ) => Effect.Effect<ReadonlyArray<SeriesPoint>, StoreError>;
 }
 
 export interface NewEvent {
@@ -91,25 +82,9 @@ export interface Draft {
   readonly insertEvent: (event: NewEvent) => BotEvent;
   readonly updateEvent: (event: BotEvent) => void;
   readonly send: (message: NewMessage) => BotMessage;
-  readonly putSeries: (series: NewSeries) => Effect.Effect<SeriesSummary, StoreError>;
-  readonly deleteSeries: (name: string) => void;
-  /** Adds points to a series, first removing those within `replacing`; only its newest `keep` are kept. */
-  readonly putPoints: (
-    series: string,
-    points: ReadonlyArray<SeriesPoint>,
-    keep: number,
-    replacing?: ReadonlyArray<PointSpan>,
-  ) => void;
   /** `history`: the store keeps this text as a version the owner can go back to. */
   readonly putFile: (path: string, content: string, history?: boolean) => BotFile;
   readonly deleteFile: (path: string) => void;
-}
-
-export interface NewSeries {
-  readonly name: string;
-  readonly unit: string;
-  readonly description: string;
-  readonly source: string;
 }
 
 export interface RunContext extends BotContext {

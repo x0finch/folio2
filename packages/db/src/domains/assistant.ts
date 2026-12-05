@@ -205,26 +205,13 @@ export type AssistantChange =
       readonly key: string;
     }
   | { readonly _tag: "RunPut"; readonly run: AssistantRun }
-  | { readonly _tag: "SeriesPut"; readonly series: AssistantSeries }
-  | { readonly _tag: "SeriesDelete"; readonly owner: string; readonly name: string }
   | {
       readonly _tag: "FilePut";
       readonly file: AssistantFile;
       /** Keep what it holds now as a version the owner can go back to. */
       readonly history?: boolean | undefined;
     }
-  | { readonly _tag: "FileDelete"; readonly owner: string; readonly path: string }
-  | {
-      readonly _tag: "PointsPut";
-      readonly owner: string;
-      readonly series: string;
-      readonly points: ReadonlyArray<AssistantSeriesPoint>;
-      readonly keep: number;
-      /** Spans, both ends included, whose stored points go before the new ones are added. */
-      readonly replacing?:
-        | ReadonlyArray<{ readonly from: number; readonly to: number }>
-        | undefined;
-    };
+  | { readonly _tag: "FileDelete"; readonly owner: string; readonly path: string };
 
 export interface AssistantEventQuery {
   readonly status?: AssistantEventStatus | undefined;
@@ -421,16 +408,12 @@ const ownerOf = (change: AssistantChange): string => {
       return change.doc.owner;
     case "EventDelete":
     case "DocDelete":
-    case "SeriesDelete":
-    case "PointsPut":
     case "FileDelete":
       return change.owner;
     case "FilePut":
       return change.file.owner;
     case "RunPut":
       return change.run.owner;
-    case "SeriesPut":
-      return change.series.owner;
   }
 };
 
@@ -643,12 +626,6 @@ const apply = async (tx: Drizzle, userId: string, change: AssistantChange): Prom
       });
       return false;
     }
-    case "SeriesPut":
-      await putSeries(tx, userId, change.series);
-      return false;
-    case "SeriesDelete":
-      await deleteSeries(tx, userId, change.name);
-      return false;
     case "FilePut": {
       const { path, content, size, provenance, updatedAt } = change.file;
       const columns = { content, size, provenance, updatedAt };
@@ -680,9 +657,6 @@ const apply = async (tx: Drizzle, userId: string, change: AssistantChange): Prom
       await tx
         .delete(assistantFiles)
         .where(and(eq(assistantFiles.userId, userId), eq(assistantFiles.path, change.path)));
-      return false;
-    case "PointsPut":
-      await putPoints(tx, userId, change);
       return false;
   }
 };
