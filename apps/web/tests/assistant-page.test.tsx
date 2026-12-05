@@ -301,6 +301,30 @@ describe("a chart in an answer", () => {
   });
 });
 
+describe("an answer that links to web pages", () => {
+  it("lists them under it by site behind a Sources toggle; an answer with no link has none", () => {
+    render(
+      wrap(
+        <>
+          <ThreadItem
+            item={reply({
+              id: "m1",
+              text: "Inflows continued ([Reuters](https://www.reuters.com/markets/etf)).",
+            })}
+          />
+          <ThreadItem item={reply({ id: "m2", text: "Nothing new." })} />
+        </>,
+      ),
+    );
+    const toggles = screen.getAllByRole("button", { name: /Sources/ });
+    expect(toggles).toHaveLength(1);
+    fireEvent.click(toggles[0] as HTMLElement);
+    expect(screen.getByText("reuters.com")).toBeTruthy();
+    // No favicon: the page must not call the sites an answer cites.
+    expect(document.querySelector("img")).toBeNull();
+  });
+});
+
 describe("copying an answer", () => {
   it("puts the answer as it was written on the clipboard; the owner's own letter has no copy", async () => {
     const writeText = vi.fn(async (_text: string) => {});
