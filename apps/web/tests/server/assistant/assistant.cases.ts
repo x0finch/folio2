@@ -1954,6 +1954,40 @@ describe("assistant/assistant", () => {
       expect(outs[1]).toEqual({ failed: "from must be before to" });
     });
 
+    it("reports a span that starts before the first sync as unknown, never as a gain from zero", async () => {
+      await setUpAlice();
+      const binance = await seedAccount(ALICE, "Binance", "binance");
+      await seedSnapshot(ALICE, binance.id, Date.now() - HOUR, [
+        { tokenId: "token-btc", amount: 1, usdValue: 60_000 },
+      ]);
+      scripted.script(
+        steps([
+          ["get_period_change", { from: "7d", daily: true }],
+          ["get_overview", {}],
+        ]),
+      );
+      await tick();
+      const out = outs[0] as {
+        holdings: Array<Record<string, unknown>>;
+        daily: Array<Record<string, unknown>>;
+      };
+      expect(out).toMatchObject({
+        net_worth: { from_usd: null, to_usd: 60_000, change_usd: null, change_pct: null },
+        no_record_note: expect.stringContaining("Nothing is on record at"),
+      });
+      expect(out.holdings[0]).toMatchObject({
+        from: null,
+        amount_change: null,
+        value_change_usd: null,
+      });
+      expect(out.daily.slice(0, -1).every((day) => day.synced === false)).toBe(true);
+      expect(out.daily.at(-1)).toMatchObject({ net_worth_usd: 60_000 });
+      expect(outs[1]).toMatchObject({
+        net_worth_change_24h_usd: null,
+        change_24h_unknown: expect.stringContaining("no value from about 24 h ago"),
+      });
+    });
+
     it("reads today's close and now from the same valuation, after the price moved since the sync", async () => {
       await setUpAlice();
       const btc = await dbFor(ALICE).transfer.importToken({ symbol: "BTC", name: "Bitcoin" }, [

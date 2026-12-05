@@ -475,6 +475,7 @@ describe("tool output", () => {
       at: NOW - hoursAgo * HOUR,
       live,
       netWorthUsd: tokens.reduce((sum, token) => sum + (token.valueUsd ?? 0), 0),
+      recorded: true,
       tokens,
       oldestSyncAt: live ? null : NOW - (hoursAgo + 2) * HOUR,
       missing: [],
@@ -754,6 +755,7 @@ describe("tool output", () => {
         price_usd: null,
         price_change_24h_pct: null,
         price_as_of: null,
+        price_unknown: expect.stringContaining("No market price is cached"),
       },
     ]);
   });
