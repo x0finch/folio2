@@ -16,6 +16,7 @@ import {
   ChevronExpandY as ChevronExpandYGlyph,
   ChevronLeft as ChevronLeftGlyph,
   ChevronRight as ChevronRightGlyph,
+  Copy as CopyGlyph,
   Edit as EditGlyph,
   File as FileGlyph,
   Fingerprint as FingerprintGlyph,
@@ -103,6 +104,7 @@ export const BarChart3 = boxed(ChartBarGlyph);
 export const Brain = boxed(LightbulbGlyph);
 export const Bell = boxed(BellGlyph);
 export const Check = boxed(CheckGlyph);
+export const Copy = boxed(CopyGlyph);
 export const ChatDots = boxed(ChatRoundDotsGlyph);
 export const ChevronDown = boxed(ChevronDownGlyph);
 export const ChevronLeft = boxed(ChevronLeftGlyph);

@@ -273,6 +273,39 @@ const approval = (over: Partial<PendingApproval> = {}): PendingApproval => ({
   ...over,
 });
 
+describe("copying an answer", () => {
+  it("puts the answer as it was written on the clipboard; the owner's own letter has no copy", async () => {
+    const writeText = vi.fn(async (_text: string) => {});
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    render(
+      wrap(
+        <>
+          <ThreadItem item={letter({ text: "How am I doing?" })} />
+          <ThreadItem item={reply({ text: "**Up 2%** this week.\n\n- BTC leads" })} />
+        </>,
+      ),
+    );
+    const buttons = screen.getAllByRole("button", { name: "Copy" });
+    expect(buttons).toHaveLength(1);
+    fireEvent.click(buttons[0] as HTMLElement);
+    await waitFor(() =>
+      expect(writeText).toHaveBeenCalledWith("**Up 2%** this week.\n\n- BTC leads"),
+    );
+    vi.unstubAllGlobals();
+  });
+
+  it("offers no copy while balances are hidden", () => {
+    render(
+      wrap(
+        <BalancePrivacyProvider hideBalances>
+          <ThreadItem item={reply({ text: "Net worth 444800 USD" })} />
+        </BalancePrivacyProvider>,
+      ),
+    );
+    expect(screen.queryByRole("button", { name: "Copy" })).toBeNull();
+  });
+});
+
 describe("with balances hidden", () => {
   it("what the assistant says and the amounts it asks to act on are masked until tapped; the owner's own words stay readable", () => {
     const { container } = render(

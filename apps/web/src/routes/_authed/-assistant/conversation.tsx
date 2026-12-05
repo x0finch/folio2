@@ -1,5 +1,7 @@
 import {
   Button,
+  CopyButton,
+  cn,
   Message,
   MessageBubble,
   MessageBubbleContent,
@@ -30,6 +32,7 @@ import {
 } from "use-intl";
 import { Sensitive } from "@/components/sensitive";
 import { useAssistantLive } from "@/lib/hooks/use-assistant-live";
+import { useBalancePrivacy } from "@/lib/hooks/use-balance-privacy";
 import { usePreferCurrency } from "@/lib/hooks/use-prefer-currency";
 import {
   type AssistantStatus,
@@ -159,6 +162,7 @@ function Thread({ status }: { status: AssistantStatus }) {
   const liveLabel = useLiveRunLabel(liveRun);
   const working = liveRun !== null || latest?.working === true;
   const name = status.name ?? t("assistant");
+  const latestAnswer = items.findLast((item) => item.kind === "message")?.id;
 
   // Between tries nothing is thinking: the letter itself says why it waits and until when.
   const backingOff =
@@ -259,7 +263,13 @@ function Thread({ status }: { status: AssistantStatus }) {
             ) : null}
             <MessageGroup spacing="default" className="gap-3">
               {items.map((item) => (
-                <ThreadItem key={item.id} item={item} name={name} working={working} />
+                <ThreadItem
+                  key={item.id}
+                  item={item}
+                  name={name}
+                  working={working}
+                  latest={item.id === latestAnswer}
+                />
               ))}
               {outgoing.map((letter) => (
                 <OutgoingItem
@@ -394,8 +404,11 @@ export function ThreadItem({
   item,
   name,
   working = false,
+  latest = false,
 }: {
   item: ConversationItem;
+  /** The newest answer keeps its actions in view; earlier ones show theirs when pointed at. */
+  latest?: boolean;
   /** What the owner calls the assistant; the generic word until they name it. */
   name?: string;
   /** A run is going on: a letter no run has taken waits behind it. */
@@ -405,6 +418,7 @@ export function ThreadItem({
   const tb = useTranslations("Bot");
   const when = useWhen(item.at);
   const format = useFormatter();
+  const { hidden } = useBalancePrivacy();
   if (item.kind === "topic")
     return (
       <MessageMarker data-kind="topic" className="mt-4 font-medium text-xs">
@@ -469,6 +483,22 @@ export function ThreadItem({
               </MessageBubbleContent>
             </MessageBubble>
           ))
+        )}
+        {/* Copying would put on the clipboard what hide balances keeps off the screen. */}
+        {own || hidden ? null : (
+          <MessageFooter
+            data-slot="message-actions"
+            className={cn(
+              "transition-opacity",
+              !latest &&
+                "opacity-0 focus-within:opacity-100 group-hover/message:opacity-100 pointer-coarse:opacity-100",
+            )}
+          >
+            <CopyButton
+              value={item.text}
+              className="size-7 justify-center border-transparent px-0"
+            />
+          </MessageFooter>
         )}
         {item.kind === "letter" && item.secretsRemoved > 0 ? (
           <MessageFooter className="text-xs" data-secret-removed>
