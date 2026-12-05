@@ -1,6 +1,9 @@
+import { CopyButton } from "@folio/ui";
+import type { ComponentProps } from "react";
 import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { type ChartSpec, parseChart } from "@/lib/core/assistant-chart";
+import { useBalancePrivacy } from "@/lib/hooks/use-balance-privacy";
 import { AnswerChart } from "./answer-chart";
 
 // beUI has no Markdown renderer (its streaming response takes rendered children), so the
@@ -17,6 +20,33 @@ const chartIn = (block: Block): ChartSpec | null => {
   const body = code.children[0];
   return body?.type === "text" ? parseChart(body.value) : null;
 };
+
+/** A fenced block's own text, as written. */
+const textIn = (block: Block): string => {
+  const body = block?.children[0];
+  const text = body?.type === "element" ? body.children[0] : undefined;
+  return text?.type === "text" ? text.value.replace(/\n$/, "") : "";
+};
+
+/** Code as written, with a copy button in its corner; none while balances are hidden. */
+function CodeBlock({ code, ...props }: ComponentProps<"pre"> & { code: string }) {
+  const { hidden } = useBalancePrivacy();
+  return (
+    <div className="group/code relative">
+      <pre
+        {...props}
+        className="overflow-x-auto rounded-xl bg-muted py-3 pr-12 pl-4 font-mono text-xs leading-relaxed"
+      />
+      {/* Copying would put on the clipboard what hide balances keeps off the screen. */}
+      {hidden || code === "" ? null : (
+        <CopyButton
+          value={code}
+          className="absolute top-2 right-2 size-7 justify-center border-transparent bg-muted px-0 opacity-0 transition-opacity focus-visible:opacity-100 group-hover/code:opacity-100 pointer-coarse:opacity-100"
+        />
+      )}
+    </div>
+  );
+}
 
 const COMPONENTS: Components = {
   a: ({ node: _node, ...props }) => (
@@ -47,14 +77,7 @@ const COMPONENTS: Components = {
   pre: ({ node, ...props }) => {
     // A block that is not a chart this page can draw stays the code it was written as.
     const chart = chartIn(node);
-    return chart ? (
-      <AnswerChart chart={chart} />
-    ) : (
-      <pre
-        {...props}
-        className="overflow-x-auto rounded-xl bg-muted px-4 py-3 font-mono text-xs leading-relaxed"
-      />
-    );
+    return chart ? <AnswerChart chart={chart} /> : <CodeBlock code={textIn(node)} {...props} />;
   },
   table: ({ node: _node, ...props }) => (
     <div className="overflow-x-auto">

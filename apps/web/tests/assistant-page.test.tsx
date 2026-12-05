@@ -346,14 +346,31 @@ describe("copying an answer", () => {
     vi.unstubAllGlobals();
   });
 
+  it("a code block has its own copy, of the code alone", async () => {
+    const writeText = vi.fn(async (_text: string) => {});
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    render(
+      wrap(<ThreadItem item={reply({ text: "Run this:\n\n```sh\ncurl -s example.org\n```" })} />),
+    );
+    const [inCode] = screen.getAllByRole("button", { name: "Copy" });
+    fireEvent.click(inCode as HTMLElement);
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith("curl -s example.org"));
+    vi.unstubAllGlobals();
+  });
+
   it("offers no copy while balances are hidden", () => {
     render(
       wrap(
         <BalancePrivacyProvider hideBalances>
-          <ThreadItem item={reply({ text: "Net worth 444800 USD" })} />
+          <ThreadItem item={reply({ text: "Net worth 444800 USD\n\n```\n444800\n```" })} />
         </BalancePrivacyProvider>,
       ),
     );
+    expect(screen.queryByRole("button", { name: "Copy" })).toBeNull();
+    // A peek shows the words for a moment; it does not hand them to the clipboard.
+    for (const mask of screen.getAllByRole("button", { name: "Balance hidden — tap to reveal" }))
+      fireEvent.click(mask);
+    expect(screen.getByText("444800")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Copy" })).toBeNull();
   });
 
