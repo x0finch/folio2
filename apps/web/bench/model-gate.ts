@@ -131,6 +131,51 @@ const anthropicMessage = (
   };
 };
 
+type AnthropicMessage = ReturnType<typeof anthropicMessage>;
+
+/** The same message as Anthropic streams it, which is how the brain asks for it. */
+const anthropicStream = (message: AnthropicMessage): Response => {
+  const blocks = message.content.flatMap((block, index) => {
+    const start = (opened: unknown) => ({
+      type: "content_block_start",
+      index,
+      content_block: opened,
+    });
+    const delta = (change: unknown) => ({ type: "content_block_delta", index, delta: change });
+    const stop = { type: "content_block_stop", index };
+    if ("text" in block)
+      return [start({ ...block, text: "" }), delta({ type: "text_delta", text: block.text }), stop];
+    if (!("input" in block)) return [start(block), stop];
+    return [
+      start({ ...block, input: {} }),
+      delta({ type: "input_json_delta", partial_json: JSON.stringify(block.input) }),
+      stop,
+    ];
+  });
+  const events = [
+    {
+      type: "message_start",
+      message: {
+        ...message,
+        content: [],
+        stop_reason: null,
+        usage: { ...message.usage, output_tokens: 1 },
+      },
+    },
+    ...blocks,
+    {
+      type: "message_delta",
+      delta: { stop_reason: message.stop_reason, stop_sequence: null },
+      usage: { output_tokens: message.usage.output_tokens },
+    },
+    { type: "message_stop" },
+  ];
+  return new Response(
+    events.map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(""),
+    { headers: { "content-type": "text/event-stream" } },
+  );
+};
+
 export const makeModelGate = (options: {
   readonly passthrough: typeof globalThis.fetch;
   readonly allowHosts: ReadonlyArray<string>;
@@ -229,7 +274,8 @@ export const makeModelGate = (options: {
           searches.set(id, options.search(String(call.input.query ?? "")));
       }
       const searched = (id: string) => searches.get(id) ?? [];
-      current.answer(json(anthropicMessage(reply, current.request, ids, searched)));
+      const message = anthropicMessage(reply, current.request, ids, searched);
+      current.answer(current.request.stream === true ? anthropicStream(message) : json(message));
       return ids;
     },
     searched: (id) => searches.get(id),
