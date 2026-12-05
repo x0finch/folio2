@@ -176,9 +176,28 @@ function TraceBlock({ label, text }: { label: string; text: string }) {
   );
 }
 
-/** The run going on now, as one line: its latest step in plain words, or nothing yet. */
-export function useLiveRunLabel(run: LiveRun | null): string | null {
+/** Room for the last few steps of a run going on; earlier ones glide up out of it. */
+const LIVE_STEPS_MAX_HEIGHT = 84;
+
+/** The run going on now: each step it has taken so far, the latest at the bottom. */
+export function LiveRunLine({ run }: { run: LiveRun }) {
   const t = useTranslations("Bot");
-  const latest = run?.tools.at(-1);
-  return latest === undefined ? null : `${capitalized(phraseOf(t, latest, 1))}…`;
+  if (run.tools.length === 0) return null;
+  const items: AgentActivityItem[] = run.tools.map((name, index) => ({
+    id: `step-${index}`,
+    type: "trace",
+    kind: toolDisplay(name).icon,
+    icon: iconOf(name),
+    label: capitalized(phraseOf(t, name, 1)),
+  }));
+  return (
+    <div data-kind="live-run" className="max-w-2xl px-1">
+      <AgentActivity
+        items={items}
+        status="working"
+        maxHeight={LIVE_STEPS_MAX_HEIGHT}
+        className="text-muted-foreground text-xs"
+      />
+    </div>
+  );
 }

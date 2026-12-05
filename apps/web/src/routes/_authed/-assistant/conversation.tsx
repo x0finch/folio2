@@ -73,7 +73,7 @@ import {
 import { MadeCard } from "./made-card";
 import { Markdown } from "./markdown";
 import { useModelPick } from "./model-pick";
-import { RunLine, useLiveRunLabel } from "./run-line";
+import { LiveRunLine, RunLine } from "./run-line";
 import { StatusLine } from "./status-line";
 
 const authedApi = getRouteApi("/_authed");
@@ -161,8 +161,8 @@ function Thread({ status }: { status: AssistantStatus }) {
   // A letter on its way is owed an answer as much as one the server lists.
   const sending = outgoing.some((letter) => letter.status !== "failed");
   const liveRun = live.connected ? local.run : null;
-  // One row, never a growing panel: what it is doing now names its latest step, if shown.
-  const liveLabel = useLiveRunLabel(liveRun);
+  // Its steps are listed in the thread as they happen; the dots only say it has not taken one yet.
+  const stepping = (liveRun?.tools.length ?? 0) > 0;
   const working = liveRun !== null || latest?.working === true;
   // The answer as it is written, then held until the refetch that follows the run lists it.
   const writing = !live.connected ? "" : (liveRun?.text ?? (thread.isFetching ? local.said : ""));
@@ -285,6 +285,7 @@ function Thread({ status }: { status: AssistantStatus }) {
                   onDiscard={() => store.dispatch({ type: "discard", id: letter.id })}
                 />
               ))}
+              {liveRun ? <LiveRunLine run={liveRun} /> : null}
               {writing === "" ? null : <WritingAnswer text={writing} label={t("writing")} />}
               {latest?.approvals.map((approval) => (
                 <ApprovalCard
@@ -306,12 +307,8 @@ function Thread({ status }: { status: AssistantStatus }) {
                 </p>
               ) : liveRun || working || sending || (busy && !backingOff) ? (
                 <>
-                  {/* Once the answer is being written, it is the sign of life; the dots would say it twice. */}
-                  {writing === "" ? (
-                    <Thinking label={liveLabel ?? t("thinking")} step={liveLabel} />
-                  ) : (
-                    <span />
-                  )}
+                  {/* The steps it lists and the answer it writes are signs of life already; dots would repeat them. */}
+                  {writing === "" && !stepping ? <Thinking label={t("thinking")} /> : <span />}
                   {stopButton}
                 </>
               ) : null}
@@ -336,8 +333,8 @@ function Thread({ status }: { status: AssistantStatus }) {
   );
 }
 
-/** Someone typing: three dots in a bubble, with the step it is on beside them when it names one. */
-function Thinking({ label, step }: { label: string; step: string | null }) {
+/** Someone typing: three dots in a bubble. */
+function Thinking({ label }: { label: string }) {
   const still = useReducedMotion();
   return (
     <Message from="assistant" aria-label={label}>
@@ -358,7 +355,6 @@ function Thinking({ label, step }: { label: string; step: string | null }) {
             ))}
           </MessageBubbleContent>
         </MessageBubble>
-        {step ? <span className="text-muted-foreground text-xs">{step}</span> : null}
       </MessageContent>
     </Message>
   );

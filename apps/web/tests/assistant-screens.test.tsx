@@ -49,7 +49,7 @@ vi.mock("@tanstack/react-router", async (orig) => ({
   Link: ({ children }: { children: ReactNode }) => <a href="/">{children}</a>,
 }));
 
-const { RunLine } = await import("@/routes/_authed/-assistant/run-line");
+const { LiveRunLine, RunLine } = await import("@/routes/_authed/-assistant/run-line");
 const { Conversation, OutgoingItem } = await import("@/routes/_authed/-assistant/conversation");
 const { AssistantEmptyState } = await import("@/routes/_authed/-assistant");
 const { OverviewPin } = await import("@/routes/_authed/-home/assistant-pins");
@@ -170,6 +170,23 @@ describe("what a run did", () => {
     expect(screen.getByText("https://news.example/a")).toBeTruthy();
     expect(screen.getByText("timed out")).toBeTruthy();
     expect(document.body.textContent).not.toContain('{"url"');
+  });
+
+  it("while it runs, each step taken so far is listed in plain words, in order; none yet lists nothing", () => {
+    const { container, rerender } = render(
+      wrap(<LiveRunLine run={{ kind: "message", tools: [], text: "" }} />),
+    );
+    expect(container.querySelector('[data-kind="live-run"]')).toBeNull();
+    rerender(
+      wrap(
+        <LiveRunLine run={{ kind: "message", tools: ["get_holdings", "write_skill"], text: "" }} />,
+      ),
+    );
+    const steps = container.querySelector('[data-kind="live-run"]')?.textContent ?? "";
+    expect(steps.indexOf("Looked at your holdings")).toBeGreaterThan(-1);
+    expect(steps.indexOf("Wrote a skill")).toBeGreaterThan(
+      steps.indexOf("Looked at your holdings"),
+    );
   });
 
   it("opens on each call with what it asked and got; amounts hide with balances", () => {
