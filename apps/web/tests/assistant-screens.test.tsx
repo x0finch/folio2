@@ -378,6 +378,7 @@ describe("the conversation", () => {
             model: null,
             failure: null,
             private: false,
+            files: [],
             secretsRemoved: 0,
             claimed: false,
             channel: null,
