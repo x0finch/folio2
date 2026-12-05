@@ -45,6 +45,8 @@ test("a real model answers the question list", async ({ page }, testInfo) => {
   await dismissPasskeyPrompt(page);
   await page.goto("/accounts");
   await addBinanceAccount(page, "Main Binance");
+  // The first modal is still leaving: a second opened over its exit animation loses its click.
+  await expect(page.getByRole("button", { name: "Close modal" })).toHaveCount(0);
   await addManualAccount(page, "Cold wallet");
 
   await gotoHydrated(page, "/settings");
