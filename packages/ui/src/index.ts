@@ -54,6 +54,7 @@ export {
   ComboboxSeparator,
   ComboboxTrigger,
 } from "./components/motion/combobox";
+export { CopyButton } from "./components/motion/copy-button";
 export { Dock, DockItem, DockSeparator } from "./components/motion/dock";
 export { Drawer } from "./components/motion/drawer";
 export { Input } from "./components/motion/input";

@@ -43,6 +43,10 @@ export const BEUI_MESSAGES: Record<keyof typeof messages, LocaleMessages> = {
       label: "对话",
       jumpToLatest: "回到最新",
     },
+    CopyButton: {
+      copy: "复制",
+      copied: "已复制",
+    },
     promptInput: {
       placeholder: "给助理发消息",
       label: "消息",
