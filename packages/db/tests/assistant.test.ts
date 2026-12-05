@@ -456,6 +456,38 @@ describe("series", () => {
     ]);
   });
 
+  it("are written as they are recorded: defined, added to, a day replaced, and deleted", async () => {
+    const { owner: _, ...fg } = series("fg");
+    await assistant(USER).putSeries(fg);
+    await assistant(USER).putPoints({
+      series: "fg",
+      keep: 1000,
+      points: [
+        { at: 10, value: 40 },
+        { at: 20, value: 41 },
+      ],
+    });
+    await assistant(USER).putPoints({
+      series: "fg",
+      keep: 1000,
+      replacing: [{ from: 15, to: 25 }],
+      points: [{ at: 22, value: 45 }],
+    });
+    expect(await assistant(USER).points("fg")).toEqual([
+      { at: 10, value: 40 },
+      { at: 22, value: 45 },
+    ]);
+    await assistant(USER).putSeries({ ...fg, unit: "index", updatedAt: 9 });
+    expect(await assistant(USER).series()).toMatchObject([
+      { name: "fg", unit: "index", points: 2 },
+    ]);
+    expect(await assistant(OTHER).series()).toEqual([]);
+
+    expect(await assistant(USER).deleteSeries("fg")).toBe(true);
+    expect(await assistant(USER).deleteSeries("fg")).toBe(false);
+    expect(await rows(sql`select * from assistant_series_points`)).toEqual([]);
+  });
+
   it("refuse points for a series that does not exist, writing nothing of the batch", async () => {
     await expect(
       assistant(USER).commit([

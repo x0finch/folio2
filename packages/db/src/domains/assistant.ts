@@ -142,7 +142,7 @@ export interface AssistantDoc {
   readonly updatedAt: number;
 }
 
-interface AssistantSeries {
+export interface AssistantSeries {
   readonly owner: string;
   readonly name: string;
   readonly unit: string;
@@ -470,6 +470,97 @@ const noteRemovals = async (
 };
 
 /** Applies one change inside the commit's transaction; true when it was a duplicate insert. */
+const putSeries = async (
+  tx: Drizzle,
+  userId: string,
+  series: Omit<AssistantSeries, "owner">,
+): Promise<void> => {
+  const { name, unit, description, source, provenance, createdAt, updatedAt } = series;
+  const columns = { unit, description, source, provenance, updatedAt };
+  await tx
+    .insert(assistantSeries)
+    .values({ userId, name, createdAt, ...columns })
+    .onConflictDoUpdate({
+      target: [assistantSeries.userId, assistantSeries.name],
+      set: columns,
+    });
+};
+
+const deleteSeries = async (tx: Drizzle, userId: string, name: string): Promise<boolean> => {
+  const removed = await tx
+    .delete(assistantSeries)
+    .where(and(eq(assistantSeries.userId, userId), eq(assistantSeries.name, name)))
+    .returning({ name: assistantSeries.name });
+  return removed.length > 0;
+};
+
+/** Points to add to a series: those within `replacing` go first, and only its newest `keep` stay. */
+export interface AssistantPointsInput {
+  readonly series: string;
+  readonly points: ReadonlyArray<AssistantSeriesPoint>;
+  readonly keep: number;
+  /** Spans, both ends included, whose stored points go before the new ones are added. */
+  readonly replacing?: ReadonlyArray<{ readonly from: number; readonly to: number }> | undefined;
+}
+
+const putPoints = async (
+  tx: Drizzle,
+  userId: string,
+  change: AssistantPointsInput,
+): Promise<void> => {
+  if (change.points.length === 0) return;
+  for (const span of change.replacing ?? [])
+    await tx
+      .delete(assistantSeriesPoints)
+      .where(
+        and(
+          eq(assistantSeriesPoints.userId, userId),
+          eq(assistantSeriesPoints.series, change.series),
+          gte(assistantSeriesPoints.at, span.from),
+          lte(assistantSeriesPoints.at, span.to),
+        ),
+      );
+  // One upsert may not touch a row twice: the last value given for a time wins.
+  const byAt = new Map(change.points.map((point) => [point.at, point]));
+  await tx
+    .insert(assistantSeriesPoints)
+    .values(
+      [...byAt.values()].map((point) => ({
+        userId,
+        series: change.series,
+        at: point.at,
+        value: point.value,
+        source: point.source ?? null,
+      })),
+    )
+    .onConflictDoUpdate({
+      target: [
+        assistantSeriesPoints.userId,
+        assistantSeriesPoints.series,
+        assistantSeriesPoints.at,
+      ],
+      set: {
+        value: sql`excluded.value`,
+        source: sql`excluded.source`,
+      },
+    });
+  const ofSeries = and(
+    eq(assistantSeriesPoints.userId, userId),
+    eq(assistantSeriesPoints.series, change.series),
+  );
+  const [cut] = await tx
+    .select({ at: assistantSeriesPoints.at })
+    .from(assistantSeriesPoints)
+    .where(ofSeries)
+    .orderBy(desc(assistantSeriesPoints.at))
+    .offset(change.keep - 1)
+    .limit(1);
+  if (cut !== undefined)
+    await tx
+      .delete(assistantSeriesPoints)
+      .where(and(ofSeries, lt(assistantSeriesPoints.at, cut.at)));
+};
+
 const apply = async (tx: Drizzle, userId: string, change: AssistantChange): Promise<boolean> => {
   switch (change._tag) {
     case "EventInsert": {
@@ -552,22 +643,11 @@ const apply = async (tx: Drizzle, userId: string, change: AssistantChange): Prom
       });
       return false;
     }
-    case "SeriesPut": {
-      const { name, unit, description, source, provenance, createdAt, updatedAt } = change.series;
-      const columns = { unit, description, source, provenance, updatedAt };
-      await tx
-        .insert(assistantSeries)
-        .values({ userId, name, createdAt, ...columns })
-        .onConflictDoUpdate({
-          target: [assistantSeries.userId, assistantSeries.name],
-          set: columns,
-        });
+    case "SeriesPut":
+      await putSeries(tx, userId, change.series);
       return false;
-    }
     case "SeriesDelete":
-      await tx
-        .delete(assistantSeries)
-        .where(and(eq(assistantSeries.userId, userId), eq(assistantSeries.name, change.name)));
+      await deleteSeries(tx, userId, change.name);
       return false;
     case "FilePut": {
       const { path, content, size, provenance, updatedAt } = change.file;
@@ -601,60 +681,9 @@ const apply = async (tx: Drizzle, userId: string, change: AssistantChange): Prom
         .delete(assistantFiles)
         .where(and(eq(assistantFiles.userId, userId), eq(assistantFiles.path, change.path)));
       return false;
-    case "PointsPut": {
-      if (change.points.length === 0) return false;
-      for (const span of change.replacing ?? [])
-        await tx
-          .delete(assistantSeriesPoints)
-          .where(
-            and(
-              eq(assistantSeriesPoints.userId, userId),
-              eq(assistantSeriesPoints.series, change.series),
-              gte(assistantSeriesPoints.at, span.from),
-              lte(assistantSeriesPoints.at, span.to),
-            ),
-          );
-      // One upsert may not touch a row twice: the last value given for a time wins.
-      const byAt = new Map(change.points.map((point) => [point.at, point]));
-      await tx
-        .insert(assistantSeriesPoints)
-        .values(
-          [...byAt.values()].map((point) => ({
-            userId,
-            series: change.series,
-            at: point.at,
-            value: point.value,
-            source: point.source ?? null,
-          })),
-        )
-        .onConflictDoUpdate({
-          target: [
-            assistantSeriesPoints.userId,
-            assistantSeriesPoints.series,
-            assistantSeriesPoints.at,
-          ],
-          set: {
-            value: sql`excluded.value`,
-            source: sql`excluded.source`,
-          },
-        });
-      const ofSeries = and(
-        eq(assistantSeriesPoints.userId, userId),
-        eq(assistantSeriesPoints.series, change.series),
-      );
-      const [cut] = await tx
-        .select({ at: assistantSeriesPoints.at })
-        .from(assistantSeriesPoints)
-        .where(ofSeries)
-        .orderBy(desc(assistantSeriesPoints.at))
-        .offset(change.keep - 1)
-        .limit(1);
-      if (cut !== undefined)
-        await tx
-          .delete(assistantSeriesPoints)
-          .where(and(ofSeries, lt(assistantSeriesPoints.at, cut.at)));
+    case "PointsPut":
+      await putPoints(tx, userId, change);
       return false;
-    }
   }
 };
 
@@ -1102,6 +1131,17 @@ export const makeAssistantStore = (client: DbClient["Service"], userId: string) 
           return removed.length > 0;
         });
       }),
+
+    /** Defines a series, or corrects its definition in place; its points are kept. */
+    putSeries: (series: Omit<AssistantSeries, "owner">): Effect.Effect<void> =>
+      client.transaction((tx) => putSeries(tx, userId, series)),
+
+    /** Removes a series and every point of it; whether there was one. */
+    deleteSeries: (name: string): Effect.Effect<boolean> =>
+      client.transaction((tx) => deleteSeries(tx, userId, name)),
+
+    putPoints: (input: AssistantPointsInput): Effect.Effect<void> =>
+      client.transaction((tx) => putPoints(tx, userId, input)),
 
     /** The owner deletes a series and its points, noted in `note` for the next run. */
     deleteOwnSeries: (name: string, note: RemovalNote): Effect.Effect<boolean> =>
