@@ -315,6 +315,7 @@ function Thread({ status }: { status: AssistantStatus }) {
             onSend={(text) => write({ text, model: pick, private: isPrivate })}
             isPrivate={isPrivate}
             onPrivateChange={setPrivate}
+            draftOf={user.id}
           />
         </>
       ) : (

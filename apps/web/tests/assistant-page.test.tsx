@@ -454,6 +454,51 @@ describe("the composer", () => {
   });
 });
 
+describe("a message being written", () => {
+  const mount = (isPrivate = false) =>
+    render(
+      wrap(
+        <Composer
+          groups={MODELS}
+          pick={undefined}
+          defaultModel="anthropic:claude-a"
+          onPick={() => {}}
+          onSend={() => {}}
+          isPrivate={isPrivate}
+          onPrivateChange={() => {}}
+          draftOf="u1"
+        />,
+      ),
+    );
+  const box = () => screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement;
+  afterEach(() => sessionStorage.clear());
+
+  it("is still there when the composer comes back, and gone once sent", () => {
+    const first = mount();
+    fireEvent.change(box(), { target: { value: "Half a thought" } });
+    first.unmount();
+    const second = mount();
+    expect(box().value).toBe("Half a thought");
+    fireEvent.keyDown(box(), { key: "Enter" });
+    second.unmount();
+    mount();
+    expect(box().value).toBe("");
+  });
+
+  it("is not kept in private mode, and turning private mode on drops what was kept", () => {
+    const open = mount();
+    fireEvent.change(box(), { target: { value: "Ordinary words" } });
+    fireEvent.click(screen.getByRole("button", { name: "Private mode" }));
+    open.unmount();
+    const hidden = mount(true);
+    expect(box().value).toBe("");
+    fireEvent.change(box(), { target: { value: "Between us" } });
+    hidden.unmount();
+    mount();
+    expect(box().value).toBe("");
+  });
+});
+
 describe("a conversation", () => {
   const page = (over: Partial<ConversationPage> = {}): ConversationPage => ({
     items: [letter({ id: "l0", text: "Hi" }), reply({ id: "m0", text: "Hello." })],

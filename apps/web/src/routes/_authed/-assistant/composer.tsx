@@ -3,12 +3,15 @@ import { Incognito } from "@folio/ui/icons";
 import { useTranslations } from "use-intl";
 import type { ProviderModels } from "@/lib/queries/assistant";
 import { splitModelRef } from "./conversation-view";
+import { readDraft, writeDraft } from "./draft";
 import { ModelPicker } from "./model-picker";
 
 /**
  * The owner's next message: Enter sends, Shift+Enter breaks the line, nothing to send keeps the
  * button off. The model beside it is the conversation's pick, or the default until one is made.
  * Private mode sends what follows without memory: the assistant neither reads nor keeps any.
+ * What is being written is kept as a draft under `draftOf`, except in private mode, where nothing
+ * typed is stored anywhere.
  */
 export function Composer({
   groups,
@@ -18,6 +21,7 @@ export function Composer({
   onSend,
   isPrivate = false,
   onPrivateChange,
+  draftOf,
 }: {
   groups: ReadonlyArray<ProviderModels>;
   pick: string | undefined;
@@ -26,6 +30,8 @@ export function Composer({
   onSend: (text: string) => void;
   isPrivate?: boolean;
   onPrivateChange?: (isPrivate: boolean) => void;
+  /** Whose draft this is; without it nothing is kept. */
+  draftOf?: string;
 }) {
   const t = useTranslations("Assistant");
   const current = pick ?? defaultModel ?? undefined;
@@ -33,7 +39,14 @@ export function Composer({
     <PromptInput
       minRows={1}
       maxRows={8}
-      onSubmit={(text) => onSend(text)}
+      defaultValue={draftOf === undefined || isPrivate ? "" : readDraft(draftOf)}
+      onValueChange={(text) => {
+        if (draftOf !== undefined) writeDraft(draftOf, isPrivate ? "" : text);
+      }}
+      onSubmit={(text) => {
+        if (draftOf !== undefined) writeDraft(draftOf, "");
+        onSend(text);
+      }}
       labels={{
         placeholder: isPrivate ? t("privatePlaceholder") : t("placeholder"),
         label: t("messageLabel"),
@@ -47,7 +60,10 @@ export function Composer({
                 type="button"
                 aria-label={t("privateMode")}
                 aria-pressed={isPrivate}
-                onClick={() => onPrivateChange(!isPrivate)}
+                onClick={() => {
+                  if (draftOf !== undefined && !isPrivate) writeDraft(draftOf, "");
+                  onPrivateChange(!isPrivate);
+                }}
                 className={cn(
                   "flex size-8 items-center justify-center rounded-full text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
                   isPrivate && "bg-muted text-foreground",
