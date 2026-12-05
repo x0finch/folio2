@@ -22,6 +22,11 @@ export type Reply =
       readonly usage?: FakeUsage;
       /** Content the provider made itself (a search it ran), in its own wire format, before the rest. */
       readonly extra?: ReadonlyArray<Record<string, unknown>>;
+      /**
+       * The reply stops halfway through, as only a streamed one can: the provider reports an
+       * `error` in the stream, or the stream just ends (`cut`).
+       */
+      readonly breaks?: "error" | "cut";
     }
   | { readonly status: number; readonly body: unknown }
   | { readonly hang: true };
@@ -69,6 +74,11 @@ export interface SeenGet {
   readonly key: string | undefined;
 }
 
+/** One server-sent event: a comment line, or data under an optional event name. */
+type Frame =
+  | { readonly comment: string }
+  | { readonly event?: string; readonly data: Json | string };
+
 interface Wire {
   /** What the provider's Effect AI client takes as `apiUrl`, after the origin. */
   readonly basePath: string;
@@ -86,7 +96,17 @@ interface Wire {
     },
     model: string,
     index: number,
-  ) => unknown;
+  ) => Json;
+  /**
+   * The same reply as the provider streams it: `body` is its content, `end` what closes it. Text
+   * and tool arguments come in pieces of `STREAM_PIECE_CHARS`.
+   */
+  readonly stream: (whole: Json) => {
+    readonly body: ReadonlyArray<Frame>;
+    readonly end: ReadonlyArray<Frame>;
+  };
+  /** What the provider streams when it fails after it began answering. */
+  readonly broke: (whole: Json) => ReadonlyArray<Frame>;
   /** The body the provider sends with an error status. */
   readonly error: (status: number, code: string, message: string) => unknown;
 }
@@ -94,6 +114,16 @@ interface Wire {
 type Json = Record<string, unknown>;
 
 const DEFAULT_USAGE: FakeUsage = { input: 100, output: 10 };
+
+/** Small enough that a short answer, an escape and a surrogate pair each span several events. */
+const STREAM_PIECE_CHARS = 5;
+
+const pieces = (text: string): ReadonlyArray<string> =>
+  Array.from({ length: Math.ceil(text.length / STREAM_PIECE_CHARS) }, (_, index) =>
+    text.slice(index * STREAM_PIECE_CHARS, (index + 1) * STREAM_PIECE_CHARS),
+  );
+
+const named = (data: Json): Frame => ({ event: data.type as string, data });
 
 const textOf = (content: unknown): string => {
   if (typeof content === "string") return content;
@@ -172,6 +202,67 @@ const anthropic: Wire = {
       },
     };
   },
+  stream: (whole) => {
+    const usage = whole.usage as Json;
+    const blocks = (whole.content as ReadonlyArray<Json>).flatMap((block, index): Array<Json> => {
+      const delta = (change: Json) => ({ type: "content_block_delta", index, delta: change });
+      const start = (opened: Json) => ({
+        type: "content_block_start",
+        index,
+        content_block: opened,
+      });
+      const stop = { type: "content_block_stop", index };
+      if (block.type === "text")
+        return [
+          start({
+            ...block,
+            text: "",
+            ...(block.citations === undefined ? {} : { citations: [] }),
+          }),
+          ...((block.citations ?? []) as ReadonlyArray<Json>).map((citation) =>
+            delta({ type: "citations_delta", citation }),
+          ),
+          ...pieces(block.text as string).map((text) => delta({ type: "text_delta", text })),
+          stop,
+        ];
+      if (block.type === "tool_use" || block.type === "server_tool_use")
+        return [
+          start({ ...block, input: {} }),
+          ...["", ...pieces(JSON.stringify(block.input))].map((partial) =>
+            delta({ type: "input_json_delta", partial_json: partial }),
+          ),
+          stop,
+        ];
+      return [start(block), stop];
+    });
+    return {
+      body: [
+        {
+          type: "message_start",
+          message: {
+            ...whole,
+            content: [],
+            stop_reason: null,
+            usage: { ...usage, output_tokens: 1 },
+          },
+        },
+        { type: "ping" },
+        ...blocks,
+      ].map(named),
+      end: [
+        {
+          type: "message_delta",
+          delta: { stop_reason: whole.stop_reason, stop_sequence: null },
+          usage: { output_tokens: usage.output_tokens },
+        },
+        { type: "message_stop" },
+      ].map(named),
+    };
+  },
+  // As Anthropic documents it; the library's schema also wants a `request_id` here.
+  broke: () => [
+    named({ type: "error", error: { type: "overloaded_error", message: "Overloaded" } }),
+  ],
   error: (_status, code, message) => ({ type: "error", error: { type: code, message } }),
 };
 
@@ -246,6 +337,82 @@ const openai: Wire = {
       },
     };
   },
+  stream: (whole) => {
+    const items = (whole.output as ReadonlyArray<Json>).flatMap(
+      (item, outputIndex): Array<Json> => {
+        const at = { item_id: item.id, output_index: outputIndex };
+        const added = (opened: Json) => ({
+          type: "response.output_item.added",
+          output_index: outputIndex,
+          item: opened,
+        });
+        const done = { type: "response.output_item.done", output_index: outputIndex, item };
+        if (item.type === "message") {
+          const [part] = item.content as ReadonlyArray<Json>;
+          const text = part?.text as string;
+          const opened = { ...at, content_index: 0 };
+          return [
+            added({ ...item, status: "in_progress", content: [] }),
+            { type: "response.content_part.added", ...opened, part: { ...part, text: "" } },
+            ...pieces(text).map((piece) => ({
+              type: "response.output_text.delta",
+              ...opened,
+              delta: piece,
+              logprobs: [],
+            })),
+            { type: "response.output_text.done", ...opened, text, logprobs: [] },
+            { type: "response.content_part.done", ...opened, part },
+            done,
+          ];
+        }
+        if (item.type === "function_call")
+          return [
+            added({ ...item, status: "in_progress", arguments: "" }),
+            ...pieces(item.arguments as string).map((piece) => ({
+              type: "response.function_call_arguments.delta",
+              ...at,
+              delta: piece,
+            })),
+            { type: "response.function_call_arguments.done", ...at, arguments: item.arguments },
+            done,
+          ];
+        const { action: _action, ...pending } = item;
+        return [
+          added({ ...pending, status: "in_progress" }),
+          { type: `response.${item.type}.in_progress`, ...at },
+          { type: `response.${item.type}.completed`, ...at },
+          done,
+        ];
+      },
+    );
+    const unfinished = { ...whole, status: "in_progress", output: [], usage: null };
+    const numbered = (events: ReadonlyArray<Json>, from: number) =>
+      events.map((event, index) => named({ ...event, sequence_number: from + index }));
+    const body = [
+      { type: "response.created", response: unfinished },
+      { type: "response.in_progress", response: unfinished },
+      ...items,
+    ];
+    return {
+      body: numbered(body, 0),
+      end: numbered(
+        [{ type: "response.completed", response: { ...whole, status: "completed" } }],
+        body.length,
+      ),
+    };
+  },
+  broke: (whole) => [
+    named({
+      type: "response.failed",
+      response: {
+        ...whole,
+        status: "failed",
+        output: [],
+        usage: null,
+        error: { code: "server_error", message: "The upstream died mid-reply." },
+      },
+    }),
+  ],
   error: (_status, code, message) => ({
     error: { message, type: "invalid_request_error", param: null, code },
   }),
@@ -316,6 +483,71 @@ const openrouter: Wire = {
       },
     };
   },
+  stream: (whole) => {
+    const [choice] = whole.choices as ReadonlyArray<Json>;
+    const message = choice?.message as Json;
+    const chunk = (rest: Json): Frame => ({
+      data: {
+        id: whole.id,
+        provider: "Fake",
+        model: whole.model,
+        object: "chat.completion.chunk",
+        created: whole.created,
+        ...rest,
+      },
+    });
+    const says = (delta: Json, finishReason: unknown = null) =>
+      chunk({ choices: [{ index: 0, delta, finish_reason: finishReason, logprobs: null }] });
+    const toolCalls = (message.tool_calls ?? []) as ReadonlyArray<{
+      readonly id: string;
+      readonly function: { readonly name: string; readonly arguments: string };
+    }>;
+    return {
+      body: [
+        { comment: "OPENROUTER PROCESSING" },
+        says({ role: "assistant", content: "" }),
+        ...pieces((message.content ?? "") as string).map((content) =>
+          says({ role: "assistant", content }),
+        ),
+        ...toolCalls.flatMap((call, index) => [
+          says({
+            role: "assistant",
+            content: null,
+            tool_calls: [
+              {
+                index,
+                id: call.id,
+                type: "function",
+                function: { name: call.function.name, arguments: "" },
+              },
+            ],
+          }),
+          ...pieces(call.function.arguments).map((piece) =>
+            says({ tool_calls: [{ index, function: { arguments: piece } }] }),
+          ),
+        ]),
+      ],
+      end: [
+        says({ role: "assistant", content: "" }, choice?.finish_reason),
+        chunk({ choices: [], usage: whole.usage }),
+        { data: "[DONE]" },
+      ],
+    };
+  },
+  broke: (whole) => [
+    {
+      data: {
+        id: whole.id,
+        provider: "Fake",
+        model: whole.model,
+        object: "chat.completion.chunk",
+        created: whole.created,
+        error: { code: 502, message: "The upstream died mid-reply." },
+        choices: [{ index: 0, delta: { role: "assistant", content: "" }, finish_reason: "error" }],
+      },
+    },
+    { data: "[DONE]" },
+  ],
   error: (status, _code, message) => ({ error: { code: status, message } }),
 };
 
@@ -348,6 +580,23 @@ export const startFake = async (provider: Provider) => {
   const send = (res: http.ServerResponse, status: number, body: unknown) => {
     res.writeHead(status, { "content-type": "application/json" });
     res.end(typeof body === "string" ? body : JSON.stringify(body));
+  };
+
+  /** One write per event with a turn of the loop between, so each arrives on its own. */
+  const sendStream = async (res: http.ServerResponse, frames: ReadonlyArray<Frame>) => {
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+    for (const frame of frames) {
+      if (res.destroyed) return;
+      res.write(
+        "comment" in frame
+          ? `: ${frame.comment}\n\n`
+          : `${frame.event === undefined ? "" : `event: ${frame.event}\n`}data: ${
+              typeof frame.data === "string" ? frame.data : JSON.stringify(frame.data)
+            }\n\n`,
+      );
+      await new Promise((resolve) => setImmediate(resolve));
+    }
+    res.end();
   };
 
   const server = http.createServer(async (req, res) => {
@@ -386,8 +635,24 @@ export const startFake = async (provider: Provider) => {
       queue.shift() ??
       ({ status: 500, body: wire.error(500, "api_error", "no reply left") } as const);
     if ("hang" in reply) return;
-    if ("status" in reply) return send(res, reply.status, reply.body);
-    send(res, 200, wire.write(reply, request.model, index));
+    const streams = body.stream === true;
+    if ("status" in reply) {
+      // A provider answers a refused request with a plain body even when asked to stream.
+      if (!streams || reply.status !== 200) return send(res, reply.status, reply.body);
+      return sendStream(res, [{ data: reply.body as Json }]);
+    }
+    const whole = wire.write(reply, request.model, index);
+    if (!streams) return send(res, 200, whole);
+    const { body: content, end } = wire.stream(whole);
+    await sendStream(
+      res,
+      reply.breaks === undefined
+        ? [...content, ...end]
+        : [
+            ...content.slice(0, Math.ceil(content.length / 2)),
+            ...(reply.breaks === "error" ? wire.broke(whole) : []),
+          ],
+    );
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;

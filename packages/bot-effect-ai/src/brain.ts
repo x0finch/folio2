@@ -12,7 +12,7 @@ import {
   type Usage,
   ZERO_USAGE,
 } from "@folio/bot";
-import { Effect, type JsonSchema, Layer, Option, Schema } from "effect";
+import { Effect, type JsonSchema, Layer, Option, Schema, Stream } from "effect";
 import { Prompt, type Response, Tool, Toolkit } from "effect/ai";
 import { HttpClient } from "effect/http";
 import {
@@ -29,6 +29,7 @@ import { encodeModelRef, type ModelRef, type Provider, parseModelRef } from "./m
 import { ModelSource, type ModelUnavailable, type ResolvedModel } from "./model-source";
 import { moreToolsSection, systemPrompt } from "./prompt";
 import { ADAPTERS, type ProviderAdapter } from "./providers";
+import { streamedText } from "./streamed-text";
 
 export interface EffectAiBrainSettings {
   /** Cap on one model reply. */
@@ -76,6 +77,8 @@ const FINISH_REJECTED = {
   error: `${FINISH_TOOL} needs text (string, may be empty) and summary (non-empty string)`,
 };
 const STORE_FAILURE_RESULT = { error: "storage is unavailable; the run is ending" };
+/** A reply that broke off: the provider reported an error inside it, or it ended unfinished. */
+const BROKEN_REPLY = "provider unavailable";
 
 /** `failureMode: "return"` is what shows a failure to the model instead of failing the call. */
 const declare = (tool: Pick<BotTool, "name" | "description" | "parameters">) =>
@@ -330,21 +333,84 @@ const makeRun =
           }
         });
 
+      // What the consumer holds of the answer: the deltas emitted since the last reset.
+      let shown = "";
+      /** Brings the consumer to `text`, starting over when it is not a continuation. */
+      const show = (text: string) =>
+        Effect.gen(function* () {
+          if (!text.startsWith(shown)) {
+            shown = "";
+            yield* input.emit({ type: "text-reset" });
+          }
+          if (text.length === shown.length) return;
+          const delta = text.slice(shown.length);
+          shown = text;
+          yield* input.emit({ type: "text-delta", delta });
+        });
+
+      const broken = () => new BrainError({ failure: "retryable", detail: BROKEN_REPLY, usage });
+
       const call = (prompt: Prompt.Prompt, demandFinish: boolean) =>
-        Effect.flatMap(toolkits, (current) =>
-          model.generateText({
-            prompt,
-            toolkit: demandFinish ? demanding : nativeOpen ? current.searching : current.plain,
-            // One at a time: the kernel counts and caps tool calls as they happen.
-            concurrency: 1,
-            toolChoice: demandFinish && forcesFinish ? { tool: FINISH_TOOL } : "auto",
-          }),
-        ).pipe(
+        Effect.gen(function* () {
+          const current = yield* toolkits;
+          const content: Array<Response.AnyPart> = [];
+          let text = "";
+          // The `finish` call the model is writing, with its arguments so far.
+          let writing: { readonly id: string; args: string } | undefined;
+          yield* model
+            .streamText({
+              prompt,
+              toolkit: demandFinish ? demanding : nativeOpen ? current.searching : current.plain,
+              // One at a time: the kernel counts and caps tool calls as they happen.
+              concurrency: 1,
+              toolChoice: demandFinish && forcesFinish ? { tool: FINISH_TOOL } : "auto",
+            })
+            .pipe(
+              Stream.mapError((error) =>
+                // A reply that turns unreadable after it began broke off; Anthropic's own error
+                // event is unreadable to the library when it carries no request id.
+                content.length > 0 && error.reason._tag === "InvalidResponseError"
+                  ? broken()
+                  : toBrainError(error, usage, adapter.diagnose, resolved.model),
+              ),
+              Stream.runForEach((part: Response.AnyPart) => {
+                content.push(part);
+                switch (part.type) {
+                  case "text-delta":
+                    text += part.delta;
+                    return Effect.void;
+                  case "tool-params-start":
+                    if (part.name === FINISH_TOOL && !part.providerExecuted)
+                      writing = { id: part.id, args: "" };
+                    return Effect.void;
+                  case "tool-params-delta":
+                    if (writing?.id !== part.id) return Effect.void;
+                    writing.args += part.delta;
+                    return show(streamedText(writing.args));
+                  // A provider that fails after it began answering says so in the stream.
+                  case "error":
+                    return Effect.fail(broken());
+                  default:
+                    return Effect.void;
+                }
+              }),
+            );
+          const end = content.find((part) => part.type === "finish");
+          if (end === undefined) return yield* broken();
+          return {
+            content,
+            text,
+            usage: end.usage,
+            calledTools: content.some((part) => part.type === "tool-call"),
+          };
+        }).pipe(
           adapter.withMaxTokens(Math.min(maxOutputTokens, limits.maxTokens - totalTokens(usage))),
+          // With tracing off this span records nothing; it is the current span the library's
+          // stream annotates, which would otherwise be ours.
+          Effect.withSpan("bot.brain.model-stream"),
           // The library's spans end with its error, which quotes the upstream body and the
           // request URL, and its HTTP span records every header. Ours is allow-listed instead.
           Effect.withTracerEnabled(false),
-          Effect.mapError((error) => toBrainError(error, usage, adapter.diagnose, resolved.model)),
           Effect.tap((response) =>
             Effect.annotateCurrentSpan({
               "bot.input_tokens": response.usage.inputTokens.total ?? 0,
@@ -364,8 +430,9 @@ const makeRun =
       const done = (text: string, summary: string, topic?: string) =>
         Effect.gen(function* () {
           const named = topic?.trim() ? { topic: topic.trim() } : {};
+          // The text went out as the model wrote it; this sends only what that left unsaid.
+          yield* show(text);
           if (text === "") return { usage, summary, model: answeredBy, ...named };
-          yield* input.emit({ type: "text-delta", delta: text });
           return { text, usage, summary, model: answeredBy, ...named };
         });
 
@@ -429,7 +496,7 @@ const makeRun =
         }
 
         prompt = Prompt.concat(prompt, Prompt.fromResponseParts(response.content));
-        if (response.toolCalls.length > 0) continue;
+        if (response.calledTools) continue;
         demanded = true;
         prompt = Prompt.concat(prompt, Prompt.make(FINISH_DEMAND));
       }

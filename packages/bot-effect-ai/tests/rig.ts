@@ -138,6 +138,14 @@ export const collectParts = () => {
   };
 };
 
+/** What a consumer of the parts holds as the answer: the deltas since the last reset. */
+export const shownText = (parts: ReadonlyArray<BrainPart>): string =>
+  parts.reduce(
+    (text, part) =>
+      part.type === "text-reset" ? "" : part.type === "text-delta" ? text + part.delta : text,
+    "",
+  );
+
 /** Every log line and everything a span was given, to prove what is absent from them. */
 export const capture = () => {
   const logs: Array<string> = [];
