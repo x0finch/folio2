@@ -1032,6 +1032,43 @@ describe("assistant/assistant", () => {
       );
     });
 
+    it("syncs again an account last synced ten minutes ago, and names one it left alone as just synced", async () => {
+      await setUpAlice();
+      const binance = await db(ALICE).accounts.create({
+        connectorId: "binance",
+        label: "Binance",
+        creds: JSON.stringify({ apiKey: "k", secret: "s" }),
+      });
+      const outs: Array<unknown> = [];
+      const refresh: Script = (input) =>
+        Effect.map(callTool(input, "refresh_holdings", { wait_seconds: 0 }), (out) => {
+          outs.push(out);
+          return { text: "", usage: { inputTokens: 0, outputTokens: 0 }, summary: "Refreshed." };
+        });
+      await seedSnapshot(ALICE, binance.id, Date.now() - 2 * 60_000, [
+        { tokenId: "token-btc", amount: 1, usdValue: 60_000 },
+      ]);
+      scripted.script(refresh);
+      await tick();
+      expect(outs[0]).toMatchObject({
+        finished: false,
+        accounts: [{ account: "Binance", outcome: "skipped" }],
+        message: expect.stringContaining("Binance synced within the last 5 minutes"),
+      });
+
+      await sql(
+        "UPDATE snapshots SET taken_at = ? WHERE account_id = ?",
+        Date.now() - 10 * 60_000,
+        binance.id,
+      );
+      await call(ALICE, handleSendMessage({ text: "Refresh again" }));
+      scripted.script(refresh);
+      await tick();
+      expect(outs[1]).toMatchObject({
+        accounts: [{ account: "Binance", outcome: "still syncing" }],
+      });
+    });
+
     // Prices never refresh here (no price job runs), so the tool waits out its whole bound.
     const REFRESH_WAIT_S = 3;
     it(

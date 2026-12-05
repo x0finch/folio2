@@ -458,6 +458,9 @@ const ACCOUNT_OUTCOMES: Record<string, string> = {
 export interface RefreshState {
   /** Null when nothing could be synced. */
   readonly accounts: ReadonlyArray<{ readonly label: string; readonly status: string }> | null;
+  /** With nothing synced: the accounts left alone because they synced within `skipMinutes`. */
+  readonly skipped?: ReadonlyArray<string>;
+  readonly skipMinutes?: number;
   readonly startedAt: number;
   readonly pricesAsOf: number | null;
   readonly waitedMs: number;
@@ -470,11 +473,13 @@ export const refreshOutput = (state: RefreshState, reading: Reading) => {
   if (state.accounts === null)
     return {
       finished: false,
-      accounts: [],
+      accounts: (state.skipped ?? []).map((account) => ({ account, outcome: "skipped" })),
       prices_as_of: prices,
       prices_refreshed: false,
       message:
-        "Nothing could be synced: every account synced in the last few minutes, or none can sync. Report on what you have and say how old it is.",
+        state.skipped !== undefined && state.skipped.length > 0
+          ? `Nothing was synced: ${state.skipped.join(", ")} synced within the last ${state.skipMinutes} minutes, so the data is already that fresh. Read it and report; get_overview has each account's sync time.`
+          : "Nothing was synced: there is no account that can sync. Report on what you have and say how old it is.",
     };
   const accounts = state.accounts.map((account) => ({
     account: account.label,

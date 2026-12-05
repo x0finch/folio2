@@ -74,10 +74,12 @@ export const everyRoster = (): Effect.Effect<PortfolioRoster[], never, Database 
 
 /**
  * An auto round enters accounts with fresh data as `skipped`, so they are never fetched. Database
- * only, no network; manual and scheduled rounds run everything.
+ * only, no network; manual and scheduled rounds run everything. `withinMs` narrows "fresh" to a
+ * sync that recent, for a caller that asked for new data and only needs to be kept from hammering.
  */
 export const skipFresh = (
   roster: readonly SyncRoundEntry[],
+  withinMs?: number,
 ): Effect.Effect<SyncRoundEntry[], never, Database | DbRequest> =>
   Effect.gen(function* () {
     const now = yield* Clock.currentTimeMillis;
@@ -85,10 +87,12 @@ export const skipFresh = (
     const takenAtById = new Map(latest.map((s) => [s.snapshot.accountId, s.snapshot.takenAt]));
     // Same `dataFreshness` as the pill and the auto-sync trigger. Future timestamps (clock skew)
     // count as fresh rather than stale.
+    const fresh = (takenAt: number | null): boolean =>
+      withinMs === undefined
+        ? dataFreshness(takenAt, now) === "fresh"
+        : takenAt !== null && now - takenAt < withinMs;
     return roster.map((a) =>
-      dataFreshness(takenAtById.get(a.id) ?? null, now) === "fresh"
-        ? { ...a, status: "skipped" as const }
-        : a,
+      fresh(takenAtById.get(a.id) ?? null) ? { ...a, status: "skipped" as const } : a,
     );
   });
 
