@@ -273,6 +273,34 @@ const approval = (over: Partial<PendingApproval> = {}): PendingApproval => ({
   ...over,
 });
 
+describe("a chart in an answer", () => {
+  const block = (json: string) => `Here it is.\n\n\`\`\`chart\n${json}\n\`\`\``;
+
+  it("is drawn with its title instead of shown as JSON; a block it cannot draw stays as written", () => {
+    const { container } = render(
+      wrap(
+        <>
+          <ThreadItem
+            item={reply({
+              id: "m1",
+              text: block(
+                '{"type":"donut","title":"Where it sits","unit":"%","points":[{"label":"BTC","value":58},{"label":"ETH","value":42}]}',
+              ),
+            })}
+          />
+          <ThreadItem item={reply({ id: "m2", text: block('{"type":"radar","points":[]}') })} />
+        </>,
+      ),
+    );
+    const charts = container.querySelectorAll("[data-slot='answer-chart']");
+    expect(charts).toHaveLength(1);
+    expect(within(charts[0] as HTMLElement).getByText("Where it sits")).toBeTruthy();
+    expect(within(charts[0] as HTMLElement).getByText("BTC")).toBeTruthy();
+    expect(container.textContent).not.toContain('"type":"donut"');
+    expect(container.textContent).toContain('"type":"radar"');
+  });
+});
+
 describe("copying an answer", () => {
   it("puts the answer as it was written on the clipboard; the owner's own letter has no copy", async () => {
     const writeText = vi.fn(async (_text: string) => {});
@@ -303,6 +331,22 @@ describe("copying an answer", () => {
       ),
     );
     expect(screen.queryByRole("button", { name: "Copy" })).toBeNull();
+  });
+
+  it("a chart's amounts are not readable while balances are hidden", () => {
+    const { container } = render(
+      wrap(
+        <BalancePrivacyProvider hideBalances>
+          <ThreadItem
+            item={reply({
+              text: '```chart\n{"type":"donut","unit":"USD","points":[{"label":"BTC","value":90123},{"label":"ETH","value":30456}]}\n```',
+            })}
+          />
+        </BalancePrivacyProvider>,
+      ),
+    );
+    expect(screen.getByRole("button", { name: "Balance hidden — tap to reveal" })).toBeTruthy();
+    expect(readableText(container)).not.toContain("90,123");
   });
 });
 

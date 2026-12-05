@@ -1,8 +1,22 @@
-import ReactMarkdown, { type Components } from "react-markdown";
+import ReactMarkdown, { type Components, type ExtraProps } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { type ChartSpec, parseChart } from "@/lib/core/assistant-chart";
+import { AnswerChart } from "./answer-chart";
 
 // beUI has no Markdown renderer (its streaming response takes rendered children), so the
 // assistant's text goes through react-markdown, styled with tokens only. Raw HTML stays text.
+
+type Block = ExtraProps["node"];
+
+/** The chart a fenced block tagged `chart` describes, if it is one. */
+const chartIn = (block: Block): ChartSpec | null => {
+  const code = block?.children[0];
+  if (code?.type !== "element" || code.tagName !== "code") return null;
+  const tags = code.properties.className;
+  if (!Array.isArray(tags) || !tags.includes("language-chart")) return null;
+  const body = code.children[0];
+  return body?.type === "text" ? parseChart(body.value) : null;
+};
 
 const COMPONENTS: Components = {
   a: ({ node: _node, ...props }) => (
@@ -30,12 +44,18 @@ const COMPONENTS: Components = {
     ) : (
       <code {...props} className="rounded-md bg-muted px-1 font-mono text-sm" />
     ),
-  pre: ({ node: _node, ...props }) => (
-    <pre
-      {...props}
-      className="overflow-x-auto rounded-xl bg-muted px-4 py-3 font-mono text-xs leading-relaxed"
-    />
-  ),
+  pre: ({ node, ...props }) => {
+    // A block that is not a chart this page can draw stays the code it was written as.
+    const chart = chartIn(node);
+    return chart ? (
+      <AnswerChart chart={chart} />
+    ) : (
+      <pre
+        {...props}
+        className="overflow-x-auto rounded-xl bg-muted px-4 py-3 font-mono text-xs leading-relaxed"
+      />
+    );
+  },
   table: ({ node: _node, ...props }) => (
     <div className="overflow-x-auto">
       <table {...props} className="w-full border-collapse text-sm tabular-nums" />

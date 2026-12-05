@@ -31,6 +31,7 @@ import {
   useTranslations,
 } from "use-intl";
 import { Sensitive } from "@/components/sensitive";
+import { chartOf } from "@/lib/core/assistant-chart";
 import { useAssistantLive } from "@/lib/hooks/use-assistant-live";
 import { useBalancePrivacy } from "@/lib/hooks/use-balance-privacy";
 import { usePreferCurrency } from "@/lib/hooks/use-prefer-currency";
@@ -56,6 +57,7 @@ import {
 import { POLL_INTERVAL } from "@/lib/queries/constants";
 import { invalidateFor } from "@/lib/queries/refresh";
 import { answerApproval, sendMessage, stopAssistant } from "@/lib/server/assistant";
+import { AnswerChart } from "./answer-chart";
 import { ApprovalCard, SettledApprovalCard } from "./approval-card";
 import { type AssistantView, ViewBody, ViewSwitch } from "./assistant-panel";
 import { Composer } from "./composer";
@@ -474,16 +476,23 @@ export function ThreadItem({
             </MessageBubbleContent>
           </MessageBubble>
         ) : (
-          bubblesOf(item.text).map((bubble, index) => (
-            // biome-ignore lint/suspicious/noArrayIndexKey: an answer's paragraphs never reorder
-            <MessageBubble key={index} variant="soft">
-              <MessageBubbleContent className="break-words">
-                <Sensitive className="max-w-full">
-                  <Markdown text={bubble} />
-                </Sensitive>
-              </MessageBubbleContent>
-            </MessageBubble>
-          ))
+          bubblesOf(item.text).map((bubble, index) => {
+            const chart = chartOf(bubble);
+            // A chart stands on its own, not inside a speech bubble.
+            return chart ? (
+              // biome-ignore lint/suspicious/noArrayIndexKey: an answer's paragraphs never reorder
+              <AnswerChart key={index} chart={chart} />
+            ) : (
+              // biome-ignore lint/suspicious/noArrayIndexKey: an answer's paragraphs never reorder
+              <MessageBubble key={index} variant="soft">
+                <MessageBubbleContent className="break-words">
+                  <Sensitive className="max-w-full">
+                    <Markdown text={bubble} />
+                  </Sensitive>
+                </MessageBubbleContent>
+              </MessageBubble>
+            );
+          })
         )}
         {/* Copying would put on the clipboard what hide balances keeps off the screen. */}
         {own || hidden ? null : (

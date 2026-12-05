@@ -3,6 +3,7 @@ import type { Channel, ChannelPort } from "@folio/bot/capabilities";
 import { decrypt, encrypt } from "@folio/connectors-basic";
 import { type AssistantChannelRow, Database, type DbRequest } from "@folio/db";
 import { Clock, Effect, Option, Redacted } from "effect";
+import { chartsAsText } from "@/lib/core/assistant-chart";
 import { config } from "@/lib/server/platform/config";
 import { forUser } from "@/lib/server/runtime";
 import { emailConfigured, sendEmail, sendTelegram, sendWebhook } from "./channel-senders";
@@ -78,10 +79,12 @@ const refused = (reason: string): SendReport => ({ result: "fatal", reason });
 /** One message through one of the current owner's linked channels. */
 export const deliver = (
   kind: string,
-  text: string,
+  written: string,
   idempotencyKey: string,
 ): Effect.Effect<SendReport, never, Database | DbRequest> =>
   Effect.gen(function* () {
+    // No channel draws a chart: each gets the chart's numbers as lines.
+    const text = chartsAsText(written);
     const store = (yield* Database).assistant;
     const row = (yield* store.channels()).find((candidate) => candidate.kind === kind);
     if (row === undefined || !isLinked(row) || row.target === null)
