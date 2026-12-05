@@ -785,4 +785,18 @@ describe("an answer's bubbles", () => {
       "```\na\n\nb\n```",
     ]);
   });
+
+  it("a chart is a bubble of its own, even right after the line that introduces it", () => {
+    const chart = '```chart\n{"type":"donut","points":[]}\n```';
+    expect(bubblesOf(`Shares by account:\n\n${chart}\n\nAbout even.`)).toEqual([
+      "Shares by account:",
+      chart,
+      "About even.",
+    ]);
+    expect(bubblesOf(`Here it is\n${chart}\nAbout even.`)).toEqual([
+      "Here it is",
+      chart,
+      "About even.",
+    ]);
+  });
 });

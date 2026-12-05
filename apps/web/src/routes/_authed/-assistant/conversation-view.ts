@@ -115,11 +115,14 @@ export const approvalArgs = (json: string): ApprovalArg[] => {
 };
 
 const FENCE = /^\s*(```|~~~)/;
+const CHART_FENCE = /^\s*```chart\b/;
 const LEADS_ON = /[:：]\s*$/;
 
 /**
  * An answer as the bubbles it is shown in: one per paragraph, the way a person sends a few short
- * messages. A code block stays whole, and a line that introduces what follows stays with it.
+ * messages. A code block stays whole, and a line that introduces what follows stays with it. A
+ * chart is always a bubble of its own, whatever it is written against: it is drawn as a card, and
+ * a card inside a bubble of text reads as part of a sentence.
  */
 export const bubblesOf = (text: string): ReadonlyArray<string> => {
   const bubbles: string[] = [];
@@ -130,14 +133,22 @@ export const bubblesOf = (text: string): ReadonlyArray<string> => {
     lines = [];
     if (chunk === "") return;
     const last = bubbles.at(-1);
-    if (last !== undefined && LEADS_ON.test(last))
+    if (last !== undefined && LEADS_ON.test(last) && !CHART_FENCE.test(chunk))
       bubbles[bubbles.length - 1] = `${last}\n\n${chunk}`;
     else bubbles.push(chunk);
   };
+  let charting = false;
   for (const line of text.split("\n")) {
+    const opensChart = !fenced && CHART_FENCE.test(line);
+    if (opensChart) close();
     if (FENCE.test(line)) fenced = !fenced;
     if (!fenced && line.trim() === "") close();
     else lines.push(line);
+    if (opensChart) charting = true;
+    else if (charting && !fenced) {
+      charting = false;
+      close();
+    }
   }
   close();
   return bubbles;
