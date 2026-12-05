@@ -69,7 +69,7 @@ export function parseSimplePrice(
     const lastUpdated = v[LAST_UPDATED_AT];
     out.set(cgkRef(coinId), {
       unitPrice,
-      change24h: v[`${VS_USD}_24h_change`],
+      change24h: v[`${VS_USD}_24h_change`] ?? undefined,
       asOf: typeof lastUpdated === "number" ? lastUpdated * 1000 : asOfFallback,
     });
   }
