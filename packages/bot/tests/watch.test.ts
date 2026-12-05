@@ -2,6 +2,7 @@ import { Effect } from "effect";
 import { TestClock } from "effect/testing";
 import { describe, expect, it } from "vitest";
 import type { Bot, BrainInput } from "../src";
+import { onDemand } from "../src/capabilities/on-demand";
 import {
   STOP_WATCHING,
   WAIT_FOR_CALLS,
@@ -59,6 +60,44 @@ const setUp = (first: WatchReading, args: Record<string, unknown> = {}) =>
     yield* ask(bot, "m1");
     return { fake, rig, bot, results };
   });
+
+describe("a watch names the tools its run needs", () => {
+  it("hands the run it starts those tools whole, and refuses a name that is no tool", () =>
+    run(
+      Effect.gen(function* () {
+        const fake = makeSource(items("a"));
+        const rig = makeRig([watch({ source: fake.source }), onDemand({ keep: [WATCH_SOURCE] })]);
+        const bot = yield* rig.boot();
+        yield* bot.drain;
+        const results: Array<unknown> = [];
+        rig.brain.script((input) =>
+          Effect.gen(function* () {
+            results.push(
+              yield* callTool(input, WATCH_SOURCE, { url: FEED, note: "x", tools: ["nope"] }),
+            );
+            results.push(
+              yield* callTool(input, WATCH_SOURCE, {
+                url: FEED,
+                note: "tell the user",
+                tools: ["stop_watching"],
+              }),
+            );
+            return SILENT;
+          }),
+        );
+        yield* ask(bot, "m1");
+        expect(results[0]).toEqual({ failed: expect.stringContaining('no tool "nope"') });
+        const whole = (input: BrainInput) =>
+          input.tools.filter((tool) => tool.deferred !== true).map((tool) => tool.name);
+        expect(whole(rig.brain.inputs.at(-1) as BrainInput)).toEqual([WATCH_SOURCE]);
+        fake.state.reading = items("a", "b");
+        rig.brain.script(() => Effect.succeed(SILENT));
+        yield* tick(bot, 15);
+        // The run starts from outside data, so it is not offered the tool that sets a watch.
+        expect(whole(rig.brain.inputs.at(-1) as BrainInput)).toEqual(["stop_watching"]);
+      }),
+    ));
+});
 
 describe("it waits for a source without the brain", () => {
   it("takes what the source shows now as the starting point and checks quietly", () =>

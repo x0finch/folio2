@@ -467,7 +467,9 @@ export const makeBotWith =
           const emit = (part: BrainPart) => signal({ _tag: "Part", runId, part });
           const offeredToOutside = (tool: BotTool): boolean =>
             policy.outsideTools === "closed" ? tool.outside === true : tool.outside !== false;
+          const loaded = new Set(handling.loaded ?? []);
           const usable = (handling.tools === "none" ? [] : tools)
+            .map((tool) => (loaded.has(tool.name) ? { ...tool, deferred: false } : tool))
             .filter((tool) => !tool.needsApproval)
             .filter((tool) => first.provenance !== "outside" || offeredToOutside(tool))
             .map(

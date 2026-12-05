@@ -86,6 +86,8 @@ const State = Schema.Struct({
   paused: Schema.optional(Schema.String),
   /** Waits to be called instead of reading `url`, which is then empty. */
   called: Schema.optional(Schema.Boolean),
+  /** The tools a run it starts is handed whole. */
+  tools: Schema.optional(Schema.Array(Schema.String)),
 });
 type State = typeof State.Type;
 
@@ -96,12 +98,14 @@ const decodeAdd = Schema.decodeUnknownOption(
     note: Schema.String,
     every_minutes: Schema.optional(Schema.Finite),
     only_containing: Schema.optional(Schema.Array(Schema.String)),
+    tools: Schema.optional(Schema.Array(Schema.String)),
   }),
 );
 const decodeWait = Schema.decodeUnknownOption(
   Schema.Struct({
     note: Schema.String,
     only_containing: Schema.optional(Schema.Array(Schema.String)),
+    tools: Schema.optional(Schema.Array(Schema.String)),
   }),
 );
 const decodeCall = Schema.decodeUnknownOption(
@@ -193,8 +197,18 @@ export const watch = (config: Pick<WatchConfig, "source"> & Partial<WatchConfig>
     state.only.some((term) => item.text.toLowerCase().includes(term.toLowerCase()));
 
   /** The note and terms of a new watch as kept, and the id it takes; a string is why it is refused. */
-  const admitNew = (ctx: RunContext, rawNote: string, terms: ReadonlyArray<string> | undefined) =>
+  const admitNew = (
+    ctx: RunContext,
+    rawNote: string,
+    terms: ReadonlyArray<string> | undefined,
+    needed: ReadonlyArray<string> | undefined,
+  ) =>
     Effect.gen(function* () {
+      const tools = [...new Set(needed ?? [])];
+      const offered = new Set(ctx.allTools().map((tool) => tool.name));
+      const unknown = tools.filter((name) => !offered.has(name));
+      if (unknown.length > 0)
+        return `there is no tool ${unknown.map((name) => `"${name}"`).join(", ")}: name tools as they are listed`;
       const note = rawNote.trim();
       const only = (terms ?? []).map((term) => term.trim()).filter(Boolean);
       if (note === "" || note.length > settings.maxNoteChars)
@@ -208,7 +222,7 @@ export const watch = (config: Pick<WatchConfig, "source"> & Partial<WatchConfig>
       const taken = new Set(kept.map((one) => one.id));
       let number = kept.length + 1;
       while (taken.has(`w${number}`)) number += 1;
-      return { note, only, id: `w${number}` };
+      return { note, only, id: `w${number}`, ...(tools.length > 0 && { tools }) };
     });
 
   const add = (args: unknown, ctx: RunContext) =>
@@ -226,9 +240,14 @@ export const watch = (config: Pick<WatchConfig, "source"> & Partial<WatchConfig>
       if (secret !== undefined) return yield* new ToolError({ reason: secret });
       if (everyMinutes < minEveryMinutes)
         return yield* new ToolError({ reason: `every_minutes is at least ${minEveryMinutes}` });
-      const admitted = yield* admitNew(ctx, parsed.value.note, parsed.value.only_containing);
+      const admitted = yield* admitNew(
+        ctx,
+        parsed.value.note,
+        parsed.value.only_containing,
+        parsed.value.tools,
+      );
       if (typeof admitted === "string") return yield* new ToolError({ reason: admitted });
-      const { note, only, id } = admitted;
+      const { note, only, id, tools } = admitted;
       const reading = yield* source.read(url, ctx);
       if ("failed" in reading)
         return yield* new ToolError({
@@ -243,6 +262,7 @@ export const watch = (config: Pick<WatchConfig, "source"> & Partial<WatchConfig>
         seen: reading.items.slice(0, maxSeen).map((item) => item.id),
         failures: 0,
         fired: [],
+        ...(tools !== undefined && { tools }),
       };
       yield* save(ctx, id, state);
       arm(ctx, id, state);
@@ -260,9 +280,14 @@ export const watch = (config: Pick<WatchConfig, "source"> & Partial<WatchConfig>
       const parsed = decodeWait(args);
       if (Option.isNone(parsed))
         return yield* new ToolError({ reason: "expected { note, only_containing? }" });
-      const admitted = yield* admitNew(ctx, parsed.value.note, parsed.value.only_containing);
+      const admitted = yield* admitNew(
+        ctx,
+        parsed.value.note,
+        parsed.value.only_containing,
+        parsed.value.tools,
+      );
       if (typeof admitted === "string") return yield* new ToolError({ reason: admitted });
-      const { note, only, id } = admitted;
+      const { note, only, id, tools } = admitted;
       const opened = yield* door.open(id, ctx);
       if ("failed" in opened) return yield* new ToolError({ reason: opened.failed });
       yield* save(ctx, id, {
@@ -274,6 +299,7 @@ export const watch = (config: Pick<WatchConfig, "source"> & Partial<WatchConfig>
         failures: 0,
         fired: [],
         called: true,
+        ...(tools !== undefined && { tools }),
       });
       return {
         id,
@@ -309,6 +335,12 @@ export const watch = (config: Pick<WatchConfig, "source"> & Partial<WatchConfig>
           note: { type: "string" },
           every_minutes: { type: "number" },
           only_containing: { type: "array", items: { type: "string" } },
+          tools: {
+            type: "array",
+            items: { type: "string" },
+            description:
+              "The tools the run it starts will need, by name, among those you would otherwise load: it is handed them ready.",
+          },
         },
         required: ["url", "note"],
         additionalProperties: false,
@@ -328,6 +360,12 @@ export const watch = (config: Pick<WatchConfig, "source"> & Partial<WatchConfig>
               properties: {
                 note: { type: "string" },
                 only_containing: { type: "array", items: { type: "string" } },
+                tools: {
+                  type: "array",
+                  items: { type: "string" },
+                  description:
+                    "The tools the run it starts will need, by name, among those you would otherwise load: it is handed them ready.",
+                },
               },
               required: ["note"],
               additionalProperties: false,
@@ -487,6 +525,7 @@ export const watch = (config: Pick<WatchConfig, "source"> & Partial<WatchConfig>
         "Your final text reaches the user as a message they did not ask for at this moment: write it only when this is what they wanted to hear about, in their language, and finish with empty text otherwise.",
       ].join("\n"),
       deliver: true,
+      loaded: speaking.flatMap((one) => one.state.tools ?? []),
     };
   };
 

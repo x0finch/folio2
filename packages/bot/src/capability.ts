@@ -139,6 +139,8 @@ export type Handling =
       readonly role?: BrainRole | undefined;
       /** `none` runs the brain with no tools at all. */
       readonly tools?: "default" | "none" | undefined;
+      /** Tools handed to this run whole, though a capability leaves them to be loaded by name. */
+      readonly loaded?: ReadonlyArray<string> | undefined;
       readonly limits?: Partial<Limits> | undefined;
       /** Never deliver the brain's text, whatever the trigger. */
       readonly silent?: boolean | undefined;
