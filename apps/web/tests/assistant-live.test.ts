@@ -32,10 +32,10 @@ const written = (drive: (hub: PubSub.PubSub<BotSignal>) => Effect.Effect<void>) 
   );
 
 describe("the assistant's live stream", () => {
-  it("opens with a retry hint, then says what happens and never what was said", async () => {
+  it("opens with a retry hint, then says what happens; a run that started on its own never says what it wrote", async () => {
     const frames = await written((hub) =>
       Effect.gen(function* () {
-        yield* PubSub.publish(hub, { _tag: "RunStarted", runId: "r1", kind: "message" });
+        yield* PubSub.publish(hub, { _tag: "RunStarted", runId: "r1", kind: "wake" });
         yield* PubSub.publish(hub, {
           _tag: "Part",
           runId: "r1",
@@ -60,8 +60,33 @@ describe("the assistant's live stream", () => {
     );
     expect(frames).toEqual([
       "retry: 5000\n\n",
-      'event: run-started\ndata: {"type":"run-started","kind":"message"}\n\n',
+      'event: run-started\ndata: {"type":"run-started","kind":"wake"}\n\n',
       'event: tool\ndata: {"type":"tool","name":"get_overview"}\n\n',
+      'event: run-ended\ndata: {"type":"run-ended"}\n\n',
+    ]);
+  });
+
+  it("says the answer to the owner's own message as it is written, and when it starts over", async () => {
+    const part = (part: Extract<BotSignal, { _tag: "Part" }>["part"]): BotSignal => ({
+      _tag: "Part",
+      runId: "r1",
+      part,
+    });
+    const frames = await written((hub) =>
+      Effect.gen(function* () {
+        yield* PubSub.publish(hub, { _tag: "RunStarted", runId: "r1", kind: "message" });
+        yield* PubSub.publish(hub, part({ type: "text-delta", delta: "All goo" }));
+        yield* PubSub.publish(hub, part({ type: "text-reset" }));
+        yield* PubSub.publish(hub, part({ type: "text-delta", delta: "Up 2%." }));
+        yield* PubSub.publish(hub, { _tag: "RunEnded", run: {} } as unknown as BotSignal);
+        // Nothing is running now: text with no run to belong to is not passed on.
+        yield* PubSub.publish(hub, part({ type: "text-delta", delta: "stray" }));
+      }),
+    );
+    expect(frames.slice(2)).toEqual([
+      'event: text\ndata: {"type":"text","delta":"All goo"}\n\n',
+      'event: text-reset\ndata: {"type":"text-reset"}\n\n',
+      'event: text\ndata: {"type":"text","delta":"Up 2%."}\n\n',
       'event: run-ended\ndata: {"type":"run-ended"}\n\n',
     ]);
   });
@@ -86,6 +111,8 @@ describe("the page's side of it", () => {
     expect(parseLiveEvent('{"type":"tool","name":"pin"}')).toEqual({ type: "tool", name: "pin" });
     expect(parseLiveEvent('{"type":"run-ended"}')).toEqual({ type: "run-ended" });
     expect(parseLiveEvent('{"type":"tool"}')).toBeNull();
+    expect(parseLiveEvent('{"type":"text","delta":"hi"}')).toEqual({ type: "text", delta: "hi" });
+    expect(parseLiveEvent('{"type":"text-reset"}')).toEqual({ type: "text-reset" });
     expect(parseLiveEvent('{"type":"text","text":"hi"}')).toBeNull();
     expect(parseLiveEvent("not json")).toBeNull();
   });

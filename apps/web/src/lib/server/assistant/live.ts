@@ -1,30 +1,46 @@
-import type { BotSignal } from "@folio/bot";
+import { type BotSignal, MESSAGE } from "@folio/bot";
 import { Effect, type Scope, Stream } from "effect";
 import type { LiveEvent } from "@/lib/core/assistant-live";
 import { currentAssistant } from "@/lib/server/runtime";
 import { asHandlerFailure, readAssistant } from "./state";
 
-// What an open Assistant page hears as it happens: a run starting, the tool it is using, a run
-// ending, a message settling. Only what happened, never what was said: the page fetches the thread
-// for that, through the same masked rendering as every other read.
+// What an open Assistant page hears as it happens: a run starting, the tool it is using, the answer
+// to the owner's own message as it is written, a run ending, a message settling. The page still
+// fetches the thread, and shows what it hears through the same masked rendering.
 
 /** Under the idle timeout of the proxy in front of the app (Fly's is 60 s), so an idle stream stays open. */
 export const LIVE_HEARTBEAT_MS = 25_000;
 /** What the browser waits before it reconnects on its own, if the page's own backoff is not running. */
 const LIVE_RETRY_MS = 5_000;
 
-const liveEventOf = (signal: BotSignal): LiveEvent | null => {
-  switch (signal._tag) {
-    case "RunStarted":
-      return { type: "run-started", kind: signal.kind };
-    case "Part":
-      return signal.part.type === "tool-call" ? { type: "tool", name: signal.part.name } : null;
-    case "RunEnded":
-      return { type: "run-ended" };
-    case "MessageSettled":
-      return { type: "message" };
-  }
-};
+/**
+ * Each signal as the page hears it. Only a run the owner's message started says its text as it
+ * goes: what a run started on its own writes may be held for later, or never sent at all.
+ */
+const liveEvents = (signals: Stream.Stream<BotSignal>): Stream.Stream<LiveEvent> =>
+  signals.pipe(
+    Stream.mapAccum(
+      () => false,
+      (speaking: boolean, signal): readonly [boolean, ReadonlyArray<LiveEvent>] => {
+        switch (signal._tag) {
+          case "RunStarted":
+            return [signal.kind === MESSAGE, [{ type: "run-started", kind: signal.kind }]];
+          case "Part":
+            if (signal.part.type === "tool-call")
+              return [speaking, [{ type: "tool", name: signal.part.name }]];
+            if (signal.part.type === "text-delta" && speaking)
+              return [speaking, [{ type: "text", delta: signal.part.delta }]];
+            if (signal.part.type === "text-reset" && speaking)
+              return [speaking, [{ type: "text-reset" }]];
+            return [speaking, []];
+          case "RunEnded":
+            return [false, [{ type: "run-ended" }]];
+          case "MessageSettled":
+            return [speaking, [{ type: "message" }]];
+        }
+      },
+    ),
+  );
 
 const sseFrame = (event: LiveEvent): string =>
   `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
@@ -44,11 +60,7 @@ export const liveStream = (
       Effect.map(subscribe, (signals) =>
         Stream.concat(
           Stream.make(`retry: ${LIVE_RETRY_MS}\n\n`),
-          signals.pipe(
-            Stream.map(liveEventOf),
-            Stream.filter((event): event is LiveEvent => event !== null),
-            Stream.map(sseFrame),
-          ),
+          liveEvents(signals).pipe(Stream.map(sseFrame)),
         ),
       ),
     ),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { chartsAsText, parseChart } from "@/lib/core/assistant-chart";
+import { chartsAsText, parseChart, withoutOpenChart } from "@/lib/core/assistant-chart";
 
 const line = JSON.stringify({
   type: "line",
@@ -59,5 +59,16 @@ describe("a chart in an answer", () => {
     expect(chartsAsText(answer)).toBe(
       "Up this week.\n\n**Net worth**\n- Dec 1: 1200 USD\n- Dec 2: 1350.5 USD\n\n```js\nconst a = 1;\n```\n\n```chart\n{broken\n```",
     );
+  });
+
+  it("holds back a chart block that has not closed yet, and nothing else", () => {
+    expect(withoutOpenChart('Up.\n\n```chart\n{"type":"li')).toEqual({
+      text: "Up.",
+      drawing: true,
+    });
+    const whole = `Up.\n\n\`\`\`chart\n${line}\n\`\`\`\n\nDone.`;
+    expect(withoutOpenChart(whole)).toEqual({ text: whole, drawing: false });
+    expect(withoutOpenChart("```js\nconst a")).toEqual({ text: "```js\nconst a", drawing: false });
+    expect(withoutOpenChart(`${whole}\n\n\`\`\`chart\n{`)).toEqual({ text: whole, drawing: true });
   });
 });
