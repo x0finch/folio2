@@ -56,7 +56,7 @@ const lookAroundNote = (hours: number) =>
 const SELF_WOKEN = "You woke yourself up. Your notes to self:";
 const ON_REQUEST = "You woke up to do what the user asked of you. Your notes:";
 const TEXT_IS_REQUESTED =
-  "Your final text is what the user asked for: it is sent to them as soon as this run ends, and it does not count as an unprompted message. Send it even when little has changed, unless the request itself is gone.";
+  "Your final text is what the user asked for: it is sent to them as soon as this run ends, and it does not count as an unprompted message. Send it even when little has changed, unless the request itself is gone or the user asked for the work to be done without a message: then finish with empty text.";
 const TEXT_IS_WATCH =
   'This wake-up repeats on an interval to keep watch for the user. Your final text reaches them as a message they did not ask for at this moment: write it only when what they asked to hear about has happened (and not when you already told them of it), otherwise finish with empty text. It waits out quiet hours like any unprompted message; to break through, notify urgent as "The user\'s local time" allows.';
 /** What a paused task means, wherever the bot sees one. */
@@ -741,6 +741,7 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
           ...destination,
         ].join("\n"),
         deliver: delivers,
+        loaded: events.flatMap((event) => linkOf(event)?.tools ?? []),
         ...(target !== undefined && { deliverTo: target.id }),
         requested: delivers && requested,
         lateness: "stated",
