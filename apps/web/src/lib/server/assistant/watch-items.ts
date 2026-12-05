@@ -80,3 +80,13 @@ export const itemsOf = (
   if (page.kind !== "text") return undefined;
   return [{ id: digest(page.text), text: page.text.slice(0, MAX_TEXT_CHARS) }];
 };
+
+/** The body as JSON when the source says it is: what a watch on a number reads its number from. */
+export const jsonOf = (contentType: string, body: string): unknown => {
+  if (!JSON_TYPE.test(contentType)) return undefined;
+  try {
+    return JSON.parse(body);
+  } catch {
+    return undefined;
+  }
+};

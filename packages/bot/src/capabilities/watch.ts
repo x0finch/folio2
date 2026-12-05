@@ -21,7 +21,8 @@ export interface WatchItem {
 }
 
 export type WatchReading =
-  | { readonly items: ReadonlyArray<WatchItem> }
+  /** `json` is the source's body when it is JSON: what a watch on a number reads. */
+  | { readonly items: ReadonlyArray<WatchItem>; readonly json?: unknown }
   | { readonly failed: string };
 
 /** Reads a source without the brain. A page with no entries is one item named by its content. */
@@ -74,6 +75,51 @@ const MAX_URL_CHARS = 2_000;
 const MAX_ONLY_TERMS = 10;
 const SAMPLE_ITEMS = 3;
 
+/** A number in a JSON source and the side of a level it is waited on. */
+const Level = Schema.Struct({
+  at: Schema.String,
+  side: Schema.Literals(["above", "below"]),
+  level: Schema.Finite,
+});
+type Level = typeof Level.Type;
+
+const LEVEL_ITEM = "level";
+const MAX_PATH_CHARS = 200;
+
+const numberAt = (json: unknown, path: string): number | undefined => {
+  let value = json;
+  for (const key of path.split(".")) {
+    if (typeof value !== "object" || value === null) return undefined;
+    value = (value as Record<string, unknown>)[key];
+  }
+  const number = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
+  return typeof number === "number" && Number.isFinite(number) ? number : undefined;
+};
+
+/**
+ * A source read for its number: one item while the number is past the level, none while it is
+ * not, so crossing reads as something new and every check before it as nothing.
+ */
+const readLevel = (
+  wanted: Level,
+  reading: WatchReading,
+):
+  | { readonly value: number; readonly items: ReadonlyArray<WatchItem> }
+  | { readonly failed: string } => {
+  if ("failed" in reading) return reading;
+  if (reading.json === undefined)
+    return { failed: "it is not JSON, so it has no number to wait on" };
+  const value = numberAt(reading.json, wanted.at);
+  if (value === undefined) return { failed: `it has no number at "${wanted.at}"` };
+  const past = wanted.side === "above" ? value > wanted.level : value < wanted.level;
+  return {
+    value,
+    items: past
+      ? [{ id: LEVEL_ITEM, text: `${wanted.at} is ${value}, ${wanted.side} ${wanted.level}` }]
+      : [],
+  };
+};
+
 const State = Schema.Struct({
   url: Schema.String,
   note: Schema.String,
@@ -88,6 +134,8 @@ const State = Schema.Struct({
   called: Schema.optional(Schema.Boolean),
   /** The tools a run it starts is handed whole. */
   tools: Schema.optional(Schema.Array(Schema.String)),
+  /** Waits for a number to cross a level instead of for anything new. */
+  level: Schema.optional(Level),
 });
 type State = typeof State.Type;
 
@@ -99,6 +147,9 @@ const decodeAdd = Schema.decodeUnknownOption(
     every_minutes: Schema.optional(Schema.Finite),
     only_containing: Schema.optional(Schema.Array(Schema.String)),
     tools: Schema.optional(Schema.Array(Schema.String)),
+    number_at: Schema.optional(Schema.String),
+    above: Schema.optional(Schema.Finite),
+    below: Schema.optional(Schema.Finite),
   }),
 );
 const decodeWait = Schema.decodeUnknownOption(
@@ -248,11 +299,50 @@ export const watch = (config: Pick<WatchConfig, "source"> & Partial<WatchConfig>
       );
       if (typeof admitted === "string") return yield* new ToolError({ reason: admitted });
       const { note, only, id, tools } = admitted;
-      const reading = yield* source.read(url, ctx);
+      const { number_at: at, above, below } = parsed.value;
+      const sides = Number(above !== undefined) + Number(below !== undefined);
+      if ((at === undefined) !== (sides === 0) || sides > 1 || (at?.length ?? 0) > MAX_PATH_CHARS)
+        return yield* new ToolError({
+          reason:
+            "to wait on a number give number_at (the path to it in the JSON, such as bitcoin.usd) and one of above or below",
+        });
+      const level: Level | undefined =
+        at === undefined
+          ? undefined
+          : above !== undefined
+            ? { at: at.trim(), side: "above", level: above }
+            : { at: at.trim(), side: "below", level: below ?? 0 };
+      const read = yield* source.read(url, ctx);
+      const reading = level === undefined ? read : readLevel(level, read);
       if ("failed" in reading)
         return yield* new ToolError({
           reason: `the source could not be read, so nothing is watched: ${reading.failed}`,
         });
+      if (level !== undefined && "value" in reading) {
+        if (reading.items.length > 0)
+          return yield* new ToolError({
+            reason: `it is ${reading.value} now, already ${level.side} ${level.level}, so nothing is watched: say so`,
+          });
+        const waiting: State = {
+          url,
+          note,
+          everyMinutes,
+          only: [],
+          seen: [],
+          failures: 0,
+          fired: [],
+          level,
+          ...(tools !== undefined && { tools }),
+        };
+        yield* save(ctx, id, waiting);
+        arm(ctx, id, waiting);
+        return {
+          id,
+          every_minutes: everyMinutes,
+          now: reading.value,
+          message: `Watching. It is ${reading.value} now; you are woken once, when it is ${level.side} ${level.level}. Checks in between cost nothing.`,
+        };
+      }
       const state: State = {
         url,
         note,
@@ -327,7 +417,7 @@ export const watch = (config: Pick<WatchConfig, "source"> & Partial<WatchConfig>
   const toolsFor = (ctx: RunContext): ReadonlyArray<BotTool> => [
     {
       name: WATCH_SOURCE,
-      description: `Wait for a web source to show something new, without spending tokens while it does not. The system reads the URL (a feed, a JSON API, a page) every every_minutes (at least ${minEveryMinutes}, default ${settings.defaultEveryMinutes}) and wakes you only for what was not there at the last check: a feed's new entries, or a page whose content changed. Use it for anything the user wants to hear about when it happens; a wake-up on an interval is for work that must be done each time. note is for yourself at that moment: what the user wants and what to do with a new item. only_containing narrows it to items containing any of the terms (in the source's own language), so the rest never wakes you. The source is read once now as the starting point, and a source that cannot be read is refused.`,
+      description: `Wait for a web source to show something new, or for a number in it to cross a level, without spending tokens while it does not. The system reads the URL (a feed, a JSON API, a page) every every_minutes (at least ${minEveryMinutes}, default ${settings.defaultEveryMinutes}) and wakes you only for what was not there at the last check: a feed's new entries, or a page whose content changed. Use it for anything the user wants to hear about when it happens; a wake-up on an interval is for work that must be done each time. note is for yourself at that moment: what the user wants and what to do with a new item. only_containing narrows it to items containing any of the terms (in the source's own language), so the rest never wakes you. The source is read once now as the starting point, and a source that cannot be read is refused. To be told when a number reaches a level (a price, a rate, a balance), give a JSON source, number_at (the path to the number in it, such as bitcoin.usd) and above or below: you are woken once, when it crosses. Use this, not a repeating wake-up, for anything the user wants to hear about when a number gets somewhere: a wake-up spends a whole run on every look.`,
       parameters: {
         type: "object",
         properties: {
@@ -335,6 +425,9 @@ export const watch = (config: Pick<WatchConfig, "source"> & Partial<WatchConfig>
           note: { type: "string" },
           every_minutes: { type: "number" },
           only_containing: { type: "array", items: { type: "string" } },
+          number_at: { type: "string" },
+          above: { type: "number" },
+          below: { type: "number" },
           tools: {
             type: "array",
             items: { type: "string" },
@@ -392,6 +485,9 @@ export const watch = (config: Pick<WatchConfig, "source"> & Partial<WatchConfig>
       state.called === true
         ? `- ${id}: waits to be called at its address`
         : `- ${id}: ${state.url}, every ${state.everyMinutes} min`,
+      state.level === undefined
+        ? ""
+        : `, until ${state.level.at} is ${state.level.side} ${state.level.level}`,
       state.only.length === 0 ? "" : `, only items containing ${state.only.join(" / ")}`,
       state.paused === undefined ? "" : `. PAUSED: ${state.paused}`,
       `. For: ${state.note}`,
@@ -414,7 +510,8 @@ export const watch = (config: Pick<WatchConfig, "source"> & Partial<WatchConfig>
   /** One due check: what is new and worth a run, or why the watch paused. Re-arms unless paused. */
   const check = (ctx: RunContext, id: string, state: State) =>
     Effect.gen(function* () {
-      const reading = yield* source.read(state.url, ctx);
+      const read = yield* source.read(state.url, ctx);
+      const reading = state.level === undefined ? read : readLevel(state.level, read);
       if ("failed" in reading) {
         const failures = state.failures + 1;
         const paused =

@@ -214,6 +214,73 @@ describe("it waits for a source without the brain", () => {
     ));
 });
 
+describe("it waits for a number to cross a level", () => {
+  const PRICES = "https://prices.example/btc";
+  const price = (usd: unknown): WatchReading => ({ items: [], json: { bitcoin: { usd } } });
+  const level = { url: PRICES, number_at: "bitcoin.usd", above: 50_000 };
+
+  it("checks quietly below the level, wakes the brain once when it is crossed, and not again", () =>
+    run(
+      Effect.gen(function* () {
+        const { fake, rig, bot, results } = yield* setUp(price(44_500), level);
+        expect(results[0]).toMatchObject({ id: "w1", now: 44_500 });
+        const asked = rig.brain.inputs.length;
+        fake.state.reading = price(49_999);
+        yield* tick(bot, 15);
+        expect(rig.brain.inputs).toHaveLength(asked);
+        fake.state.reading = price("50120.5");
+        rig.brain.script(say("BTC is back above 50,000."));
+        yield* tick(bot, 15);
+        expect(rig.brain.inputs.at(-1)?.trigger.instruction).toContain(
+          "bitcoin.usd is 50120.5, above 50000",
+        );
+        expect(rig.transport.delivered()).toMatchObject([{ text: "BTC is back above 50,000." }]);
+        const woken = rig.brain.inputs.length;
+        fake.state.reading = price(51_000);
+        yield* tick(bot, 15);
+        fake.state.reading = price(49_000);
+        yield* tick(bot, 15);
+        fake.state.reading = price(52_000);
+        yield* tick(bot, 15);
+        expect(rig.brain.inputs).toHaveLength(woken);
+      }),
+    ));
+
+  it("waits below a level the same way", () =>
+    run(
+      Effect.gen(function* () {
+        const { fake, rig, bot } = yield* setUp(price(44_500), {
+          url: PRICES,
+          number_at: "bitcoin.usd",
+          below: 40_000,
+        });
+        const asked = rig.brain.inputs.length;
+        fake.state.reading = price(39_900);
+        rig.brain.script(say("BTC is under 40,000."));
+        yield* tick(bot, 15);
+        expect(rig.brain.inputs).toHaveLength(asked + 1);
+      }),
+    ));
+
+  it("refuses a level already passed, a source with no such number, and half a condition", () =>
+    run(
+      Effect.gen(function* () {
+        for (const [reading, args] of [
+          [price(50_500), level],
+          [price("n/a"), level],
+          [items("a"), level],
+          [price(44_500), { url: PRICES, number_at: "bitcoin.usd" }],
+          [price(44_500), { url: PRICES, above: 50_000 }],
+          [price(44_500), { ...level, below: 40_000 }],
+        ] as const) {
+          const { rig, results } = yield* setUp(reading, args);
+          expect(results[0], JSON.stringify(args)).toMatchObject({ failed: expect.any(String) });
+          expect(yield* rig.store.events(OWNER, { kind: "watch" })).toHaveLength(0);
+        }
+      }),
+    ));
+});
+
 describe("it waits to be called from outside", () => {
   const ADDRESS = "https://folio.example/api/assistant-inbox/secret-token";
   const makeInbox = () => {
