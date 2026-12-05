@@ -975,6 +975,60 @@ describe("it keeps a record", () => {
       }),
     ));
 
+  it("hands a woken run the tools its wake-up named, on every occurrence, and refuses a name that is no tool", () =>
+    run(
+      Effect.gen(function* () {
+        const tool = (name: string) => ({
+          name,
+          description: `${name} tool`,
+          parameters: { type: "object" },
+          execute: () => Effect.succeed(null),
+        });
+        const two: Capability = {
+          name: "two",
+          tools: (tools) => [...tools, tool("rare"), tool("rarer")],
+        };
+        const rig = makeRig([two, schedule(), onDemand({ keep: ["wake_me"] })]);
+        const bot = yield* rig.boot();
+        const loaded = (input: { tools: ReadonlyArray<{ name: string; deferred?: boolean }> }) =>
+          input.tools.filter((t) => t.deferred !== true).map((t) => t.name);
+        let refused: unknown;
+        const seen: Array<ReadonlyArray<string>> = [];
+        const look = (input: Parameters<typeof loaded>[0]) => {
+          seen.push(loaded(input));
+          return Effect.succeed(SILENT);
+        };
+        rig.brain.script(
+          (input) =>
+            Effect.gen(function* () {
+              refused = yield* callTool(input, "wake_me", {
+                note: "x",
+                in_minutes: 60,
+                tools: ["nope"],
+              });
+              yield* callTool(input, "wake_me", {
+                note: "check",
+                repeat: { every_minutes: 120 },
+                tools: ["rare"],
+              });
+              return SILENT;
+            }),
+          look,
+          look,
+        );
+        yield* bot.drain;
+        expect(refused).toEqual({ failed: expect.stringContaining('no tool "nope"') });
+        yield* TestClock.adjust(2 * 60 * 60_000);
+        yield* bot.drain;
+        yield* TestClock.adjust(2 * 60 * 60_000);
+        yield* bot.drain;
+        expect(seen).toEqual([
+          ["rare", "wake_me"],
+          ["rare", "wake_me"],
+        ]);
+      }),
+    ));
+
   it("caps the tool calls of one run", () =>
     run(
       Effect.gen(function* () {
