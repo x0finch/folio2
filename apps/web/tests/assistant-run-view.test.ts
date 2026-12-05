@@ -1,5 +1,6 @@
 import type { TimelineEntry } from "@folio/bot";
 import { describe, expect, it } from "vitest";
+import type { LiveEvent } from "@/lib/core/assistant-live";
 import {
   EMPTY_THREAD,
   pendingLetters,
@@ -296,9 +297,26 @@ describe("the page's own letters and live run", () => {
     });
     state = reduceThread(state, { type: "live", event: { type: "tool", name: "get_overview" } });
     state = reduceThread(state, { type: "live", event: { type: "tool", name: "pin" } });
-    expect(state.run).toEqual({ kind: "wake", tools: ["get_overview", "pin"] });
+    expect(state.run).toEqual({ kind: "wake", tools: ["get_overview", "pin"], text: "" });
     expect(reduceThread(state, { type: "live", event: { type: "message" } })).toBe(state);
     expect(reduceThread(state, { type: "live", event: { type: "run-ended" } }).run).toBeNull();
+  });
+
+  it("holds the answer as it is written, starts over when told, and keeps it past the run's end until the next one", () => {
+    const live = (state: ThreadState, event: LiveEvent) =>
+      reduceThread(state, { type: "live", event });
+    // A page that opened mid-run missed the beginning: half an answer is not shown.
+    expect(live(EMPTY_THREAD, { type: "text", delta: "late" }).run).toBeNull();
+    let state = live(EMPTY_THREAD, { type: "run-started", kind: "message" });
+    state = live(state, { type: "text", delta: "All goo" });
+    state = live(state, { type: "text-reset" });
+    state = live(state, { type: "text", delta: "Up 2% " });
+    state = live(state, { type: "tool", name: "pin" });
+    state = live(state, { type: "text", delta: "this week." });
+    expect(state.run?.text).toBe("Up 2% this week.");
+    state = live(state, { type: "run-ended" });
+    expect([state.run, state.said]).toEqual([null, "Up 2% this week."]);
+    expect(live(state, { type: "run-started", kind: "wake" }).said).toBe("");
   });
 
   it("tells why a send failed", () => {

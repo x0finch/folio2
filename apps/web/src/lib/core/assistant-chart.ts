@@ -89,3 +89,21 @@ export const chartsAsText = (answer: string): string =>
     const chart = parseChart(json);
     return chart === null ? block : asLines(chart);
   });
+
+const OPENING = /^```chart[^\n]*$/gm;
+const CLOSING = /^```[ \t]*$/m;
+
+/**
+ * An answer still being written, without a chart block that has not closed yet: half a chart is
+ * unreadable JSON, so the page holds a place for it until it is whole.
+ */
+export const withoutOpenChart = (
+  writing: string,
+): { readonly text: string; readonly drawing: boolean } => {
+  const last = [...writing.matchAll(OPENING)].at(-1);
+  if (last === undefined) return { text: writing, drawing: false };
+  const body = writing.slice(last.index + last[0].length);
+  return CLOSING.test(body)
+    ? { text: writing, drawing: false }
+    : { text: writing.slice(0, last.index).trimEnd(), drawing: true };
+};

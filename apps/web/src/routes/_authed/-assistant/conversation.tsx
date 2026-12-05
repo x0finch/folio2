@@ -11,6 +11,7 @@ import {
   MessageHeader,
   MessageMarker,
   MessageScroller,
+  Skeleton,
   toast,
 } from "@folio/ui";
 import {
@@ -31,7 +32,7 @@ import {
   useTranslations,
 } from "use-intl";
 import { Sensitive } from "@/components/sensitive";
-import { chartOf } from "@/lib/core/assistant-chart";
+import { chartOf, withoutOpenChart } from "@/lib/core/assistant-chart";
 import { useAssistantLive } from "@/lib/hooks/use-assistant-live";
 import { useBalancePrivacy } from "@/lib/hooks/use-balance-privacy";
 import { usePreferCurrency } from "@/lib/hooks/use-prefer-currency";
@@ -163,6 +164,8 @@ function Thread({ status }: { status: AssistantStatus }) {
   // One row, never a growing panel: what it is doing now names its latest step, if shown.
   const liveLabel = useLiveRunLabel(liveRun);
   const working = liveRun !== null || latest?.working === true;
+  // The answer as it is written, then held until the refetch that follows the run lists it.
+  const writing = !live.connected ? "" : (liveRun?.text ?? (thread.isFetching ? local.said : ""));
   const name = status.name ?? t("assistant");
   const latestAnswer = items.findLast((item) => item.kind === "message")?.id;
 
@@ -282,6 +285,7 @@ function Thread({ status }: { status: AssistantStatus }) {
                   onDiscard={() => store.dispatch({ type: "discard", id: letter.id })}
                 />
               ))}
+              {writing === "" ? null : <WritingAnswer text={writing} label={t("writing")} />}
               {latest?.approvals.map((approval) => (
                 <ApprovalCard
                   key={approval.id}
@@ -302,7 +306,12 @@ function Thread({ status }: { status: AssistantStatus }) {
                 </p>
               ) : liveRun || working || sending || (busy && !backingOff) ? (
                 <>
-                  <Thinking label={liveLabel ?? t("thinking")} step={liveLabel} />
+                  {/* Once the answer is being written, it is the sign of life; the dots would say it twice. */}
+                  {writing === "" ? (
+                    <Thinking label={liveLabel ?? t("thinking")} step={liveLabel} />
+                  ) : (
+                    <span />
+                  )}
                   {stopButton}
                 </>
               ) : null}
@@ -476,23 +485,7 @@ export function ThreadItem({
             </MessageBubbleContent>
           </MessageBubble>
         ) : (
-          bubblesOf(item.text).map((bubble, index) => {
-            const chart = chartOf(bubble);
-            // A chart stands on its own, not inside a speech bubble.
-            return chart ? (
-              // biome-ignore lint/suspicious/noArrayIndexKey: an answer's paragraphs never reorder
-              <AnswerChart key={index} chart={chart} />
-            ) : (
-              // biome-ignore lint/suspicious/noArrayIndexKey: an answer's paragraphs never reorder
-              <MessageBubble key={index} variant="soft">
-                <MessageBubbleContent className="break-words">
-                  <Sensitive className="max-w-full">
-                    <Markdown text={bubble} />
-                  </Sensitive>
-                </MessageBubbleContent>
-              </MessageBubble>
-            );
-          })
+          <Answer text={item.text} />
         )}
         {/* Copying would put on the clipboard what hide balances keeps off the screen. */}
         {own || hidden ? null : (
@@ -535,6 +528,40 @@ export function ThreadItem({
             {own ? t("notAnswered") : t("notDelivered")}
           </MessageFooter>
         ) : null}
+      </MessageContent>
+    </Message>
+  );
+}
+
+/** What the assistant wrote, one bubble a paragraph; a chart stands on its own, outside any. */
+function Answer({ text }: { text: string }) {
+  return bubblesOf(text).map((bubble, index) => {
+    const chart = chartOf(bubble);
+    return chart ? (
+      // biome-ignore lint/suspicious/noArrayIndexKey: an answer's paragraphs never reorder
+      <AnswerChart key={index} chart={chart} />
+    ) : (
+      // The assistant talks about the portfolio, so hide balances masks all it says.
+      // biome-ignore lint/suspicious/noArrayIndexKey: an answer's paragraphs never reorder
+      <MessageBubble key={index} variant="soft">
+        <MessageBubbleContent className="break-words">
+          <Sensitive className="max-w-full">
+            <Markdown text={bubble} />
+          </Sensitive>
+        </MessageBubbleContent>
+      </MessageBubble>
+    );
+  });
+}
+
+/** The answer while it is being written: the same bubbles, and a held place for a chart on its way. */
+function WritingAnswer({ text, label }: { text: string; label: string }) {
+  const { text: written, drawing } = withoutOpenChart(text);
+  return (
+    <Message from="assistant" data-kind="writing" aria-label={label}>
+      <MessageContent className="gap-1.5">
+        <Answer text={written} />
+        {drawing ? <Skeleton className="h-48 w-full max-w-xl rounded-3xl" /> : null}
       </MessageContent>
     </Message>
   );

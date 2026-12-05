@@ -26,11 +26,15 @@ export interface LiveRun {
   readonly kind: string;
   /** The tools it has called so far, in order. */
   readonly tools: ReadonlyArray<string>;
+  /** Its answer as far as it has been written; empty until it starts one. */
+  readonly text: string;
 }
 
 export interface ThreadState {
   readonly outgoing: ReadonlyArray<OutgoingLetter>;
   readonly run: LiveRun | null;
+  /** The answer the last run wrote here, kept until the thread lists it or another run starts. */
+  readonly said: string;
 }
 
 export type ThreadAction =
@@ -44,7 +48,7 @@ export type ThreadAction =
   | { readonly type: "discard"; readonly id: string }
   | { readonly type: "live"; readonly event: LiveEvent };
 
-export const EMPTY_THREAD: ThreadState = { outgoing: [], run: null };
+export const EMPTY_THREAD: ThreadState = { outgoing: [], run: null, said: "" };
 
 const patch = (state: ThreadState, id: string, over: Partial<OutgoingLetter>): ThreadState => ({
   ...state,
@@ -76,17 +80,25 @@ export const reduceThread = (state: ThreadState, action: ThreadAction): ThreadSt
     case "live":
       switch (action.event.type) {
         case "run-started":
-          return { ...state, run: { kind: action.event.kind, tools: [] } };
+          return { ...state, run: { kind: action.event.kind, tools: [], text: "" }, said: "" };
         case "tool":
           return {
             ...state,
             run: {
               kind: state.run?.kind ?? "",
               tools: [...(state.run?.tools ?? []), action.event.name],
+              text: state.run?.text ?? "",
             },
           };
+        // Text for a run this page never saw start is dropped: its beginning was missed.
+        case "text":
+          return state.run === null
+            ? state
+            : { ...state, run: { ...state.run, text: state.run.text + action.event.delta } };
+        case "text-reset":
+          return state.run === null ? state : { ...state, run: { ...state.run, text: "" } };
         case "run-ended":
-          return { ...state, run: null };
+          return { ...state, run: null, said: state.run?.text ?? "" };
         case "message":
           return state;
       }
