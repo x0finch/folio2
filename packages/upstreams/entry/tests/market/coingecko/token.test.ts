@@ -139,6 +139,34 @@ describe("refs not named by this upstream: no request", () => {
     expect(stub.calls).toHaveLength(0);
   });
 
+  // Recorded from the live API: a thinly traded coin has a null 24h change.
+  it("prices: a coin with a null 24h change keeps its price and does not void the others", async () => {
+    const stub = routed({
+      "/simple/price": {
+        ethereum: {
+          usd: 1367.27,
+          usd_24h_change: -14.717195462805558,
+          last_updated_at: 1796435227,
+        },
+        snowmoon: { usd: 1.9e-6, usd_24h_change: null, last_updated_at: 1796180196 },
+      },
+    });
+    const got = await run(
+      stub,
+      impl().fetchPrices(["coingecko/issued:ethereum", "coingecko/issued:snowmoon"]),
+    );
+    expect(got.get("coingecko/issued:ethereum")).toEqual({
+      unitPrice: 1367.27,
+      change24h: -14.717195462805558,
+      asOf: 1796435227000,
+    });
+    expect(got.get("coingecko/issued:snowmoon")).toEqual({
+      unitPrice: 1.9e-6,
+      change24h: undefined,
+      asOf: 1796180196000,
+    });
+  });
+
   it("prices: mixed refs send only those that resolve", async () => {
     const stub = routed({ "/simple/price": { "usd-coin": { usd: 1, last_updated_at: 1700 } } });
     const got = await run(

@@ -50,10 +50,11 @@ export const MarketCoin = Schema.Struct({
 });
 export type MarketCoin = typeof MarketCoin.Type;
 
-// GET /simple/price: { [coinId]: { usd, usd_24h_change, last_updated_at } }
+// GET /simple/price: { [coinId]: { usd, usd_24h_change, last_updated_at } }. A thinly traded coin
+// comes back with a null 24h change, and one such coin must not void the whole batch.
 export const SimplePriceMap = Schema.Record(
   Schema.String,
-  Schema.Record(Schema.String, Schema.Number),
+  Schema.Record(Schema.String, Schema.NullOr(Schema.Number)),
 );
 export type SimplePriceMap = typeof SimplePriceMap.Type;
 
