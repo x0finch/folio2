@@ -1,4 +1,5 @@
 export { AgentActivity, type AgentActivityItem } from "./components/agents/agent-activity";
+export { type CitationItem, Citations } from "./components/agents/citations";
 export { ThinkingShimmer } from "./components/agents/loading-states/thinking-shimmer";
 export {
   Message,

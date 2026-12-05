@@ -1,5 +1,6 @@
 import {
   Button,
+  Citations,
   CopyButton,
   cn,
   Message,
@@ -14,6 +15,7 @@ import {
   Skeleton,
   toast,
 } from "@folio/ui";
+import { Globe2 } from "@folio/ui/icons";
 import {
   useMutation,
   useQuery,
@@ -33,6 +35,7 @@ import {
 } from "use-intl";
 import { Sensitive } from "@/components/sensitive";
 import { chartOf, withoutOpenChart } from "@/lib/core/assistant-chart";
+import { sourcesOf } from "@/lib/core/assistant-sources";
 import { useAssistantLive } from "@/lib/hooks/use-assistant-live";
 import { useBalancePrivacy } from "@/lib/hooks/use-balance-privacy";
 import { usePreferCurrency } from "@/lib/hooks/use-prefer-currency";
@@ -483,6 +486,7 @@ export function ThreadItem({
         ) : (
           <Answer text={item.text} />
         )}
+        {own ? null : <AnswerSources text={item.text} />}
         {/* Copying would put on the clipboard what hide balances keeps off the screen. */}
         {own || hidden ? null : (
           <MessageFooter
@@ -548,6 +552,25 @@ function Answer({ text }: { text: string }) {
       </MessageBubble>
     );
   });
+}
+
+/** The web pages the answer links to, listed by site behind one quiet toggle. */
+function AnswerSources({ text }: { text: string }) {
+  const sources = sourcesOf(text);
+  if (sources.length === 0) return null;
+  return (
+    <Citations
+      className="max-w-xl"
+      citations={sources.map((source) => ({
+        id: source.id,
+        title: source.title,
+        domain: source.site,
+        url: source.url,
+        // Its own icon: a favicon would have this browser call every site the answer cites.
+        icon: <Globe2 className="size-3.5" />,
+      }))}
+    />
+  );
 }
 
 /** The answer while it is being written: the same bubbles, and a held place for a chart on its way. */

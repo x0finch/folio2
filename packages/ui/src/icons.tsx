@@ -6,7 +6,9 @@ import {
   ArrowDown as ArrowDownGlyph,
   ArrowLeft as ArrowLeftGlyph,
   ArrowUp as ArrowUpGlyph,
+  ArrowUpRight as ArrowUpRightGlyph,
   Bell as BellGlyph,
+  BookOpen as BookOpenGlyph,
   ChartBar as ChartBarGlyph,
   ChatRoundDots as ChatRoundDotsGlyph,
   ChatRound as ChatRoundGlyph,
@@ -103,6 +105,8 @@ export const ArrowUp = boxed(ArrowUpGlyph);
 export const BarChart3 = boxed(ChartBarGlyph);
 export const Brain = boxed(LightbulbGlyph);
 export const Bell = boxed(BellGlyph);
+export const BookOpenText = boxed(BookOpenGlyph);
+export const ExternalLink = boxed(ArrowUpRightGlyph);
 export const Check = boxed(CheckGlyph);
 export const Copy = boxed(CopyGlyph);
 export const ChatDots = boxed(ChatRoundDotsGlyph);

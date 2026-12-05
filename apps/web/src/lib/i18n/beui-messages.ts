@@ -43,6 +43,10 @@ export const BEUI_MESSAGES: Record<keyof typeof messages, LocaleMessages> = {
       label: "对话",
       jumpToLatest: "回到最新",
     },
+    citations: {
+      title: "来源",
+      viewCitation: "查看来源 {index}",
+    },
     CopyButton: {
       copy: "复制",
       copied: "已复制",
