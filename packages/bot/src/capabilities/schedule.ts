@@ -103,6 +103,7 @@ const WakeMeArgs = Schema.Struct({
   repeat: Schema.optional(RepeatArgs),
   requested: Schema.optional(Schema.Boolean),
   skill: Schema.optional(Schema.String),
+  tools: Schema.optional(Schema.Array(Schema.String)),
   channel: Schema.optional(Schema.String),
 });
 const CancelWakeArgs = Schema.Struct({ id: Schema.NonEmptyString });
@@ -127,6 +128,8 @@ const Link = Schema.Struct({
   skill: Schema.optional(Schema.String),
   routine: Schema.optional(Schema.Boolean),
   task: Schema.optional(Schema.String),
+  /** The tools the woken run is handed whole, so it spends no step loading them. */
+  tools: Schema.optional(Schema.Array(Schema.String)),
   /** Where the woken run's final text goes: a channel id or `DEFAULT_CHANNEL`. */
   channel: Schema.optional(Schema.String),
   /** Set while the owner has it paused: the time it was due, kept for the resume. */
@@ -376,6 +379,7 @@ export const wakeNow = (event: BotEvent, now: number): BotEvent => {
       task: wakeId(event),
       ...(link?.requested === true && { requested: true }),
       ...(link?.skill !== undefined && { skill: link.skill }),
+      ...(link?.tools !== undefined && { tools: link.tools }),
       ...(link?.channel !== undefined && { channel: link.channel }),
       ...(link?.routine === true && { routine: true }),
     },
@@ -468,6 +472,13 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
             "wake_me needs a non-empty note and either in_minutes (number) or at (ISO time with an offset), or a repeat",
         });
       const { in_minutes: inMinutes, at, note, repeat, requested, skill, channel } = parsed.value;
+      const needed = [...new Set(parsed.value.tools ?? [])];
+      const offered = new Set(ctx.allTools().map((tool) => tool.name));
+      const unknown = needed.filter((name) => !offered.has(name));
+      if (unknown.length > 0)
+        return yield* new ToolError({
+          reason: `there is no tool ${unknown.map((name) => `"${name}"`).join(", ")}: name tools as they are listed`,
+        });
       const delivery = yield* deliveryOf(channel, ctx);
       const followed = skill?.trim();
       if (followed !== undefined && (yield* ctx.file(skillPath(followed))) === undefined)
@@ -518,6 +529,7 @@ export const schedule = (config: Partial<ScheduleConfig> = {}): Capability => {
             ({ series: event.id, anchor: dueAt, repeat: rule } satisfies Repeating)),
           ...(requested === true && { requested: true }),
           ...(followed !== undefined && { skill: followed }),
+          ...(needed.length > 0 && { tools: needed }),
           ...(delivery !== undefined && { channel: delivery }),
         },
       };
@@ -809,6 +821,12 @@ Give in_minutes or at for the first time; with a repeat and neither, the first i
                     type: "string",
                     description:
                       'The name of the skill the woken run follows: "weekly-review" for skills/weekly-review.md.',
+                  },
+                  tools: {
+                    type: "array",
+                    items: { type: "string" },
+                    description:
+                      "The tools the woken run will need, by name, among those you would otherwise load: it is handed them ready, so it spends no step on load_tools.",
                   },
                   ...(channels !== undefined && {
                     channel: {
