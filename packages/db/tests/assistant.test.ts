@@ -400,8 +400,7 @@ describe("memories, goals, the profile and skills from an earlier version", () =
   });
 });
 
-const series = (name: string, owner = USER) => ({
-  owner,
+const series = (name: string) => ({
   name,
   unit: "points",
   description: `the ${name} index`,
@@ -411,30 +410,24 @@ const series = (name: string, owner = USER) => ({
   updatedAt: 2,
 });
 
-const pointsPut = (name: string, points: Array<[number, number, string?]>, keep = 1000) => ({
-  _tag: "PointsPut" as const,
-  owner: USER,
-  series: name,
-  keep,
-  points: points.map(([at, value, source]) => ({
-    at,
-    value,
-    ...(source === undefined ? {} : { source }),
-  })),
-});
+const points = (list: Array<[number, number, string?]>) =>
+  list.map(([at, value, source]) => ({ at, value, ...(source === undefined ? {} : { source }) }));
+
+/** Defines `name` for `owner` and gives it `list`. */
+const keep = async (owner: string, name: string, list: Array<[number, number, string?]> = []) => {
+  await assistant(owner).putSeries(series(name));
+  await assistant(owner).putPoints({ series: name, keep: 1000, points: points(list) });
+};
 
 const NOTE = { namespace: "owner", key: "removed", keep: 10 };
 
 describe("series", () => {
   it("keep points oldest first, replace a point at the same time, and trim to the newest", async () => {
-    await assistant(USER).commit([
-      { _tag: "SeriesPut", series: series("fg") },
-      pointsPut("fg", [
-        [10, 40.5, "page"],
-        [20, 41],
-        [20, 44, "page, again"],
-        [30, 52],
-      ]),
+    await keep(USER, "fg", [
+      [10, 40.5, "page"],
+      [20, 41],
+      [20, 44, "page, again"],
+      [30, 52],
     ]);
     expect(await assistant(USER).points("fg")).toEqual([
       { at: 10, value: 40.5, source: "page" },
@@ -444,11 +437,12 @@ describe("series", () => {
     expect(await assistant(USER).points("fg", { from: 15, to: 30 })).toHaveLength(2);
     expect((await assistant(USER).points("fg", { last: 1 })).map((p) => p.at)).toEqual([30]);
 
-    await assistant(USER).commit([pointsPut("fg", [[40, 60]], 2)]);
+    await assistant(USER).putPoints({ series: "fg", keep: 2, points: points([[40, 60]]) });
     expect((await assistant(USER).points("fg")).map((p) => p.at)).toEqual([30, 40]);
     expect(await assistant(USER).series()).toEqual([
       {
         ...series("fg"),
+        owner: USER,
         points: 2,
         first: { at: 30, value: 52 },
         last: { at: 40, value: 60 },
@@ -456,22 +450,48 @@ describe("series", () => {
     ]);
   });
 
-  it("refuse points for a series that does not exist, writing nothing of the batch", async () => {
+  it("are written as they are recorded: defined, added to, a day replaced, and deleted", async () => {
+    const fg = series("fg");
+    await assistant(USER).putSeries(fg);
+    await assistant(USER).putPoints({
+      series: "fg",
+      keep: 1000,
+      points: [
+        { at: 10, value: 40 },
+        { at: 20, value: 41 },
+      ],
+    });
+    await assistant(USER).putPoints({
+      series: "fg",
+      keep: 1000,
+      replacing: [{ from: 15, to: 25 }],
+      points: [{ at: 22, value: 45 }],
+    });
+    expect(await assistant(USER).points("fg")).toEqual([
+      { at: 10, value: 40 },
+      { at: 22, value: 45 },
+    ]);
+    await assistant(USER).putSeries({ ...fg, unit: "index", updatedAt: 9 });
+    expect(await assistant(USER).series()).toMatchObject([
+      { name: "fg", unit: "index", points: 2 },
+    ]);
+    expect(await assistant(OTHER).series()).toEqual([]);
+
+    expect(await assistant(USER).deleteSeries("fg")).toBe(true);
+    expect(await assistant(USER).deleteSeries("fg")).toBe(false);
+    expect(await rows(sql`select * from assistant_series_points`)).toEqual([]);
+  });
+
+  it("refuse points for a series that does not exist", async () => {
     await expect(
-      assistant(USER).commit([
-        { _tag: "SeriesPut", series: series("fg") },
-        pointsPut("missing", [[10, 1]]),
-      ]),
+      assistant(USER).putPoints({ series: "missing", keep: 1000, points: points([[10, 1]]) }),
     ).rejects.toThrow();
-    expect(await assistant(USER).series()).toEqual([]);
+    expect(await rows(sql`select * from assistant_series_points`)).toEqual([]);
   });
 
   it("are per user, and deleting one takes its points and is noted for the next run", async () => {
-    await assistant(USER).commit([
-      { _tag: "SeriesPut", series: series("fg") },
-      pointsPut("fg", [[10, 1]]),
-    ]);
-    await assistant(OTHER).commit([{ _tag: "SeriesPut", series: series("fg", OTHER) }]);
+    await keep(USER, "fg", [[10, 1]]);
+    await keep(OTHER, "fg");
     expect(await assistant(OTHER).points("fg")).toEqual([]);
 
     expect(await assistant(USER).deleteOwnSeries("fg", NOTE)).toBe(true);
@@ -579,10 +599,9 @@ describe("deleteAll", () => {
         { _tag: "MessagePut", message: message("m1", { owner }) },
         { _tag: "DocPut", doc: { ...doc("a", 1), owner } },
         { _tag: "RunPut", run: { ...run("r1"), owner } },
-        { _tag: "SeriesPut", series: series("fg", owner) },
-        { ...pointsPut("fg", [[10, 1]]), owner },
         { ...file("r.md", "x", owner), history: true },
       ]);
+    for (const owner of [USER, OTHER]) await keep(owner, "fg", [[10, 1]]);
     await assistant(USER).putMcpServer({ name: "news", url: "https://mcp.news.example/mcp" });
     await assistant(USER).deleteAll();
     expect(await assistant(USER).files()).toEqual([]);

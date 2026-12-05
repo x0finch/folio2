@@ -1,5 +1,5 @@
 import { type BotTool, type Capability, type RunContext, ToolError } from "@folio/bot";
-import { keepFile, makeLocalTime } from "@folio/bot/capabilities";
+import { keepFile, makeLocalTime, type SeriesStore } from "@folio/bot/capabilities";
 import { Effect, Option, Schema } from "effect";
 import { runSandboxed, type SandboxLimits } from "@/lib/server/platform/script-sandbox";
 
@@ -155,7 +155,7 @@ const Args = Schema.Struct({
 });
 const decode = Schema.decodeUnknownOption(Args);
 
-const computeTool = (ctx: RunContext, timeZone: () => string): BotTool => ({
+const computeTool = (ctx: RunContext, series: SeriesStore, timeZone: () => string): BotTool => ({
   name: COMPUTE,
   description: `Calculate instead of doing arithmetic in your head: any figure you give that is not read as it is from a tool result (a sum, a difference, an average, a moving average, a percent change, a share, a ratio, a ranking, a min or max over time, a correlation, a statistic) comes from here, in this run. code is the body of a JavaScript function that returns the answer as JSON; it gets data (what you pass: numbers copied exactly from tool results in this run) and series (each series you name, oldest point first, as [{ at, t, value, source }] with t in epoch ms). Helpers in scope: sum, mean, median, min, max, stdev, pctChange(from, to) in percent, movingAverage(list, n), correlation(xs, ys), round(x, digits); each takes numbers or points. Your files: name them in files and your code reads each as text, files[path]; writeFile(path, text) keeps a file (at most ${MAX_FILES_WRITTEN} a call, the same limits as write_file). A script you run again and again lives in a file: pass its path as script instead of code. It runs in a sandbox: no network, no clock beyond Date.now() fixed at this run's time, no Math.random, at most ${LIMITS.millis} ms. Returns { result } (and written, the files it wrote) or an error naming what failed. Example: { "code": "const v = series['fear-greed'].slice(-7); return { avg: round(mean(v), 1), days: v.length };", "series": ["fear-greed"] }.`,
   parameters: {
@@ -212,15 +212,15 @@ const computeTool = (ctx: RunContext, timeZone: () => string): BotTool => ({
         return yield* new ToolError({
           reason: `those files hold ${read} characters, more than the ${MAX_FILES_READ_CHARS} one call reads`,
         });
-      const kept = new Set((yield* ctx.series()).map((item) => item.name));
+      const kept = new Set((yield* series.list(ctx.owner)).map((item) => item.name));
       const local = makeLocalTime(timeZone());
-      const series: Record<string, unknown> = {};
+      const points: Record<string, unknown> = {};
       for (const name of names) {
         if (!kept.has(name))
           return yield* new ToolError({
             reason: `there is no series "${name}"; you keep: ${[...kept].join(", ") || "none"}`,
           });
-        series[name] = (yield* ctx.points(name)).map((point) => ({
+        points[name] = (yield* series.points(ctx.owner, name)).map((point) => ({
           at: local.format(point.at),
           t: point.at,
           value: point.value,
@@ -229,7 +229,7 @@ const computeTool = (ctx: RunContext, timeZone: () => string): BotTool => ({
       }
       const { result, writes } = yield* evaluateWithWrites(
         code,
-        { data: data ?? null, series, files },
+        { data: data ?? null, series: points, files },
         ctx.now,
       );
       const written: Array<string> = [];
@@ -254,7 +254,7 @@ const readFile = (ctx: RunContext, path: string) =>
       : Effect.succeed(file),
   );
 
-export const compute = (timeZone: () => string): Capability => ({
+export const compute = (series: SeriesStore, timeZone: () => string): Capability => ({
   name: "compute",
-  tools: (tools, ctx) => [...tools, computeTool(ctx, timeZone)],
+  tools: (tools, ctx) => [...tools, computeTool(ctx, series, timeZone)],
 });
