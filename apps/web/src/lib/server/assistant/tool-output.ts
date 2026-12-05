@@ -152,6 +152,9 @@ const staleParts = (stale: ReadonlyArray<AccountSync>, reading: Reading): Readon
 const unknownBecause = (causes: ReadonlyArray<string>): string =>
   `Not given, as ${NO_STALE_CHANGE}: ${causes.join("; ")}. refresh_holdings syncs and waits for fresh data; get_period_change compares any two times from the stored history.`;
 
+const NO_VALUE_A_DAY_AGO =
+  "Not given: no value from about 24 h ago is on record to compare with. get_period_change compares any two times from the stored history.";
+
 const staleReason = (stale: ReadonlyArray<AccountSync>, reading: Reading): string =>
   unknownBecause(staleParts(stale, reading));
 
@@ -187,7 +190,9 @@ export const overviewOutput = (
     net_worth_usd: usd(overview.totalUsd),
     net_worth_change_24h_usd: gain ? usd(gain.amount) : null,
     net_worth_change_24h_pct: gain?.pct == null ? null : pct(gain.pct),
-    ...(stale.length > 0 && { change_24h_unknown: staleReason(stale, reading) }),
+    ...(stale.length > 0
+      ? { change_24h_unknown: staleReason(stale, reading) }
+      : gain == null && { change_24h_unknown: NO_VALUE_A_DAY_AGO }),
     spot_holdings_usd: usd(overview.holdingsSubtotal),
     defi_usd: usd(overview.defiSubtotal),
     accounts: read.accounts.length,
@@ -267,7 +272,9 @@ export const holdingsOutput = (
       value_change_24h_usd: priced && gain ? usd(gain.amount) : null,
       value_change_24h_pct: !priced || gain?.pct == null ? null : pct(gain.pct),
       price_change_24h_pct: found === undefined || oldPrice ? null : pct(found.change24h),
-      ...(why.length > 0 && { change_24h_unknown: unknownBecause(why) }),
+      ...(why.length > 0
+        ? { change_24h_unknown: unknownBecause(why) }
+        : priced && gain == null && { change_24h_unknown: NO_VALUE_A_DAY_AGO }),
       accounts: holding.sources.map((source) => source.account.label),
     };
   });
@@ -431,6 +438,10 @@ export const tokenPriceOutput = (
               `the price is from ${stamp(token.price.asOf, reading)}`,
             ]),
           }),
+        ...(token.price === undefined && {
+          price_unknown:
+            "No market price is cached for this token. get_holdings has the price its account last synced at.",
+        }),
       };
     }),
   };

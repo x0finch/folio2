@@ -30,6 +30,8 @@ export interface PortfolioAt {
   readonly at: number;
   readonly live: boolean;
   readonly netWorthUsd: number;
+  /** False when nothing is on record for that moment: its worth is unknown, not zero. */
+  readonly recorded: boolean;
   readonly tokens: ReadonlyArray<TokenAt>;
   /** The oldest sync any value comes from; null when every account is kept by hand. */
   readonly oldestSyncAt: number | null;
@@ -76,6 +78,8 @@ export const periodOutput = (
   const { from, to, tokens: wanted } = input;
   const when = (side: PortfolioAt) =>
     side.live ? `now (${local.format(side.at)})` : local.format(side.at);
+  const known = from.recorded && to.recorded;
+  const absent = (side: PortfolioAt) => (side.recorded ? 0 : null);
   const byId = new Map<string, { from?: TokenAt; to?: TokenAt }>();
   for (const token of from.tokens) byId.set(token.id, { from: token });
   for (const token of to.tokens) byId.set(token.id, { ...byId.get(token.id), to: token });
@@ -86,8 +90,8 @@ export const periodOutput = (
     })
     .map((pair) => {
       const token = (pair.to ?? pair.from) as TokenAt;
-      const fromValue = pair.from === undefined ? 0 : pair.from.valueUsd;
-      const toValue = pair.to === undefined ? 0 : pair.to.valueUsd;
+      const fromValue = pair.from === undefined ? absent(from) : pair.from.valueUsd;
+      const toValue = pair.to === undefined ? absent(to) : pair.to.valueUsd;
       const valueChange = fromValue === null || toValue === null ? null : toValue - fromValue;
       return {
         token_id: token.id,
@@ -95,7 +99,7 @@ export const periodOutput = (
         name: token.name,
         from: sideOf(pair.from),
         to: sideOf(pair.to),
-        amount_change: amount((pair.to?.amount ?? 0) - (pair.from?.amount ?? 0)),
+        amount_change: known ? amount((pair.to?.amount ?? 0) - (pair.from?.amount ?? 0)) : null,
         value_change_usd: valueChange === null ? null : usd(valueChange),
         value_change_pct: changePct(fromValue, toValue),
         price_change_pct: changePct(pair.from?.priceUsd, pair.to?.priceUsd),
@@ -105,18 +109,26 @@ export const periodOutput = (
   const missing = [...new Set([...from.missing, ...to.missing])];
   const oldest = (side: PortfolioAt) =>
     side.live || side.oldestSyncAt === null ? null : local.format(side.oldestSyncAt);
-  const netChange = to.netWorthUsd - from.netWorthUsd;
+  const worth = (side: PortfolioAt) => (side.recorded ? usd(side.netWorthUsd) : null);
   return {
     from: when(from),
     to: when(to),
     from_oldest_sync: oldest(from),
     ...(oldest(to) !== null && { to_oldest_sync: oldest(to) }),
     net_worth: {
-      from_usd: usd(from.netWorthUsd),
-      to_usd: usd(to.netWorthUsd),
-      change_usd: usd(netChange),
-      change_pct: changePct(from.netWorthUsd, to.netWorthUsd),
+      from_usd: worth(from),
+      to_usd: worth(to),
+      change_usd: known ? usd(to.netWorthUsd - from.netWorthUsd) : null,
+      change_pct: known ? changePct(from.netWorthUsd, to.netWorthUsd) : null,
     },
+    ...(!known && {
+      no_record_note: `Nothing is on record at ${[from, to]
+        .filter((side) => !side.recorded)
+        .map(when)
+        .join(
+          " or ",
+        )}: the history starts later, so there is no change to report over this span. Do not read the missing end as zero.`,
+    }),
     note: NOTE,
     ...(missing.length > 0 && {
       missing_note: `No sync of ${missing.join(", ")} within a week before ${missing.length === 1 ? "one end" : "an end"}: those accounts count as nothing there, so the change overstates or understates by their value.`,

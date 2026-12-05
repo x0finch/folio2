@@ -69,7 +69,7 @@ const MONEY_NOTE =
   "Every money figure is in USD (*_usd) and in the user's currency (see currency).";
 
 const STALE_NOTE =
-  "A 24h figure is null, with change_24h_unknown saying why, when the data behind it is older than a day.";
+  "A 24h figure is null, with change_24h_unknown saying why, when the data behind it is older than a day or no value from about 24 h ago is on record.";
 
 const PERIOD_MAX_DAYS = 92;
 const PERIOD_MAX_TOKENS = 20;
@@ -349,8 +349,9 @@ const TOOLS: ReadonlyArray<FolioTool> = [
                         (read): DayClose => ({
                           ...read,
                           // With only accounts kept by hand, every day is known.
-                          observed:
-                            read.syncedAt.length === 0
+                          observed: !read.recorded
+                            ? false
+                            : read.syncedAt.length === 0
                               ? read.oldestSyncAt === null && read.missing.length === 0
                               : read.syncedAt.some((t) => local.dateKey(t) === day),
                         }),
