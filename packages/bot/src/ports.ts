@@ -131,6 +131,8 @@ export interface Trigger {
 
 export type BrainPart =
   | { readonly type: "text-delta"; readonly delta: string }
+  /** What was said so far is withdrawn; the text starts again from nothing. */
+  | { readonly type: "text-reset" }
   | { readonly type: "tool-call"; readonly name: string }
   | { readonly type: "tool-result"; readonly name: string; readonly ok: boolean };
 

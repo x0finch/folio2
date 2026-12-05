@@ -16,6 +16,7 @@ import {
   type Owned,
   refOf,
   runBrain,
+  shownText,
   tool,
 } from "./rig";
 
@@ -193,7 +194,7 @@ describe.each(PROVIDERS)("the brain on %s", (provider) => {
         usage: { inputTokens: 100 + 185, outputTokens: 10 + 20 },
         model: refOf(provider),
       });
-      expect(emitted.parts).toEqual([{ type: "text-delta", delta: "ETH is at 42." }]);
+      expect(shownText(emitted.parts)).toBe("ETH is at 42.");
 
       const [first, second] = fake.requests;
       expect(fake.requests).toHaveLength(2);
@@ -265,6 +266,29 @@ describe.each(PROVIDERS)("the brain on %s", (provider) => {
       expect(fake.requests[0]?.system).not.toContain(MORE_TOOLS_TITLE);
     });
 
+    it("says its text piece by piece while the model is still writing it, and never twice", async () => {
+      const emitted = collectParts();
+      // Five rockets in a row: wherever the pieces are cut, one cut falls inside a rocket.
+      const text = 'ETH is at 42.\nYou said "sell" \\ I say hold 🚀🚀🚀🚀🚀 — café.';
+      fake.script(
+        calls(FINISH_TOOL, {
+          topic: 'the "text": trap',
+          text,
+          summary: 'Told them to hold; "text":"not this".',
+        }),
+      );
+      const result = await run({ emit: emitted.emit });
+
+      expect(fake.requests[0]?.raw.stream).toBe(true);
+      expect(result.text).toBe(text);
+      expect(emitted.parts.length).toBeGreaterThan(3);
+      expect(emitted.parts.every((part) => part.type === "text-delta")).toBe(true);
+      expect(shownText(emitted.parts)).toBe(text);
+      // No piece ends on half of the rocket: encoding throws on a lone surrogate.
+      for (const part of emitted.parts)
+        if (part.type === "text-delta") expect(() => encodeURIComponent(part.delta)).not.toThrow();
+    });
+
     it("stays silent when the model finishes with empty text", async () => {
       const emitted = collectParts();
       fake.script(finishes("", "Nothing worth saying."));
@@ -298,6 +322,7 @@ describe.each(PROVIDERS)("the brain on %s", (provider) => {
     });
 
     it("does not let the same answer finish as if it had worked: the model sees the failure first", async () => {
+      const emitted = collectParts();
       fake.script(
         {
           calls: [
@@ -311,8 +336,16 @@ describe.each(PROVIDERS)("the brain on %s", (provider) => {
         tools: [
           tool("broken", () => Effect.fail(new ToolError({ reason: "the exchange is down" }))),
         ],
+        emit: emitted.emit,
       });
       expect(result.text).toBe("I could not set it: the exchange is down.");
+      // The refused words were already on their way out: they are withdrawn before the real ones.
+      const resets = emitted.parts.flatMap((part, index) =>
+        part.type === "text-reset" ? [index] : [],
+      );
+      expect(resets).toHaveLength(1);
+      expect(shownText(emitted.parts.slice(0, resets[0]))).toBe("Done, alert set.");
+      expect(shownText(emitted.parts)).toBe("I could not set it: the exchange is down.");
       const [, refused] = fake.requests[1]?.toolResults ?? [];
       expect(refused?.content).toContain(
         "Not finished: broken failed in this same answer. Read its result",
@@ -492,6 +525,23 @@ describe.each(PROVIDERS)("the brain on %s", (provider) => {
         expect(error.detail).not.toContain(message);
       });
     }
+
+    it.each([
+      ["reports an error", "error"],
+      ["goes quiet", "cut"],
+    ] as const)("a provider that %s halfway through its reply is retryable", async (_, breaks) => {
+      fake.script(calls("lookup", { symbol: "ETH" }, SPENT), {
+        ...finishes("ETH is at 42, as it has been all week.", "Told the owner the price."),
+        breaks,
+      });
+      const error = await failure({ tools: [lookup()] });
+      expect(error.failure).toBe("retryable");
+      expect(error.usage).toEqual({ inputTokens: 80, outputTokens: 8 });
+      expect(brainCause(error.message)).toBe("unavailable");
+      expect(error.detail).not.toContain("Overloaded");
+      expect(error.detail).not.toContain("died mid-reply");
+      expect(fake.requests).toHaveLength(2);
+    });
 
     it("an unreachable provider is retryable", async () => {
       await fake.close();

@@ -3,7 +3,8 @@
 // Two endpoints, in the shapes `@effect/ai-anthropic` and the model listing read:
 // - GET /v1/models lists two models (also how a key is checked); a key containing "rejected" gets 401.
 // - A tool the run was not handed is first loaded with `load_tools`, then used on the next turn.
-// - POST /v1/messages answers every run with one `finish` tool call carrying the reply and a summary.
+// - POST /v1/messages answers every run with one `finish` tool call carrying the reply and a summary,
+//   as server-sent events when the request asks to stream (the assistant's runs do), else as one body.
 //   A prompt that contains "ECHO:<word>" is answered "ECHOED:<word>", so a spec can tell its own reply
 //   from the assistant's unprompted first message, which gets a fixed greeting. One that contains
 //   "REMEMBER:<word>" first writes that word to memory/MEMORY.md, when the run may write files.
@@ -80,8 +81,43 @@ const readBody = async (req) => {
 
 let calls = 0;
 
-const toolUse = (res, body, name, input) =>
-  json(res, 200, {
+const ARGUMENT_PIECE_CHARS = 16;
+
+const pieces = (text) =>
+  Array.from({ length: Math.ceil(text.length / ARGUMENT_PIECE_CHARS) }, (_, index) =>
+    text.slice(index * ARGUMENT_PIECE_CHARS, (index + 1) * ARGUMENT_PIECE_CHARS),
+  );
+
+// The message as Anthropic streams it: the tool call's arguments arrive as pieces of JSON text.
+const eventsOf = (message) => [
+  {
+    type: "message_start",
+    message: {
+      ...message,
+      content: [],
+      stop_reason: null,
+      usage: { ...message.usage, output_tokens: 1 },
+    },
+  },
+  ...message.content.flatMap((block, index) => [
+    { type: "content_block_start", index, content_block: { ...block, input: {} } },
+    ...pieces(JSON.stringify(block.input)).map((partial) => ({
+      type: "content_block_delta",
+      index,
+      delta: { type: "input_json_delta", partial_json: partial },
+    })),
+    { type: "content_block_stop", index },
+  ]),
+  {
+    type: "message_delta",
+    delta: { stop_reason: message.stop_reason, stop_sequence: null },
+    usage: { output_tokens: message.usage.output_tokens },
+  },
+  { type: "message_stop" },
+];
+
+const toolUse = (res, body, name, input) => {
+  const message = {
     id: `msg_fake_${calls}`,
     type: "message",
     role: "assistant",
@@ -90,7 +126,13 @@ const toolUse = (res, body, name, input) =>
     stop_reason: "tool_use",
     stop_sequence: null,
     usage: { input_tokens: 120, output_tokens: 12 },
-  });
+  };
+  if (body.stream !== true) return json(res, 200, message);
+  res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+  for (const event of eventsOf(message))
+    res.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`);
+  res.end();
+};
 
 createServer(async (req, res) => {
   const path = new URL(req.url, `http://localhost:${PORT}`).pathname;
@@ -149,52 +191,23 @@ createServer(async (req, res) => {
     if (name && turn === 0 && offered("set_name"))
       return toolUse(res, body, "set_name", { name: name[1] });
     if (remember && (body.messages?.length ?? 0) === 1) {
-      return json(res, 200, {
-        id: `msg_fake_${calls}`,
-        type: "message",
-        role: "assistant",
-        model: body.model,
-        content: [
-          {
-            type: "tool_use",
-            id: `call_fake_${calls}`,
-            name: "write_file",
-            input: { path: "memory/MEMORY.md", content: `- ${remember[1]}\n` },
-          },
-        ],
-        stop_reason: "tool_use",
-        stop_sequence: null,
-        usage: { input_tokens: 120, output_tokens: 12 },
+      return toolUse(res, body, "write_file", {
+        path: "memory/MEMORY.md",
+        content: `- ${remember[1]}\n`,
       });
     }
-    return json(res, 200, {
-      id: `msg_fake_${calls}`,
-      type: "message",
-      role: "assistant",
-      model: body.model,
-      content: [
-        {
-          type: "tool_use",
-          id: `call_fake_${calls}`,
-          name: "finish",
-          input: {
-            text: address
-              ? `Call me at ${address[0]}`
-              : first.includes("[Watch]")
-                ? HEARD
-                : echo
-                  ? `ECHOED:${echo[1]}`
-                  : TOOLS.test(first)
-                    ? LOOKED
-                    : GREETING,
-            summary: echo ? "Echoed the owner's word." : "Greeted the owner.",
-            ...(TOOLS.test(first) && { topic: "A first look" }),
-          },
-        },
-      ],
-      stop_reason: "tool_use",
-      stop_sequence: null,
-      usage: { input_tokens: 120, output_tokens: 12 },
+    return toolUse(res, body, "finish", {
+      text: address
+        ? `Call me at ${address[0]}`
+        : first.includes("[Watch]")
+          ? HEARD
+          : echo
+            ? `ECHOED:${echo[1]}`
+            : TOOLS.test(first)
+              ? LOOKED
+              : GREETING,
+      summary: echo ? "Echoed the owner's word." : "Greeted the owner.",
+      ...(TOOLS.test(first) && { topic: "A first look" }),
     });
   }
 
