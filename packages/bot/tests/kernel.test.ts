@@ -100,8 +100,10 @@ describe("it exists between runs", () => {
         const rig = makeRig();
         yield* Effect.flatMap(rig.boot(), (bot) => bot.drain);
         const instruction = rig.brain.inputs.at(0)?.trigger.instruction ?? "";
-        expect(instruction).toContain("Introduce yourself to the user.");
-        expect(instruction).toContain("If your memory holds nothing yet, ask what the user wants");
+        expect(instruction).toContain("Introduce yourself to the user");
+        expect(instruction).toContain(
+          "If your memory holds nothing yet, end with one question about what they want",
+        );
       }),
     ));
 

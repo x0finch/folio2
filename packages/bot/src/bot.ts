@@ -174,7 +174,7 @@ const defaultInstruction = (
   const texts = events.flatMap((event) => (event.text === undefined ? [] : [event.text]));
   const where = delivers ? TEXT_GOES_TO_OWNER : TEXT_GOES_NOWHERE;
   if (kind === FIRST_RUN)
-    return "This is your first run. Introduce yourself to the user. If your memory holds nothing yet, ask what the user wants from you. Your final text is sent to the user as the introduction.";
+    return "This is your first run. Introduce yourself to the user in a few short lines: what you are, what you can and cannot do, and what stands out in what you see. If your memory holds nothing yet, end with one question about what they want from you; the rest you learn as you go. Your final text is sent to the user as the introduction.";
   if (kind === WAKE)
     return [
       "You woke yourself up. Your notes to self:",
