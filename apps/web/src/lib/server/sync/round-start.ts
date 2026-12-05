@@ -90,11 +90,13 @@ const notInRound =
 export const startSyncRound = (input: {
   portfolioId?: string;
   auto: boolean;
+  /** An auto round skips only accounts synced this recently, not everything still fresh. */
+  skipSyncedWithinMs?: number;
 }): Effect.Effect<OpenSyncRoundResult, never, Database | DbRequest | UserJobs> =>
   Effect.gen(function* () {
     const { portfolioId, roster } = yield* rosterFor(input.portfolioId);
     const planned = input.auto
-      ? yield* skipFresh(roster).pipe(
+      ? yield* skipFresh(roster, input.skipSyncedWithinMs).pipe(
           Effect.catchCause((cause) =>
             Effect.logWarning(
               "skip-fresh planning failed; running full round",

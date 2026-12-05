@@ -115,6 +115,9 @@ const REFRESH_WAIT_DEFAULT_S = 60;
 const REFRESH_WAIT_MAX_S = 90;
 const REFRESH_POLL_MS = 3_000;
 const MS_PER_SECOND = 1_000;
+/** Keeps a model that refreshes in a loop off the upstreams; anything older is fetched again. */
+const REFRESH_SKIP_MINUTES = 5;
+const REFRESH_SKIP_MS = REFRESH_SKIP_MINUTES * 60 * MS_PER_SECOND;
 
 const RefreshArgs = Schema.Struct({
   wait_seconds: Schema.optional(
@@ -139,13 +142,20 @@ const refreshHoldings = (waitMs: number) =>
   Effect.gen(function* () {
     const startedAt = yield* Clock.currentTimeMillis;
     const reading = yield* readReading(undefined);
-    const out = yield* startSyncRound({ auto: true });
+    const out = yield* startSyncRound({ auto: true, skipSyncedWithinMs: REFRESH_SKIP_MS });
     const round = out.round;
     const pending = (accounts: Record<string, { status: string }>) =>
       Object.values(accounts).some((account) => account.status === "pending");
     if (round === null || !pending(round.accounts))
       return refreshOutput(
-        { accounts: null, startedAt, pricesAsOf: yield* newestPrice, waitedMs: 0 },
+        {
+          accounts: null,
+          skipped: round === null ? [] : Object.values(round.accounts).map((a) => a.label),
+          skipMinutes: REFRESH_SKIP_MINUTES,
+          startedAt,
+          pricesAsOf: yield* newestPrice,
+          waitedMs: 0,
+        },
         reading,
       );
     const db = yield* Database;
@@ -369,7 +379,7 @@ const TOOLS: ReadonlyArray<FolioTool> = [
   },
   {
     name: REFRESH_HOLDINGS,
-    description: `Sync the user's accounts and prices, as the Sync button does, and wait for it to finish, up to wait_seconds (default ${REFRESH_WAIT_DEFAULT_S}). Use it before you report on data that is older than you can report on (a 24h figure is null, or an account's sync time or a price is hours old): refresh first, then read again and report once in this same run, saying how fresh the data is. Accounts synced in the last few minutes are skipped. Returns what it knows and nothing more: finished or not, each account's outcome (synced, failed, needs keys, skipped, still syncing) and when the prices were last taken. If it has not finished, report on what you have and say it is not fresh; do not promise a second message.`,
+    description: `Sync the user's accounts and prices, as the Sync button does, and wait for it to finish, up to wait_seconds (default ${REFRESH_WAIT_DEFAULT_S}). Use it before you report on data that is older than you can report on (a 24h figure is null, or an account's sync time or a price is hours old): refresh first, then read again and report once in this same run, saying how fresh the data is. Accounts synced in the last ${REFRESH_SKIP_MINUTES} minutes are skipped, and the answer names them. Returns what it knows and nothing more: finished or not, each account's outcome (synced, failed, needs keys, skipped, still syncing) and when the prices were last taken. If it has not finished, report on what you have and say it is not fresh; do not promise a second message.`,
     parameters: {
       type: "object",
       properties: {
