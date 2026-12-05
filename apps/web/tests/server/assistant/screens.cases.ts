@@ -328,11 +328,11 @@ describe("assistant/screens", () => {
   describe("its name", () => {
     it("is the owner's to give, in Settings or in the chat, and every run knows it", async () => {
       await setUp();
-      scripted.script(say("Hi, what should I be called?"));
+      scripted.script(say("Hello."));
       await tick();
       const unnamed = scripted.inputs.at(-1);
       expect(JSON.stringify(unnamed?.picture)).toContain(NAME_SECTION_TITLE);
-      expect(JSON.stringify(unnamed?.picture)).toContain("You have no name yet");
+      expect(JSON.stringify(unnamed?.picture)).toContain("Do not ask for one or propose one");
 
       await call(owner.userId, handleSendMessage({ text: "Call yourself Ada" }));
       scripted.script(using([[SET_NAME, { name: "  Ada " }]], "Ada it is."));

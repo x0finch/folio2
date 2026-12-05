@@ -15,7 +15,7 @@ const NameArgs = Schema.Struct({ name: Schema.String });
 const named = (name: string) =>
   `The user calls you ${name}. That is your name: use it when you speak of yourself, and answer to it.`;
 
-const UNNAMED = `You have no name yet. In your first conversation, or the next time it fits naturally, propose one short name and ask whether the user would like that or another; do not insist. When they give or accept a name, save it with ${SET_NAME} the same turn.`;
+const UNNAMED = `You have no name. Do not ask for one or propose one. If the user gives you a name, save it with ${SET_NAME} the same turn.`;
 
 /** The owner's settings row, read as the owner; a failure reads as no name rather than failing the run. */
 const nameOf = (owner: string) =>
@@ -41,7 +41,7 @@ export const identity = (): Capability => ({
           ...tools,
           {
             name: SET_NAME,
-            description: `Saves the name the user chose for you; it shows in their app beside your messages. Use it only when the user gives you a name or accepts one you proposed, never to rename yourself on your own. One line, at most ${NAME_MAX_CHARS} characters. Returns the saved name.`,
+            description: `Saves the name the user chose for you; it shows in their app beside your messages. Use it only when the user gives you a name, never to name or rename yourself on your own. One line, at most ${NAME_MAX_CHARS} characters. Returns the saved name.`,
             parameters: {
               type: "object",
               properties: {
