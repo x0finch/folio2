@@ -715,6 +715,15 @@ const en = {
     },
     privateMode: "Private mode",
     privatePlaceholder: "Private message · not remembered, cleared when you next write normally",
+    attachFile: "Add a file",
+    attachFileHint: "Text or CSV, up to 1 MB",
+    attachedFiles: "Attached files",
+    removeAttachment: "Remove {name}",
+    attachProblem: {
+      "too-large": "{name} is over 1 MB.",
+      "not-text": "{name} is not a text file.",
+    },
+    attachFailed: "{name} could not be added.",
     privateMark: "Private",
     viaChannel:
       "{channel, select, telegram {via Telegram} email {by email} webhook {to your webhook} other {elsewhere}}",
@@ -1686,6 +1695,15 @@ const zh: Messages = {
     },
     privateMode: "隐私模式",
     privatePlaceholder: "隐私消息 · 不会被记住,下次正常发消息时清除",
+    attachFile: "添加文件",
+    attachFileHint: "文本或 CSV,不超过 1 MB",
+    attachedFiles: "附带的文件",
+    removeAttachment: "移除 {name}",
+    attachProblem: {
+      "too-large": "{name} 超过 1 MB。",
+      "not-text": "{name} 不是文本文件。",
+    },
+    attachFailed: "{name} 没能添加。",
     privateMark: "隐私",
     viaChannel:
       "{channel, select, telegram {通过 Telegram} email {通过邮件} webhook {发往你的 Webhook} other {其他渠道}}",
