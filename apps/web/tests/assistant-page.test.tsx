@@ -124,6 +124,7 @@ const letter = (over: Partial<Extract<ConversationItem, { kind: "letter" }>> = {
     model: null,
     failure: null,
     private: false,
+    files: [],
     ...over,
   }) as ConversationItem;
 
@@ -534,8 +535,67 @@ describe("the composer", () => {
     fireEvent.change(box, { target: { value: "  first line\nsecond line  " } });
     expect(sendButton.disabled).toBe(false);
     fireEvent.keyDown(box, { key: "Enter" });
-    expect(onSend).toHaveBeenCalledWith("first line\nsecond line");
+    expect(onSend).toHaveBeenCalledWith("first line\nsecond line", []);
     expect(box.value).toBe("");
+  });
+});
+
+describe("attaching files to a message", () => {
+  const mount = (isPrivate = false) => {
+    const onSend = vi.fn();
+    const onAttach = vi.fn(async (file: File) => `uploads/${file.name}`);
+    render(
+      wrap(
+        <Composer
+          groups={MODELS}
+          pick={undefined}
+          defaultModel="anthropic:claude-a"
+          onPick={() => {}}
+          onSend={onSend}
+          onAttach={onAttach}
+          isPrivate={isPrivate}
+          onPrivateChange={() => {}}
+        />,
+      ),
+    );
+    return { onSend, onAttach };
+  };
+  const pick = (name: string) =>
+    fireEvent.change(screen.getByLabelText("Add a file", { selector: "input" }), {
+      target: { files: [new File(["a,b"], name, { type: "text/csv" })] },
+    });
+  const box = () => screen.getByRole("textbox", { name: "Message" });
+
+  it("a picked file shows by name and goes with the next message only", async () => {
+    const { onSend } = mount();
+    pick("trades.csv");
+    expect(await screen.findByText("trades.csv")).toBeTruthy();
+    fireEvent.change(box(), { target: { value: "Sum these up" } });
+    fireEvent.keyDown(box(), { key: "Enter" });
+    expect(onSend).toHaveBeenCalledWith("Sum these up", ["uploads/trades.csv"]);
+    expect(screen.queryByText("trades.csv")).toBeNull();
+    fireEvent.change(box(), { target: { value: "And again" } });
+    fireEvent.keyDown(box(), { key: "Enter" });
+    expect(onSend).toHaveBeenLastCalledWith("And again", []);
+  });
+
+  it("a removed file does not go, and one that could not be saved never shows", async () => {
+    const { onSend, onAttach } = mount();
+    pick("trades.csv");
+    fireEvent.click(await screen.findByRole("button", { name: "Remove trades.csv" }));
+    onAttach.mockResolvedValueOnce(undefined as never);
+    pick("photo.png");
+    await waitFor(() => expect(onAttach).toHaveBeenCalledTimes(2));
+    expect(screen.queryByText("photo.png")).toBeNull();
+    fireEvent.change(box(), { target: { value: "Nothing with it" } });
+    fireEvent.keyDown(box(), { key: "Enter" });
+    expect(onSend).toHaveBeenCalledWith("Nothing with it", []);
+  });
+
+  it("private mode offers no files", () => {
+    mount(true);
+    expect(screen.queryByLabelText("Add a file", { selector: "input" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add to prompt" })).toBeNull();
   });
 });
 
@@ -581,6 +641,18 @@ describe("a message being written", () => {
     hidden.unmount();
     mount();
     expect(box().value).toBe("");
+  });
+});
+
+describe("a letter with files", () => {
+  it("lists the files under the owner's words", () => {
+    const { container } = render(
+      wrap(<ThreadItem item={letter({ text: "Sum these up", files: ["uploads/trades.csv"] })} />),
+    );
+    expect(screen.getByText("Sum these up")).toBeTruthy();
+    expect(container.querySelector('[data-attachment="uploads/trades.csv"]')?.textContent).toBe(
+      "trades.csv",
+    );
   });
 });
 

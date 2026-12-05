@@ -14,6 +14,8 @@ export interface OutgoingLetter {
   readonly text: string;
   readonly model: string | undefined;
   readonly private: boolean;
+  /** The files attached to it, as paths among the assistant's files. */
+  readonly files?: ReadonlyArray<string>;
   readonly status: "sending" | "sent" | "failed";
   /** The server's id once it took the letter: the thread shows its copy from then on. */
   readonly serverId: string | null;
@@ -40,7 +42,7 @@ export interface ThreadState {
 export type ThreadAction =
   | {
       readonly type: "send";
-      readonly letter: Pick<OutgoingLetter, "id" | "at" | "text" | "model" | "private">;
+      readonly letter: Pick<OutgoingLetter, "id" | "at" | "text" | "model" | "private" | "files">;
     }
   | { readonly type: "sent"; readonly id: string; readonly serverId: string }
   | { readonly type: "fail"; readonly id: string; readonly failure: SendFailure }

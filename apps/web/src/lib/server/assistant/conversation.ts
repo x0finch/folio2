@@ -1,12 +1,19 @@
 import { CONVERSATION, FIRST_RUN, MAIN_THREAD, MESSAGE, readTimeline } from "@folio/bot";
-import { APPROVALS_NAMESPACE, answerApproval, redactSecrets } from "@folio/bot/capabilities";
+import {
+  APPROVALS_NAMESPACE,
+  answerApproval,
+  pathProblem,
+  redactSecrets,
+} from "@folio/bot/capabilities";
 import { parseModelRef } from "@folio/bot-effect-ai";
-import { Database } from "@folio/db";
+import { Database, InvalidInput } from "@folio/db";
 import { Clock, Effect, Option } from "effect";
 import { z } from "zod";
+import { UPLOADS_DIR } from "@/lib/core/assistant-attachment";
 import { wakeCurrentAssistant } from "@/lib/server/runtime";
 import { serverFn } from "@/lib/server/server-fn";
 import {
+  attachedNote,
   conversationItems,
   type LetterPayload,
   pendingApprovals,
@@ -22,6 +29,7 @@ import { CURRENT_USER, currentUserTimelineStore } from "./store";
 
 const TEXT_MAX_CHARS = 8_000;
 const NOTE_MAX_CHARS = 2_000;
+const MAX_ATTACHED_FILES = 5;
 const PAGE_DEFAULT = 50;
 const PAGE_MAX = 200;
 /** Recent runs, read for why a letter waits on a retry: a waiting letter's failed run is among the latest. */
@@ -37,6 +45,11 @@ export const SendMessageInput = z.object({
     .optional(),
   /** Private mode: the assistant answers without reading or keeping memories. */
   private: z.boolean().optional(),
+  /** Files the owner attached, already saved among the assistant's files under `uploads/`. */
+  files: z
+    .array(z.string().refine((path) => path.startsWith(UPLOADS_DIR) && !pathProblem(path)))
+    .max(MAX_ATTACHED_FILES)
+    .optional(),
 });
 
 /**
@@ -49,16 +62,27 @@ export const handleSendMessage = serverFn("sendMessage")(function* (
   const bot = yield* readyAssistant;
   const id = `owner:${crypto.randomUUID()}`;
   const { text, removed } = redactSecrets(data.text);
-  if (data.private !== true) yield* (yield* Database).assistant.erasePrivate();
+  const store = (yield* Database).assistant;
+  // A private run reads no files, so nothing can come with a private letter.
+  const files = data.private === true ? [] : (data.files ?? []);
+  for (const path of files)
+    if ((yield* store.file(path)) === undefined)
+      return yield* new InvalidInput({ what: "file", why: "not found" });
+  if (data.private !== true) yield* store.erasePrivate();
   yield* bot.receive({
     id,
     provenance: "owner",
     kind: MESSAGE,
-    text,
+    text: `${text}${attachedNote(files)}`,
     source: CONVERSATION,
     model: data.model,
     private: data.private,
-    ...(removed > 0 && { payload: { secretsRemoved: removed } satisfies LetterPayload }),
+    ...((removed > 0 || files.length > 0) && {
+      payload: {
+        ...(removed > 0 && { secretsRemoved: removed }),
+        ...(files.length > 0 && { files }),
+      } satisfies LetterPayload,
+    }),
   });
   yield* wakeCurrentAssistant;
   return { id };

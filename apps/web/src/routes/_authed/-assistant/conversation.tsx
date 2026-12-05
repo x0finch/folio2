@@ -34,6 +34,11 @@ import {
   useTranslations,
 } from "use-intl";
 import { Sensitive } from "@/components/sensitive";
+import {
+  ATTACHMENT_MAX_BYTES,
+  attachmentProblem,
+  uploadPathOf,
+} from "@/lib/core/assistant-attachment";
 import { chartOf, withoutOpenChart } from "@/lib/core/assistant-chart";
 import { sourcesOf } from "@/lib/core/assistant-sources";
 import { useAssistantLive } from "@/lib/hooks/use-assistant-live";
@@ -60,10 +65,11 @@ import {
 } from "@/lib/queries/assistant-thread";
 import { POLL_INTERVAL } from "@/lib/queries/constants";
 import { invalidateFor } from "@/lib/queries/refresh";
-import { answerApproval, sendMessage, stopAssistant } from "@/lib/server/assistant";
+import { answerApproval, saveFile, sendMessage, stopAssistant } from "@/lib/server/assistant";
 import { AnswerChart } from "./answer-chart";
 import { ApprovalCard, SettledApprovalCard } from "./approval-card";
 import { type AssistantView, ViewBody, ViewSwitch } from "./assistant-panel";
+import { AttachedFiles } from "./attached-files";
 import { Composer } from "./composer";
 import {
   bubblesOf,
@@ -95,6 +101,7 @@ interface Letter {
   readonly text: string;
   readonly model: string | undefined;
   readonly private: boolean;
+  readonly files?: ReadonlyArray<string>;
 }
 
 /** Times in the thread and its sheets read in the assistant's zone, never the app's UTC default. */
@@ -180,7 +187,7 @@ function Thread({ status }: { status: AssistantStatus }) {
   const send = useMutation({
     mutationFn: async ({ letter }: { id: string; letter: Letter }) => {
       await syncAssistantSettings(queryClient, currency.code);
-      return sendMessage({ data: letter });
+      return sendMessage({ data: { ...letter, files: letter.files && [...letter.files] } });
     },
     onSuccess: (result, { id }) => store.dispatch({ type: "sent", id, serverId: result.id }),
     onError: (error, { id }) =>
@@ -194,11 +201,40 @@ function Thread({ status }: { status: AssistantStatus }) {
     send.mutate({ id, letter });
   }
 
+  /** Keeps a picked file among the assistant's files; says why when it cannot. */
+  async function attach(file: File): Promise<string | undefined> {
+    if (file.size > ATTACHMENT_MAX_BYTES) {
+      toast.error(t("attachProblem.too-large", { name: file.name }));
+      return undefined;
+    }
+    const content = await file.text();
+    const problem = attachmentProblem(file.size, content);
+    if (problem !== undefined) {
+      toast.error(t(`attachProblem.${problem}`, { name: file.name }));
+      return undefined;
+    }
+    try {
+      const saved = await saveFile({ data: { path: uploadPathOf(file.name), content } });
+      if (saved.secretsRemoved > 0)
+        toast.message(t("secretRemovedMark", { count: saved.secretsRemoved }));
+      invalidateFor(queryClient, "assistant.memory");
+      return saved.path;
+    } catch {
+      toast.error(t("attachFailed", { name: file.name }));
+      return undefined;
+    }
+  }
+
   function retry(letter: OutgoingLetter) {
     store.dispatch({ type: "retry", id: letter.id });
     send.mutate({
       id: letter.id,
-      letter: { text: letter.text, model: letter.model, private: letter.private },
+      letter: {
+        text: letter.text,
+        model: letter.model,
+        private: letter.private,
+        files: letter.files,
+      },
     });
   }
 
@@ -323,7 +359,10 @@ function Thread({ status }: { status: AssistantStatus }) {
             pick={pick}
             defaultModel={status.defaultModel}
             onPick={setPick}
-            onSend={(text) => write({ text, model: pick, private: isPrivate })}
+            onSend={(text, files) =>
+              write({ text, model: pick, private: isPrivate, ...(files.length > 0 && { files }) })
+            }
+            onAttach={attach}
             isPrivate={isPrivate}
             onPrivateChange={setPrivate}
             draftOf={user.id}
@@ -395,6 +434,7 @@ export function OutgoingItem({
             {letter.text}
           </MessageBubbleContent>
         </MessageBubble>
+        <AttachedFiles files={letter.files ?? []} className="justify-end" />
         {letter.status === "failed" && letter.failure ? (
           <MessageFooter className="flex-wrap items-center gap-2 text-xs">
             <span data-failure={letter.failure}>{tb(`letter.failed.${letter.failure}`)}</span>
@@ -486,6 +526,9 @@ export function ThreadItem({
         ) : (
           <Answer text={item.text} />
         )}
+        {item.kind === "letter" ? (
+          <AttachedFiles files={item.files} className="justify-end" />
+        ) : null}
         {own ? null : <AnswerSources text={item.text} />}
         {/* Copying would put on the clipboard what hide balances keeps off the screen. */}
         {own || hidden ? null : (

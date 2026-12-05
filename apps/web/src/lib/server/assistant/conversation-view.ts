@@ -43,6 +43,8 @@ export type ConversationItem =
       readonly failure: LetterFailure | null;
       /** Written in private mode: nothing of it reaches the assistant's memory. */
       readonly private: boolean;
+      /** The files attached to it, as paths among the assistant's files. */
+      readonly files: ReadonlyArray<string>;
       /** How many secrets were cut out of it before it was stored. */
       readonly secretsRemoved: number;
       /** A run has taken it: it is being answered, not waiting its turn. */
@@ -194,8 +196,28 @@ const REQUEST_ID = /^Request id: (\S+)$/m;
 
 /** What an owner's letter carries besides its text. */
 export interface LetterPayload {
-  readonly secretsRemoved: number;
+  readonly secretsRemoved?: number;
+  /** The files attached to it, as paths among the assistant's files. */
+  readonly files?: ReadonlyArray<string>;
 }
+
+/**
+ * How a letter tells the assistant what came with it: one closing line in its text, since the
+ * text is all a run reads. The thread takes the line off again and shows the files instead.
+ */
+export const attachedNote = (files: ReadonlyArray<string>): string =>
+  files.length === 0 ? "" : `\n\n[Attached files, read them with read_file: ${files.join(", ")}]`;
+
+const filesOf = (payload: unknown): ReadonlyArray<string> => {
+  const files = (payload as LetterPayload | null | undefined)?.files;
+  return Array.isArray(files) ? files.filter((file) => typeof file === "string") : [];
+};
+
+/** The letter's own words: its text without the line that names its attachments. */
+const wordsOf = (text: string, files: ReadonlyArray<string>): string => {
+  const note = attachedNote(files);
+  return note !== "" && text.endsWith(note) ? text.slice(0, -note.length) : text;
+};
 
 const secretsRemovedFrom = (payload: unknown): number => {
   const count = (payload as Partial<LetterPayload> | null | undefined)?.secretsRemoved;
@@ -227,7 +249,8 @@ export const conversationItems = (
         kind: "letter",
         id: event.id,
         at: event.createdAt,
-        text: event.text ?? "",
+        text: wordsOf(event.text ?? "", filesOf(event.payload)),
+        files: filesOf(event.payload),
         status: event.status,
         model: event.model ?? null,
         failure: letterFailure(event, runs),

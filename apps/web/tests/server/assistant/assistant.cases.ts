@@ -597,6 +597,54 @@ describe("assistant/assistant", () => {
       expect(await sql("SELECT * FROM assistant_events WHERE user_id = ?", CAROL)).toEqual([]);
     });
 
+    it("a message carries its attached files: the run is told to read them, the thread lists them apart from the words", async () => {
+      await setUpAlice();
+      scripted.script(say("Hi."));
+      await tick();
+      await call(ALICE, handleSaveFile({ path: "uploads/trades.csv", content: "day,pnl\n1,5" }));
+      await call(ALICE, handleSendMessage({ text: "Sum these up", files: ["uploads/trades.csv"] }));
+      const stored = await sql<{ text: string }>(
+        "SELECT text FROM assistant_events WHERE user_id = ? AND text LIKE 'Sum these up%'",
+        ALICE,
+      );
+      expect(stored[0]?.text).toBe(
+        "Sum these up\n\n[Attached files, read them with read_file: uploads/trades.csv]",
+      );
+      const read = await call(ALICE, handleGetConversation({ limit: 50 }));
+      expect(read.items.at(-1)).toMatchObject({
+        kind: "letter",
+        text: "Sum these up",
+        files: ["uploads/trades.csv"],
+      });
+    });
+
+    it("refuses a message whose attached file is not there, and stores nothing", async () => {
+      await setUpAlice();
+      scripted.script(say("Hi."));
+      await tick();
+      const exit = await callExit(
+        ALICE,
+        handleSendMessage({ text: "Sum these up", files: ["uploads/missing.csv"] }),
+      );
+      expect(failureOf(exit)?._tag).toBe("db/InvalidInput");
+      expect((await call(ALICE, handleGetConversation({ limit: 50 }))).items).toHaveLength(1);
+    });
+
+    it("a private message takes no files with it", async () => {
+      await setUpAlice();
+      scripted.script(say("Hi."));
+      await tick();
+      await call(ALICE, handleSaveFile({ path: "uploads/trades.csv", content: "day,pnl\n1,5" }));
+      await call(
+        ALICE,
+        handleSendMessage({ text: "Between us", private: true, files: ["uploads/trades.csv"] }),
+      );
+      expect((await call(ALICE, handleGetConversation({ limit: 50 }))).items.at(-1)).toMatchObject({
+        text: "Between us",
+        files: [],
+      });
+    });
+
     it("refuses a message while the assistant cannot run", async () => {
       const exit = await callExit(ALICE, handleSendMessage({ text: "hi" }));
       expect(failureOf(exit)?._tag).toBe("db/InvalidInput");
