@@ -12,7 +12,6 @@
     "./components/motion/button": "./src/components/motion/button/index.tsx",
     "./components/motion/popover-position": "./src/components/motion/popover-position.ts",
     "./components/motion/menu/use-menu-navigation": "./src/components/motion/menu/use-menu-navigation.ts",
-    "./liquid-glass/*": "./src/components/liquid-glass/*.tsx",
     "./components/*": "./src/components/*.tsx",
     "./lib/i18n": "./src/lib/i18n.tsx",
     "./lib/presence-gate": "./src/lib/presence-gate.tsx",
@@ -29,8 +28,6 @@
   },
   "dependencies": {
     "@floating-ui/dom": "^1.8.0",
-    "@ui-sdk/core": "0.1.0-beta.13",
-    "@ui-sdk/react": "0.1.0-beta.13",
     "clsx": "^2.1.1",
     "motion": "catalog:",
     "reicon-react": "1.2.6",

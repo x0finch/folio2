@@ -1,6 +1,5 @@
-import { cn, Skeleton, Tooltip, toast } from "@folio/ui";
+import { Button, cn, Skeleton, TabsTrigger, Tooltip, toast } from "@folio/ui";
 import { Plus } from "@folio/ui/icons";
-import { GlassButton } from "@folio/ui/liquid-glass/glass-button";
 import { useMutation, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useTranslations } from "use-intl";
 import { QueryBoundary } from "@/components/query-boundary";
@@ -23,7 +22,7 @@ import { type PinTargetChoice, TabPinPicker } from "./pin-picker";
 import { PinPanel } from "./pin-portal-popover";
 import { PinTargetMark } from "./pin-target-mark";
 import { useHomeTabSelection } from "./selection";
-import { StripTab } from "./strip-tab";
+import { stripTabClass } from "./strip-tab";
 
 /** What a pin targets, to tell whether the strip's slot has caught up. Exactly one target column is set per kind. */
 const targetOf = (p: PinTargetChoice) => `${p.kind}:${p.connectorId ?? p.tagId ?? p.accountId}`;
@@ -35,7 +34,7 @@ const awaitStrip = (
   ok: (strip: HomeTabStrip) => boolean,
 ) => refetchUntil(() => fetchHomeTabStrip(queryClient, portfolioId), ok);
 
-// A custom pin: a strip pill under the shared GlassLens; the manage panel floats via PinPanel.
+// A custom pin: a plain beUI TabsTrigger sharing the sliding pill; the manage panel floats via PinPanel.
 export function PinTab({ pin }: { pin: HomeTabStrip["pins"][number] }) {
   const { selectedId } = usePortfolio();
   const queryClient = useQueryClient();
@@ -89,7 +88,7 @@ export function PinTab({ pin }: { pin: HomeTabStrip["pins"][number] }) {
         <span
           className={cn(
             "inline-flex h-full w-full items-center justify-center whitespace-nowrap rounded-full px-3.5 font-medium text-sm",
-            isActive ? "bg-foreground text-background" : "text-muted-foreground",
+            isActive ? "bg-primary text-primary-foreground" : "text-muted-foreground",
           )}
         >
           <PinTargetMark
@@ -123,7 +122,7 @@ export function PinTab({ pin }: { pin: HomeTabStrip["pins"][number] }) {
         </div>
       )}
     >
-      <StripTab value={pin.id} selected={isActive} onSelect={selectTab}>
+      <TabsTrigger value={pin.id} className={stripTabClass(isActive)}>
         {/* Target mark; onPrimary recolors the logo's backing when the pill is active (light fill). */}
         <PinTargetMark
           kind={selected.kind}
@@ -132,7 +131,7 @@ export function PinTab({ pin }: { pin: HomeTabStrip["pins"][number] }) {
           onPrimary={isActive}
           className="max-w-40"
         />
-      </StripTab>
+      </TabsTrigger>
     </PinPanel>
   );
 }
@@ -191,13 +190,15 @@ export function AddPinButton() {
         </div>
       )}
     >
-      <GlassButton
-        size="sm"
+      <Button
+        variant="secondary"
+        size="icon"
         aria-label={tct("add")}
         disabled={addMut.isPending}
-        icon={<Plus className="size-5" />}
-        className="w-8 !px-0 text-muted-foreground"
-      />
+        className="rounded-full bg-card/70 text-muted-foreground"
+      >
+        <Plus />
+      </Button>
     </PinPanel>
   );
 }

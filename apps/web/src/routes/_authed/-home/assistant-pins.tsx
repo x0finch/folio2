@@ -1,7 +1,5 @@
-import { toast } from "@folio/ui";
+import { Button, toast } from "@folio/ui";
 import { Pin, X } from "@folio/ui/icons";
-import { GlassButton } from "@folio/ui/liquid-glass/glass-button";
-import { GlassCard } from "@folio/ui/liquid-glass/glass-card";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useFormatter, useTranslations } from "use-intl";
 import { Sensitive } from "@/components/sensitive";
@@ -42,7 +40,10 @@ export function OverviewPin() {
   const pin = pins.find((candidate) => candidate.place === "overview");
   if (!pin || (dismiss.isPending && dismiss.variables === pin.key)) return null;
   return (
-    <GlassCard className="flex items-center gap-3 rounded-3xl px-4 py-3" data-slot="overview-pin">
+    <div
+      className="flex items-center gap-3 rounded-3xl border border-border bg-card/70 px-4 py-3"
+      data-slot="overview-pin"
+    >
       <Pin className="size-4 shrink-0 text-muted-foreground" aria-hidden />
       <p className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2.5 gap-y-1 text-sm">
         <span className="break-words">
@@ -53,14 +54,16 @@ export function OverviewPin() {
           <PinMeta pin={pin} />
         </span>
       </p>
-      <GlassButton
-        size="sm"
+      <Button
+        variant="ghost"
+        size="icon"
         aria-label={t("pins.dismiss")}
-        icon={<X className="size-5" />}
-        className="w-8 shrink-0 !px-0"
+        className="shrink-0 rounded-full"
         onClick={() => dismiss.mutate(pin.key)}
-      />
-    </GlassCard>
+      >
+        <X />
+      </Button>
+    </div>
   );
 }
 

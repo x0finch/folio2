@@ -1,5 +1,4 @@
-import { Skeleton } from "@folio/ui";
-import { GlassLens } from "@folio/ui/liquid-glass/glass-lens";
+import { Skeleton, Tabs, TabsList, TabsTrigger } from "@folio/ui";
 import { type ReactNode, type RefObject, useLayoutEffect, useRef } from "react";
 import { useTranslations } from "use-intl";
 import { QueryBoundary } from "@/components/query-boundary";
@@ -13,7 +12,7 @@ import { derive } from "@/routes/_authed/-home/holdings";
 import { type KindTab, kindTabsOf, pinScopeOf } from "@/routes/_authed/-home/home-tabs";
 import { AddPinButton, PinTab } from "./pin";
 import { revealTab, useHomeTabSelection } from "./selection";
-import { onStripKeyDown, StripTab } from "./strip-tab";
+import { stripTabClass } from "./strip-tab";
 
 function TabTotalSkeleton() {
   return <Skeleton className="inline-block h-4 w-24 rounded-full" />;
@@ -60,41 +59,37 @@ export function TabStripIsland() {
         ref={stripRef}
         className="min-w-0 flex-1 overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
-        {/* Own tab pills under the kit's GlassLens, which travels to the selected one; the +
-            button shares the row. Pin panels render through a Portal, so the scroll doesn't clip them. */}
-        <div
-          role="tablist"
-          aria-label={t("tabsLabel")}
-          onKeyDown={onStripKeyDown}
-          className="relative isolate flex w-max items-center gap-2 p-0.5 pr-4"
-        >
-          <GlassLens value={activeValue} />
-          <SelectedSlot on={activeValue === "tokens"} selectedRef={selectedRef}>
-            <StripTab value="tokens" selected={activeValue === "tokens"} onSelect={selectTab}>
-              {t("tokensTab")}
-            </StripTab>
-          </SelectedSlot>
-          {strip.hasPerps && (
-            <SelectedSlot on={activeValue === "perps"} selectedRef={selectedRef}>
-              <StripTab value="perps" selected={activeValue === "perps"} onSelect={selectTab}>
-                {t("perpsTab")}
-              </StripTab>
+        <Tabs value={activeValue} onValueChange={selectTab} variant="pill">
+          {/* Overrides beUI's track via twMerge: no track, pills spaced apart. The + button shares the
+              row; pr-4 keeps the last tab off the total. */}
+          <TabsList aria-label={t("tabsLabel")} className="gap-2 bg-transparent p-0 pr-4">
+            <SelectedSlot on={activeValue === "tokens"} selectedRef={selectedRef}>
+              <TabsTrigger value="tokens" className={stripTabClass(activeValue === "tokens")}>
+                {t("tokensTab")}
+              </TabsTrigger>
             </SelectedSlot>
-          )}
-          {strip.hasDefi && (
-            <SelectedSlot on={activeValue === "defi"} selectedRef={selectedRef}>
-              <StripTab value="defi" selected={activeValue === "defi"} onSelect={selectTab}>
-                {t("defiTab")}
-              </StripTab>
-            </SelectedSlot>
-          )}
-          {pins.map((p) => (
-            <SelectedSlot key={p.id} on={activeValue === p.id} selectedRef={selectedRef}>
-              <PinTab pin={p} />
-            </SelectedSlot>
-          ))}
-          <AddPinButton />
-        </div>
+            {strip.hasPerps && (
+              <SelectedSlot on={activeValue === "perps"} selectedRef={selectedRef}>
+                <TabsTrigger value="perps" className={stripTabClass(activeValue === "perps")}>
+                  {t("perpsTab")}
+                </TabsTrigger>
+              </SelectedSlot>
+            )}
+            {strip.hasDefi && (
+              <SelectedSlot on={activeValue === "defi"} selectedRef={selectedRef}>
+                <TabsTrigger value="defi" className={stripTabClass(activeValue === "defi")}>
+                  {t("defiTab")}
+                </TabsTrigger>
+              </SelectedSlot>
+            )}
+            {pins.map((p) => (
+              <SelectedSlot key={p.id} on={activeValue === p.id} selectedRef={selectedRef}>
+                <PinTab pin={p} />
+              </SelectedSlot>
+            ))}
+            <AddPinButton />
+          </TabsList>
+        </Tabs>
       </div>
       <TabTotal />
     </div>

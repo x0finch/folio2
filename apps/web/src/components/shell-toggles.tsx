@@ -1,5 +1,5 @@
+import { Button } from "@folio/ui";
 import { Eye, EyeOff, Moon, Sun } from "@folio/ui/icons";
-import { GlassButton } from "@folio/ui/liquid-glass/glass-button";
 import { useTranslations } from "use-intl";
 import { useHideBalancesToggle } from "@/lib/hooks/use-hide-balances-toggle";
 import { useMountedTheme } from "@/lib/hooks/use-theme";
@@ -18,22 +18,26 @@ export function ShellToggles() {
   const dark = useIsDark(theme);
   return (
     <div className="flex shrink-0 items-center gap-2">
-      <GlassButton
-        size="sm"
+      <Button
+        variant="ghost"
+        size="icon"
         aria-label={hideBalances ? t("showBalances") : t("hideBalances")}
         aria-pressed={hideBalances ?? false}
         disabled={hideBalances == null}
-        icon={hideBalances ? <EyeOff className="size-5" /> : <Eye className="size-5" />}
-        className="w-8 !px-0 text-muted-foreground"
+        className="rounded-full"
         onClick={() => setHideBalances(!hideBalances)}
-      />
-      <GlassButton
-        size="sm"
+      >
+        {hideBalances ? <EyeOff /> : <Eye />}
+      </Button>
+      <Button
+        variant="ghost"
+        size="icon"
         aria-label={dark ? t("lightMode") : t("darkMode")}
-        icon={dark ? <Sun className="size-5" /> : <Moon className="size-5" />}
-        className="w-8 !px-0 text-muted-foreground"
+        className="rounded-full"
         onClick={() => setTheme(dark ? "light" : "dark")}
-      />
+      >
+        {dark ? <Sun /> : <Moon />}
+      </Button>
     </div>
   );
 }

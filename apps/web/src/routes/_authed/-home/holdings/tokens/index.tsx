@@ -1,5 +1,4 @@
-import { SharedLayoutBg } from "@folio/ui";
-import { GlassButton } from "@folio/ui/liquid-glass/glass-button";
+import { Button, SharedLayoutBg } from "@folio/ui";
 import { useState } from "react";
 import { useTranslations } from "use-intl";
 import { buildStack } from "@/components/avatar-stack";
@@ -102,23 +101,25 @@ export function TokenHoldings({ holdings }: { holdings: Holding[] }) {
       {dust.length > 0 &&
         (showDust ? (
           <div className="sticky bottom-3 z-20 mt-2 flex justify-start">
-            <GlassButton
+            <Button
+              variant="secondary"
               size="sm"
               className="text-muted-foreground"
               onClick={() => setShowDust(false)}
             >
               {t("hideSmall")} ▴
-            </GlassButton>
+            </Button>
           </div>
         ) : (
           <div className="mt-2 flex justify-start">
-            <GlassButton
+            <Button
+              variant="secondary"
               size="sm"
               className="text-muted-foreground"
               onClick={() => setShowDust(true)}
             >
               {t("smallHoldings", { n: dust.length })} ▸
-            </GlassButton>
+            </Button>
           </div>
         ))}
       <TokenSheet

@@ -1,5 +1,4 @@
 import { cn, Skeleton } from "@folio/ui";
-import { GlassCard } from "@folio/ui/liquid-glass/glass-card";
 import { useEffect, useState } from "react";
 import { useTranslations } from "use-intl";
 import { AmountTicker } from "@/components/amount-ticker";
@@ -169,14 +168,14 @@ export function PortfolioHero({
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <StatCard label={t("bestToday")} mover={metrics.best} />
         <StatCard label={t("worstToday")} mover={metrics.worst} />
-        <GlassCard className="rounded-2xl px-3.5 py-2.5">
+        <div className="rounded-2xl border border-border bg-card/70 px-3.5 py-2.5">
           <Stat
             label={t("stableShare")}
             value={
               metrics.stableShare == null ? NO_VALUE : `${(metrics.stableShare * 100).toFixed(1)}%`
             }
           />
-        </GlassCard>
+        </div>
       </div>
 
       <div className="flex flex-col gap-2">
@@ -204,7 +203,7 @@ export function PortfolioHero({
 function StatCard({ label, mover }: { label: string; mover: HeroMetrics["best"] }) {
   const usd = useDisplayValue();
   return (
-    <GlassCard className="rounded-2xl px-3.5 py-2.5">
+    <div className="rounded-2xl border border-border bg-card/70 px-3.5 py-2.5">
       <Stat
         label={label}
         value={
@@ -224,6 +223,6 @@ function StatCard({ label, mover }: { label: string; mover: HeroMetrics["best"] 
           )
         }
       />
-    </GlassCard>
+    </div>
   );
 }
