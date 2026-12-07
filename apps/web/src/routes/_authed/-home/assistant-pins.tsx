@@ -1,8 +1,8 @@
 import { toast } from "@folio/ui";
 import { Pin, X } from "@folio/ui/icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Button, Glass } from "glisse";
 import { useFormatter, useTranslations } from "use-intl";
-import { IconButton } from "@/components/icon-button";
 import { Sensitive } from "@/components/sensitive";
 import { assistantStatusQuery, type PinView, pinsQuery } from "@/lib/queries/assistant";
 import { invalidateFor } from "@/lib/queries/refresh";
@@ -41,10 +41,7 @@ export function OverviewPin() {
   const pin = pins.find((candidate) => candidate.place === "overview");
   if (!pin || (dismiss.isPending && dismiss.variables === pin.key)) return null;
   return (
-    <div
-      className="flex items-start gap-3 rounded-2xl bg-muted/60 px-4 py-3"
-      data-slot="overview-pin"
-    >
+    <Glass className="flex items-start gap-3 rounded-3xl px-4 py-3" data-slot="overview-pin">
       <Pin className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <p className="break-words text-sm">
@@ -57,14 +54,14 @@ export function OverviewPin() {
           <PinMeta pin={pin} />
         </span>
       </div>
-      <IconButton
+      <Button
+        size="sm"
+        icon={<X />}
         aria-label={t("pins.dismiss")}
         className="shrink-0"
         onClick={() => dismiss.mutate(pin.key)}
-      >
-        <X />
-      </IconButton>
-    </div>
+      />
+    </Glass>
   );
 }
 

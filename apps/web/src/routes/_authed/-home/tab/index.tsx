@@ -1,8 +1,9 @@
-import { Skeleton, Tabs, TabsList, TabsTrigger } from "@folio/ui";
-import { type ReactNode, type RefObject, useLayoutEffect, useRef } from "react";
+import { Skeleton } from "@folio/ui";
+import { SegmentedControl } from "glisse";
 import { useTranslations } from "use-intl";
 import { QueryBoundary } from "@/components/query-boundary";
 import { Sensitive } from "@/components/sensitive";
+import { useConnectorLabel } from "@/lib/hooks/use-connector-label";
 import { useDisplayValue } from "@/lib/hooks/use-display-value";
 import { useHomeTabStrip } from "@/lib/hooks/use-home-tab-strip";
 import { usePortfolio } from "@/lib/hooks/use-portfolio";
@@ -10,8 +11,9 @@ import { type PinScopeKey, portfolioKeys } from "@/lib/queries/keys";
 import { usePortfolioOverview } from "@/lib/queries/portfolio-overview-compose";
 import { derive } from "@/routes/_authed/-home/holdings";
 import { type KindTab, kindTabsOf, pinScopeOf } from "@/routes/_authed/-home/home-tabs";
-import { AddPinButton, PinTab } from "./pin";
-import { revealTab, useHomeTabSelection } from "./selection";
+import { AddPinButton } from "./pin";
+import { PinTargetMark } from "./pin-target-mark";
+import { useHomeTabSelection } from "./selection";
 
 function TabTotalSkeleton() {
   return <Skeleton className="inline-block h-4 w-24 rounded-full" />;
@@ -23,85 +25,47 @@ export function TabStripIsland() {
   const strip = useHomeTabStrip(selectedId);
   const { pins } = strip;
   const { selectTab, shownActive } = useHomeTabSelection(pins);
+  const labelOf = useConnectorLabel();
   const kindTabs = kindTabsOf(strip.hasPerps, strip.hasDefi);
   const isPinView = pins.some((p) => p.id === shownActive);
   const activeKind: KindTab = kindTabs.includes(shownActive as KindTab)
     ? (shownActive as KindTab)
     : "tokens";
   const activeValue = isPinView ? shownActive : activeKind;
-
-  // Mobile strip scrolls horizontally: a selected tab that is off-screen is scrolled into view with
-  // margin. Hand-rolled (see revealTab); a ResizeObserver re-corrects when the total's width
-  // change narrows the strip and clips the tab again. The selected trigger holds its own ref.
-  const stripRef = useRef<HTMLDivElement>(null);
-  const selectedRef = useRef<HTMLSpanElement>(null);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: activeValue only signals when to scroll (the ref already moved to the new trigger); the callback reads the ref
-  useLayoutEffect(() => {
-    const elStrip = stripRef.current;
-    if (!elStrip) return;
-    const reveal = () => {
-      const el = selectedRef.current;
-      if (el) revealTab(el);
-    };
-    reveal();
-    const ro = new ResizeObserver(reveal);
-    ro.observe(elStrip);
-    return () => ro.disconnect();
-  }, [activeValue]);
+  const kindLabel: Record<KindTab, string> = {
+    tokens: t("tokensTab"),
+    perps: t("perpsTab"),
+    defi: t("defiTab"),
+  };
+  const items = [
+    ...kindTabs.map((k) => ({ value: k, label: kindLabel[k] })),
+    ...pins.map((p) => ({
+      value: p.id,
+      label: (
+        <PinTargetMark
+          kind={p.kind}
+          name={p.kind === "connector" && p.connectorId ? labelOf(p.connectorId) : p.name}
+          logo={p.logo}
+          className="max-w-40"
+        />
+      ),
+    })),
+  ];
 
   return (
     <div className="group/tabs flex items-center gap-4">
-      {/* Perspective and pin tabs share one beUI Tabs (transparent track, shared sliding pill); the +
-          button sits beside it. The strip scrolls horizontally with the scrollbar hidden; the total
-          stays fixed outside it. Pin panels aren't clipped: they render through a Portal (see PinPanel). */}
-      <div
-        ref={stripRef}
-        className="min-w-0 flex-1 overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-      >
-        <Tabs value={activeValue} onValueChange={selectTab} variant="pill">
-          {/* Overrides beUI's default track background via twMerge. The + button lives inside TabsList
-              as a placeholder sharing the tab gap; pr-4 keeps the last tab/+ off the total. */}
-          <TabsList className="bg-transparent p-0 pr-4">
-            <SelectedSlot on={activeValue === "tokens"} selectedRef={selectedRef}>
-              <TabsTrigger value="tokens">{t("tokensTab")}</TabsTrigger>
-            </SelectedSlot>
-            {strip.hasPerps && (
-              <SelectedSlot on={activeValue === "perps"} selectedRef={selectedRef}>
-                <TabsTrigger value="perps">{t("perpsTab")}</TabsTrigger>
-              </SelectedSlot>
-            )}
-            {strip.hasDefi && (
-              <SelectedSlot on={activeValue === "defi"} selectedRef={selectedRef}>
-                <TabsTrigger value="defi">{t("defiTab")}</TabsTrigger>
-              </SelectedSlot>
-            )}
-            {pins.map((p) => (
-              <SelectedSlot key={p.id} on={activeValue === p.id} selectedRef={selectedRef}>
-                <PinTab pin={p} />
-              </SelectedSlot>
-            ))}
-            <AddPinButton />
-          </TabsList>
-        </Tabs>
+      {/* Glisse's SegmentedControl replaces beUI Tabs; pin management (repoint / unpin) has no slot here yet. */}
+      <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+        <SegmentedControl
+          aria-label={t("tokensTab")}
+          items={items}
+          value={activeValue}
+          onValueChange={selectTab}
+        />
+        <AddPinButton />
       </div>
       <TabTotal />
     </div>
-  );
-}
-
-function SelectedSlot({
-  on,
-  selectedRef,
-  children,
-}: {
-  on: boolean;
-  selectedRef: RefObject<HTMLSpanElement | null>;
-  children: ReactNode;
-}) {
-  return (
-    <span ref={on ? selectedRef : undefined} className="inline-flex">
-      {children}
-    </span>
   );
 }
 

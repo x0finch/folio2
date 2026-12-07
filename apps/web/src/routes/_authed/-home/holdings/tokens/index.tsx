@@ -1,4 +1,5 @@
 import { SharedLayoutBg } from "@folio/ui";
+import { Button } from "glisse";
 import { useState } from "react";
 import { useTranslations } from "use-intl";
 import { buildStack } from "@/components/avatar-stack";
@@ -106,22 +107,16 @@ export function TokenHoldings({
       {dust.length > 0 &&
         (showDust ? (
           <div className="sticky bottom-3 z-20 flex justify-start">
-            <button
-              type="button"
-              onClick={() => setShowDust(false)}
-              className="rounded-full border border-border bg-card px-4 py-2 text-muted-foreground text-sm hover:text-foreground"
-            >
+            <Button size="sm" onClick={() => setShowDust(false)}>
               {t("hideSmall")} ▴
-            </button>
+            </Button>
           </div>
         ) : (
-          <button
-            type="button"
-            onClick={() => setShowDust(true)}
-            className="w-full rounded-xl px-3 py-3 text-left text-muted-foreground text-sm hover:text-foreground"
-          >
-            {t("smallHoldings", { n: dust.length })} ▸
-          </button>
+          <div className="px-3 py-3">
+            <Button size="sm" onClick={() => setShowDust(true)}>
+              {t("smallHoldings", { n: dust.length })} ▸
+            </Button>
+          </div>
         ))}
       <TokenSheet
         holding={selected}
