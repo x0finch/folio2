@@ -1,4 +1,4 @@
-import { SharedLayoutBg } from "@folio/ui";
+import { Button, SharedLayoutBg } from "@folio/ui";
 import { useState } from "react";
 import { useTranslations } from "use-intl";
 import { buildStack } from "@/components/avatar-stack";
@@ -7,7 +7,7 @@ import { holdingDisplayUsd } from "@/lib/core/prefer-currency";
 import { usePreferCurrency } from "@/lib/hooks/use-prefer-currency";
 import { HoldingPinLine, useHoldingPins } from "@/routes/_authed/-home/assistant-pins";
 import { useHomeViewState } from "@/routes/_authed/-home/view-state";
-import { TokenRowContent } from "./token-row";
+import { LedgerRowContent } from "./ledger-row";
 import { TokenSheet } from "./token-sheet";
 
 // Holdings aggregated by token; rows open the detail drawer. Dust (< DUST_THRESHOLD) folds into a footer toggle.
@@ -15,12 +15,11 @@ const DUST_THRESHOLD = 1; // USD
 // Below this holding count nothing folds: the list is already short.
 const MIN_FOLD_COUNT = 10;
 
-// Rows use <TokenRowContent> (same as the account drawer's spot section); multi-source holdings
-// stack source logos beside the name and amounts sum across sources.
-function RowContent({ h, gainPending }: { h: Holding; gainPending: boolean }) {
+// Multi-source holdings stack source logos beside the name and amounts sum across sources.
+function RowContent({ h }: { h: Holding }) {
   const pref = usePreferCurrency();
   return (
-    <TokenRowContent
+    <LedgerRowContent
       item={{
         logo: h.token.logo,
         name: h.token.name,
@@ -49,23 +48,15 @@ function RowContent({ h, gainPending }: { h: Holding; gainPending: boolean }) {
         })),
         0,
       )}
-      gainPending={gainPending}
     />
   );
 }
 
 // Row button: must be a direct DOM child of SharedLayoutBg (component elements don't receive its
 // injected relative/onMouseEnter), so not wrapped in <HoldingRow>; className gets "relative" merged in.
-const rowClass = "w-full rounded-xl px-3 py-3 text-left";
+const rowClass = "w-full rounded-2xl px-3.5 py-2.5 text-left";
 
-export function TokenHoldings({
-  holdings,
-  gainPending = false,
-}: {
-  holdings: Holding[];
-  /** PnL still loading: value renders, the delta slot shows a small skeleton. */
-  gainPending?: boolean;
-}) {
+export function TokenHoldings({ holdings }: { holdings: Holding[] }) {
   const t = useTranslations("Overview");
   const [showDust, setShowDust] = useState(false);
   // The open drawer's token lives in component state (HomeViewStateProvider); opening is a plain setState.
@@ -89,12 +80,16 @@ export function TokenHoldings({
 
   return (
     <>
-      <SharedLayoutBg inset={0} pillClassName="rounded-xl bg-muted">
+      <SharedLayoutBg
+        inset={0}
+        className="gap-1.5"
+        pillClassName="rounded-2xl border border-border bg-card/70"
+      >
         {rows.map((h) => {
           const pin = h.token.id ? pins.get(h.token.id) : undefined;
           return (
             <button key={h.key} type="button" onClick={() => setToken(h.key)} className={rowClass}>
-              <RowContent h={h} gainPending={gainPending} />
+              <RowContent h={h} />
               {pin ? <HoldingPinLine pin={pin} /> : null}
             </button>
           );
@@ -105,23 +100,27 @@ export function TokenHoldings({
           anywhere. Collapsed: a full-width row in the list flow. */}
       {dust.length > 0 &&
         (showDust ? (
-          <div className="sticky bottom-3 z-20 flex justify-start">
-            <button
-              type="button"
+          <div className="sticky bottom-3 z-20 mt-2 flex justify-start">
+            <Button
+              variant="secondary"
+              size="sm"
+              className="text-muted-foreground"
               onClick={() => setShowDust(false)}
-              className="rounded-full border border-border bg-card px-4 py-2 text-muted-foreground text-sm hover:text-foreground"
             >
               {t("hideSmall")} ▴
-            </button>
+            </Button>
           </div>
         ) : (
-          <button
-            type="button"
-            onClick={() => setShowDust(true)}
-            className="w-full rounded-xl px-3 py-3 text-left text-muted-foreground text-sm hover:text-foreground"
-          >
-            {t("smallHoldings", { n: dust.length })} ▸
-          </button>
+          <div className="mt-2 flex justify-start">
+            <Button
+              variant="secondary"
+              size="sm"
+              className="text-muted-foreground"
+              onClick={() => setShowDust(true)}
+            >
+              {t("smallHoldings", { n: dust.length })} ▸
+            </Button>
+          </div>
         ))}
       <TokenSheet
         holding={selected}

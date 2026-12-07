@@ -34,8 +34,8 @@ describe("isStablecoin", () => {
 describe("deriveHeroMetrics", () => {
   it("picks by P&L amount, not by percent change", () => {
     const m = deriveHeroMetrics([h("BTC", 100, 3.2), h("ETH", 50, -1.5), h("SOL", 20, 8.1)], 170);
-    expect(m.best).toEqual({ symbol: "SOL", amount: 8.1 });
-    expect(m.worst).toEqual({ symbol: "ETH", amount: -1.5 });
+    expect(m.best).toEqual({ symbol: "SOL", amount: 8.1, pct: null });
+    expect(m.worst).toEqual({ symbol: "ETH", amount: -1.5, pct: null });
   });
 
   it("a $500 coin up 30% doesn't beat a $100k position up 2%", () => {
@@ -50,16 +50,16 @@ describe("deriveHeroMetrics", () => {
 
   it("rows without computable P&L are excluded", () => {
     const m = deriveHeroMetrics([h("BTC", 100), h("ETH", 50, -2)], 150);
-    expect(m.worst).toEqual({ symbol: "ETH", amount: -2 });
+    expect(m.worst).toEqual({ symbol: "ETH", amount: -2, pct: null });
   });
 
   it("a single mover fills only the slot its direction names, never both", () => {
     const up = deriveHeroMetrics([h("BTC", 100, 17_804.83)], 100);
-    expect(up.best).toEqual({ symbol: "BTC", amount: 17_804.83 });
+    expect(up.best).toEqual({ symbol: "BTC", amount: 17_804.83, pct: null });
     expect(up.worst).toBeNull();
     const down = deriveHeroMetrics([h("BTC", 100, -5)], 100);
     expect(down.best).toBeNull();
-    expect(down.worst).toEqual({ symbol: "BTC", amount: -5 });
+    expect(down.worst).toEqual({ symbol: "BTC", amount: -5, pct: null });
   });
 
   it("none computable → best/worst both null (UI renders `—`)", () => {

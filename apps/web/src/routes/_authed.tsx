@@ -13,6 +13,7 @@ import { z } from "zod";
 import { AppShell, AppShellSkeleton } from "@/components/app-shell";
 import { LockScreen } from "@/components/lock-screen";
 import { PortfolioSelector } from "@/components/portfolio-selector";
+import { ShellToggles } from "@/components/shell-toggles";
 import { BalancePrivacyProvider } from "@/lib/hooks/use-balance-privacy";
 import { readLockFlag } from "@/lib/hooks/use-idle-lock";
 import { PortfolioProvider, usePortfolio } from "@/lib/hooks/use-portfolio";
@@ -149,6 +150,7 @@ function ShellWithSync({ userName, children }: { userName: string; children: Rea
     <AppShell
       userName={userName}
       selector={<PortfolioSelector />}
+      toggles={<ShellToggles />}
       onNavIntent={warm}
       assistantName={assistantName}
     >

@@ -38,7 +38,7 @@ export function Overview() {
           </QueryBoundary>
           <OverviewPin />
         </div>
-        <div className="flex flex-col gap-6">
+        <div className="flex flex-col gap-4">
           <QueryBoundary
             resetKey={`tabs:${tabsKey}`}
             pending={<TabStripSkeleton />}

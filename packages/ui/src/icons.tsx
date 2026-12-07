@@ -20,6 +20,8 @@ import {
   ChevronRight as ChevronRightGlyph,
   Copy as CopyGlyph,
   Edit as EditGlyph,
+  Eye as EyeGlyph,
+  EyeOff as EyeOffGlyph,
   File as FileGlyph,
   Fingerprint as FingerprintGlyph,
   FolderMove as FolderMoveGlyph,
@@ -54,13 +56,16 @@ import {
   Settings4 as Settings4Glyph,
   Settings as SettingsGlyph,
   Sliders as SlidersGlyph,
+  Sparkle as SparkleGlyph,
   Stickynote as StickynoteGlyph,
   Stop as StopGlyph,
   Sun as SunGlyph,
   Tag as TagGlyph,
   TerminalSquare as TerminalSquareGlyph,
   Trash as TrashGlyph,
+  TrendUp as TrendUpGlyph,
   Wallet as WalletGlyph,
+  Widget as WidgetGlyph,
   Xmark as XmarkGlyph,
 } from "reicon-react";
 import { cn } from "./lib/utils";
@@ -107,6 +112,8 @@ export const Brain = boxed(LightbulbGlyph);
 export const Bell = boxed(BellGlyph);
 export const BookOpenText = boxed(BookOpenGlyph);
 export const ExternalLink = boxed(ArrowUpRightGlyph);
+export const Eye = boxed(EyeGlyph);
+export const EyeOff = boxed(EyeOffGlyph);
 export const Check = boxed(CheckGlyph);
 export const Copy = boxed(CopyGlyph);
 export const ChatDots = boxed(ChatRoundDotsGlyph);
@@ -151,13 +158,16 @@ export const Search = boxed(SearchGlyph);
 export const SearchX = boxed(SearchMinusGlyph);
 export const Settings = boxed(SettingsGlyph);
 export const Settings2 = boxed(SlidersGlyph);
+export const Sparkle = boxed(SparkleGlyph);
 export const Square = boxed(StopGlyph);
 export const SquareTerminal = boxed(TerminalSquareGlyph);
 export const StickyNote = boxed(StickynoteGlyph);
 export const Sun = boxed(SunGlyph);
 export const Tag = boxed(TagGlyph);
 export const Trash2 = boxed(TrashGlyph);
+export const TrendUp = boxed(TrendUpGlyph);
 export const TriangleAlert = boxed(AlertTriangleGlyph);
 export const Wallet = boxed(WalletGlyph);
+export const Widget = boxed(WidgetGlyph);
 export const Wrench = boxed(Settings4Glyph);
 export const X = boxed(XmarkGlyph);

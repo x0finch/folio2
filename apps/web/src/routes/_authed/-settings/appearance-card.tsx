@@ -1,18 +1,15 @@
-import { Tabs, TabsList, TabsTrigger, toast } from "@folio/ui";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Tabs, TabsList, TabsTrigger } from "@folio/ui";
 import { useLocale, useTranslations } from "use-intl";
 import { CurrencySwitcher } from "@/components/currency-switcher";
+import { useHideBalancesToggle } from "@/lib/hooks/use-hide-balances-toggle";
 import { type Theme, useMountedTheme } from "@/lib/hooks/use-theme";
 import { storeLocale } from "@/lib/i18n/locale-preference";
-import { valuationSettingsQuery } from "@/lib/queries/settings";
-import { updatePrivacySettings } from "@/lib/server/settings";
 import { SettingRow, SettingSwitchRow } from "./setting-row";
 import { SettingsSection } from "./settings-section";
 
 // Language tabs show autonyms, which are not localized.
 export function AppearanceCard() {
   const t = useTranslations("Settings");
-  const queryClient = useQueryClient();
   const locale = useLocale();
   // useMountedTheme renders "system" until mounted to avoid a hydration mismatch.
   const { theme: themeValue, setTheme } = useMountedTheme();
@@ -22,24 +19,7 @@ export function AppearanceCard() {
     storeLocale(next);
   }
 
-  const settingsQuery = useQuery(valuationSettingsQuery());
-  const hideBalances = settingsQuery.data?.hideBalances;
-  const hideMut = useMutation({
-    mutationFn: (next: boolean) => updatePrivacySettings({ data: { hideBalances: next } }),
-    // Optimistic, no invalidate: privacy drives no computation, so a refetch would only trigger a
-    // pointless overview recompute.
-    onMutate: async (next) => {
-      const key = valuationSettingsQuery().queryKey;
-      await queryClient.cancelQueries({ queryKey: key });
-      const prev = queryClient.getQueryData(key);
-      if (prev) queryClient.setQueryData(key, { ...prev, hideBalances: next });
-      return { prev, key };
-    },
-    onError: (_e, _next, ctx) => {
-      if (ctx?.prev) queryClient.setQueryData(ctx.key, ctx.prev);
-      toast.error(t("hideBalancesError"));
-    },
-  });
+  const { hideBalances, setHideBalances } = useHideBalancesToggle();
 
   return (
     <SettingsSection title={t("appearance")}>
@@ -68,7 +48,7 @@ export function AppearanceCard() {
         // Renders off (disabled) until loaded; fail-closed hiding is handled by the provider.
         checked={hideBalances ?? false}
         disabled={hideBalances == null}
-        onCheckedChange={(next) => hideMut.mutate(next)}
+        onCheckedChange={setHideBalances}
       />
     </SettingsSection>
   );

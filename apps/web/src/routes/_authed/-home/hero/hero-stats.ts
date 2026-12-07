@@ -39,9 +39,9 @@ export interface HoldingLike {
 
 export interface HeroMetrics {
   /** Today's biggest gainer by 24h PnL amount; null when nothing rose. */
-  best: { symbol: string; amount: number } | null;
+  best: { symbol: string; amount: number; pct: number | null } | null;
   /** Today's biggest loser by 24h PnL amount; null when nothing fell. */
-  worst: { symbol: string; amount: number } | null;
+  worst: { symbol: string; amount: number; pct: number | null } | null;
   /** Stablecoin value / portfolio total (0..1); null when the total is <= 0. */
   stableShare: number | null;
 }
@@ -58,7 +58,7 @@ export function deriveHeroMetrics(
     if (h.token.isFiat || isStablecoin(h.token.symbol)) stableSum += h.totalValue;
     // By PnL amount, not percent: percent let tiny positions with big moves dominate the slots.
     if (h.gain24h == null) continue; // not computable: skip
-    const entry = { symbol: h.token.symbol, amount: h.gain24h.amount };
+    const entry = { symbol: h.token.symbol, amount: h.gain24h.amount, pct: h.gain24h.pct };
     // A riser is never "worst" and a faller never "top", so one mover can't fill both slots.
     // Strict comparison: ties keep the first seen.
     if (entry.amount > 0 && (best == null || entry.amount > best.amount)) best = entry;
