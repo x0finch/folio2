@@ -125,7 +125,7 @@ function ValueTrend({
         label={label}
         data={slots.map((p) => p.total)}
         variant="area"
-        color="var(--foreground)"
+        color="var(--chart-1)"
         height={height}
         formatValue={readout}
       />

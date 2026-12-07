@@ -1,4 +1,4 @@
-import { Button, cn, Skeleton, TabsTrigger, Tooltip, toast } from "@folio/ui";
+import { cn, Skeleton, TabsTrigger, Tooltip, toast } from "@folio/ui";
 import { Plus } from "@folio/ui/icons";
 import { useMutation, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useTranslations } from "use-intl";
@@ -22,7 +22,6 @@ import { type PinTargetChoice, TabPinPicker } from "./pin-picker";
 import { PinPanel } from "./pin-portal-popover";
 import { PinTargetMark } from "./pin-target-mark";
 import { useHomeTabSelection } from "./selection";
-import { stripTabClass } from "./strip-tab";
 
 /** What a pin targets, to tell whether the strip's slot has caught up. Exactly one target column is set per kind. */
 const targetOf = (p: PinTargetChoice) => `${p.kind}:${p.connectorId ?? p.tagId ?? p.accountId}`;
@@ -87,7 +86,7 @@ export function PinTab({ pin }: { pin: HomeTabStrip["pins"][number] }) {
       ghost={
         <span
           className={cn(
-            "inline-flex h-full w-full items-center justify-center whitespace-nowrap rounded-full px-3.5 font-medium text-sm",
+            "inline-flex h-full w-full items-center justify-center whitespace-nowrap rounded-full px-4 font-medium text-sm",
             isActive ? "bg-primary text-primary-foreground" : "text-muted-foreground",
           )}
         >
@@ -122,7 +121,7 @@ export function PinTab({ pin }: { pin: HomeTabStrip["pins"][number] }) {
         </div>
       )}
     >
-      <TabsTrigger value={pin.id} className={stripTabClass(isActive)}>
+      <TabsTrigger value={pin.id}>
         {/* Target mark; onPrimary recolors the logo's backing when the pill is active (light fill). */}
         <PinTargetMark
           kind={selected.kind}
@@ -137,6 +136,12 @@ export function PinTab({ pin }: { pin: HomeTabStrip["pins"][number] }) {
 }
 
 // + button: opens the picker via PinPanel.
+// A secondary action: hidden until the pointer is over the tab strip or focus is inside it. Touch
+// has no hover, so it stays visible there. It also stays while its own panel is open: the panel
+// is portaled, so the pointer leaves the strip to reach it.
+const REVEAL_ON_INTENT =
+  "pointer-fine:opacity-0 pointer-fine:group-focus-within/tabs:opacity-100 pointer-fine:group-hover/tabs:opacity-100 pointer-fine:group-has-[[data-open]]/tabs:opacity-100";
+
 export function AddPinButton() {
   const { selectedId } = usePortfolio();
   const queryClient = useQueryClient();
@@ -161,7 +166,7 @@ export function AddPinButton() {
     return (
       <Tooltip content={tct("limitReached", { max: MAX_PINS_PER_PORTFOLIO })} side="bottom">
         {/* A disabled button gets no pointer events, so the tooltip hangs on this wrapper. */}
-        <span className="flex">
+        <span className={cn("flex", REVEAL_ON_INTENT)}>
           <button
             type="button"
             aria-label={tct("limitReached", { max: MAX_PINS_PER_PORTFOLIO })}
@@ -190,15 +195,17 @@ export function AddPinButton() {
         </div>
       )}
     >
-      <Button
-        variant="secondary"
-        size="icon"
+      <button
+        type="button"
         aria-label={tct("add")}
         disabled={addMut.isPending}
-        className="rounded-full bg-card/70 text-muted-foreground"
+        className={cn(
+          "flex size-8 items-center justify-center rounded-full text-muted-foreground outline-none transition-[color,background-color,opacity] hover:bg-muted hover:text-foreground disabled:opacity-50",
+          REVEAL_ON_INTENT,
+        )}
       >
         <Plus />
-      </Button>
+      </button>
     </PinPanel>
   );
 }
