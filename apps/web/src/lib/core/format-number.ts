@@ -194,10 +194,3 @@ export const formatMoney = (
 export function signedUsd(usd: (n: number) => string, v: number): string {
   return `${v > 0 ? "+" : v < 0 ? "−" : ""}${usd(Math.abs(v))}`;
 }
-
-/** A signed percentage: `+4.1%`, `−2.1%` (the minus sign `signedUsd` uses), and no sign on what rounds to zero. */
-export function signedPct(pct: number, digits = 1): string {
-  const magnitude = Math.abs(pct).toFixed(digits);
-  if (Number(magnitude) === 0) return `${magnitude}%`;
-  return `${pct > 0 ? "+" : "−"}${magnitude}%`;
-}

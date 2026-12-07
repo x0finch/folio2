@@ -12,7 +12,6 @@ import { derive } from "@/routes/_authed/-home/holdings";
 import { type KindTab, kindTabsOf, pinScopeOf } from "@/routes/_authed/-home/home-tabs";
 import { AddPinButton, PinTab } from "./pin";
 import { revealTab, useHomeTabSelection } from "./selection";
-import { stripTabClass } from "./strip-tab";
 
 function TabTotalSkeleton() {
   return <Skeleton className="inline-block h-4 w-24 rounded-full" />;
@@ -60,26 +59,20 @@ export function TabStripIsland() {
         className="min-w-0 flex-1 overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         <Tabs value={activeValue} onValueChange={selectTab} variant="pill">
-          {/* Overrides beUI's track via twMerge: no track, pills spaced apart. The + button shares the
-              row; pr-4 keeps the last tab off the total. */}
-          <TabsList aria-label={t("tabsLabel")} className="gap-2 bg-transparent p-0 pr-4">
+          {/* Overrides beUI's default track background via twMerge. The + button lives inside TabsList
+              as a placeholder sharing the tab gap; pr-4 keeps the last tab/+ off the total. */}
+          <TabsList className="bg-transparent p-0 pr-4">
             <SelectedSlot on={activeValue === "tokens"} selectedRef={selectedRef}>
-              <TabsTrigger value="tokens" className={stripTabClass(activeValue === "tokens")}>
-                {t("tokensTab")}
-              </TabsTrigger>
+              <TabsTrigger value="tokens">{t("tokensTab")}</TabsTrigger>
             </SelectedSlot>
             {strip.hasPerps && (
               <SelectedSlot on={activeValue === "perps"} selectedRef={selectedRef}>
-                <TabsTrigger value="perps" className={stripTabClass(activeValue === "perps")}>
-                  {t("perpsTab")}
-                </TabsTrigger>
+                <TabsTrigger value="perps">{t("perpsTab")}</TabsTrigger>
               </SelectedSlot>
             )}
             {strip.hasDefi && (
               <SelectedSlot on={activeValue === "defi"} selectedRef={selectedRef}>
-                <TabsTrigger value="defi" className={stripTabClass(activeValue === "defi")}>
-                  {t("defiTab")}
-                </TabsTrigger>
+                <TabsTrigger value="defi">{t("defiTab")}</TabsTrigger>
               </SelectedSlot>
             )}
             {pins.map((p) => (
@@ -125,7 +118,7 @@ function TabTotal() {
 
   return (
     // min-w-24 matches TabTotalSkeleton so the strip doesn't widen when the total swaps for a placeholder (clipped tabs would flash).
-    <span className="inline-flex min-w-24 shrink-0 justify-end font-mono text-muted-foreground text-sm tabular-nums">
+    <span className="inline-flex min-w-24 shrink-0 justify-end text-muted-foreground text-sm tabular-nums">
       {/* Pin view: show the total only once the filtered data arrives, never the unfiltered one.
           useSuspenseQuery can't be conditional, so the pin-only query is expressed by not mounting
           this component outside pin view. Total and list share a queryKey, so one request. */}

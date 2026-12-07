@@ -44,12 +44,9 @@ function renderBlocks(text: string, tag: string): string[] {
   return blocks;
 }
 
-// The token rows: the account drawer's and the home list's.
-const ROW_TAGS = ["TokenRowContent", "LedgerRowContent"];
-
-// Structural scan: a missing gain24h silently hides the delta, so every render path must pass it.
-describe("every token row render path must pass 24h P&L", () => {
-  const users = ROW_TAGS.flatMap((tag) => filesRendering(tag).map((u) => ({ ...u, tag })));
+// Structural scan: a missing gain24h silently hides the delta row, so every render path must pass it.
+describe("every <TokenRowContent> render path must pass 24h P&L", () => {
+  const users = filesRendering("TokenRowContent");
 
   it("all three paths exist (if one is missing the test premise is stale)", () => {
     expect(users.map((u) => u.file).sort()).toEqual([
@@ -60,15 +57,15 @@ describe("every token row render path must pass 24h P&L", () => {
   });
 
   it.each(users.map((u) => u.file))("%s passes gain24h", (file) => {
-    const { text, tag } = users.find((u) => u.file === file) as (typeof users)[number];
-    for (const block of renderBlocks(text, tag)) {
-      expect(block, `${file} <${tag}> is missing gain24h`).toContain("gain24h");
+    const { text } = users.find((u) => u.file === file) as (typeof users)[number];
+    for (const block of renderBlocks(text, "TokenRowContent")) {
+      expect(block, `${file} <TokenRowContent> is missing gain24h`).toContain("gain24h");
     }
   });
 
   it("and `?? null` must not flatten the three states", () => {
-    for (const { file, text, tag } of users) {
-      for (const block of renderBlocks(text, tag)) {
+    for (const { file, text } of users) {
+      for (const block of renderBlocks(text, "TokenRowContent")) {
         expect(block.replace(/\s+/g, " "), `${file} flattens the three gain24h states`).not.toMatch(
           /gain24h:\s*[^,}]*\?\?\s*null/,
         );

@@ -23,10 +23,6 @@ const en = {
   },
   Sidebar: {
     selfHosted: "Self-hosted",
-    hideBalances: "Hide balances",
-    showBalances: "Show balances",
-    darkMode: "Dark mode",
-    lightMode: "Light mode",
   },
   Insights: {
     allocation: "Allocation",
@@ -165,7 +161,6 @@ const en = {
     accountLeverage: "Acct. leverage",
     holdings: "Holdings",
     tokensTab: "Tokens",
-    tabsLabel: "Holdings view",
     fundingTab: "Funding",
     earnTab: "Earn",
     perpsTab: "Perps",
@@ -1026,10 +1021,6 @@ const zh: Messages = {
   },
   Sidebar: {
     selfHosted: "自托管",
-    hideBalances: "隐藏余额",
-    showBalances: "显示余额",
-    darkMode: "深色模式",
-    lightMode: "浅色模式",
   },
   Insights: {
     allocation: "分配",
@@ -1165,7 +1156,6 @@ const zh: Messages = {
     accountLeverage: "账户杠杆",
     holdings: "持仓",
     tokensTab: "代币",
-    tabsLabel: "持仓视图",
     fundingTab: "资金",
     earnTab: "理财",
     perpsTab: "永续",

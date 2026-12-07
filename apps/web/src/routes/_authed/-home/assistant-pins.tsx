@@ -1,7 +1,8 @@
-import { Button, toast } from "@folio/ui";
+import { toast } from "@folio/ui";
 import { Pin, X } from "@folio/ui/icons";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useFormatter, useTranslations } from "use-intl";
+import { IconButton } from "@/components/icon-button";
 import { Sensitive } from "@/components/sensitive";
 import { assistantStatusQuery, type PinView, pinsQuery } from "@/lib/queries/assistant";
 import { invalidateFor } from "@/lib/queries/refresh";
@@ -41,28 +42,28 @@ export function OverviewPin() {
   if (!pin || (dismiss.isPending && dismiss.variables === pin.key)) return null;
   return (
     <div
-      className="flex items-center gap-3 rounded-3xl border border-border bg-card/70 px-4 py-3"
+      className="flex items-start gap-3 rounded-2xl bg-muted/60 px-4 py-3"
       data-slot="overview-pin"
     >
-      <Pin className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-      <p className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2.5 gap-y-1 text-sm">
-        <span className="break-words">
+      <Pin className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <p className="break-words text-sm">
           <Sensitive>{pin.text}</Sensitive>
-        </span>
-        <span className="text-muted-foreground text-xs">
-          {name ? `${t("pins.from", { name })} · ` : null}
+        </p>
+        <span className="flex flex-wrap gap-x-1">
+          {name ? (
+            <span className="text-muted-foreground text-xs">{t("pins.from", { name })} ·</span>
+          ) : null}
           <PinMeta pin={pin} />
         </span>
-      </p>
-      <Button
-        variant="ghost"
-        size="icon"
+      </div>
+      <IconButton
         aria-label={t("pins.dismiss")}
-        className="shrink-0 rounded-full"
+        className="shrink-0"
         onClick={() => dismiss.mutate(pin.key)}
       >
         <X />
-      </Button>
+      </IconButton>
     </div>
   );
 }
