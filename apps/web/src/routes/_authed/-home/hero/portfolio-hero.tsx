@@ -1,15 +1,16 @@
 import { cn, Skeleton } from "@folio/ui";
+import { GlassCard } from "@folio/ui/liquid-glass/glass-card";
 import { useEffect, useState } from "react";
 import { useTranslations } from "use-intl";
 import { AmountTicker } from "@/components/amount-ticker";
 import { Sensitive } from "@/components/sensitive";
-import { signedUsd } from "@/lib/core/format-number";
+import { signedPct, signedUsd } from "@/lib/core/format-number";
 import { downsampleSeries, type HistoryPoint } from "@/lib/core/history";
 import type { Gain } from "@/lib/core/portfolio";
 import { useChartScrub } from "@/lib/hooks/use-chart-scrub";
 import { useDisplayValue } from "@/lib/hooks/use-display-value";
-import { DayWindowNote, NO_VALUE } from "@/routes/_authed/-home/holdings/value-delta";
-import { deriveHeroMetrics, type HoldingLike } from "./hero-stats";
+import { NO_VALUE } from "@/routes/_authed/-home/holdings/value-delta";
+import { deriveHeroMetrics, type HeroMetrics, type HoldingLike } from "./hero-stats";
 import { Stat } from "./stat";
 import { TREND_BAND, TrendPanel } from "./trend-panel";
 
@@ -17,7 +18,7 @@ const DAY_MS = 86_400_000;
 const HERO_WINDOW_DAYS = 30;
 const HERO_COMPACT_MIN = 1_000_000;
 const GAIN_BADGE =
-  "inline-flex shrink-0 items-center whitespace-pre py-1 font-mono font-semibold text-sm tabular-nums";
+  "inline-flex shrink-0 items-center whitespace-pre font-mono text-base tabular-nums";
 // Text only: functional colours never fill an area (DESIGN.md).
 const GAIN_TONE = {
   flat: "text-muted-foreground",
@@ -47,26 +48,27 @@ function useIsNarrow() {
 // 24h PnL pill at the top right of the number; it arrives with the overview, so only two states: a
 // value or `—`, which says why as the sheets' does.
 function GainBadge({ gain, compact = false }: { gain: Gain | null; compact?: boolean }) {
+  const t = useTranslations("Overview");
   const usd = useDisplayValue();
   if (gain == null) {
     return (
-      <span className={cn(GAIN_BADGE, GAIN_TONE.flat)}>
-        {NO_VALUE}
-        <DayWindowNote known={false} />
-      </span>
+      <>
+        <span className={cn(GAIN_BADGE, GAIN_TONE.flat)}>{NO_VALUE}</span>
+        <span className="text-muted-foreground text-xs sm:text-right">{t("no24hBaseline")}</span>
+      </>
     );
   }
   return (
     <span className={cn(GAIN_BADGE, gainTone(gain.amount))}>
       {/* Masks the PnL amount, keeps the percentage. */}
       <Sensitive>{signedUsd((n) => usd(n, { compact }), gain.amount)}</Sensitive>
-      {gain.pct != null && ` ${Math.abs(gain.pct).toFixed(2)}%`}
-      <DayWindowNote known />
+      {gain.pct != null && ` (${signedPct(gain.pct, 2)})`}
     </span>
   );
 }
 
-// Net-worth hero: number / 24h / three metrics, then the trend chart in its own band below them.
+// Net-worth hero: the number with its 24h change on the trailing edge, three metric cards, then
+// the trend chart in its own band below them.
 export function PortfolioHero({
   series,
   totalUsd,
@@ -118,102 +120,110 @@ export function PortfolioHero({
   const showCompact = (compactOverride ?? isNarrow) && shownUsd >= HERO_COMPACT_MIN;
 
   return (
-    // overflow-hidden wraps only the chart, not the root: on the root it would clip the net worth
-    // (the privacy blur overflows the left edge).
-    <div className="pt-1">
-      <div>
-        {/* While scrubbing the title shows that moment, since the big number is the scrubbed value. */}
-        {/* No caption at rest: the figure under the page title needs none. The line keeps its height
-            so the number doesn't jump when a scrub label appears. */}
-        <p className="h-4 font-medium text-muted-foreground text-xs tabular-nums">
-          {scrub.label ?? (syncing ? t("firstSyncing") : null)}
-        </p>
-        {/* select-text: the total is the number most worth copying. inline-flex + items-start puts the 24h delta at the top right. */}
-        <div className="mt-2 inline-flex flex-wrap items-start gap-3">
-          {/* Rolling and integer/decimal split use AmountTicker (shared with both drawers). Clicking the
-              total toggles compact. */}
+    <div className="flex flex-col gap-6">
+      <div className="flex flex-wrap items-start justify-between gap-6">
+        <div className="flex flex-col gap-1">
+          {/* While scrubbing the caption names that moment, since the big number is the scrubbed value;
+              the line keeps its height so the number doesn't jump when it appears. */}
+          <p className="h-4 font-mono text-muted-foreground text-xs tabular-nums">
+            {scrub.label ?? (syncing ? t("firstSyncing") : null)}
+          </p>
+          {/* select-text: the total is the number most worth copying. Clicking it toggles compact. */}
           <button
             type="button"
             onClick={() => setCompactOverride((v) => !(v ?? isNarrow))}
             aria-label={showCompact ? t("showFullAmount") : t("showCompactAmount")}
-            className="flex w-fit cursor-pointer select-text items-baseline text-left"
+            className="flex w-fit cursor-pointer select-text items-baseline text-left transition-opacity hover:opacity-85"
           >
             {syncing ? (
-              // First sync: skeleton instead of drawing "unknown" as $0 (see index.tsx's pending check).
               <Skeleton className="h-11 w-52 rounded-lg sm:h-14 sm:w-64" />
             ) : (
-              // With privacy on, AmountTicker renders a static blurred value itself; no wrapper needed.
               <AmountTicker
                 value={shownUsd}
                 scrubbing={scrub.point != null}
                 compact={showCompact}
-                className="font-mono font-semibold text-4xl tracking-tight sm:text-5xl"
-                fractionClassName="font-mono font-semibold text-2xl text-muted-foreground sm:text-3xl"
+                className="font-mono font-normal text-4xl tracking-tighter sm:text-5xl"
+                fractionClassName="font-mono font-normal text-2xl text-muted-foreground/70 sm:text-3xl"
               />
             )}
           </button>
-          {/* Hide the 24h pill while scrubbing: it's "today's change" beside a historical value. */}
-          {scrub.point ? null : <GainBadge gain={gain24h} compact={showCompact} />}
         </div>
-        {scrub.point || gain24h?.coveredUsd == null ? null : (
-          <p className="mt-1 text-muted-foreground text-xs">
-            {t.rich("gainCovers", {
-              amount: () => <Sensitive>{usd(gain24h.coveredUsd ?? 0)}</Sensitive>,
-            })}
-          </p>
-        )}
+        {/* 24h change on the trailing edge; hidden while scrubbing, as it is today's change beside a historical value. */}
+        <div
+          className={cn(
+            "flex flex-col items-start gap-1 transition-opacity sm:items-end sm:pt-5",
+            scrub.point && "pointer-events-none opacity-0",
+          )}
+        >
+          <GainBadge gain={gain24h} compact={showCompact} />
+          {gain24h?.coveredUsd == null ? null : (
+            <p className="text-muted-foreground text-xs sm:text-right">
+              {t.rich("gainCovers", {
+                amount: () => <Sensitive>{usd(gain24h.coveredUsd ?? 0)}</Sensitive>,
+              })}
+            </p>
+          )}
+        </div>
+      </div>
 
-        <div className="mt-8 flex flex-wrap gap-12">
-          {/* Best / worst position by PnL amount (not percent). Amounts go through usd() to follow the
-              display currency. Masks the PnL amount, keeps the symbol; the percentage stays unmasked. */}
-          <Stat
-            label={t("bestToday")}
-            value={
-              metrics.best ? (
-                <>
-                  {metrics.best.symbol} <Sensitive>{signedUsd(usd, metrics.best.amount)}</Sensitive>
-                </>
-              ) : (
-                NO_VALUE
-              )
-            }
-          />
-          <Stat
-            label={t("worstToday")}
-            value={
-              metrics.worst ? (
-                <>
-                  {metrics.worst.symbol}{" "}
-                  <Sensitive>{signedUsd(usd, metrics.worst.amount)}</Sensitive>
-                </>
-              ) : (
-                NO_VALUE
-              )
-            }
-          />
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <StatCard label={t("bestToday")} mover={metrics.best} />
+        <StatCard label={t("worstToday")} mover={metrics.worst} />
+        <GlassCard className="rounded-2xl px-3.5 py-2.5">
           <Stat
             label={t("stableShare")}
             value={
-              metrics.stableShare == null ? NO_VALUE : `${Math.round(metrics.stableShare * 100)}%`
+              metrics.stableShare == null ? NO_VALUE : `${(metrics.stableShare * 100).toFixed(1)}%`
             }
           />
-        </div>
+        </GlassCard>
       </div>
 
-      {/* TrendPanel decides all four states; the band is kept while it loads so nothing moves. */}
-      <div className={cn(TREND_BAND, "mt-6 overflow-hidden")}>
-        <TrendPanel
-          series={chartSeries}
-          loading={loading}
-          decorate={nothingYet}
-          onActive={scrub.onActive}
-        />
+      <div className="flex flex-col gap-2">
+        {/* TrendPanel decides all four states; the band is kept while it loads so nothing moves. */}
+        <div className={cn(TREND_BAND, "overflow-hidden")}>
+          <TrendPanel
+            series={chartSeries}
+            loading={loading}
+            decorate={nothingYet}
+            onActive={scrub.onActive}
+          />
+        </div>
+        {spanDays >= 1 && (
+          <p className="text-right text-muted-foreground text-xs">
+            {t("lastNDays", { n: spanDays })}
+          </p>
+        )}
       </div>
-      {spanDays >= 1 && (
-        <p className="mt-2 text-right text-muted-foreground text-xs">
-          {t("lastNDays", { n: spanDays })}
-        </p>
-      )}
     </div>
+  );
+}
+
+// Best / worst position by 24h PnL amount: its symbol, then its move as a percentage (the amount
+// when there is no percentage, masked like every amount).
+function StatCard({ label, mover }: { label: string; mover: HeroMetrics["best"] }) {
+  const usd = useDisplayValue();
+  return (
+    <GlassCard className="rounded-2xl px-3.5 py-2.5">
+      <Stat
+        label={label}
+        value={
+          mover ? (
+            <span className="flex items-baseline gap-1.5">
+              <span className="font-sans font-medium">{mover.symbol}</span>
+              <span className={cn("font-normal text-xs", gainTone(mover.amount))}>
+                {mover.pct == null ? (
+                  <Sensitive>{signedUsd(usd, mover.amount)}</Sensitive>
+                ) : (
+                  signedPct(mover.pct)
+                )}
+              </span>
+            </span>
+          ) : (
+            NO_VALUE
+          )
+        }
+      />
+    </GlassCard>
   );
 }

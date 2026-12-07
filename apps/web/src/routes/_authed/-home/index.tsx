@@ -1,6 +1,5 @@
 import { Skeleton } from "@folio/ui";
 import { Link } from "@tanstack/react-router";
-import { Glass } from "glisse";
 import { useTranslations } from "use-intl";
 import { StaggerReveal } from "@/components/page-switcher/stagger-reveal";
 import { QueryBoundary } from "@/components/query-boundary";
@@ -9,7 +8,6 @@ import { useHomeTabStrip } from "@/lib/hooks/use-home-tab-strip";
 import { usePortfolio } from "@/lib/hooks/use-portfolio";
 import { portfolioKeys } from "@/lib/queries/keys";
 import { OverviewPin } from "./assistant-pins";
-import { HomeBackdrop } from "./backdrop";
 import { HeaderSync } from "./header-sync";
 import { HeroIsland } from "./hero";
 import { HoldingsIsland } from "./holdings";
@@ -29,21 +27,18 @@ export function Overview() {
       {/* HeaderSync stays outside the entrance container: it is absolute against `<main>` and a
           transformed wrapper would shift it (see StaggerReveal). Opt-in auto-sync when data is stale. */}
       <HeaderSync autoSyncWhenStale />
-      <HomeBackdrop />
-      <StaggerReveal className="relative flex flex-col gap-12">
+      <StaggerReveal className="flex flex-col gap-12">
         <div className="flex flex-col gap-6">
-          <Glass className="rounded-[32px] p-6 sm:p-8">
-            <QueryBoundary
-              resetKey={`hero:${snapshotsKey}`}
-              pending={<HeroSkeleton />}
-              failed={<IslandFailed />}
-            >
-              <HeroIsland />
-            </QueryBoundary>
-          </Glass>
+          <QueryBoundary
+            resetKey={`hero:${snapshotsKey}`}
+            pending={<HeroSkeleton />}
+            failed={<IslandFailed />}
+          >
+            <HeroIsland />
+          </QueryBoundary>
           <OverviewPin />
         </div>
-        <div className="flex flex-col gap-6">
+        <div className="flex flex-col gap-4">
           <QueryBoundary
             resetKey={`tabs:${tabsKey}`}
             pending={<TabStripSkeleton />}
@@ -51,15 +46,13 @@ export function Overview() {
           >
             <TabStripSlot />
           </QueryBoundary>
-          <Glass className="rounded-[32px] p-3 sm:p-4">
-            <QueryBoundary
-              resetKey={`holdings:${snapshotsKey}`}
-              pending={<HoldingsSkeleton />}
-              failed={<IslandFailed />}
-            >
-              <HoldingsIsland />
-            </QueryBoundary>
-          </Glass>
+          <QueryBoundary
+            resetKey={`holdings:${snapshotsKey}`}
+            pending={<HoldingsSkeleton />}
+            failed={<IslandFailed />}
+          >
+            <HoldingsIsland />
+          </QueryBoundary>
         </div>
       </StaggerReveal>
     </HomeViewStateProvider>

@@ -158,7 +158,7 @@ describe("Hero 24h change", () => {
         />
       </IntlProvider>,
     );
-    expect(container.textContent).toContain("−$1,294.45 0.94% · 24h");
+    expect(container.textContent).toContain("−$1,294.45 (−0.94%)");
     expect(container.textContent).toContain(
       "Over the $137,249.74 that has a value from 24h ago; accounts without one aren't in the 24h change.",
     );
@@ -166,7 +166,7 @@ describe("Hero 24h change", () => {
 
   it("not computable: the dash says why, as the sheets do", () => {
     const { container } = renderHero([], 1_000);
-    expect(container.textContent).toContain("— · 24h change needs a value from 24h ago");
+    expect(container.textContent).toContain("—24h change needs a value from 24h ago");
   });
 
   it("over everything: no note", () => {
@@ -204,7 +204,8 @@ describe("Hero with balance privacy on", () => {
     );
 
     const masked = revealMasked(container);
-    expect(masked).toEqual(expect.arrayContaining(["$1,234.50", "+$18.00", "+$30.00"]));
+    // Best / worst read as percentages, which stay readable as everywhere else.
+    expect(masked).toEqual(expect.arrayContaining(["$1,234.50", "+$18.00"]));
     const outside = container.cloneNode(true) as HTMLElement;
     for (const el of outside.querySelectorAll('[role="button"]')) el.remove();
     expect(outside.textContent).not.toMatch(/\$\d/);

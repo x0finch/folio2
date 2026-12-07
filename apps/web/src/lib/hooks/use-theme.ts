@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 export type Theme = "light" | "dark" | "system";
 const KEY = "theme";
 
-export const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem('${KEY}');var m=window.matchMedia('(prefers-color-scheme: dark)').matches;var d=t==='dark'||((t===null||t==='system')&&m);document.documentElement.classList.toggle('dark',d);document.documentElement.dataset.theme=d?'dark':'light';}catch(e){}})();`;
+export const THEME_INIT_SCRIPT = `(function(){try{var t=localStorage.getItem('${KEY}');var m=window.matchMedia('(prefers-color-scheme: dark)').matches;var d=t==='dark'||((t===null||t==='system')&&m);document.documentElement.classList.toggle('dark',d);}catch(e){}})();`;
 
 function getStoredTheme(): Theme {
   if (typeof localStorage === "undefined") return "system";
@@ -23,8 +23,6 @@ function systemPrefersDark(): boolean {
 function applyTheme(theme: Theme): void {
   const dark = theme === "dark" || (theme === "system" && systemPrefersDark());
   document.documentElement.classList.toggle("dark", dark);
-  // Glisse reads `data-theme`, not the `dark` class.
-  document.documentElement.dataset.theme = dark ? "dark" : "light";
 }
 
 // Re-applies after hydration recovery / re-render wipes the class the <head> script set.

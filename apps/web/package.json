@@ -47,7 +47,6 @@
     "@tanstack/react-start": "latest",
     "better-auth": "catalog:",
     "effect": "catalog:",
-    "glisse": "^1.0.2",
     "html-to-text": "^10.0.1",
     "htmlparser2": "^10.1.0",
     "idb-keyval": "^6.3.0",

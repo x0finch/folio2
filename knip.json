@@ -19,5 +19,8 @@
     "packages/upstreams/entry": {
       "entry": ["vendor/rabby/regenerate.mjs"]
     }
+  },
+  "ignoreIssues": {
+    "packages/ui/src/components/liquid-glass/**": ["exports", "duplicates"]
   }
 }

@@ -1,7 +1,8 @@
 import { toast } from "@folio/ui";
 import { Pin, X } from "@folio/ui/icons";
+import { GlassButton } from "@folio/ui/liquid-glass/glass-button";
+import { GlassCard } from "@folio/ui/liquid-glass/glass-card";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Button, Glass } from "glisse";
 import { useFormatter, useTranslations } from "use-intl";
 import { Sensitive } from "@/components/sensitive";
 import { assistantStatusQuery, type PinView, pinsQuery } from "@/lib/queries/assistant";
@@ -41,27 +42,25 @@ export function OverviewPin() {
   const pin = pins.find((candidate) => candidate.place === "overview");
   if (!pin || (dismiss.isPending && dismiss.variables === pin.key)) return null;
   return (
-    <Glass className="flex items-start gap-3 rounded-3xl px-4 py-3" data-slot="overview-pin">
-      <Pin className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden />
-      <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <p className="break-words text-sm">
+    <GlassCard className="flex items-center gap-3 rounded-3xl px-4 py-3" data-slot="overview-pin">
+      <Pin className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+      <p className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2.5 gap-y-1 text-sm">
+        <span className="break-words">
           <Sensitive>{pin.text}</Sensitive>
-        </p>
-        <span className="flex flex-wrap gap-x-1">
-          {name ? (
-            <span className="text-muted-foreground text-xs">{t("pins.from", { name })} ·</span>
-          ) : null}
+        </span>
+        <span className="text-muted-foreground text-xs">
+          {name ? `${t("pins.from", { name })} · ` : null}
           <PinMeta pin={pin} />
         </span>
-      </div>
-      <Button
+      </p>
+      <GlassButton
         size="sm"
-        icon={<X />}
         aria-label={t("pins.dismiss")}
-        className="shrink-0"
+        icon={<X className="size-5" />}
+        className="w-8 shrink-0 !px-0"
         onClick={() => dismiss.mutate(pin.key)}
       />
-    </Glass>
+    </GlassCard>
   );
 }
 

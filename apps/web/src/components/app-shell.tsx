@@ -1,5 +1,5 @@
 import { cn, Dock, DockItem, SharedLayoutBg, Skeleton } from "@folio/ui";
-import { BarChart3, ChatDots, Home, Settings, Wallet } from "@folio/ui/icons";
+import { Settings, Sparkle, TrendUp, Wallet, Widget } from "@folio/ui/icons";
 import { Link, useRouterState } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useTranslations } from "use-intl";
@@ -12,10 +12,10 @@ import { PageHeader } from "./page-header";
 const NOOP = () => {};
 
 const NAVS = [
-  { key: "overview", page: undefined, icon: Home },
+  { key: "overview", page: undefined, icon: Widget },
   { key: "accounts", page: "accounts", icon: Wallet },
-  { key: "insights", page: "insights", icon: BarChart3 },
-  { key: "assistant", page: "assistant", icon: ChatDots },
+  { key: "insights", page: "insights", icon: TrendUp },
+  { key: "assistant", page: "assistant", icon: Sparkle },
   { key: "settings", page: "settings", icon: Settings },
 ] as const;
 
@@ -24,11 +24,25 @@ const PORTFOLIO_PAGES: ReadonlySet<PageKey> = new Set(["overview", "accounts", "
 
 // Layout boxes shared with AppShellSkeleton so the page doesn't jump when data arrives.
 const SHELL_ROOT = "min-h-svh lg:flex";
+// A floating panel inset from the window's edges; the column beside it keeps the same 236px.
 const SHELL_ASIDE =
-  "hidden w-59 shrink-0 flex-col border-border border-r bg-card px-4 py-4 lg:sticky lg:top-0 lg:flex lg:h-svh lg:overflow-y-auto";
-const SHELL_BRAND_ROW = "flex items-center gap-3 px-2 pt-2 pb-5";
-const SHELL_INNER_COL = "flex min-w-0 flex-1 flex-col";
-const SHELL_SIDEBAR_FOOTER = "mt-auto flex items-center gap-3 px-1 pt-4";
+  "hidden w-55 flex-col overflow-y-auto rounded-3xl border border-border bg-card/70 px-3.5 pt-5 pb-4 shadow-sm backdrop-blur-xl lg:fixed lg:inset-y-4 lg:left-4 lg:z-20 lg:flex";
+const SHELL_BRAND_ROW = "flex items-center gap-2 px-2.5 pb-5";
+const SHELL_INNER_COL = "flex min-w-0 flex-1 flex-col lg:pl-59";
+const SHELL_SIDEBAR_FOOTER = "mt-auto flex items-center gap-2 border-border border-t pt-3";
+// Two faint orbs of the ink colour behind everything: the glass bends what is behind it, and a
+// flat page gives it nothing.
+const AMBIENT = {
+  backgroundImage: [
+    "radial-gradient(520px circle at 32% -4%, color-mix(in oklab, var(--foreground) 7%, transparent), transparent 70%)",
+    "radial-gradient(460px circle at 92% 52%, color-mix(in oklab, var(--foreground) 5%, transparent), transparent 70%)",
+  ].join(","),
+};
+
+function Ambient() {
+  return <div aria-hidden className="pointer-events-none fixed inset-0" style={AMBIENT} />;
+}
+
 const SHELL_TOPBAR =
   "sticky top-0 z-30 flex items-center gap-3 border-border border-b bg-background/80 px-4 pt-[calc(0.75rem_+_env(safe-area-inset-top))] pb-3 backdrop-blur-xl lg:hidden";
 // Mobile content is always taller than the screen: iOS sizes the bottom inset by scrollability,
@@ -52,8 +66,8 @@ function SkeletonText({ className }: { className?: string }) {
 function Brand() {
   return (
     <>
-      <Logo className="size-6 shrink-0" />
-      <span className="font-semibold text-lg tracking-tight">folio</span>
+      <Logo className="size-4.5 shrink-0" />
+      <span className="font-semibold text-base tracking-tight">folio</span>
     </>
   );
 }
@@ -61,6 +75,7 @@ function Brand() {
 export function AppShell({
   userName,
   selector,
+  toggles,
   onNavIntent,
   assistantName = null,
   children,
@@ -70,6 +85,8 @@ export function AppShell({
   assistantName?: string | null;
   // Renders nothing with fewer than two portfolios.
   selector?: ReactNode;
+  /** Hide balances and light / dark, beside the user and in the phone's top bar. */
+  toggles?: ReactNode;
   // The shell only reports nav intent; the route layer does the prefetching, keeping
   // server-side queries out of this module so AppShellSkeleton stays dependency-free.
   onNavIntent?: (key: PageKey) => void;
@@ -84,16 +101,24 @@ export function AppShell({
   const navLabel = (key: PageKey) => (key === "assistant" && assistantName) || t(key);
   const pageTitle = navLabel(activeNav.key);
   const initial = userName.trim().charAt(0).toUpperCase() || "?";
+  const portfolioSelector = PORTFOLIO_PAGES.has(activeNav.key) ? selector : null;
 
   return (
     <div className={SHELL_ROOT}>
+      <Ambient />
       <aside className={SHELL_ASIDE}>
         <div className={SHELL_BRAND_ROW}>
           <Brand />
         </div>
 
-        <nav className="mt-4">
-          <SharedLayoutBg className="gap-1" inset={0} pillClassName="rounded-lg bg-muted">
+        {portfolioSelector ? <div className="mb-4 px-0.5">{portfolioSelector}</div> : null}
+
+        <nav>
+          <SharedLayoutBg
+            className="gap-1"
+            inset={0}
+            pillClassName="rounded-full border border-border bg-muted/60"
+          >
             {NAVS.map(({ key, page, icon: Icon }) => (
               <Link
                 key={key}
@@ -102,10 +127,10 @@ export function AppShell({
                 onPointerDown={() => onNavIntent?.(key)}
                 aria-current={key === activeKey ? "page" : undefined}
                 className={cn(
-                  "block rounded-lg px-3 py-2 font-medium text-sm transition-colors",
+                  "block rounded-full border px-3 py-2 font-medium text-sm transition-colors",
                   key === activeKey
-                    ? "bg-muted text-foreground"
-                    : "text-muted-foreground hover:text-foreground",
+                    ? "border-border bg-muted/60 text-foreground"
+                    : "border-transparent text-muted-foreground hover:text-foreground",
                 )}
               >
                 {/* Flex must be on this inner span: SharedLayoutBg wraps children in a non-flex div. */}
@@ -119,13 +144,14 @@ export function AppShell({
         </nav>
 
         <div className={SHELL_SIDEBAR_FOOTER}>
-          <div className="flex size-7 shrink-0 items-center justify-center rounded-full bg-muted font-semibold text-foreground text-xs">
+          <div className="flex size-8 shrink-0 items-center justify-center rounded-full border border-border bg-muted font-medium text-foreground text-xs">
             {initial}
           </div>
           <div className="min-w-0 flex-1 leading-tight">
             <div className="truncate font-medium text-xs">{userName}</div>
             <div className="text-muted-foreground text-xs">{ts("selfHosted")}</div>
           </div>
+          {toggles}
         </div>
       </aside>
 
@@ -133,12 +159,17 @@ export function AppShell({
         {/* Top padding adds safe-area-inset-top so content clears the notch under viewport-fit=cover. */}
         <header className={SHELL_TOPBAR}>
           <Brand />
+          <div className="ml-auto">{toggles}</div>
         </header>
 
         <main className={SHELL_MAIN}>
+          {/* Overview opens on its figure, not a title; the row stays so the sync pill keeps its place.
+              The selector sits in the sidebar on desktop and here on phones. */}
           <PageHeader
-            title={pageTitle}
-            eyebrow={PORTFOLIO_PAGES.has(activeNav.key) ? selector : null}
+            title={activeKey === "overview" ? null : pageTitle}
+            eyebrow={
+              portfolioSelector ? <div className="lg:hidden">{portfolioSelector}</div> : null
+            }
           />
           {children}
         </main>

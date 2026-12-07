@@ -1,5 +1,6 @@
-import { cn, Skeleton, TabsTrigger, Tooltip, toast } from "@folio/ui";
+import { cn, Skeleton, Tooltip, toast } from "@folio/ui";
 import { Plus } from "@folio/ui/icons";
+import { GlassButton } from "@folio/ui/liquid-glass/glass-button";
 import { useMutation, useQueryClient, useSuspenseQuery } from "@tanstack/react-query";
 import { useTranslations } from "use-intl";
 import { QueryBoundary } from "@/components/query-boundary";
@@ -22,6 +23,7 @@ import { type PinTargetChoice, TabPinPicker } from "./pin-picker";
 import { PinPanel } from "./pin-portal-popover";
 import { PinTargetMark } from "./pin-target-mark";
 import { useHomeTabSelection } from "./selection";
+import { StripTab } from "./strip-tab";
 
 /** What a pin targets, to tell whether the strip's slot has caught up. Exactly one target column is set per kind. */
 const targetOf = (p: PinTargetChoice) => `${p.kind}:${p.connectorId ?? p.tagId ?? p.accountId}`;
@@ -33,7 +35,7 @@ const awaitStrip = (
   ok: (strip: HomeTabStrip) => boolean,
 ) => refetchUntil(() => fetchHomeTabStrip(queryClient, portfolioId), ok);
 
-// A custom pin: a plain beUI TabsTrigger sharing the sliding pill; the manage panel floats via PinPanel.
+// A custom pin: a strip pill under the shared GlassLens; the manage panel floats via PinPanel.
 export function PinTab({ pin }: { pin: HomeTabStrip["pins"][number] }) {
   const { selectedId } = usePortfolio();
   const queryClient = useQueryClient();
@@ -86,8 +88,8 @@ export function PinTab({ pin }: { pin: HomeTabStrip["pins"][number] }) {
       ghost={
         <span
           className={cn(
-            "inline-flex h-full w-full items-center justify-center whitespace-nowrap rounded-full px-4 font-medium text-sm",
-            isActive ? "bg-primary text-primary-foreground" : "text-muted-foreground",
+            "inline-flex h-full w-full items-center justify-center whitespace-nowrap rounded-full px-3.5 font-medium text-sm",
+            isActive ? "bg-foreground text-background" : "text-muted-foreground",
           )}
         >
           <PinTargetMark
@@ -121,7 +123,7 @@ export function PinTab({ pin }: { pin: HomeTabStrip["pins"][number] }) {
         </div>
       )}
     >
-      <TabsTrigger value={pin.id}>
+      <StripTab value={pin.id} selected={isActive} onSelect={selectTab}>
         {/* Target mark; onPrimary recolors the logo's backing when the pill is active (light fill). */}
         <PinTargetMark
           kind={selected.kind}
@@ -130,18 +132,12 @@ export function PinTab({ pin }: { pin: HomeTabStrip["pins"][number] }) {
           onPrimary={isActive}
           className="max-w-40"
         />
-      </TabsTrigger>
+      </StripTab>
     </PinPanel>
   );
 }
 
 // + button: opens the picker via PinPanel.
-// A secondary action: hidden until the pointer is over the tab strip or focus is inside it. Touch
-// has no hover, so it stays visible there. It also stays while its own panel is open: the panel
-// is portaled, so the pointer leaves the strip to reach it.
-const REVEAL_ON_INTENT =
-  "pointer-fine:opacity-0 pointer-fine:group-focus-within/tabs:opacity-100 pointer-fine:group-hover/tabs:opacity-100 pointer-fine:group-has-[[data-open]]/tabs:opacity-100";
-
 export function AddPinButton() {
   const { selectedId } = usePortfolio();
   const queryClient = useQueryClient();
@@ -166,7 +162,7 @@ export function AddPinButton() {
     return (
       <Tooltip content={tct("limitReached", { max: MAX_PINS_PER_PORTFOLIO })} side="bottom">
         {/* A disabled button gets no pointer events, so the tooltip hangs on this wrapper. */}
-        <span className={cn("flex", REVEAL_ON_INTENT)}>
+        <span className="flex">
           <button
             type="button"
             aria-label={tct("limitReached", { max: MAX_PINS_PER_PORTFOLIO })}
@@ -195,17 +191,13 @@ export function AddPinButton() {
         </div>
       )}
     >
-      <button
-        type="button"
+      <GlassButton
+        size="sm"
         aria-label={tct("add")}
         disabled={addMut.isPending}
-        className={cn(
-          "flex size-8 items-center justify-center rounded-full text-muted-foreground outline-none transition-[color,background-color,opacity] hover:bg-muted hover:text-foreground disabled:opacity-50",
-          REVEAL_ON_INTENT,
-        )}
-      >
-        <Plus />
-      </button>
+        icon={<Plus className="size-5" />}
+        className="w-8 !px-0 text-muted-foreground"
+      />
     </PinPanel>
   );
 }
